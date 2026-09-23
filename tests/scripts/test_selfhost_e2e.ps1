@@ -116,7 +116,25 @@ $Corpus = @(
     "selfhost/tst_if.hphl",
     "selfhost/tst_int.hphl",
     "selfhost/tst_enum.hphl",
-    "tests/positive/hello.hphl"
+    "tests/positive/hello.hphl",
+    "tests/positive/lambda_basic.hphl",
+    "tests/positive/lambda_capture.hphl",
+    "tests/positive/match.hphl",
+    "tests/positive/match_char.hphl",
+    "tests/positive/match_expr.hphl",
+    "tests/positive/match_string.hphl",
+    "tests/positive/patterns.hphl",
+    "tests/positive/listpat.hphl",
+    "tests/positive/opt_index.hphl",
+    "tests/positive/option.hphl",
+    "tests/positive/result_full.hphl",
+    "tests/positive/actor.hphl",
+    "tests/positive/derives.hphl",
+    "tests/positive/properties.hphl",
+    "tests/positive/visibility.hphl",
+    "tests/positive/visibility_members.hphl",
+    "tests/positive/interface_as_type.hphl",
+    "tests/positive/poly.hphl"
 )
 
 $E2EOut = New-Item -ItemType Directory -Force -Path (Join-Path $RootDir "tests\_out\selfhost_e2e")

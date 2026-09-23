@@ -940,7 +940,8 @@ emitText("movq %rax, " + slotRef(l.slot));
       emitRuntimeCall("hphl_tuple_new");
     }
     emitText("movq %rax, " + slotRef(l.slot));
-    heapSlots_.push_back({l.slot, StoragePolicy::Heap, 0, ""}); // tuple
+    // M33/v2 Fase 2b: tuple é bloco rastreado — shared_release, nunca free
+    heapSlots_.push_back({l.slot, StoragePolicy::Shared, 0, ""}); // tuple
     gcRefSlots_.push_back(l.slot);  // M28 28.1
     return;
   }

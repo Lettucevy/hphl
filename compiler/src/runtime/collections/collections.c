@@ -2,7 +2,18 @@
  * list<T> dinâmico (Milestone 2)
  * ------------------------------------------------------------------------- */
 #include <stdint.h>
-#include <limits.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+/* M33/v2 Fase 2b: containers participam do GC tracing (antes malloc cru →
+ * elementos heap alcançáveis SÓ pelo buffer eram varridos prematuramente).
+ * Header + buffers de ponteiros via blocos rastreados; occupied[] (bytes)
+ * continua cru. Stores em buffer possivelmente old Hữu write barrier. */
+extern void* hphl_shared_alloc(size_t n);
+extern void* hphl_gc_alloc_array(size_t nbytes);
+extern long long hphl_shared_release(void* p);
+extern void hphl_write_barrier_slow(void* old_obj, void* field_addr);
 typedef struct {
   long long count;
   long long capacity;
@@ -10,7 +21,7 @@ typedef struct {
 } HphlList;
 
 void* hphl_list_new(void) {
-  HphlList* l = (HphlList*)malloc(sizeof(HphlList));
+  HphlList* l = (HphlList*)hphl_shared_alloc(sizeof(HphlList));
   if (!l) {
     fprintf(stderr, "hphl: out of memory em list_new\n");
     exit(1);
@@ -22,7 +33,7 @@ void* hphl_list_new(void) {
 }
 // B11: cria list com capacidade inicial n (evita realocações durante Add)
 void* hphl_list_with_cap(long long n) {
-  HphlList* l = (HphlList*)malloc(sizeof(HphlList));
+  HphlList* l = (HphlList*)hphl_shared_alloc(sizeof(HphlList));
   if (!l) {
     fprintf(stderr, "hphl: out of memory em list_with_cap\n");
     exit(1);
@@ -31,7 +42,7 @@ void* hphl_list_with_cap(long long n) {
   l->capacity = n > 0 ? n : 0;
   l->items = NULL;
   if (l->capacity > 0) {
-    l->items = (long long*)calloc((size_t)l->capacity, sizeof(long long));
+    l->items = (long long*)hphl_gc_alloc_array((size_t)l->capacity * sizeof(long long));
     if (!l->items) {
       fprintf(stderr, "hphl: out of memory em list_with_cap items\n");
       exit(1);
@@ -42,8 +53,9 @@ void* hphl_list_with_cap(long long n) {
 
 void hphl_list_free(void* p) {
   HphlList* l = (HphlList*)p;
-  if (l->items) free(l->items);
-  free(l);
+  if (!l) return;
+  if (l->items) hphl_shared_release(l->items);
+  hphl_shared_release(l);
 }
 
 static void hphl_list_grow(HphlList* l) {
@@ -52,10 +64,16 @@ static void hphl_list_grow(HphlList* l) {
     exit(1);
   }
   long long nc = l->capacity ? l->capacity * 2 : 8;
-  long long* ni = (long long*)realloc(l->items, (size_t)nc * sizeof(long long));
+  /* Buffer rastreado novo + copia + libera o antigo (realloc direto
+   * quebraria o registro GC). */
+  long long* ni = (long long*)hphl_gc_alloc_array((size_t)nc * sizeof(long long));
   if (!ni) {
     fprintf(stderr, "hphl: out of memory em list_add\n");
     exit(1);
+  }
+  if (l->items) {
+    memcpy(ni, l->items, (size_t)l->count * sizeof(long long));
+    hphl_shared_release(l->items);
   }
   l->items = ni;
   l->capacity = nc;
@@ -65,6 +83,8 @@ void hphl_list_add_i(void* p, long long v) {
   HphlList* l = (HphlList*)p;
   if (l->count == l->capacity) hphl_list_grow(l);
   l->items[l->count++] = v;
+  /* v pode ser ponteiro jovem num buffer promovido → barreira (card-gated) */
+  hphl_write_barrier_slow(p, &l->items[l->count - 1]);
 }
 
 void hphl_list_add_f(void* p, double v) {
@@ -114,7 +134,7 @@ void* hphl_list_data(void* p) { return ((HphlList*)p)->items; }
    pattern). elemSize = tamanho em bytes de cada elemento (stride). */
 void* hphl_list_slice(void* p, long long from, long long count, long long elemSize) {
   HphlList* src = (HphlList*)p;
-  HphlList* out = (HphlList*)malloc(sizeof(HphlList));
+  HphlList* out = (HphlList*)hphl_shared_alloc(sizeof(HphlList));
   if (!out) {
     fprintf(stderr, "hphl: out of memory em list_slice\n");
     exit(1);
@@ -124,7 +144,7 @@ void* hphl_list_slice(void* p, long long from, long long count, long long elemSi
   if (count == 0) {
     out->items = NULL;
   } else {
-    out->items = (long long*)malloc((size_t)count * 8);
+    out->items = (long long*)hphl_gc_alloc_array((size_t)count * 8);
     if (!out->items) {
       fprintf(stderr, "hphl: out of memory em list_slice\n");
       exit(1);
@@ -180,12 +200,12 @@ static int hphl_map_eq(long long a, long long b, int kind) {
   return a==b;
 }
 void* hphl_map_new(long long keyKind) {
-  HphlMap *m=(HphlMap*)malloc(sizeof(HphlMap));
+  HphlMap *m=(HphlMap*)hphl_shared_alloc(sizeof(HphlMap));
   if (!m) { fprintf(stderr,"hphl: out of memory em map_new\n"); exit(1); }
   m->count=0; m->capacity=8;
-  m->keys=(long long*)calloc(8,sizeof(long long));
-  m->vals=(long long*)calloc(8,sizeof(long long));
-  m->occupied=(char*)calloc(8,1);
+  m->keys=(long long*)hphl_gc_alloc_array(8*sizeof(long long));
+  m->vals=(long long*)hphl_gc_alloc_array(8*sizeof(long long));
+  m->occupied=(char*)calloc(8,1); /* bytes: nunca varrido, free explicito */
   m->keyKind=(int)keyKind;
   if (!m->keys||!m->vals||!m->occupied){fprintf(stderr,"hphl: oom map\n");exit(1);}
   return m;
@@ -193,19 +213,23 @@ void* hphl_map_new(long long keyKind) {
 void hphl_map_free(void *p) {
   HphlMap *m=(HphlMap*)p;
   if (!m) return;
-  free(m->keys); free(m->vals); free(m->occupied); free(m);
+  if (m->keys) hphl_shared_release(m->keys);
+  if (m->vals) hphl_shared_release(m->vals);
+  free(m->occupied); hphl_shared_release(m);
 }
 static void hphl_map_grow(HphlMap *m) {
   long long nc=m->capacity*2;
-  long long *nk=(long long*)calloc(nc,sizeof(long long));
-  long long *nv=(long long*)calloc(nc,sizeof(long long));
-  char *no=(char*)calloc(nc,1);
+  long long *nk=(long long*)hphl_gc_alloc_array((size_t)nc*sizeof(long long));
+  long long *nv=(long long*)hphl_gc_alloc_array((size_t)nc*sizeof(long long));
+  char *no=(char*)calloc((size_t)nc,1);
   if (!nk||!nv||!no){fprintf(stderr,"hphl: oom map grow\n");exit(1);}
   for (long long i=0;i<m->capacity;i++) if (m->occupied[i]==1) {
     unsigned long long h=hphl_map_hash(m->keys[i],m->keyKind);
     for (long long j=0;j<nc;j++){ long long idx=(h+j)%nc; if(!no[idx]){ nk[idx]=m->keys[i]; nv[idx]=m->vals[i]; no[idx]=1; break; }}
   }
-  free(m->keys); free(m->vals); free(m->occupied);
+  if (m->keys) hphl_shared_release(m->keys);
+  if (m->vals) hphl_shared_release(m->vals);
+  free(m->occupied);
   m->keys=nk; m->vals=nv; m->occupied=no; m->capacity=nc;
 }
 void hphl_map_put(void *p, long long k, long long v) {
@@ -214,11 +238,11 @@ void hphl_map_put(void *p, long long k, long long v) {
   unsigned long long h=hphl_map_hash(k,m->keyKind);
   long long firstTomb=-1;
   for (long long j=0;j<m->capacity;j++){ long long idx=(h+j)%m->capacity;
-    if (m->occupied[idx]==0){ long long use= firstTomb>=0?firstTomb:idx; m->keys[use]=k; m->vals[use]=v; m->occupied[use]=1; m->count++; return; }
+    if (m->occupied[idx]==0){ long long use= firstTomb>=0?firstTomb:idx; m->keys[use]=k; m->vals[use]=v; m->occupied[use]=1; m->count++; hphl_write_barrier_slow(m->keys, &m->keys[use]); return; }
     if (m->occupied[idx]==2 && firstTomb<0) firstTomb=idx;
-    if (m->occupied[idx]==1 && hphl_map_eq(m->keys[idx],k,m->keyKind)){ m->vals[idx]=v; return; }
+    if (m->occupied[idx]==1 && hphl_map_eq(m->keys[idx],k,m->keyKind)){ m->vals[idx]=v; hphl_write_barrier_slow(m->vals, &m->vals[idx]); return; }
   }
-  if (firstTomb>=0){ m->keys[firstTomb]=k; m->vals[firstTomb]=v; m->occupied[firstTomb]=1; m->count++; return; }
+  if (firstTomb>=0){ m->keys[firstTomb]=k; m->vals[firstTomb]=v; m->occupied[firstTomb]=1; m->count++; hphl_write_barrier_slow(m->keys, &m->keys[firstTomb]); return; }
   hphl_map_grow(m); hphl_map_put(p,k,v);
 }
 long long hphl_map_get(void *p, long long k) {
@@ -255,13 +279,13 @@ long long hphl_map_len(void *p){ return ((HphlMap*)p)->count; }
  * AtribuiÃ§Ã£o entre variÃ¡veis clona (semÃ¢ntica de valor); elementos sÃ£o
  * lidos por destructuring. */
 void *hphl_tuple_new(long long n) {
-  void *p = calloc((size_t)(n > 0 ? n : 1), 8);
+  void *p = hphl_gc_alloc_array((size_t)(n > 0 ? n : 1) * 8);
   if (!p) { fprintf(stderr, "hphl: out of memory em tuple_new\n"); exit(1); }
   return p;
 }
 void *hphl_tuple_clone(void *src, long long n) {
   if (!src) return NULL;
-  void *p = malloc((size_t)((n > 0 ? n : 1) * 8));
+  void *p = hphl_gc_alloc_array((size_t)((n > 0 ? n : 1) * 8));
   if (!p) { fprintf(stderr, "hphl: out of memory em tuple_clone\n"); exit(1); }
   memcpy(p, src, (size_t)(n * 8));
   return p;

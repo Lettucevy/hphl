@@ -953,7 +953,9 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
       emitRuntimeCall("hphl_tuple_new");
     }
     emitText("movq %rax, " + slotRef(l.slot));
-    heapSlots_.push_back({l.slot, StoragePolicy::Heap, 0, ""}); // tuple
+    // M33/v2 Fase 2b: tuple é bloco rastreado (hphl_gc_alloc_array) — libera
+    // via shared_release, NUNCA free cru (ponteiro interior + registro GC)
+    heapSlots_.push_back({l.slot, StoragePolicy::Shared, 0, ""}); // tuple
     gcRefSlots_.push_back(l.slot);  // M28 28.1 (paridade com stmt_ast.cpp:932)
     return;
   }

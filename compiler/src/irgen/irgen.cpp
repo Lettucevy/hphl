@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <set>
@@ -289,6 +290,13 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_arena_reset(ptr)\n";
   out_ << "declare noalias ptr @malloc(i64)\n";
   out_ << "declare noalias ptr @calloc(i64, i64)\n";
+  // M33/v2 Fase 1 (LLVM+GC): alocacao rastreada (era calloc cru, sem GC)
+  out_ << "declare noalias ptr @hphl_shared_alloc(i64)\n";
+  out_ << "declare noalias ptr @hphl_shared_alloc_typed(i64, i32)\n";
+  out_ << "declare i32 @hphl_set_class_desc(i32, i32, ptr)\n";
+  // M33/v2 Fase 2: roots transientes (batch por enderecos)
+  out_ << "declare void @hphl_gc_register_addrs(ptr, i32)\n";
+  out_ << "declare void @hphl_gc_pop_roots(i32)\n";
   out_ << "declare noalias ptr @hphl_channel_new(i64)\n";
   out_ << "declare i64 @hphl_bounds_check(i64, i64)\n";
   out_ << "declare void @hphl_overflow_check(i64, i64, i64)\n";
@@ -434,6 +442,9 @@ std::string Irgen::generate() {
 
   const HirProgram& hir = sem_.hir();
 
+  // M33/v2 Fase 1: classIds + bitmaps antes de qualquer funcao (genHirNew usa)
+  ensureClassDescs();
+
   // FFI nativo: `declare` para cada extern (sem corpo no HIR)
   {
     std::set<std::string> declared;
@@ -484,6 +495,9 @@ std::string Irgen::generate() {
   if (debug_) emitDebugMeta();
   else out_ << "@hphl_dbg_meta = global [2 x i64] zeroinitializer\n";
 
+  // M33/v2 Fase 1: bitmaps de descritores de classe (GC preciso)
+  emitClassDescGlobals();
+
   // M10 (v0.44): vtables por classe — slot i = implementação mais derivada
   if (!sem_.vslots().empty()) {
     out_ << "\n; vtables (dispatch virtual)\n";
@@ -529,6 +543,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   wasmPropLabel_.clear();
   prologue_.str("");
   prologue_.clear();
+  gcFrameBegin(); // M33/v2 Fase 2: %.gccnt + limpa gcRootSlots_
 
   // track parameter names (they use SSA values, not allocas)
   paramNames_.clear();
@@ -616,10 +631,15 @@ void Irgen::genFunction(const HirFunction& hf) {
     headBuf << "  " << slot << " = alloca " << llvmTy << ", align 8\n";
     headBuf << "  store " << llvmTy << " %." << pName << ", " << ptrTo(llvmTy) << " "
          << slot << ", align 8\n";
+    // M33/v2 Fase 2: spill de param com GC-pointer vira root transiente
+    if (isGcPointerField(pT)) gcRootSlots_.push_back(slot);
     slotStack_[pName].push_back({slot, pT});
   }
 
   if (hf.body) {
+    // M33/v2 Fase 1: registra descritores de classe no runtime (espelha o
+    // x64, que emite classInitText_ no entry apos o ABI check)
+    if (hf.decl && hf.decl->isEntryPoint) emitClassDescInit(headBuf);
     // entrada: registra o tamanho do bloco threadlocal (hphl_tls_setup)
     if (hf.decl->isEntryPoint && tlsSizeBytes_ > 0)
       headBuf << "  call void @hphl_tls_setup(i32 " << tlsSizeBytes_ << ")\n";
@@ -636,6 +656,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   // fizeram return). Antes usava a flag returned_, que suprimia o ret
   // mesmo com o bloco de join aberto → IR inválido no LLVM 22.
   if (!curBlockTerminated()) {
+    emitGcPop(); // M33/v2 Fase 2: pop dos roots transientes antes do ret
     if (debug_) out_ << "  call void @hphl_dbg_leave()\n";
     if (retType == "void") {
       out_ << "  ret void\n";
@@ -651,6 +672,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   // superiores decidirem (catch ou nova propagação)
   if (!wasmPropLabel_.empty()) {
     out_ << wasmPropLabel_ << ":\n";
+    emitGcPop(); // M33/v2 Fase 2
     if (debug_) out_ << "  call void @hphl_dbg_leave()\n";
     if (retType == "void") {
       out_ << "  ret void\n";
@@ -728,6 +750,7 @@ void Irgen::genFunction(const HirFunction& hf) {
 
   // monta o módulo: [define][entry+spills+tls][ALLOCAS hoisted][corpo] — as
   // allocas das variáveis locais só existem após a geração do corpo
+  gcFrameEnd(); // M33/v2 Fase 2: array+call register_addrs (N aqui conhecido)
   std::string finalIr = bodyBuf.str() + headBuf.str() + prologue_.str() + out_.str();
   out_.str("");
   out_ << finalIr;
@@ -841,6 +864,14 @@ std::string Irgen::emitAllocaSlot(const std::string& name, const Type& type) {
   // F2.4 debug: locais de usuário entram no bloco de espelho
   if (debug_ && isUserSlotName(name)) dbgReserveSlot(name, type, false, false);
   prologue_ << "  " << slot << " = alloca " << llvmType(type) << ", align 8\n";
+  // M33/v2 Fase 2: alloca com GC-pointer vira root transiente; zera para o
+  // minor nunca ler lixo caso colete antes do primeiro store
+  if (isGcPointerField(type)) {
+    gcRootSlots_.push_back(slot);
+    std::string lty = llvmType(type);
+    prologue_ << "  store " << lty << " " << (lty == "ptr" ? "null" : "zeroinitializer")
+              << ", ptr " << slot << ", align 8\n";
+  }
   return slot;
 }
 
@@ -1329,6 +1360,7 @@ void Irgen::genHirReturn(const HirReturn* r) {
         out_ << "  store i64 " << v64 << ", i64* " << s64 << ", align 8\n";
       }
     }
+    emitGcPop(); // M33/v2 Fase 2
     out_ << "  ret void\n";
     return;
   }
@@ -1345,9 +1377,11 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
+    emitGcPop(); // M33/v2 Fase 2: pop antes do ret (valor já computado acima)
     out_ << "  ret " << retTy << " " << converted << "\n";
   } else {
     // M15.1: return vazio no entry point → `ret i32 0` (main é i32)
+    emitGcPop(); // M33/v2 Fase 2
     if (curFnDecl_ && curFnDecl_->isEntryPoint) {
       out_ << "  ret i32 0\n";
     } else {
@@ -4314,20 +4348,27 @@ std::string Irgen::genHirNew(const HirNew* n) {
     return h;
   }
   if (n->isArrayNew) {
-    // `new T[N]` — bloco heap zerado (x64 usa hphl_shared_alloc; aqui calloc
-    // como nos objetos — ver abaixo)
+    // `new T[N]` — bloco heap zerado RASTREADO (x64 usa hphl_shared_alloc;
+    // aqui era calloc cru, sem GC — M33/v2 Fase 1)
     Type et = (n->type.elem) ? *n->type.elem : Type::makeInt(32);
     long long bytes = n->arraySize * (long long)typeSize(et);
     std::string h = newTemp();
-    out_ << "  " << h << " = call noalias ptr @calloc(i64 1, i64 " << bytes << ")\n";
+    out_ << "  " << h << " = call noalias ptr @hphl_shared_alloc(i64 " << bytes << ")\n";
     return h;
   }
-  // aloca o bloco do objeto (classSize do layout da semântica — como o x64
-  // usa calloc; campos não inicializados ficam zerados) e chama o ctor
+  // aloca o bloco do objeto RASTREADO (M33/v2 Fase 1: era calloc cru, sem
+  // GC — agora hphl_shared_alloc_typed como o x64; fallback calloc p/ classe
+  // sem descritor, mesma regra do x64) e chama o ctor
   // (método: `this` é o primeiro argumento ABI, ver genFunction)
   auto& ci = sem_.classes().at(n->className);
   std::string raw = newTemp();
-  out_ << "  " << raw << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+  auto idit = classIds_.find(n->className);
+  if (idit != classIds_.end() && idit->second > 0) {
+    out_ << "  " << raw << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
+         << ci.size << ", i32 " << idit->second << ")\n";
+  } else {
+    out_ << "  " << raw << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+  }
   if (ci.hasVptr && !sem_.vslots().empty())
     out_ << "  store ptr @\"Lvt_" << n->className << "\", ptr " << raw << ", align 8\n"; // M10: vptr
   std::string obj = newTemp();
@@ -4354,6 +4395,138 @@ std::string Irgen::genHirNew(const HirNew* n) {
     out_ << "  call void " << ctorName << "(" << args << ")\n";
   }
   return obj;
+}
+
+// M33/v2 Fase 1 (LLVM+GC) — espelho de Codegen::isGcPointer/emitClassDesc:
+// mesma classificacao, mesma ordem, mesmas regras de skip → mesmos classIds.
+bool Irgen::isGcPointerField(const Type& t) {
+  switch (t.kind) {
+    case Type::Kind::String:
+    case Type::Kind::Class:
+    case Type::Kind::Array:
+    case Type::Kind::List:
+    case Type::Kind::Map:
+    case Type::Kind::Tuple:
+    case Type::Kind::Channel:
+    case Type::Kind::Task:
+    case Type::Kind::Option:
+    case Type::Kind::Result:
+    case Type::Kind::Enum:
+    case Type::Kind::Func:
+      return true;
+    default: return false;
+  }
+}
+
+void Irgen::ensureClassDescs() {
+  if (!classIds_.empty()) return;
+  int nextId = 1;
+  for (auto& [canon, ci] : sem_.classes()) {
+    if (ci.isTemplate || ci.decl->isInterface) continue;
+    if (ci.fields.empty() && ci.base.empty()) continue;
+    int sz = ci.size;
+    int slots = (sz + 7) / 8;
+    int nbytes = (slots + 7) / 8;
+    std::vector<unsigned char> bm(nbytes, 0);
+    std::function<void(const std::string&)> walk = [&](const std::string& c) {
+      auto it = sem_.classes().find(c);
+      if (it == sem_.classes().end()) return;
+      const ClassInfo& cci = it->second;
+      if (!cci.base.empty()) walk(cci.base);
+      for (auto& kv : cci.fields) {
+        const Type& ft = kv.second.first;
+        int off = kv.second.second;
+        if (!isGcPointerField(ft)) continue;
+        int slot = off / 8;
+        if (off < 0) slot = (sz + off) / 8;
+        if (slot < 0 || slot >= slots) continue;
+        // M32 (igual x64): arrays inline de ponteiros marcam cada elemento
+        int totalSlots = 1;
+        if (ft.kind == Type::Kind::Array) {
+          const Type* pe = &ft;
+          long long nelems = 1;
+          while (pe->kind == Type::Kind::Array && pe->elem) {
+            if (pe->arraySize <= 0) { nelems = 1; break; }
+            nelems *= pe->arraySize;
+            pe = pe->elem.get();
+            if (nelems > slots) break;
+          }
+          if (pe != &ft && nelems > 1 && isGcPointerField(*pe) && typeSize(*pe) == 8) {
+            totalSlots = (nelems > slots) ? slots : (int)nelems;
+          }
+        }
+        for (int k = 0; k < totalSlots; k++) {
+          int s2 = slot + k;
+          if (s2 < 0 || s2 >= slots) break;
+          bm[s2 / 8] |= (unsigned char)(1u << (s2 % 8));
+        }
+      }
+    };
+    walk(canon);
+    classIds_[canon] = nextId++;
+    classBitmaps_[canon] = bm;
+  }
+}
+
+void Irgen::emitClassDescGlobals() {
+  if (classIds_.empty()) return;
+  out_ << "\n; class descriptors (GC preciso, M33/v2 Fase 1)\n";
+  for (auto& [canon, cid] : classIds_) {
+    (void)cid;
+    auto& bm = classBitmaps_[canon];
+    if (bm.empty()) continue;
+    out_ << "@\"Lcd_" << canon << "\" = global [" << bm.size() << " x i8] [";
+    for (size_t i = 0; i < bm.size(); i++) {
+      if (i) out_ << ", ";
+      out_ << "i8 " << (int)bm[i];
+    }
+    out_ << "]\n";
+  }
+}
+
+void Irgen::emitClassDescInit(std::ostringstream& out) {
+  int t = 0;
+  for (auto& [canon, cid] : classIds_) {
+    auto& bm = classBitmaps_[canon];
+    int sz = sem_.classes().at(canon).size;
+    int nbytes = (int)bm.size();
+    std::string arg = "null";
+    if (nbytes > 0) {
+      std::string g = "%cdb" + std::to_string(t++);
+      out << "  " << g << " = getelementptr [" << nbytes << " x i8], ptr @\"Lcd_"
+          << canon << "\", i32 0, i32 0\n";
+      arg = g;
+    }
+    out << "  %cds" << cid << " = call i32 @hphl_set_class_desc(i32 " << sz
+        << ", i32 " << nbytes << ", ptr " << arg << ")\n";
+  }
+}
+
+// M33/v2 Fase 2 (LLVM+GC): roots transientes por funcao.
+void Irgen::gcFrameBegin() {
+  gcRootSlots_.clear();
+  prologue_ << "  %.gccnt = alloca i32, align 8\n";
+}
+
+void Irgen::gcFrameEnd() {
+  size_t n = gcRootSlots_.size();
+  if (n == 0) {
+    prologue_ << "  store i32 0, ptr %.gccnt, align 8\n";
+    return;
+  }
+  prologue_ << "  %.gcroots = alloca [" << n << " x ptr], align 8\n";
+  for (size_t i = 0; i < n; i++) {
+    prologue_ << "  %grt" << i << " = getelementptr [" << n << " x ptr], ptr %.gcroots, i32 0, i32 " << i << "\n";
+    prologue_ << "  store ptr " << gcRootSlots_[i] << ", ptr %grt" << i << ", align 8\n";
+  }
+  prologue_ << "  store i32 " << n << ", ptr %.gccnt, align 8\n";
+  prologue_ << "  call void @hphl_gc_register_addrs(ptr %.gcroots, i32 " << n << ")\n";
+}
+
+void Irgen::emitGcPop() {
+  std::string c = newTemp();
+  out_ << "  " << c << " = load i32, ptr %.gccnt, align 8\n";
+  out_ << "  call void @hphl_gc_pop_roots(i32 " << c << ")\n";
 }
 
 std::string Irgen::genHirCellTag(const HirCellTag* ct) {
@@ -4740,6 +4913,7 @@ void Irgen::genPendingLambdas() {
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
+    gcFrameBegin(); // M33/v2 Fase 2
     // capturas do env → allocas locais
     for (size_t k = 0; k < l.captures.size(); k++) {
       const Type& ct = l.captures[k].second;
@@ -4780,16 +4954,19 @@ void Irgen::genPendingLambdas() {
       if (!curBlockTerminated())
         out_ << "  br label %" << wasmPropLabel_ << "\n";
       out_ << wasmPropLabel_ << ":\n";
+      emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
       else out_ << "  ret " << retTy << " 0\n";
     }
     if (!returned_) {
+      emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
       else out_ << "  ret " << retTy << " 0\n";
     }
     out_ << "}\n";
+    gcFrameEnd(); // M33/v2 Fase 2
     std::string finalIr = bodyBuf.str() + prologue_.str() + out_.str();
     out_.str("");
     out_ << finalIr;
@@ -4815,6 +4992,7 @@ void Irgen::genPendingTasks() {
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
+    gcFrameBegin(); // M33/v2 Fase 2
     for (size_t k = 0; k < t.captures.size(); k++) {
       const Type& ct = t.captures[k].second;
       std::string capSlot = emitAllocaSlot(t.captures[k].first, ct);
@@ -4847,11 +5025,16 @@ void Irgen::genPendingTasks() {
       if (!curBlockTerminated())
         out_ << "  br label %" << wasmPropLabel_ << "\n";
       out_ << wasmPropLabel_ << ":\n";
+      emitGcPop(); // M33/v2 Fase 2
       out_ << "  ret void\n";
     }
-    if (!returned_) out_ << "  ret void\n";
+    if (!returned_) {
+      emitGcPop(); // M33/v2 Fase 2
+      out_ << "  ret void\n";
+    }
     out_ << "}\n";
     // monta: [define][ALLOCAS das capturas][corpo] (mesmo modelo do genFunction)
+    gcFrameEnd(); // M33/v2 Fase 2
     std::string finalIr = bodyBuf.str() + prologue_.str() + out_.str();
     out_.str("");
     out_ << finalIr;

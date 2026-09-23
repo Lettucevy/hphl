@@ -1031,6 +1031,8 @@ void Codegen::applyFloatOverflowPolicy(const Type& res, int W) {
     emitText("jb " + failL);
     emitText("jmp " + doneL);
     emitText(failL + ":");
+    std::string fltMsg = internString("float overflow");
+    emitText("leaq " + fltMsg + "(%rip), %rcx");
     emitRuntimeCall("hphl_panic");
     emitText(doneL + ":");
     return;

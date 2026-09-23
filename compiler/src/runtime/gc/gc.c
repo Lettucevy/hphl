@@ -233,6 +233,10 @@ static void* gc_old_arena_alloc(size_t n) {
 #define HPHL_HDR_CLSID_MASK  (0x3FFULL << 37)
 #define HPHL_HDR_CLSID_SHIFT 37
 #define HPHL_HDR_CLSID_MAX   1023
+/* M33/v2 Fase 2b: bloco é array de slots de ponteiro (buffers de list/map/
+ * tupla) — o scan conservador deve varrer TODOS os slots, sem o teto de 64
+ * do fallback. Bit 47 livre (abaixo do MAGIC, acima do CLSID). */
+#define HPHL_HDR_SCAN_ALL_BIT  (1ULL << 47)
 
 static inline int isPlausibleGC(void* p) {
     uintptr_t v = (uintptr_t)p;
@@ -301,7 +305,11 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
         }
         return 1;
     } else {
-        for (size_t s = 0; s < slots && s < 64; s++) {
+        /* Sem descritor: fallback conservador validado. Teto de 64 slots,
+         * EXCETO em blocos SCAN_ALL (buffers de coleção): varre tudo. */
+        int scanAll = (hdr[1] & HPHL_HDR_SCAN_ALL_BIT) != 0;
+        size_t lim = scanAll ? slots : (slots < 64 ? slots : 64);
+        for (size_t s = 0; s < lim; s++) {
             void* cand = (void*)(uintptr_t)fields[s];
             if (!gc_is_registered(cand)) continue;
             if (!hasGCHdr(cand)) continue;
@@ -659,6 +667,28 @@ void hphl_gc_register_slots(const int64_t* offs, void* base, int n) {
     char* b = (char*)base;
     for (int i = 0; i < n; i++) {
         void** slot = (void**)(b + offs[i]);
+        gc_roots[gc_root_count++] = slot;
+    }
+}
+/* M33/v2 Fase 2 (LLVM+GC): batch por ENDERECOS DIRETOS (o LLVM nao tem
+ * rbp+offsets estaveis em IR; allocas dao enderecos). Semantica identica a
+ * register_slots: TRANSIENTES (LIFO via hphl_gc_pop_roots). */
+void hphl_gc_register_addrs(void* slots[], int n) {
+    if (!slots || n <= 0) return;
+    if (!gc_roots) {
+        gc_roots = (void**)malloc(GC_ROOT_INIT * sizeof(void*));
+        gc_root_cap = GC_ROOT_INIT;
+    }
+    if (gc_root_count + n > gc_root_cap) {
+        size_t nc = gc_root_cap;
+        while (nc < gc_root_count + n) nc *= 2;
+        void** nb = (void**)realloc(gc_roots, nc * sizeof(void*));
+        if (!nb) { hphl_panic("gc_register_addrs: sem memoria"); return; }
+        gc_roots = nb;
+        gc_root_cap = nc;
+    }
+    for (int i = 0; i < n; i++) {
+        void** slot = (void**)slots[i];
         gc_roots[gc_root_count++] = slot;
     }
 }
@@ -1295,6 +1325,10 @@ void* hphl_shared_alloc(size_t n) {
             if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
                 hdr[0] = 1;
                 memset(reused, 0, n);
+                /* M33/v2: bloco reciclado carrega bits obsoletos da vida
+                 * anterior (gen/mark/card/clsid/scanall) — reseta para
+                 * estado young-limpo preservando size+magic validados */
+                hdr[1] = (hdr[1] & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
                 hphl_gc_register(reused);
                 return reused;
             }
@@ -1312,6 +1346,15 @@ void* hphl_shared_alloc(size_t n) {
     hphl_gc_register((void*)(hdr + 2));
     return (void*)(hdr + 2);
 }
+/* M33/v2 Fase 2b: bloco array de slots de ponteiro (buffers de list/map/
+ * tupla). Igual ao shared_alloc + bit SCAN_ALL (scan total validado).
+ * Tamanho mínimo 8 (SIZE_MASK==0 invalida o hasGCHdr). */
+void* hphl_gc_alloc_array(size_t nbytes) {
+    if (nbytes == 0) nbytes = 8;
+    void* p = hphl_shared_alloc(nbytes);
+    if (p) ((unsigned long long*)p - 2)[1] |= HPHL_HDR_SCAN_ALL_BIT;
+    return p;
+}
 /* M27: typed shared allocation — stores classId in hdr[1] upper bits.
  * The classId indexes the class_desc_table, whose bitmap tells the GC
  * which slots are pointers (vs scalar fields). A bitmap is NOT embedded
@@ -1328,6 +1371,8 @@ void* hphl_shared_alloc_typed(size_t n, int classId) {
             if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
                 hdr[0] = 1;
                 memset(reused, 0, n);
+                /* M33/v2: reseta bits obsoletos (ver shared_alloc) antes do clsid fresco */
+                hdr[1] = (hdr[1] & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
                 hphl_hdr_set_class_id(hdr, classId);
                 hphl_gc_register(reused);
                 return reused;

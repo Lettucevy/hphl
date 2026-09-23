@@ -194,6 +194,25 @@ private:
   // nome canônico da classe (ownerClass simples → "main.Ponto")
   std::string canonClassName(const std::string& ownerClass);
 
+  // M33/v2 Fase 1 (LLVM+GC): descritores de classe p/ GC preciso (bitmap),
+  // espelhando Codegen::emitClassDesc — mesma ordem de iteracao sobre
+  // sem_.classes() e mesmas regras de skip, logo mesmos classIds do x64.
+  std::map<std::string, int> classIds_; // canon -> classId (1-based)
+  std::map<std::string, std::vector<unsigned char>> classBitmaps_; // canon -> bitmap
+  void ensureClassDescs(); // computa classIds_ + classBitmaps_ (idempotente)
+  bool isGcPointerField(const Type& t); // mesma classificacao do x64
+  void emitClassDescGlobals(); // bitmaps como globals @"Lcd_<canon>"
+  void emitClassDescInit(std::ostringstream& out); // calls set_class_desc no Main
+
+  // M33/v2 Fase 2: roots transientes (espelha x64 register_slots+pop_roots).
+  // Toda alloca local com GC-pointer entra em gcRootSlots_ (por funcao);
+  // no fim do prologo emite array+call register_addrs; antes de cada ret,
+  // load %.gccnt + pop_roots. Funcoes sem roots: so 1 store i32 0.
+  std::vector<std::string> gcRootSlots_; // allocas com GC-pointer (funcao corrente)
+  void gcFrameBegin(); // limpa gcRootSlots_ + alloca %.gccnt
+  void gcFrameEnd(); // array+call register_addrs (ou store 0) no fim do prologo
+  void emitGcPop(); // load %.gccnt + pop_roots (antes de cada ret)
+
   // corpo HIR → IR
   void genFunction(const HirFunction& hf);
   void genBlock(const HirStmt* s);

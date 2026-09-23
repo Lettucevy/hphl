@@ -39,6 +39,10 @@ void hphl_gc_remove_roots_batch(void** slots, int n);
 void hphl_gc_register_slots(const int64_t* offs, void* base, int n);
 void hphl_gc_unregister_slots(const int64_t* offs, void* base, int n);
 void hphl_gc_pop_roots(int n);
+/* M33/v2 Fase 2: batch por enderecos diretos (LLVM allocas) — transiente */
+void hphl_gc_register_addrs(void** slots, int n);
+/* M33/v2 Fase 2b: bloco array de slots de ponteiro (scan total validado) */
+void* hphl_gc_alloc_array(size_t nbytes);
 /* M31: strings gerenciadas pelo GC (header + registro; sweep coleta) */
 void* hphl_str_alloc(size_t n);
 int hphl_gc_is_managed(void* p);
