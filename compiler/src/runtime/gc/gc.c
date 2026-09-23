@@ -1082,11 +1082,88 @@ void hphl_gc_cleanup_rem(void) {
  * Objetos young mortos são liberados. Young vivos são marcados
  * mas NÃO promovidos aqui (promoção real em M18.5).
  * O remembered set é consumido e limpo. */
+/* M33/v2 P0: verificador de invariantes tabelas<->mapa<->gen-bit, opt-in via
+ * HPHL_GC_VERIFY=1. Aborta na primeira dessincronia (dual membership,
+ * gen obsoleto, idx fora de alcance) — mira no crash flaky ciclos+promoção. */
+static int gc_verify_env(void) {
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("HPHL_GC_VERIFY"); v = (e && *e && e[0] != '0') ? 1 : 0; }
+    return v;
+}
+static void gc_verify_fail(const char* what, void* p, size_t i, size_t idx, int gen, int hgen) {
+    fprintf(stderr, "[gc-verify] VIOLACAO %s: obj=%p table_i=%zu map_idx=%lld map_gen=%d hdr_gen=%d young=%zu old=%zu\n",
+            what, p, i, (long long)idx, gen, hgen, gc_count_young, gc_count_old);
+    hphl_panic("gc_verify: invariante quebrado (ver stderr)");
+}
+static void hphl_gc_verify_tables(void) {
+    if (!gc_verify_env()) return;
+    size_t idx; uint8_t gen;
+    /* M33/v2 P0b: deteccao de dupla-membership (mesmo ponteiro 2x nas
+     * tabelas young/old) — leva a double-free no sweep. Set scratch local. */
+    size_t total = gc_count_young + gc_count_old;
+    size_t scap = 64;
+    while (scap < total * 2 + 16) scap *= 2;
+    void** sset = (void**)calloc(scap, sizeof(void*));
+    size_t smask = scap - 1;
+    for (size_t i = 0; i < gc_count_young + gc_count_old; i++) {
+        void* p = (i < gc_count_young) ? gc_registered_young[i] : gc_registered_old[i - gc_count_young];
+        if (!p) { gc_verify_fail("tabela-NULL", p, i, 0, -1, -1); free(sset); return; }
+        size_t h = ((uintptr_t)p >> 3) & smask;
+        while (sset[h] != NULL) {
+            if (sset[h] == p) { gc_verify_fail("dup-table-entry", p, i, 0, -1, -1); free(sset); return; }
+            h = (h + 1) & smask;
+        }
+        sset[h] = p;
+    }
+    free(sset);
+    /* M33/v2 P0c: direcao reversa — toda entrada OCCUP do mapa deve resolver
+     * para exatamente um slot de tabela com idx/gen conferindo. Entrada
+     * obsoleta (objeto liberado sem remove) vira push de lixo no seed/visit
+     * e leitura de memoria liberada no scan. */
+    if (gc_map) {
+        for (size_t mi = 0; mi < gc_map_cap; mi++) {
+            if (gc_map[mi].state != GC_MAP_OCCUP) continue;
+            void* mp = gc_map[mi].ptr;
+            size_t midx = gc_map[mi].idx;
+            uint8_t mgen = gc_map[mi].gen;
+            if (mgen == 0) {
+                if (midx >= gc_count_young || gc_registered_young[midx] != mp) {
+                    gc_verify_fail("mapa-jovem-diverge", mp, mi, midx, mgen, -1); return;
+                }
+            } else {
+                if (midx >= gc_count_old || gc_registered_old[midx] != mp) {
+                    gc_verify_fail("mapa-old-diverge", mp, mi, midx, mgen, -1); return;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < gc_count_young; i++) {
+        void* p = gc_registered_young[i];
+        if (!p) { gc_verify_fail("young-NULL", p, i, 0, -1, -1); return; }
+        if (!gc_map_get(p, &idx, &gen)) { gc_verify_fail("young-sem-mapa", p, i, 0, -1, -1); return; }
+        if (gen != 0) { gc_verify_fail("young-com-gen-map-1", p, i, idx, gen, -1); return; }
+        if (idx != i) { gc_verify_fail("young-idx-diverge", p, i, idx, gen, -1); return; }
+        unsigned long long* hdr = (unsigned long long*)p - 2;
+        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("young-sem-magic", p, i, idx, gen, -1); return; }
+        if (hphl_hdr_gen(hdr) != 0) { gc_verify_fail("young-com-hdr-gen-1", p, i, idx, gen, 1); return; }
+    }
+    for (size_t i = 0; i < gc_count_old; i++) {
+        void* p = gc_registered_old[i];
+        if (!p) { gc_verify_fail("old-NULL", p, i, 0, -1, -1); return; }
+        if (!gc_map_get(p, &idx, &gen)) { gc_verify_fail("old-sem-mapa", p, i, 0, -1, -1); return; }
+        if (gen != 1) { gc_verify_fail("old-com-gen-map-0", p, i, idx, gen, -1); return; }
+        if (idx != i) { gc_verify_fail("old-idx-diverge", p, i, idx, gen, -1); return; }
+        unsigned long long* hdr = (unsigned long long*)p - 2;
+        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("old-sem-magic", p, i, idx, gen, -1); return; }
+        if (hphl_hdr_gen(hdr) != 1) { gc_verify_fail("old-com-hdr-gen-0", p, i, idx, gen, 0); return; }
+    }
+}
 long long hphl_gc_minor(void) {
     long long t0 = hphl_gc_now_ns();
     int dotrace = getenv("HPHL_GC_TRACE") ? 1 : 0;
     if (dotrace) fprintf(stderr, "[gc] minor start young=%zu old=%zu roots=%zu(+%zu perm) rem=%zu map=%zu\n", gc_count_young, gc_count_old, gc_root_count, gc_perm_count, gc_rem_count, gc_map_len);
     gc_map_rebuild_if_needed();
+    hphl_gc_verify_tables();
     hphl_gc_cards_scan();
     if (dotrace) fprintf(stderr, "[gc] minor cards ok\n");
     hphl_gc_cards_scan();
@@ -1094,6 +1171,18 @@ long long hphl_gc_minor(void) {
     // limpar marks nos young
     for (size_t i = 0; i < gc_count_young; i++) {
         void* p = gc_registered_young[i];
+        if (!p) continue;
+        hphl_hdr_set_mark((unsigned long long*)p - 2, 0);
+    }
+    /* M33/v2 P0-fix (root cause): limpar marks nos OLD também. Old nunca
+     * era limpo, então objetos old carregavam marks obsoletas e grey_push
+     * os ignorava quando semeados via roots — a subárvore inteira abaixo de
+     * um root old ficava sem marca e o sweep liberava objetos vivos
+     * (corrupção flaky quando o rem não cobria). Minors não varrem old,
+     * então old sem marca é inofensivo aqui; o major limpa por conta
+     * própria. Custo: O(old) por minor. */
+    for (size_t i = 0; i < gc_count_old; i++) {
+        void* p = gc_registered_old[i];
         if (!p) continue;
         hphl_hdr_set_mark((unsigned long long*)p - 2, 0);
     }
@@ -1111,6 +1200,13 @@ long long hphl_gc_minor(void) {
     for (size_t i = 0; i < gc_rem_count; i++) {
         void* p = gc_remembered[i];
         if (!p) continue;
+        /* M33/v2 P0-fix: rem pode referenciar objeto liberado após o rem_add
+         * (ex.: buffer promovido e depois substituído pelo grow + release).
+         * Sem esta guarda, o scan lia/escrevia memória liberada (heap
+         * corruption flaky). Ignorar é seguro: objeto morto não precisa de
+         * marca; se o endereço foi reutilizado, o novo dono é alcançável
+         * por seus próprios roots. */
+        if (!gc_is_registered(p) || !hasGCHdr(p)) continue;
         gc_scan_obj(p, visit_grey, NULL);
         unsigned long long* hdr = (unsigned long long*)p - 2;
         hdr[1] &= ~HPHL_HDR_CARD_BIT;

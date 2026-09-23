@@ -127,12 +127,21 @@ $md += @"
 
 ## Leitura honesta
 
-1. **LLVM nao integra o GC** (\`genHirNew\` = \`calloc\` cru, sem registro/coleta): os numeros LLVM medem mutador + alocador-que-nunca-libera, NAO o coletor. Valem como paridade de codegen (checksums bit-identicos com GCC/Clang), nao como prova de pausa.
-2. **x64 (refcount + Immix) é o unico backend que coleta.** 06b steady_reuse no x64: p99 = 402us, 0 missed. Acumulando 100k–3.3M objetos: minors/majors reais (3–100 coletas).
-3. **Bugs P0 achados pelo bench (dev-v2, antes do release v2):**
-   - Descarte/sobrescrita de \`list<class>\` com vivos no x64 = ACCESS_VIOLATION (repros px10/px14) — fases gc_pressure/gc_cycles do 06 nao rodam no x64.
-   - Method-call sobre elementos de lista em escala 3.3M no x64 = ACCESS_VIOLATION em \`movsd [rdx+8]\` (repro pxs; Links-3.3M sem chamada passam com 100 coletas) — fase accumulate do 06b trava no x64.
-4. **Critério p99 vs 16.6ms:** todos os binários que completam têm p99 < 1.2ms e 0 frames perdidos. O numero do coletor Immix sob pressao real no x64 ainda esta bloqueado pelos bugs acima.
+1. **LLVM integra o GC (dev-v2, Fases 1+2):** `genHirNew` aloca rastreado com
+   descritores + roots transientes por funcao; `list/map/tuple` participam do
+   tracing; minors reclamam de verdade (06: 200+ coletas, checksums intactos
+   vs GCC/Clang). Falta: releases de fim de escopo (Fase 3) e write barrier
+   do codegen (Fase 4).
+2. **x64 (refcount + Immix) segue o backend maduro.** 06b steady_reuse: p99
+   sub-ms, 0 missed. Acumulando 100k-3.3M objetos: minors/majors reais.
+3. **Bug P0 do runtime, resolvido na dev-v2:** ciclos + promocao corrompiam o
+   heap (~60% crash flaky, ambos backends). Causas: (a) marks de old nunca
+   limpas + grey_push pulando marcado = seeds de roots old zerados;
+   (b) rem-scan sem validacao lia entradas obsoletas. Validado por
+   r7 5/5, cyx 3/3 e suites verdes. Detalhes em docs/DOCSLOCAIS/GC_P0_CYCLES.md.
+4. **Criterio p99 vs 16.6ms:** binarios young-only que completam tem p99 < 1.2ms
+   e 0 frames perdidos. Proximo: fechar Fases 3-4 do LLVM e re-medir binary-trees
+   com coleta real (antes/depois publicado).
 "@
 Set-Content -Path $mdPath -Value $md -Encoding utf8
 Write-Host ""
