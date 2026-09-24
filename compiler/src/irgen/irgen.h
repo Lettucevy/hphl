@@ -302,6 +302,7 @@ private:
   std::string genLValueAddress(const HirExpr* e);
   std::string genHirMember(const HirMember* m);
   std::string genHirIndex(const HirIndex* i);
+  std::string emitListIndexBase(const std::string& listPtr, const std::string& idx64);
   std::string genHirArrayLit(const HirArrayLit* a);
 std::string genHirTupleLit(const HirTupleLit* a);
   // grava os elementos inline no buffer (sub-arrays inline, stride 8/typeSize)

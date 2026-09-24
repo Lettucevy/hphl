@@ -22,24 +22,34 @@
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Passes/OptimizationLevel.h"
 #include <map>
+#include "llvm/Target/TargetMachine.h"
 #include <string>
 
 namespace hphl {
 
 // Milestone 4: roda o pipeline default<O1..O3> do pass manager C++ do LLVM
-static bool optimizeModule(LLVMModuleRef mod, int optLevel, std::string& err) {
+static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLevel, std::string& err) {
   try {
     llvm::Module* lm = llvm::unwrap(mod);
-    llvm::PassBuilder pb;
+    llvm::TargetMachine* ltm = reinterpret_cast<llvm::TargetMachine*>(tm);
+    llvm::PassBuilder pb(ltm);
     llvm::LoopAnalysisManager lam;
     llvm::FunctionAnalysisManager fam;
     llvm::CGSCCAnalysisManager cgam;
     llvm::ModuleAnalysisManager mam;
-    pb.registerModuleAnalyses(mam);
-    pb.registerCGSCCAnalyses(cgam);
-    pb.registerFunctionAnalyses(fam);
-    pb.registerLoopAnalyses(lam);
-    pb.crossRegisterProxies(lam, fam, cgam, mam);
+    if (ltm) {
+      pb.registerModuleAnalyses(mam);
+      pb.registerCGSCCAnalyses(cgam);
+      pb.registerFunctionAnalyses(fam);
+      pb.registerLoopAnalyses(lam);
+      pb.crossRegisterProxies(lam, fam, cgam, mam);
+    } else {
+      pb.registerModuleAnalyses(mam);
+      pb.registerCGSCCAnalyses(cgam);
+      pb.registerFunctionAnalyses(fam);
+      pb.registerLoopAnalyses(lam);
+      pb.crossRegisterProxies(lam, fam, cgam, mam);
+    }
     llvm::OptimizationLevel level =
         (optLevel >= 3)  ? llvm::OptimizationLevel::O3
         : (optLevel == 2) ? llvm::OptimizationLevel::O2
@@ -179,9 +189,21 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
                                    : (optLevel == 2) ? LLVMCodeGenLevelDefault
                                    : (optLevel == 1) ? LLVMCodeGenLevelLess
                                                      : LLVMCodeGenLevelNone;
+  char* hostCpu = nullptr;
+  char* hostFeatures = nullptr;
+  const char* cpuStr = "";
+  const char* featStr = "";
+  if (targetTriple.empty() && optLevel >= 2) {
+    hostCpu = LLVMGetHostCPUName();
+    hostFeatures = LLVMGetHostCPUFeatures();
+    if (hostCpu) cpuStr = hostCpu;
+    if (hostFeatures) featStr = hostFeatures;
+  }
   LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
-      target, triple, "", "", codegenLevel, LLVMRelocDefault,
+      target, triple, cpuStr, featStr, codegenLevel, LLVMRelocDefault,
       LLVMCodeModelDefault);
+  if (hostCpu) LLVMDisposeMessage(hostCpu);
+  if (hostFeatures) LLVMDisposeMessage(hostFeatures);
   if (!tm) {
     err = std::string("LLVMCreateTargetMachine falhou para a triple '") +
           triple + "'";
@@ -198,7 +220,7 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
 
   // Milestone 4: otimização via pass manager do LLVM (-O1/-O2/-O3)
   if (optLevel > 0) {
-    if (!optimizeModule(mod, optLevel, err)) {
+    if (!optimizeModule(mod, tm, optLevel, err)) {
       LLVMDisposeTargetMachine(tm);
       LLVMDisposeMessage(triple);
       LLVMDisposeModule(mod);

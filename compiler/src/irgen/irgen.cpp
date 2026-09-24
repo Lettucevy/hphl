@@ -2336,12 +2336,7 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
       }
       std::string base = obj;
       if (ix->object->type.kind == Type::Kind::List) {
-        out_ << "  call void @hphl_list_check(i64 " << idx64 << ", "
-             << llvmCallOperand(obj, objTy) << ")\n";
-        std::string dataTmp = newTemp();
-        out_ << "  " << dataTmp << " = call ptr @hphl_list_data("
-             << llvmCallOperand(obj, objTy) << ")\n";
-        base = dataTmp;
+        base = emitListIndexBase(obj, idx64);
       }
       // sub-array: local/heap = ponteiro (8 bytes); global = linha contígua
       // (packed [N x i8]) — endereço da linha, sem load (valor inexistente)
@@ -2417,7 +2412,7 @@ std::string Irgen::genHirMember(const HirMember* m) {
   if (m->isListLength) {
     std::string obj = genHirExpr(m->object.get());
     std::string tmp = newTemp();
-    out_ << "  " << tmp << " = call i64 @hphl_list_len(" << llvmCallOperand(obj, llvmType(m->object->type)) << ")\n";
+    out_ << "  " << tmp << " = load i64, ptr " << llvmInstrOperand(obj, "ptr") << ", align 8\n";
     return tmp;
   }
   if (m->isMapLength) {
@@ -2582,6 +2577,28 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   return valTmp;
 }
 
+std::string Irgen::emitListIndexBase(const std::string& listPtr, const std::string& idx64) {
+  // list dinâmico inlined (HphlList = {count, capacity, items}):
+  // Checagem de limites rápida via comparação unsigned (idx < count), com caminho OOB frio
+  std::string lenTmp = newTemp();
+  out_ << "  " << lenTmp << " = load i64, ptr " << llvmInstrOperand(listPtr, "ptr") << ", align 8\n";
+  std::string inBounds = newTemp();
+  out_ << "  " << inBounds << " = icmp ult i64 " << idx64 << ", " << lenTmp << "\n";
+  std::string okL = newLabel("list.ok");
+  std::string failL = newLabel("list.oob");
+  out_ << "  br i1 " << inBounds << ", label %" << okL << ", label %" << failL << "\n";
+  out_ << failL << ":\n";
+  out_ << "  call void @hphl_list_check(i64 " << idx64 << ", ptr " << llvmInstrOperand(listPtr, "ptr") << ")\n";
+  out_ << "  unreachable\n";
+  out_ << okL << ":\n";
+  // Carrega o ponteiro do buffer items diretamente no offset 16 (sem chamada externa)
+  std::string itemsSlot = newTemp();
+  out_ << "  " << itemsSlot << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(listPtr, "ptr") << ", i64 16\n";
+  std::string dataTmp = newTemp();
+  out_ << "  " << dataTmp << " = load ptr, ptr " << itemsSlot << ", align 8\n";
+  return dataTmp;
+}
+
 std::string Irgen::genHirIndex(const HirIndex* i) {
   std::string obj = genHirExpr(i->object.get());
   std::string idx = genHirExpr(i->index.get());
@@ -2603,14 +2620,7 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
   }
   std::string base = obj;
   if (i->object->type.kind == Type::Kind::List) {
-    // list dinâmico: valida o índice e resolve o buffer de elementos
-    // (HphlList = {count, capacity, items}; indexar o struct direto lê count)
-    out_ << "  call void @hphl_list_check(i64 " << idx64 << ", "
-         << llvmCallOperand(obj, objType) << ")\n";
-    std::string dataTmp = newTemp();
-    out_ << "  " << dataTmp << " = call ptr @hphl_list_data("
-         << llvmCallOperand(obj, objType) << ")\n";
-    base = dataTmp;
+    base = emitListIndexBase(obj, idx64);
   }
   // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
   // contígua (packed [N x i8]) — neste caso o resultado é o ENDEREÇO da
@@ -3851,12 +3861,7 @@ std::string Irgen::genHirUnary(const HirUnary* u) {
         }
         std::string base = obj;
         if (ix->object->type.kind == Type::Kind::List) {
-          out_ << "  call void @hphl_list_check(i64 " << idx64 << ", ptr "
-               << llvmCallOperand(obj, objTy) << ")\n";
-          std::string dataTmp = newTemp();
-          out_ << "  " << dataTmp << " = call ptr @hphl_list_data(ptr "
-               << llvmCallOperand(obj, objTy) << ")\n";
-          base = dataTmp;
+          base = emitListIndexBase(obj, idx64);
         }
         // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
         // contígua (packed [N x i8])
@@ -4019,12 +4024,7 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       }
       std::string base = obj;
       if (idx->object->type.kind == Type::Kind::List) {
-        out_ << "  call void @hphl_list_check(i64 " << index64 << ", "
-             << llvmCallOperand(obj, objType) << ")\n";
-        std::string dataTmp = newTemp();
-        out_ << "  " << dataTmp << " = call ptr @hphl_list_data("
-             << llvmCallOperand(obj, objType) << ")\n";
-        base = dataTmp;
+        base = emitListIndexBase(obj, index64);
       }
       // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
       // contígua (packed [N x i8])
@@ -4582,6 +4582,7 @@ void Irgen::gcFrameEnd() {
 }
 
 void Irgen::emitGcPop() {
+  if (gcRootSlots_.empty()) return;
   std::string c = newTemp();
   out_ << "  " << c << " = load i32, ptr %.gccnt, align 8\n";
   out_ << "  call void @hphl_gc_pop_roots(i32 " << c << ")\n";
