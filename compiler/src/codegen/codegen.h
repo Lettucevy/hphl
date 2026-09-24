@@ -312,6 +312,7 @@ private:
   std::vector<std::unique_ptr<FunctionDecl>> taskDecls_; // dono dos FunctionDecl
   void genExpr(Expr* e);      // valor: rax (int) ou xmm0 (float)
   std::string optimizeAsm(const std::string& text); // peephole sobre o .text
+  std::string peepholeX64(const std::string& text); // Fase 3: R1/R3/R4/R5
   void genAddr(Expr* e);      // endere├ºo em rax (lvalue)
   void genCall(CallExpr* c);
   void genAsyncCall(CallExpr* c);

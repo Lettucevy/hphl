@@ -268,6 +268,12 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
       emitText("movq 16(%rsp), %r8");
       emitText("movq 24(%rsp), %r9");
       emitText("addq $64, %rsp");
+      // Fase 3 (x64+GC): zera os slots recém-registrados (lixo de pilha
+      // varrido como root causa crash em binary-trees depth>=12). Parâmetros
+      // e stores do corpo vêm em seguida; antes do label TCO.
+      for (int s : slots) {
+        emitText("movq $0, " + slotRef(s));
+      }
       (void)lbl;  // unused now
     }
   }
@@ -1510,6 +1516,68 @@ void Codegen::genHirExpr(HirExpr* e) {
             break;
           }
         }
+        // Fase 3 (x64 perf F1): store escalar direto em slot de frame.
+        // O caminho geral abaixo derrama o valor num temp, calcula o
+        // endereço e recarrega (5-7 instrs) até para `zr = v` local.
+        {
+          bool scalar = isFloatType(ex->type) ||
+                        ex->type.kind == Type::Kind::Int ||
+                        ex->type.kind == Type::Kind::UInt ||
+                        ex->type.kind == Type::Kind::Bool ||
+                        ex->type.kind == Type::Kind::Char;
+          if (scalar && ex->target->kind == HirExprKind::Var) {
+            auto* vt = static_cast<HirVar*>(ex->target.get());
+            Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+            if (tl && !tl->isGlobal && tl->tlsOffset < 0 && !tl->byRef &&
+                !isRegSlot(tl->slot)) {
+              genHirExpr(ex->value.get());
+              if (isFloatType(ex->type)) {
+                if (!isFloatType(ex->value->type))
+                  emitText("cvtsi2sdq %rax, %xmm0");
+                emitText("movsd %xmm0, " + slotRef(tl->slot));
+              } else {
+                emitText("movq %rax, " + slotRef(tl->slot));
+              }
+              break;
+            }
+          }
+          // Fase 3 (x64 perf F2): campo escalar em objeto this/var-classe.
+          // `this.f = v` virava temp+addr+reload (5 instrs); aqui são 3 e
+          // sem temporário. Sem barreira: float/int nunca são GC-pointers.
+          if (scalar && ex->target->kind == HirExprKind::Member) {
+            auto* mem = static_cast<HirMember*>(ex->target.get());
+            HirExpr* obj = mem ? mem->object.get() : nullptr;
+            bool objIsThis = obj && obj->kind == HirExprKind::This;
+            Local* ol = nullptr;
+            if (obj && !objIsThis && obj->kind == HirExprKind::Var) {
+              Local* cand = findLocal(static_cast<HirVar*>(obj)->name);
+              if (cand && !cand->isGlobal && cand->tlsOffset < 0 &&
+                  !cand->byRef && !isRegSlot(cand->slot) &&
+                  cand->type.kind == Type::Kind::Class)
+                ol = cand;
+            }
+            Local* base = nullptr;
+            if (objIsThis) base = findLocal("this");
+            else if (ol) base = ol;
+            if (base && mem && !mem->isProperty && !mem->fieldAtomic &&
+                !mem->isGlobalRef && !mem->isModuleTypeRef) {
+              genHirExpr(ex->value.get());
+              if (isFloatType(ex->type)) {
+                if (!isFloatType(ex->value->type))
+                  emitText("cvtsi2sdq %rax, %xmm0");
+              }
+              emitText("movq " + slotRef(base->slot) + ", %rcx");
+              std::string dst = (mem->fieldOffset == 0)
+                                    ? std::string("(%rcx)")
+                                    : std::to_string(mem->fieldOffset) + "(%rcx)";
+              if (isFloatType(ex->type))
+                emitText("movsd %xmm0, " + dst);
+              else
+                emitText("movq %rax, " + dst);
+              break;
+            }
+          }
+        }
         // M10.1b: atribuição a variável tuple clona (semântica de valor);
         // o bloco antigo é liberado na hora (o slot já está em heapSlots_)
         if (ex->type.kind == Type::Kind::Tuple &&
@@ -1662,6 +1730,85 @@ void Codegen::genHirExpr(HirExpr* e) {
           }
         }
         int t = nextSlot_++;
+        // Fase 3 (x64 perf F4): compound escalar direto, sem temp/addr.
+        // `this.x += v` / `zr += v`: valor avaliado primeiro (xmm0/rax
+        // livres depois), base recarregada do home-slot, load+op+store.
+        // Sem barreira: float/int nunca são GC-pointers.
+        {
+          bool scalarF = isFloatType(ex->type);
+          bool scalarI = ex->type.kind == Type::Kind::Int ||
+                         ex->type.kind == Type::Kind::UInt ||
+                         ex->type.kind == Type::Kind::Bool ||
+                         ex->type.kind == Type::Kind::Char;
+          bool okOp = ex->op == AssignOp::Add || ex->op == AssignOp::Sub ||
+                      ex->op == AssignOp::Mul ||
+                      (scalarF && ex->op == AssignOp::Div);
+          const char* fop = nullptr;
+          const char* iop = nullptr;
+          if (ex->op == AssignOp::Add) { fop = "addsd"; iop = "addq"; }
+          else if (ex->op == AssignOp::Sub) { fop = "subsd"; iop = "subq"; }
+          else if (ex->op == AssignOp::Mul) { fop = "mulsd"; iop = "imulq"; }
+          else if (scalarF && ex->op == AssignOp::Div) { fop = "divsd"; iop = nullptr; }
+          if ((scalarF || scalarI) && okOp && fop) {
+            // alvo: var local plana ou campo em this/var-classe
+            bool isVarTgt = ex->target->kind == HirExprKind::Var;
+            HirMember* memTgt = (ex->target->kind == HirExprKind::Member)
+                                    ? static_cast<HirMember*>(ex->target.get())
+                                    : nullptr;
+            std::string baseSlot;   // home-slot do objeto (só membro)
+            std::string varSlot;    // slot direto (só var)
+            bool useVar = false;
+            if (isVarTgt) {
+              auto* vt = static_cast<HirVar*>(ex->target.get());
+              Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+              if (tl && !tl->isGlobal && tl->tlsOffset < 0 && !tl->byRef &&
+                  !isRegSlot(tl->slot)) {
+                useVar = true;
+                varSlot = slotRef(tl->slot);
+              }
+            } else if (memTgt && !memTgt->isProperty && !memTgt->fieldAtomic &&
+                       !memTgt->isGlobalRef && !memTgt->isModuleTypeRef) {
+              HirExpr* obj = memTgt->object.get();
+              if (obj && obj->kind == HirExprKind::This) {
+                Local* th = findLocal("this");
+                if (th) baseSlot = slotRef(th->slot);
+              } else if (obj && obj->kind == HirExprKind::Var) {
+                Local* cand = findLocal(static_cast<HirVar*>(obj)->name);
+                if (cand && !cand->isGlobal && cand->tlsOffset < 0 &&
+                    !cand->byRef && !isRegSlot(cand->slot) &&
+                    cand->type.kind == Type::Kind::Class)
+                  baseSlot = slotRef(cand->slot);
+              }
+            }
+            if (useVar || !baseSlot.empty()) {
+              genHirExpr(ex->value.get());
+              if (scalarF && !isFloatType(ex->value->type))
+                emitText("cvtsi2sdq %rax, %xmm0");
+              std::string dst;
+              if (useVar) {
+                dst = varSlot;
+              } else {
+                emitText("movq " + baseSlot + ", %rcx");
+                dst = (memTgt->fieldOffset == 0)
+                          ? std::string("(%rcx)")
+                          : std::to_string(memTgt->fieldOffset) + "(%rcx)";
+              }
+              if (scalarF) {
+                emitText("movsd " + dst + ", %xmm1");
+                emitText(std::string(fop) + " %xmm0, %xmm1");
+                emitText("movsd %xmm1, " + dst);
+                emitText("movsd %xmm1, %xmm0");
+              } else {
+                emitText("movq %rax, %rdx");
+                emitText("movq " + dst + ", %rax");
+                emitText(std::string(iop) + " %rdx, %rax");
+                applyOverflowPolicy(ex->type);
+                emitText("movq %rax, " + dst);
+              }
+              break;
+            }
+          }
+        }
         if (isFloatType(ex->type)) {
           // M11-bench: valor primeiro em temp; genHirAddr usa %rax e
           // sobrescreveria o valor/acc (bug de store em double + TOCTOU de
@@ -2749,15 +2896,34 @@ void Codegen::genHirBinary(HirBinary* b) {
   }
 
   if (flt) {
-    genHirExpr(b->lhs.get());
-    if (!isFloatType(b->lhs->type)) emitText("cvtsi2sdq %rax, %xmm0");
+    // Fase 3 (x64 perf F3): LHS folha float direto em xmm1. O padrão
+    // gen→xmm0 + mov→xmm1 + gen→xmm0 emitia load+move redundantes para
+    // `zr*zr` (3 instrs antes do mulsd). Folha = var local plana de tipo
+    // float (mesmas condições do load direto em genHirVar).
+    bool lhsInXmm1 = false;
+    if (b->lhs->kind == HirExprKind::Var && isFloatType(b->lhs->type)) {
+      auto* lv = static_cast<HirVar*>(b->lhs.get());
+      Local* ll = (!lv->isProperty) ? findLocal(lv->name) : nullptr;
+      bool litParam = !curFn_->litParams.empty() &&
+                      curFn_->litParams.find(lv->name) != curFn_->litParams.end();
+      if (ll && !litParam && !ll->isGlobal && ll->tlsOffset < 0 && !ll->byRef &&
+          !isRegSlot(ll->slot) && !isPointerPolicy(ll->policy) &&
+          ll->type.kind != Type::Kind::Array && ll->type.kind != Type::Kind::List) {
+        emitText("movsd " + slotRef(ll->slot) + ", %xmm1");
+        lhsInXmm1 = true;
+      }
+    }
+    if (!lhsInXmm1) {
+      genHirExpr(b->lhs.get());
+      if (!isFloatType(b->lhs->type)) emitText("cvtsi2sdq %rax, %xmm0");
+    }
     if (!hirClobbersXmm1(b->rhs.get())) {
-      emitText("movsd %xmm0, %xmm1");
+      if (!lhsInXmm1) emitText("movsd %xmm0, %xmm1");
       genHirExpr(b->rhs.get());
       if (!isFloatType(b->rhs->type)) emitText("cvtsi2sdq %rax, %xmm0");
     } else {
       emitText("subq $16, %rsp");
-      emitText("movsd %xmm0, (%rsp)");
+      emitText(lhsInXmm1 ? "movsd %xmm1, (%rsp)" : "movsd %xmm0, (%rsp)");
       genHirExpr(b->rhs.get());
       if (!isFloatType(b->rhs->type)) emitText("cvtsi2sdq %rax, %xmm0");
       emitText("movsd (%rsp), %xmm1");

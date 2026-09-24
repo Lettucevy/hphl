@@ -371,7 +371,7 @@ std::string Codegen::generate() {
         << ".Ldbl_min: .quad 0xFFEFFFFFFFFFFFFF\n";
 
   std::string out = ".section .text\n";
-  out += foldSetccJump(optimizeAsm(text_.str()));
+  out += foldSetccJump(peepholeX64(optimizeAsm(text_.str())));
   if (data_.str().size()) {
     out += "\n.section .data\n";
     out += data_.str();

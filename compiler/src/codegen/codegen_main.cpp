@@ -255,6 +255,15 @@ void Codegen::genFunction(FunctionDecl* fn) {
       emitText("movq 16(%rsp), %r8");
       emitText("movq 24(%rsp), %r9");
       emitText("addq $64, %rsp");
+      // Fase 3 (x64+GC): os slots registrados acima ainda contêm lixo de
+      // pilha — o corpo só os inicializa depois. Um minor GC disparado por
+      // qualquer chamada antes da primeira atribuição varreria esses valores
+      // como roots (crash em binary-trees depth>=12). Zera todos aqui; os
+      // parâmetros/stores do corpo vêm em seguida. Fica ANTES do label TCO
+      // (re-entrada tail-call pula este bloco com slots já vivos).
+      for (int s : slots) {
+        emitText("movq $0, " + slotRef(s));
+      }
     }
   }
   // M13.3: salva callee-saved alocados (apÃ³s subq para nÃ£o deslocar slots)

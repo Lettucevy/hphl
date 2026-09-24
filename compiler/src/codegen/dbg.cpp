@@ -201,6 +201,224 @@ std::string Codegen::foldSetccJump(const std::string& text) {
   return out;
 }
 
+// Fase 3 (x64 perf): peephole sobre o .text final. Todas as regras são
+// locais e conservadoras — qualquer call, ret, jump, label ou diretiva é
+// barreira (o scan nunca atravessa). Regras:
+//   R1: mov[qsd] %r, %r (self-move) → deleta.
+//   R3: movq $I, %rcx + <op> %rcx, %rax → <op> $I, %rax (op com forma
+//       imediata: add/sub/cmp/test/and/or/xor/imul), se %rcx não for lido
+//       antes de ser redefinido.
+//   R4: leaq MEM, %r ... mov[qsd] SRC, (%r) → mov[qsd] SRC, MEM, se %r não
+//       for tocado no intervalo (sem call/label no meio).
+//   R5: mov[qsd] MEM, %r ... mov[qsd] MEM, %r (mesmo MEM e reg) → deleta o
+//       segundo load, se MEM e %r não forem escritos no intervalo e não
+//       houver call/label (o valor ainda está no registrador).
+std::string Codegen::peepholeX64(const std::string& text) {
+  auto trimStart = [](const std::string& s) -> std::string {
+    size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    return s.substr(i);
+  };
+  auto trim = [](std::string s) -> std::string {
+    size_t l = 0, r = s.size();
+    while (l < r && (s[l] == ' ' || s[l] == '\t')) l++;
+    while (l < r && (s[r - 1] == ' ' || s[r - 1] == '\t')) r--;
+    return s.substr(l, r - l);
+  };
+  std::vector<std::string> lines;
+  std::string cur;
+  for (char c : text) {
+    if (c == '\n') { lines.push_back(cur); cur.clear(); }
+    else cur += c;
+  }
+  if (!cur.empty()) lines.push_back(cur);
+
+  struct Op { std::string mnem; std::string a; std::string b; bool hasB; };
+  auto parse = [&](const std::string& line, Op& op) -> bool {
+    std::string t = trimStart(line);
+    if (t.empty() || t[0] == '#' || t[0] == '.') return false;
+    if (t.back() == ':') return false;
+    size_t sp = t.find_first_of(" \t");
+    if (sp == std::string::npos) { op.mnem = t; op.hasB = false; return true; }
+    op.mnem = t.substr(0, sp);
+    std::string rest = trim(t.substr(sp + 1));
+    size_t comma = rest.find(',');
+    if (comma == std::string::npos) { op.a = rest; op.hasB = false; return true; }
+    op.a = trim(rest.substr(0, comma));
+    op.b = trim(rest.substr(comma + 1));
+    op.hasB = true;
+    return true;
+  };
+  auto isReg = [](const std::string& s) -> bool {
+    return s.size() >= 2 && s[0] == '%';
+  };
+  auto isMem = [](const std::string& s) -> bool {
+    return !s.empty() && s.back() == ')';
+  };
+  auto isControl = [](const std::string& m) -> bool {
+    if (m.empty()) return true;
+    if (m[0] == 'j' || m == "call" || m == "callq" || m == "ret" || m == "retq")
+      return true;
+    return false;
+  };
+  // Registradores lidos/escritos por instrução (modelo conservador Win64:
+  // calls já são barreira e nem chegam aqui).
+  auto readsReg = [&](const Op& op, const std::string& r) -> bool {
+    if (!isReg(r)) return false;
+    const std::string& m = op.mnem;
+    if (m == "movq" || m == "movsd" || m == "movl" || m == "movaps" || m == "movapd" ||
+        m == "movups" || m == "movupd" || m == "movss" || m == "leaq" || m == "lea") {
+      if (!op.hasB) return false;
+      if (op.a == r) return true;                       // fonte
+      if (isMem(op.b) && op.b.find(r) != std::string::npos) return true;  // base/índice
+      if (isMem(op.a) && op.a.find(r) != std::string::npos) return true;
+      return false;
+    }
+    if (m == "cmpq" || m == "cmp" || m == "testq" || m == "test" || m == "comisd" ||
+        m == "ucomisd" || m == "cmpsd") {
+      return op.a == r || (op.hasB && op.b == r) ||
+             (isMem(op.a) && op.a.find(r) != std::string::npos) ||
+             (op.hasB && isMem(op.b) && op.b.find(r) != std::string::npos);
+    }
+    // ALU de 2 operandos lê ambos (add/sub/imul/and/or/xor/...).
+    if (op.hasB && (op.a == r || op.b == r)) return true;
+    if (isMem(op.a) && op.a.find(r) != std::string::npos) return true;
+    if (op.hasB && isMem(op.b) && op.b.find(r) != std::string::npos) return true;
+    if (!op.hasB && op.a == r) return true;  // inc/dec/not/neg/push...
+    return false;
+  };
+  auto writesReg = [&](const Op& op, const std::string& r) -> bool {
+    if (!isReg(r)) return false;
+    const std::string& m = op.mnem;
+    if (m == "cmpq" || m == "cmp" || m == "testq" || m == "test" || m == "comisd" ||
+        m == "ucomisd" || m == "cmpsd")
+      return false;
+    if ((m == "movq" || m == "movsd" || m == "movl" || m == "movaps" || m == "movapd" ||
+         m == "movups" || m == "movupd" || m == "movss" || m == "leaq" || m == "lea" ||
+         m == "movzbl" || m == "movzbq" || m == "movslq" || m == "movswl") &&
+        op.hasB)
+      return op.b == r;
+    if (op.hasB && op.b == r) return true;  // destino ALU
+    if (!op.hasB && op.a == r) {
+      if (m == "incq" || m == "inc" || m == "decq" || m == "dec" || m == "notq" ||
+          m == "not" || m == "negq" || m == "neg" || m == "popq" || m == "pop")
+        return true;
+    }
+    if ((m == "addq" || m == "subq") && op.hasB && isReg(op.a) && op.a == r) return true;
+    return false;
+  };
+  auto writesMem = [&](const Op& op, const std::string& mem) -> bool {
+    if (!isMem(mem)) return false;
+    const std::string& m = op.mnem;
+    if ((m == "movq" || m == "movsd" || m == "movl" || m == "movss" || m == "movaps" ||
+         m == "movapd" || m == "movups" || m == "movupd") &&
+        op.hasB && op.b == mem)
+      return true;
+    // stores via registrador de endereço desconhecido podem aliasar: qualquer
+    // store em memória é barreira para R5 (conservador).
+    if (op.hasB && isMem(op.b) &&
+        (m.rfind("mov", 0) == 0 || m.rfind("stos", 0) == 0))
+      return true;
+    return false;
+  };
+  auto touchesRsp = [&](const Op& op) -> bool {
+    return readsReg(op, "%rsp") || writesReg(op, "%rsp");
+  };
+  // Imediato cabe em instr. ALU com imm (imm32 sign-extended)? Formas como
+  // $1099511628211 (FNV prime do Hash) NÃO são encodáveis — sem o gate, o
+  // GAS quebra com "operand type mismatch for `imul'".
+  auto fitsI32 = [](const std::string& s) -> bool {
+    if (s.empty() || s[0] != '$') return false;
+    try {
+      long long v = std::stoll(s.substr(1), nullptr, 0);
+      return v >= -2147483648LL && v <= 2147483647LL;
+    } catch (...) {
+      return false;
+    }
+  };
+
+  std::vector<bool> drop(lines.size(), false);
+  for (size_t i = 0; i < lines.size(); i++) {
+    if (drop[i]) continue;
+    Op o;
+    if (!parse(lines[i], o)) continue;
+    // R1: self-move.
+    if ((o.mnem == "movq" || o.mnem == "movsd" || o.mnem == "movl") && o.hasB &&
+        o.a == o.b) {
+      drop[i] = true;
+      continue;
+    }
+    // R3: movq $I, %rcx + op %rcx, %rax → op $I, %rax.
+    if (o.mnem == "movq" && !isReg(o.a) && fitsI32(o.a) && o.b == "%rcx") {
+      for (size_t j = i + 1; j < lines.size() && j < i + 6; j++) {
+        Op p;
+        if (!parse(lines[j], p)) continue;  // comentário: atravessa
+        if (isControl(p.mnem)) break;
+        if (!p.hasB) {
+          if (readsReg(p, "%rcx") || writesReg(p, "%rcx")) break;
+          continue;
+        }
+        bool foldable = (p.mnem == "addq" || p.mnem == "subq" || p.mnem == "cmpq" ||
+                         p.mnem == "testq" || p.mnem == "andq" || p.mnem == "orq" ||
+                         p.mnem == "xorq" || p.mnem == "imulq") &&
+                        p.a == "%rcx" && isReg(p.b);
+        if (foldable) {
+          // %rcx não pode ser lido entre i e j (só há o próprio uso em j).
+          lines[j] = "  " + p.mnem + " " + o.a + ", " + p.b;
+          drop[i] = true;
+        }
+        break;
+      }
+      continue;
+    }
+    // R4: leaq MEM, %r ... mov SRC, (%r) → mov SRC, MEM.
+    if ((o.mnem == "leaq" || o.mnem == "lea") && o.hasB && isMem(o.a) && isReg(o.b)) {
+      std::string mem = o.a, reg = o.b;
+      for (size_t j = i + 1; j < lines.size() && j < i + 12; j++) {
+        Op p;
+        if (!parse(lines[j], p)) continue;
+        if (isControl(p.mnem)) break;
+        if (touchesRsp(p)) break;
+        if (readsReg(p, reg) || writesReg(p, reg)) {
+          if (p.hasB && isMem(p.b) && p.b == "(" + reg + ")" &&
+              (p.mnem == "movq" || p.mnem == "movsd" || p.mnem == "movl" ||
+               p.mnem == "movss")) {
+            lines[j] = "  " + p.mnem + " " + p.a + ", " + mem;
+            drop[i] = true;
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    // R5: mov MEM, %r ... mov MEM, %r (reload redundante) → deleta o 2º.
+    if ((o.mnem == "movq" || o.mnem == "movsd" || o.mnem == "movl" ||
+         o.mnem == "movss") &&
+        o.hasB && isMem(o.a) && isReg(o.b)) {
+      std::string mem = o.a, reg = o.b;
+      for (size_t j = i + 1; j < lines.size() && j < i + 12; j++) {
+        Op p;
+        if (!parse(lines[j], p)) continue;
+        if (isControl(p.mnem)) break;
+        if (touchesRsp(p)) break;
+        if (writesReg(p, reg)) break;
+        if (writesMem(p, mem)) break;
+        if (p.hasB && ((p.mnem == "movq" || p.mnem == "movsd" || p.mnem == "movl" ||
+                        p.mnem == "movss") &&
+                       p.a == mem && p.b == reg)) {
+          drop[j] = true;
+          break;
+        }
+      }
+      continue;
+    }
+  }
+  std::string out2;
+  for (size_t i = 0; i < lines.size(); i++)
+    if (!drop[i]) out2 += lines[i] + "\n";
+  return out2;
+}
+
 
 
 
