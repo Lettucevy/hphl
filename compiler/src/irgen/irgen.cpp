@@ -283,10 +283,32 @@ std::string Irgen::generate() {
         case SBType::Ptr: retTy = "ptr"; break;
         case SBType::Void: retTy = "void"; break;
       }
-      out_ << "declare " << retTy << " @" << sig << "\n";
+      std::string attrs = "";
+      if (sb.symbol == "hphl_tan" || sb.symbol == "hphl_asin" || sb.symbol == "hphl_acos" ||
+          sb.symbol == "hphl_atan" || sb.symbol == "hphl_atan2" || sb.symbol == "hphl_fmod" ||
+          sb.symbol == "hphl_abs_i64" || sb.symbol == "hphl_min_i64" || sb.symbol == "hphl_max_i64" ||
+          sb.symbol == "hphl_sin" || sb.symbol == "hphl_cos" || sb.symbol == "hphl_pow" ||
+          sb.symbol == "hphl_exp" || sb.symbol == "hphl_log" || sb.symbol == "hphl_floor" ||
+          sb.symbol == "hphl_ceil" || sb.symbol == "hphl_trunc" || sb.symbol == "hphl_round" ||
+          sb.symbol == "hphl_abs_f64" || sb.symbol == "fmin" || sb.symbol == "fmax") {
+        attrs = " willreturn nounwind readnone";
+      }
+      out_ << "declare " << retTy << " @" << sig << attrs << "\n";
     }
   }
   out_ << "declare double @llvm.sqrt.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.cos.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.sin.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.pow.f64(double, double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.exp.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.log.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.floor.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.ceil.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.trunc.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.round.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.fabs.f64(double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.minnum.f64(double, double) willreturn nounwind readnone\n";
+  out_ << "declare double @llvm.maxnum.f64(double, double) willreturn nounwind readnone\n";
   out_ << "declare void @hphl_arena_reset(ptr)\n";
   out_ << "declare noalias ptr @malloc(i64)\n";
   out_ << "declare noalias ptr @calloc(i64, i64)\n";
@@ -3778,8 +3800,24 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         }
         if (sb->ret == SBType::Float) {
+          std::string sym = sb->symbol ? sb->symbol : "";
+          std::string callee = sym;
+          if (sym == "hphl_cos") callee = "llvm.cos.f64";
+          else if (sym == "hphl_sin") callee = "llvm.sin.f64";
+          else if (sym == "hphl_sqrt") callee = "llvm.sqrt.f64";
+          else if (sym == "hphl_pow") callee = "llvm.pow.f64";
+          else if (sym == "hphl_exp") callee = "llvm.exp.f64";
+          else if (sym == "hphl_log") callee = "llvm.log.f64";
+          else if (sym == "hphl_floor") callee = "llvm.floor.f64";
+          else if (sym == "hphl_ceil") callee = "llvm.ceil.f64";
+          else if (sym == "hphl_trunc") callee = "llvm.trunc.f64";
+          else if (sym == "hphl_round") callee = "llvm.round.f64";
+          else if (sym == "hphl_abs_f64") callee = "llvm.fabs.f64";
+          else if (sym == "fmin") callee = "llvm.minnum.f64";
+          else if (sym == "fmax") callee = "llvm.maxnum.f64";
+
           std::string tmp = newTemp();
-          out_ << "  " << tmp << " = call double @" << sb->symbol << " ("
+          out_ << "  " << tmp << " = call double @" << callee << " ("
                << args << ")\n";
           return tmp;
         }
