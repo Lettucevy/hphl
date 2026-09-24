@@ -1,4 +1,4 @@
-class Mat4 {
+struct Mat4 {
     public float<64> m00; public float<64> m01; public float<64> m02; public float<64> m03;
     public float<64> m10; public float<64> m11; public float<64> m12; public float<64> m13;
     public float<64> m20; public float<64> m21; public float<64> m22; public float<64> m23;
@@ -30,7 +30,7 @@ class Mat4 {
         return m;
     }
 
-    public Mat4 Mul(Mat4 o) {
+    public Mat4 Mul(in Mat4 o) {
         Mat4 r = new Mat4();
         r.m00 = this.m00*o.m00 + this.m01*o.m10 + this.m02*o.m20 + this.m03*o.m30;
         r.m01 = this.m00*o.m01 + this.m01*o.m11 + this.m02*o.m21 + this.m03*o.m31;

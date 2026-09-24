@@ -2074,7 +2074,7 @@ void Irgen::genHirFor(const HirFor* f) {
 
   out_ << stepLabel << ":\n";
   if (f->step) genHirExpr(f->step.get());
-  if (!curBlockTerminated()) out_ << "  br label %" << condLabel << ", !llvm.loop !2\n";
+  if (!curBlockTerminated()) out_ << "  br label %" << condLabel << "\n";
   out_ << endLabel << ":\n";
 
   for (const auto& listVar : hoistedInThisLoop) {

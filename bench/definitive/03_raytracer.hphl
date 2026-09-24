@@ -33,7 +33,7 @@ struct Vec3 {
     }
 }
 
-class Sphere {
+struct Sphere {
     public Vec3 center;
     public float<64> radius;
 
@@ -82,15 +82,18 @@ void Main() {
             float<64> t3 = s3.Hit(ro, rd);
 
             float<64> minT = 999999.0;
-            Sphere hitSphere = null;
+            int hitIdx = 0;
 
-            if (t1 > 0.0 && t1 < minT) { minT = t1; hitSphere = s1; }
-            if (t2 > 0.0 && t2 < minT) { minT = t2; hitSphere = s2; }
-            if (t3 > 0.0 && t3 < minT) { minT = t3; hitSphere = s3; }
+            if (t1 > 0.0 && t1 < minT) { minT = t1; hitIdx = 1; }
+            if (t2 > 0.0 && t2 < minT) { minT = t2; hitIdx = 2; }
+            if (t3 > 0.0 && t3 < minT) { minT = t3; hitIdx = 3; }
 
-            if (hitSphere != null) {
+            if (hitIdx > 0) {
+                Vec3 center = s1.center;
+                if (hitIdx == 2) center = s2.center;
+                if (hitIdx == 3) center = s3.center;
                 Vec3 hitPoint = ro.Add(rd.Mul(minT));
-                Vec3 normal = hitPoint.Sub(hitSphere.center).Norm();
+                Vec3 normal = hitPoint.Sub(center).Norm();
                 float<64> diff = normal.Dot(light);
                 if (diff < 0.0) diff = 0.0;
                 totalIntensity = totalIntensity + diff + 0.1;

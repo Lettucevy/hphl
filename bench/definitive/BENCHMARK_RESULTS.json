@@ -1,5 +1,5 @@
 ﻿{
-    "GeneratedAt":  "2026-09-24 16:55:47",
+    "GeneratedAt":  "2026-09-24 17:07:06",
     "Hardware":  {
                      "Cpu":  "Intel(R) Xeon(R) CPU E5-2640 v4 @ 2.40GHz",
                      "Cores":  10,
@@ -19,57 +19,57 @@
                     {
                         "Benchmark":  "01_physics_particles",
                         "Descricao":  "Simulacao 100k Particulas 3D (100 passos)",
-                        "CppGccMs":  95.8,
-                        "CppClangMs":  95.3,
-                        "HphlLlvmMs":  114.2,
-                        "HphlX64Ms":  344.7,
-                        "CSharpMs":  192.7,
-                        "JavaMs":  207.7,
-                        "RatioVsCppGcc":  0.84
+                        "CppGccMs":  93.5,
+                        "CppClangMs":  95.8,
+                        "HphlLlvmMs":  115.4,
+                        "HphlX64Ms":  343.7,
+                        "CSharpMs":  191.1,
+                        "JavaMs":  208.1,
+                        "RatioVsCppGcc":  0.81
                     },
                     {
                         "Benchmark":  "02_matrix_transforms",
                         "Descricao":  "2M Transformacoes Matriz 4x4",
-                        "CppGccMs":  29.4,
-                        "CppClangMs":  29,
-                        "HphlLlvmMs":  87.9,
-                        "HphlX64Ms":  168.7,
-                        "CSharpMs":  146.7,
-                        "JavaMs":  138.1,
-                        "RatioVsCppGcc":  0.33
+                        "CppGccMs":  29.9,
+                        "CppClangMs":  29.8,
+                        "HphlLlvmMs":  77.9,
+                        "HphlX64Ms":  165.9,
+                        "CSharpMs":  139.9,
+                        "JavaMs":  143,
+                        "RatioVsCppGcc":  0.38
                     },
                     {
                         "Benchmark":  "03_raytracer",
                         "Descricao":  "Raytracer 800x800 Esferas 3D",
-                        "CppGccMs":  25.8,
-                        "CppClangMs":  27.1,
-                        "HphlLlvmMs":  79.3,
-                        "HphlX64Ms":  391.9,
-                        "CSharpMs":  151.2,
-                        "JavaMs":  217.5,
+                        "CppGccMs":  25.9,
+                        "CppClangMs":  27,
+                        "HphlLlvmMs":  78.2,
+                        "HphlX64Ms":  388.3,
+                        "CSharpMs":  149.4,
+                        "JavaMs":  186.6,
                         "RatioVsCppGcc":  0.33
                     },
                     {
                         "Benchmark":  "04_binary_trees",
                         "Descricao":  "Binary Trees Depth 14 (GC \u0026 Memory)",
-                        "CppGccMs":  741.4,
-                        "CppClangMs":  778.5,
-                        "HphlLlvmMs":  455.6,
+                        "CppGccMs":  748.7,
+                        "CppClangMs":  772.9,
+                        "HphlLlvmMs":  454.6,
                         "HphlX64Ms":  0,
-                        "CSharpMs":  270.7,
-                        "JavaMs":  241.5,
-                        "RatioVsCppGcc":  1.63
+                        "CSharpMs":  266.1,
+                        "JavaMs":  210.7,
+                        "RatioVsCppGcc":  1.65
                     },
                     {
                         "Benchmark":  "05_mandelbrot",
                         "Descricao":  "Mandelbrot 1200x1200 (Complex Float)",
-                        "CppGccMs":  302.5,
-                        "CppClangMs":  304.4,
-                        "HphlLlvmMs":  353.8,
-                        "HphlX64Ms":  1821.7,
-                        "CSharpMs":  444.6,
-                        "JavaMs":  428.5,
-                        "RatioVsCppGcc":  0.86
+                        "CppGccMs":  302.7,
+                        "CppClangMs":  305.1,
+                        "HphlLlvmMs":  354.7,
+                        "HphlX64Ms":  1820.6,
+                        "CSharpMs":  441.5,
+                        "JavaMs":  429.9,
+                        "RatioVsCppGcc":  0.85
                     }
                 ]
 }
