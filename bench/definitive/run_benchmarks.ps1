@@ -105,18 +105,21 @@ foreach ($b in $benchmarks) {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         & $gccExe | Out-Null
         $sw.Stop()
+        if ($LASTEXITCODE -ne 0) { throw "C++ GCC $name crashed with exit code $LASTEXITCODE" }
         $timesGcc += $sw.Elapsed.TotalMilliseconds
 
         # C++ Clang
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         & $clangExe | Out-Null
         $sw.Stop()
+        if ($LASTEXITCODE -ne 0) { throw "C++ Clang $name crashed with exit code $LASTEXITCODE" }
         $timesClang += $sw.Elapsed.TotalMilliseconds
 
         # HP-HL LLVM
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         & $hphlLlvmExe | Out-Null
         $sw.Stop()
+        if ($LASTEXITCODE -ne 0) { throw "HP-HL LLVM $name crashed with exit code $LASTEXITCODE" }
         $timesHphlLlvm += $sw.Elapsed.TotalMilliseconds
 
         # HP-HL x64 (pula se falhou compilar)
@@ -124,7 +127,9 @@ foreach ($b in $benchmarks) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             & $hphlX64Exe 2>$null | Out-Null
             $sw.Stop()
-            $timesHphlX64 += $sw.Elapsed.TotalMilliseconds
+            if ($LASTEXITCODE -eq 0) {
+                $timesHphlX64 += $sw.Elapsed.TotalMilliseconds
+            }
         }
 
         # C# (.NET 10)
@@ -132,6 +137,7 @@ foreach ($b in $benchmarks) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             & $CSharpExe $csArg | Out-Null
             $sw.Stop()
+            if ($LASTEXITCODE -ne 0) { throw "C# $name crashed with exit code $LASTEXITCODE" }
             $timesCs += $sw.Elapsed.TotalMilliseconds
         }
 
@@ -140,6 +146,7 @@ foreach ($b in $benchmarks) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             & $Java -cp $JavaDir $jClass | Out-Null
             $sw.Stop()
+            if ($LASTEXITCODE -ne 0) { throw "Java $name crashed with exit code $LASTEXITCODE" }
             $timesJava += $sw.Elapsed.TotalMilliseconds
         }
     }

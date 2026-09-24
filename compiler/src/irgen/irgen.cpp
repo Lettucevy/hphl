@@ -297,6 +297,13 @@ std::string Irgen::generate() {
   // M33/v2 Fase 2: roots transientes (batch por enderecos)
   out_ << "declare void @hphl_gc_register_addrs(ptr, i32)\n";
   out_ << "declare void @hphl_gc_pop_roots(i32)\n";
+  // M33/v2 Fase 3: scope-end releases
+  out_ << "declare i64 @hphl_shared_release(ptr)\n";
+  out_ << "declare void @hphl_list_free(ptr)\n";
+  out_ << "declare void @hphl_pool_free(ptr, i64)\n";
+  out_ << "declare void @free(ptr)\n";
+  // M33/v2 Fase 4: write barrier
+  out_ << "declare void @hphl_write_barrier(ptr, ptr)\n";
   out_ << "declare noalias ptr @hphl_channel_new(i64)\n";
   out_ << "declare i64 @hphl_bounds_check(i64, i64)\n";
   out_ << "declare void @hphl_overflow_check(i64, i64, i64)\n";
@@ -543,6 +550,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   wasmPropLabel_.clear();
   prologue_.str("");
   prologue_.clear();
+  trackedLocals_.clear(); // M33/v2 Fase 3: limpa locais rastreados
   gcFrameBegin(); // M33/v2 Fase 2: %.gccnt + limpa gcRootSlots_
 
   // track parameter names (they use SSA values, not allocas)
@@ -656,6 +664,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   // fizeram return). Antes usava a flag returned_, que suprimia o ret
   // mesmo com o bloco de join aberto → IR inválido no LLVM 22.
   if (!curBlockTerminated()) {
+    emitScopeReleases(""); // M33/v2 Fase 3: libera locais rastreados antes do pop e ret
     emitGcPop(); // M33/v2 Fase 2: pop dos roots transientes antes do ret
     if (debug_) out_ << "  call void @hphl_dbg_leave()\n";
     if (retType == "void") {
@@ -672,6 +681,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   // superiores decidirem (catch ou nova propagação)
   if (!wasmPropLabel_.empty()) {
     out_ << wasmPropLabel_ << ":\n";
+    emitScopeReleases(""); // M33/v2 Fase 3: libera locais rastreados
     emitGcPop(); // M33/v2 Fase 2
     if (debug_) out_ << "  call void @hphl_dbg_leave()\n";
     if (retType == "void") {
@@ -1160,6 +1170,7 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       out_ << "  store ptr " << nt << ", ptr " << allocaName << ", align 8\n";
       dbgMirrorStore(vd->name, nt, vd->type);
     }
+    trackLocal(vd->name, allocaName, vd->type, vd->storage);
   }
   if (vd->type.kind == Type::Kind::Map) {
     int tag = 0;
@@ -1170,6 +1181,7 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
     out_ << "  " << nt << " = call noalias ptr @hphl_map_new(i64 " << tag << ")\n";
     out_ << "  store ptr " << nt << ", ptr " << allocaName << ", align 8\n";
     dbgMirrorStore(vd->name, nt, vd->type);
+    trackLocal(vd->name, allocaName, vd->type, vd->storage);
   }
   if (vd->type.kind == Type::Kind::Tuple) {
     // M10.1b: handle de bloco heap; literal já aloca, origem não-fresh clona
@@ -1192,6 +1204,7 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       }
       dbgMirrorStore(vd->name, nt, vd->type);
     }
+    trackLocal(vd->name, allocaName, vd->type, vd->storage);
   }
   if (vd->type.kind == Type::Kind::Mutex || vd->type.kind == Type::Kind::Semaphore ||
       vd->type.kind == Type::Kind::Event || vd->type.kind == Type::Kind::Barrier) {
@@ -1221,14 +1234,31 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       out_ << "  store ptr null, ptr " << allocaName << ", align 8\n";
       dbgMirrorStore(vd->name, "null", vd->type);
     } else {
-      // class/struct sem inicializador: aloca do heap com calloc(1, classSize)
+      // class/struct sem inicializador: aloca do heap rastreado
       auto& ci = sem_.classes().at(vd->type.name);
       std::string ptr = newTemp();
-      out_ << "  " << ptr << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+      auto idit = classIds_.find(vd->type.name);
+      if (idit != classIds_.end() && idit->second > 0) {
+        out_ << "  " << ptr << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
+             << ci.size << ", i32 " << idit->second << ")\n";
+      } else {
+        out_ << "  " << ptr << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+      }
       if (ci.hasVptr && !sem_.vslots().empty())
         out_ << "  store ptr @\"Lvt_" << vd->type.name << "\", ptr " << ptr << ", align 8\n"; // M10: vptr
       out_ << "  store ptr " << ptr << ", ptr " << allocaName << ", align 8\n";
       dbgMirrorStore(vd->name, ptr, vd->type);
+      if (vd->storage == StoragePolicy::Arena || vd->storage == StoragePolicy::Pool ||
+          vd->storage == StoragePolicy::Shared) {
+        trackLocal(vd->name, allocaName, vd->type, vd->storage);
+      }
+    }
+  }
+  if (vd->type.kind == Type::Kind::Class && vd->init) {
+    if (!isInterfaceType(vd->type) &&
+        (vd->storage == StoragePolicy::Arena || vd->storage == StoragePolicy::Pool ||
+         vd->storage == StoragePolicy::Shared)) {
+      trackLocal(vd->name, allocaName, vd->type, vd->storage);
     }
   }
   if (vd->type.kind == Type::Kind::Array && !vd->init) {
@@ -1239,8 +1269,17 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
          << typeSize(vd->type) << ")\n";
     out_ << "  store ptr " << p2 << ", ptr " << allocaName << ", align 8\n";
     dbgMirrorStore(vd->name, p2, vd->type);
+    if (isPointerPolicy(vd->storage)) {
+      trackLocal(vd->name, allocaName, vd->type, vd->storage);
+    }
   }
   if (vd->init) {
+    if (vd->init->kind == HirExprKind::Var) {
+      const HirVar* sv = static_cast<const HirVar*>(vd->init.get());
+      if (isRefPointerType(vd->type) && isRefPointerType(sv->type)) {
+        escapeLocal(sv->name);
+      }
+    }
     std::string val = toI8Store(genHirExpr(vd->init.get()), vd->init.get(), vd->type);
     // struct: cópia por valor, exceto quando o init já é bloco fresco
     // (new / chamada de ctor) — como o codegen x64
@@ -1360,12 +1399,17 @@ void Irgen::genHirReturn(const HirReturn* r) {
         out_ << "  store i64 " << v64 << ", i64* " << s64 << ", align 8\n";
       }
     }
+    emitScopeReleases(""); // M33/v2 Fase 3
     emitGcPop(); // M33/v2 Fase 2
     out_ << "  ret void\n";
     return;
   }
   if (r->value) {
     std::string val = genHirExpr(r->value.get());
+    std::string excludeVar = "";
+    if (r->value->kind == HirExprKind::Var && r->value->type.kind != Type::Kind::Tuple) {
+      excludeVar = static_cast<const HirVar*>(r->value.get())->name;
+    }
     // M15.1: entry point SEMPRE retorna i32 (independente do tipo declarado)
     bool entryFix = curFnDecl_ && curFnDecl_->isEntryPoint;
     std::string retTy =
@@ -1377,10 +1421,12 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
+    emitScopeReleases(excludeVar); // M33/v2 Fase 3: libera antes do pop e ret
     emitGcPop(); // M33/v2 Fase 2: pop antes do ret (valor já computado acima)
     out_ << "  ret " << retTy << " " << converted << "\n";
   } else {
     // M15.1: return vazio no entry point → `ret i32 0` (main é i32)
+    emitScopeReleases(""); // M33/v2 Fase 3
     emitGcPop(); // M33/v2 Fase 2
     if (curFnDecl_ && curFnDecl_->isEntryPoint) {
       out_ << "  ret i32 0\n";
@@ -3886,6 +3932,12 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
     // The target is addressable (a Var expression)
     if (a->target->kind == HirExprKind::Var) {
       const HirVar* v = static_cast<const HirVar*>(a->target.get());
+      if (a->value->kind == HirExprKind::Var) {
+        const HirVar* sv = static_cast<const HirVar*>(a->value.get());
+        if (isRefPointerType(v->type) && isRefPointerType(sv->type)) {
+          escapeLocal(sv->name);
+        }
+      }
       std::string targetType = llvmType(v->type);
       // convertForStore emite instruções: materializar ANTES do out_ << (a
       // avaliação no meio da cadeia colocaria o sext dentro do store)
@@ -3950,6 +4002,9 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       } else {
         out_ << "  store " << targetType << " " << storeVal << ", ptr " << ptrTmp << ", align 8\n";
       }
+      if (isGcPointerField(m->type)) {
+        emitWriteBarrier(obj, ptrTmp);
+      }
     } else if (a->target->kind == HirExprKind::Index) {
       // For index targets (arr[i]), compute the address directly
       const HirIndex* idx = static_cast<const HirIndex*>(a->target.get());
@@ -3986,6 +4041,9 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         out_ << "  store " << targetType << " " << storeVal << ", " << ptrTo(targetType) << " " << pc << ", align 8\n";
       } else {
         out_ << "  store " << targetType << " " << storeVal << ", ptr " << ptrTmp << ", align 8\n";
+      }
+      if (isGcPointerField(idx->type)) {
+        emitWriteBarrier(obj, ptrTmp);
       }
     } else {
       std::string targetType = llvmType(a->target->type);
@@ -4529,6 +4587,109 @@ void Irgen::emitGcPop() {
   out_ << "  call void @hphl_gc_pop_roots(i32 " << c << ")\n";
 }
 
+// M33/v2 Fase 3: scope-end releases
+void Irgen::trackLocal(const std::string& name, const std::string& slot,
+                       const Type& type, StoragePolicy policy) {
+  trackedLocals_.push_back({name, slot, type, policy, false});
+}
+
+void Irgen::escapeLocal(const std::string& name) {
+  for (auto it = trackedLocals_.rbegin(); it != trackedLocals_.rend(); ++it) {
+    if (it->name == name) {
+      it->isEscaped = true;
+      break;
+    }
+  }
+}
+
+void Irgen::emitClassFieldDestructors(const std::string& objPtr, const std::string& className) {
+  auto it = sem_.classes().find(className);
+  if (it == sem_.classes().end()) return;
+  const auto& ci = it->second;
+  std::vector<std::pair<std::string, std::pair<Type, int>>> allFields;
+  std::function<void(const std::string&)> collect;
+  collect = [&](const std::string& cn) {
+    auto pit = sem_.classes().find(cn);
+    if (pit == sem_.classes().end()) return;
+    const auto& parent = pit->second;
+    if (!parent.base.empty()) collect(parent.base);
+    for (auto& f : parent.fields) allFields.push_back(f);
+  };
+  if (!ci.base.empty()) collect(ci.base);
+  for (auto& f : ci.fields) allFields.push_back(f);
+
+  bool hasContainerFields = false;
+  for (auto& f : allFields) {
+    if (f.second.first.kind == Type::Kind::List || f.second.first.kind == Type::Kind::Map) {
+      hasContainerFields = true;
+      break;
+    }
+  }
+  if (!hasContainerFields) return;
+
+  std::string nullCheck = newTemp();
+  out_ << "  " << nullCheck << " = icmp ne ptr " << objPtr << ", null\n";
+  std::string dtorLbl = newLabel("dtor.live");
+  std::string skipLbl = newLabel("dtor.skip");
+  out_ << "  br i1 " << nullCheck << ", label %" << dtorLbl << ", label %" << skipLbl << "\n";
+  out_ << dtorLbl << ":\n";
+  for (auto& f : allFields) {
+    Type ft = f.second.first;
+    int offset = f.second.second;
+    if (ft.kind == Type::Kind::List) {
+      std::string fldPtr = newTemp();
+      out_ << "  " << fldPtr << " = getelementptr inbounds i8, ptr " << objPtr
+           << ", i64 " << offset << "\n";
+      std::string fldVal = newTemp();
+      out_ << "  " << fldVal << " = load ptr, ptr " << fldPtr << ", align 8\n";
+      out_ << "  call void @hphl_list_free(ptr " << fldVal << ")\n";
+    } else if (ft.kind == Type::Kind::Map) {
+      std::string fldPtr = newTemp();
+      out_ << "  " << fldPtr << " = getelementptr inbounds i8, ptr " << objPtr
+           << ", i64 " << offset << "\n";
+      std::string fldVal = newTemp();
+      out_ << "  " << fldVal << " = load ptr, ptr " << fldPtr << ", align 8\n";
+      out_ << "  call void @hphl_map_free(ptr " << fldVal << ")\n";
+    }
+  }
+  out_ << "  br label %" << skipLbl << "\n";
+  out_ << skipLbl << ":\n";
+}
+
+void Irgen::emitScopeReleases(const std::string& excludeName) {
+  for (auto it = trackedLocals_.rbegin(); it != trackedLocals_.rend(); ++it) {
+    if (it->isEscaped) continue;
+    if (!excludeName.empty() && it->name == excludeName) continue;
+    std::string p = newTemp();
+    out_ << "  " << p << " = load ptr, ptr " << it->slot << ", align 8\n";
+    if (it->type.kind == Type::Kind::List) {
+      out_ << "  call void @hphl_list_free(ptr " << p << ")\n";
+    } else if (it->type.kind == Type::Kind::Map) {
+      out_ << "  call void @hphl_map_free(ptr " << p << ")\n";
+    } else if (it->type.kind == Type::Kind::Tuple) {
+      out_ << "  call i64 @hphl_shared_release(ptr " << p << ")\n";
+    } else if (it->type.kind == Type::Kind::Class) {
+      if (!it->type.name.empty()) {
+        emitClassFieldDestructors(p, it->type.name);
+      }
+      out_ << "  call i64 @hphl_shared_release(ptr " << p << ")\n";
+    } else if (it->type.kind == Type::Kind::Array) {
+      if (it->policy == StoragePolicy::Pool) {
+        out_ << "  call void @hphl_pool_free(ptr " << p << ", i64 " << typeSize(it->type) << ")\n";
+      } else if (it->policy == StoragePolicy::Shared) {
+        out_ << "  call i64 @hphl_shared_release(ptr " << p << ")\n";
+      } else {
+        out_ << "  call void @free(ptr " << p << ")\n";
+      }
+    }
+  }
+}
+
+// M33/v2 Fase 4: write barrier
+void Irgen::emitWriteBarrier(const std::string& objPtr, const std::string& fieldPtr) {
+  out_ << "  call void @hphl_write_barrier(ptr " << objPtr << ", ptr " << fieldPtr << ")\n";
+}
+
 std::string Irgen::genHirCellTag(const HirCellTag* ct) {
   std::string subject = genHirExpr(ct->subject.get());
   std::string subjectTy = llvmType(ct->subject->type);
@@ -4913,6 +5074,7 @@ void Irgen::genPendingLambdas() {
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
+    trackedLocals_.clear(); // M33/v2 Fase 3
     gcFrameBegin(); // M33/v2 Fase 2
     // capturas do env → allocas locais
     for (size_t k = 0; k < l.captures.size(); k++) {
@@ -4954,12 +5116,14 @@ void Irgen::genPendingLambdas() {
       if (!curBlockTerminated())
         out_ << "  br label %" << wasmPropLabel_ << "\n";
       out_ << wasmPropLabel_ << ":\n";
+      emitScopeReleases(""); // M33/v2 Fase 3
       emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
       else out_ << "  ret " << retTy << " 0\n";
     }
     if (!returned_) {
+      emitScopeReleases(""); // M33/v2 Fase 3
       emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
@@ -4992,6 +5156,7 @@ void Irgen::genPendingTasks() {
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
+    trackedLocals_.clear(); // M33/v2 Fase 3
     gcFrameBegin(); // M33/v2 Fase 2
     for (size_t k = 0; k < t.captures.size(); k++) {
       const Type& ct = t.captures[k].second;
@@ -5025,10 +5190,12 @@ void Irgen::genPendingTasks() {
       if (!curBlockTerminated())
         out_ << "  br label %" << wasmPropLabel_ << "\n";
       out_ << wasmPropLabel_ << ":\n";
+      emitScopeReleases(""); // M33/v2 Fase 3
       emitGcPop(); // M33/v2 Fase 2
       out_ << "  ret void\n";
     }
     if (!returned_) {
+      emitScopeReleases(""); // M33/v2 Fase 3
       emitGcPop(); // M33/v2 Fase 2
       out_ << "  ret void\n";
     }

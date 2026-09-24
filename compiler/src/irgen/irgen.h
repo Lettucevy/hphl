@@ -213,6 +213,33 @@ private:
   void gcFrameEnd(); // array+call register_addrs (ou store 0) no fim do prologo
   void emitGcPop(); // load %.gccnt + pop_roots (antes de cada ret)
 
+  // M33/v2 Fase 3: scope-end releases (espelha x64 heapSlots_/listSlots_/mapSlots_).
+  struct TrackedLocal {
+    std::string name;
+    std::string slot;
+    Type type;
+    StoragePolicy policy;
+    bool isEscaped;
+  };
+  std::vector<TrackedLocal> trackedLocals_;
+  void trackLocal(const std::string& name, const std::string& slot, const Type& type, StoragePolicy policy);
+  void escapeLocal(const std::string& name);
+  void emitScopeReleases(const std::string& excludeName = "");
+  void emitClassFieldDestructors(const std::string& objPtr, const std::string& className);
+  bool isPointerPolicy(StoragePolicy p) const {
+    return p == StoragePolicy::Heap || p == StoragePolicy::Arena ||
+           p == StoragePolicy::Pool || p == StoragePolicy::Shared;
+  }
+  bool isRefPointerType(const Type& t) const {
+    return t.kind == Type::Kind::Class ||
+           t.kind == Type::Kind::List ||
+           t.kind == Type::Kind::Map ||
+           t.kind == Type::Kind::Tuple;
+  }
+
+  // M33/v2 Fase 4: write barrier p/ GC geracional
+  void emitWriteBarrier(const std::string& objPtr, const std::string& fieldPtr);
+
   // corpo HIR → IR
   void genFunction(const HirFunction& hf);
   void genBlock(const HirStmt* s);
