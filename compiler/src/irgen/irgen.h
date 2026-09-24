@@ -193,7 +193,7 @@ private:
   // função: label
   std::string fnLabel(FunctionDecl* fn);
   // nome canônico da classe (ownerClass simples → "main.Ponto")
-  std::string canonClassName(const std::string& ownerClass);
+  std::string canonClassName(const std::string& ownerClass) const;
 
   // M33/v2 Fase 1 (LLVM+GC): descritores de classe p/ GC preciso (bitmap),
   // espelhando Codegen::emitClassDesc — mesma ordem de iteracao sobre

@@ -120,7 +120,7 @@ static long long arrayElementStride(const HirExpr* object, const Type& elemType)
 
 // resolve o nome canônico da classe (ownerClass pode vir como nome simples,
 // ex. "Ponto"; o canônico é "main.Ponto")
-std::string Irgen::canonClassName(const std::string& ownerClass) {
+std::string Irgen::canonClassName(const std::string& ownerClass) const {
   const auto& cls = sem_.classes();
   if (cls.count(ownerClass)) return ownerClass;
   for (const auto& [k, ci] : cls) {
@@ -616,9 +616,14 @@ void Irgen::genFunction(const HirFunction& hf) {
   if (isMethod) paramNames_.insert("this");
   std::vector<std::pair<std::string, int>> refParams;
   for (size_t i = 0; i < hf.params.size(); i++) {
+    bool isStructIn = hf.decl && i < hf.decl->params.size() &&
+                      hf.decl->params[i] &&
+                      hf.decl->params[i]->byIn &&
+                      isStructType(hf.params[i].second);
     bool isRef = hf.decl && i < hf.decl->params.size() &&
                  hf.decl->params[i] &&
-                 hf.decl->params[i]->isByRef();
+                 hf.decl->params[i]->isByRef() &&
+                 !isStructIn;
     if (isRef) {
       refParams.emplace_back(hf.params[i].first, i);
     } else {
@@ -661,10 +666,11 @@ void Irgen::genFunction(const HirFunction& hf) {
   bool isEntry = (hf.decl && hf.decl->isEntryPoint);
   bool isRecursive = (callGraph_.count(fname) && callGraph_[fname].count(fname));
   bool isCtor = (hf.decl && hf.decl->isConstructor);
-  bool isStructMethod = (hf.decl && !hf.ownerClass.empty() &&
-                         sem_.classes().count(hf.ownerClass) &&
-                         sem_.classes().at(hf.ownerClass).decl &&
-                         sem_.classes().at(hf.ownerClass).decl->isStruct);
+  std::string canonOwner = canonClassName(hf.ownerClass);
+  bool isStructMethod = (hf.decl && !canonOwner.empty() &&
+                         sem_.classes().count(canonOwner) &&
+                         sem_.classes().at(canonOwner).decl &&
+                         sem_.classes().at(canonOwner).decl->isStruct);
   int stmts = countStmts(hf.body.get());
   bool loopFree = !hasLoop(hf.body.get());
   if (!isEntry && !isRecursive) {
@@ -3388,11 +3394,16 @@ std::string Irgen::genHirCall(const HirCall* c) {
         size_t p = isMethod ? i - 1 : i;
         bool isParamIn = c->resolved && p < c->resolved->params.size() &&
                          c->resolved->params[p] && c->resolved->params[p]->byIn;
+        bool isParamStructIn = isParamIn && c->resolved && p < c->resolved->params.size() &&
+                               isStructType(c->resolved->params[p]->type);
         bool argIsRef = c->resolved && p < c->resolved->params.size() &&
                         c->resolved->params[p] &&
-                        c->resolved->params[p]->isByRef();
+                        c->resolved->params[p]->isByRef() &&
+                        !isParamStructIn;
         std::string arg;
-        if (argIsRef) {
+        if (isParamStructIn) {
+          arg = genHirExpr(c->args[i].get());
+        } else if (argIsRef) {
           if (isParamIn &&
               c->args[i]->kind != HirExprKind::Var &&
               c->args[i]->kind != HirExprKind::Member &&
@@ -4558,6 +4569,7 @@ std::string Irgen::genHirNew(const HirNew* n) {
 // M33/v2 Fase 1 (LLVM+GC) — espelho de Codegen::isGcPointer/emitClassDesc:
 // mesma classificacao, mesma ordem, mesmas regras de skip → mesmos classIds.
 bool Irgen::isGcPointerField(const Type& t) {
+  if (isStructType(t)) return false;
   switch (t.kind) {
     case Type::Kind::String:
     case Type::Kind::Class:
@@ -5613,21 +5625,24 @@ void Irgen::genPendingTasks() {
 // struct: classe com semântica de valor — cópia nas fronteiras de passagem
 bool Irgen::isStructType(const Type& t) const {
   if (t.kind != Type::Kind::Class) return false;
-  auto it = sem_.classes().find(t.name);
-  return it != sem_.classes().end() && it->second.decl->isStruct;
+  std::string canon = canonClassName(t.name);
+  auto it = sem_.classes().find(canon);
+  return it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct;
 }
 
 // A2 (interface como tipo): Class cujo decl é interface
 bool Irgen::isInterfaceType(const Type& t) const {
   if (t.kind != Type::Kind::Class) return false;
-  auto it = sem_.classes().find(t.name);
+  std::string canon = canonClassName(t.name);
+  auto it = sem_.classes().find(canon);
   return it != sem_.classes().end() && it->second.decl &&
          it->second.decl->isInterface;
 }
 
 // envolve o valor (ponteiro do bloco) em hphl_struct_copy → bloco independente
 std::string Irgen::genStructCopy(const Type& t, const std::string& val) {
-  auto& ci = sem_.classes().at(t.name);
+  std::string canon = canonClassName(t.name);
+  auto& ci = sem_.classes().at(canon);
   std::string tmp = newTemp();
   out_ << "  " << tmp << " = call noalias ptr @hphl_struct_copy(ptr " << val
        << ", i64 " << ci.size << ")\n";
