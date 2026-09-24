@@ -1,4 +1,4 @@
-class Vec3 {
+struct Vec3 {
     public float<64> x;
     public float<64> y;
     public float<64> z;
@@ -9,15 +9,15 @@ class Vec3 {
         this.z = z;
     }
 
-    public float<64> Dot(Vec3 o) {
+    public float<64> Dot(in Vec3 o) {
         return this.x * o.x + this.y * o.y + this.z * o.z;
     }
 
-    public Vec3 Add(Vec3 o) {
+    public Vec3 Add(in Vec3 o) {
         return new Vec3(this.x + o.x, this.y + o.y, this.z + o.z);
     }
 
-    public Vec3 Sub(Vec3 o) {
+    public Vec3 Sub(in Vec3 o) {
         return new Vec3(this.x - o.x, this.y - o.y, this.z - o.z);
     }
 
@@ -42,7 +42,7 @@ class Sphere {
         this.radius = r;
     }
 
-    public float<64> Hit(Vec3 ro, Vec3 rd) {
+    public float<64> Hit(in Vec3 ro, in Vec3 rd) {
         Vec3 oc = ro.Sub(this.center);
         float<64> a = rd.Dot(rd);
         float<64> b = 2.0 * oc.Dot(rd);

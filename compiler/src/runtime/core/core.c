@@ -848,9 +848,49 @@ void* hphl_box_i64(long long v) {
 
 long long hphl_unbox_i64(void* p) { return *(long long*)p; }
 
-/* cÃ³pia por valor de struct: bloco novo e independente (hphl_struct_copy) */
+#define HPHL_SLAB_CHUNK_SIZE (1024 * 1024)
+
+typedef struct HphlSlabChunk {
+  struct HphlSlabChunk* next;
+} HphlSlabChunk;
+
+#if defined(__GNUC__) || defined(__clang__)
+#define HPHL_THREAD_LOCAL __thread
+#elif defined(_MSC_VER)
+#define HPHL_THREAD_LOCAL __declspec(thread)
+#else
+#define HPHL_THREAD_LOCAL _Thread_local
+#endif
+
+static HPHL_THREAD_LOCAL char* g_struct_slab_cur = NULL;
+static HPHL_THREAD_LOCAL char* g_struct_slab_end = NULL;
+static HPHL_THREAD_LOCAL HphlSlabChunk* g_struct_chunks = NULL;
+
+void* hphl_struct_alloc(size_t n) {
+  size_t sz = (n + 15) & ~15;
+  if (sz == 0) sz = 16;
+  if (g_struct_slab_cur + sz <= g_struct_slab_end) {
+    char* p = g_struct_slab_cur;
+    g_struct_slab_cur += sz;
+    memset(p, 0, sz);
+    return p;
+  }
+  size_t alloc_sz = (sz > HPHL_SLAB_CHUNK_SIZE) ? sz + sizeof(HphlSlabChunk) : HPHL_SLAB_CHUNK_SIZE;
+  HphlSlabChunk* chunk = (HphlSlabChunk*)malloc(alloc_sz);
+  if (!chunk) return calloc(1, sz);
+  chunk->next = g_struct_chunks;
+  g_struct_chunks = chunk;
+  g_struct_slab_cur = (char*)chunk + sizeof(HphlSlabChunk);
+  g_struct_slab_end = (char*)chunk + alloc_sz;
+  char* p = g_struct_slab_cur;
+  g_struct_slab_cur += sz;
+  memset(p, 0, sz);
+  return p;
+}
+
+/* cópia por valor de struct: bloco novo e independente (hphl_struct_copy) */
 void* hphl_struct_copy(const void* src, size_t n) {
-  void* p = calloc(1, n ? n : 8);
+  void* p = hphl_struct_alloc(n);
   if (n && src) memcpy(p, src, n);
   return p;
 }

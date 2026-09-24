@@ -390,6 +390,7 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_barrier_wait(ptr)\n";
   out_ << "declare void @hphl_tls_setup(i32)\n";
   out_ << "declare ptr @hphl_tls_block()\n";
+  out_ << "declare ptr @hphl_struct_alloc(i64)\n";
   out_ << "declare ptr @hphl_struct_copy(ptr, i64)\n\n";
   if (debug_) {
     out_ << "declare void @hphl_dbg_trap(i64)\n";
@@ -563,7 +564,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   for (size_t i = 0; i < hf.params.size(); i++) {
     bool isRef = hf.decl && i < hf.decl->params.size() &&
                  hf.decl->params[i] &&
-                 (hf.decl->params[i]->byRef || hf.decl->params[i]->byOut);
+                 hf.decl->params[i]->isByRef();
     if (isRef) {
       refParams.emplace_back(hf.params[i].first, i);
     } else {
@@ -3305,12 +3306,25 @@ std::string Irgen::genHirCall(const HirCall* c) {
       }
       for (size_t i = start; i < c->args.size(); i++) {
         size_t p = isMethod ? i - 1 : i;
+        bool isParamIn = c->resolved && p < c->resolved->params.size() &&
+                         c->resolved->params[p] && c->resolved->params[p]->byIn;
         bool argIsRef = c->resolved && p < c->resolved->params.size() &&
                         c->resolved->params[p] &&
-                        (c->resolved->params[p]->byRef || c->resolved->params[p]->byOut);
+                        c->resolved->params[p]->isByRef();
         std::string arg;
         if (argIsRef) {
-          arg = genLValueAddress(c->args[i].get());
+          if (isParamIn &&
+              c->args[i]->kind != HirExprKind::Var &&
+              c->args[i]->kind != HirExprKind::Member &&
+              c->args[i]->kind != HirExprKind::Index) {
+            std::string val = genHirExpr(c->args[i].get());
+            std::string tmpSlot = emitAllocaSlot(newLabel("in_arg"), c->args[i]->type);
+            out_ << "  store " << llvmType(c->args[i]->type) << " " << val
+                 << ", ptr " << tmpSlot << ", align 8\n";
+            arg = tmpSlot;
+          } else {
+            arg = genLValueAddress(c->args[i].get());
+          }
         } else {
           arg = genHirExpr(c->args[i].get());
           // struct por valor: cópia independente na callee
@@ -4421,7 +4435,9 @@ std::string Irgen::genHirNew(const HirNew* n) {
   auto& ci = sem_.classes().at(n->className);
   std::string raw = newTemp();
   auto idit = classIds_.find(n->className);
-  if (idit != classIds_.end() && idit->second > 0) {
+  if (ci.decl && ci.decl->isStruct) {
+    out_ << "  " << raw << " = call noalias ptr @hphl_struct_alloc(i64 " << ci.size << ")\n";
+  } else if (idit != classIds_.end() && idit->second > 0) {
     out_ << "  " << raw << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
          << ci.size << ", i32 " << idit->second << ")\n";
   } else {

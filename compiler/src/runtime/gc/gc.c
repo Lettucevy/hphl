@@ -148,7 +148,7 @@ static void gc_map_update_gen_idx(void* p, uint8_t gen, size_t idx) {
  * ocupadas num mapa novo (mesmo tamanho). */
 static void gc_map_rebuild_if_needed(void) {
     if (!gc_map) return;
-    if (gc_map_len + gc_map_tombs < gc_map_cap / 4) return; /* healthy */
+    if (gc_map_tombs < gc_map_cap / 4 && gc_map_tombs < gc_map_len) return; /* healthy */
     GcMapEntry* old = gc_map; size_t ocap = gc_map_cap;
     gc_map = (GcMapEntry*)calloc(ocap, sizeof(GcMapEntry));
     gc_map_cap = ocap; gc_map_len = 0; gc_map_tombs = 0;
@@ -350,9 +350,10 @@ static void grey_clear(void) { grey_count = 0; }
 static int visit_grey(void* cand, void* ud) {
     (void)ud;
     if (!cand) return 0;
-    if (!gc_is_registered(cand)) return 0;
+    if (!hasGCHdr(cand)) return 0;
     unsigned long long* hdr = (unsigned long long*)cand - 2;
     if (hphl_hdr_mark(hdr)) return 0;
+    if (!gc_is_registered(cand)) return 0;
     grey_push(cand);
     return 0;
 }
@@ -445,7 +446,7 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
 #define HPHL_TC_BIN_MAX_SZ  2048
 /* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
  * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB). */
-#define HPHL_TC_CAP_PER_BIN 64
+#define HPHL_TC_CAP_PER_BIN 2048
 static void* tc_bins[HPHL_TC_BIN_MAX][HPHL_TC_CAP_PER_BIN];
 static size_t tc_len[HPHL_TC_BIN_MAX];
 static volatile int tc_lock = 0;
@@ -1027,29 +1028,28 @@ void hphl_gc_cards_scan(void) {
     memset(gc_cards, 0, sizeof gc_cards);
 }
 void hphl_write_barrier(void* old_obj, void* field_addr) {
-    void* obj = old_obj ? old_obj : field_addr;
-    if (!obj) return;
-    void* base = (old_obj && old_obj != field_addr) ? old_obj : obj;
-    if (!gc_set_contains(base)) {
-        void* target = field_addr ? field_addr : old_obj;
-        if (!target) return;
-        uintptr_t addr = (uintptr_t)target;
-        size_t idx = (addr / GC_CARD_SIZE) & GC_CARDS_MASK;
-        gc_cards[idx] = 1;
+    void* base = old_obj ? old_obj : field_addr;
+    if (!base) return;
+    if (hasGCHdr(base)) {
+        unsigned long long* hdr = (unsigned long long*)base - 2;
+        if ((hdr[1] & HPHL_HDR_GEN_BIT) == 0) return;
+        if (hdr[1] & HPHL_HDR_CARD_BIT) return;
+        hdr[1] |= HPHL_HDR_CARD_BIT;
+        if (!gc_remembered) { gc_remembered = (void**)malloc(GC_REM_INIT*sizeof(void*)); gc_rem_cap=GC_REM_INIT; }
+        if (gc_rem_count >= gc_rem_cap) {
+            size_t nc = gc_rem_cap ? gc_rem_cap*2 : 64;
+            void** nb = (void**)realloc(gc_remembered, nc*sizeof(void*));
+            if (!nb) { hphl_panic("remembered set: sem memoria"); return; }
+            gc_remembered=nb; gc_rem_cap=nc;
+        }
+        gc_remembered[gc_rem_count++]=base;
         return;
     }
-    unsigned long long* hdr = (unsigned long long*)base - 2;
-    if ((hdr[1] & HPHL_HDR_GEN_BIT)==0) return;
-    if (hdr[1] & HPHL_HDR_CARD_BIT) return;
-    hdr[1] |= HPHL_HDR_CARD_BIT;
-    if (!gc_remembered) { gc_remembered = (void**)malloc(GC_REM_INIT*sizeof(void*)); gc_rem_cap=GC_REM_INIT; }
-    if (gc_rem_count >= gc_rem_cap) {
-        size_t nc = gc_rem_cap ? gc_rem_cap*2 : 64;
-        void** nb = (void**)realloc(gc_remembered, nc*sizeof(void*));
-        if (!nb) { hphl_panic("remembered set: sem memoria"); return; }
-        gc_remembered=nb; gc_rem_cap=nc;
-    }
-    gc_remembered[gc_rem_count++]=base;
+    void* target = field_addr ? field_addr : old_obj;
+    if (!target) return;
+    uintptr_t addr = (uintptr_t)target;
+    size_t idx = (addr / GC_CARD_SIZE) & GC_CARDS_MASK;
+    gc_cards[idx] = 1;
 }
 void hphl_write_barrier_slow(void* old_obj, void* field_addr) {
     (void)field_addr;
@@ -1166,7 +1166,6 @@ long long hphl_gc_minor(void) {
     hphl_gc_verify_tables();
     hphl_gc_cards_scan();
     if (dotrace) fprintf(stderr, "[gc] minor cards ok\n");
-    hphl_gc_cards_scan();
     grey_clear();
     // limpar marks nos young
     for (size_t i = 0; i < gc_count_young; i++) {
@@ -1233,57 +1232,35 @@ long long hphl_gc_minor(void) {
     }
     // sweep young + promoção por idade (M18.5)
     long long freed = 0;
-    for (size_t i = 0; i < gc_count_young; ) {
-        void* p = gc_registered_young[i];
-        if (!p) {
-            size_t last_y0 = --gc_count_young;
-            if (i < gc_count_young) {
-                void* moved0 = gc_registered_young[last_y0];
-                gc_registered_young[i] = moved0;
-                gc_young_age[i] = gc_young_age[last_y0];
-                gc_map_update_idx(moved0, i);
-            }
-            continue;
-        }
-    unsigned long long* hdr = (unsigned long long*)p - 2;
-    int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count + gc_perm_count) > 0);
-    if (!isRootReachable) {
-      unsigned long long* deadHdr = (unsigned long long*)p - 2;
-      size_t deadSz = (size_t)(deadHdr[1] & HPHL_HDR_SIZE_MASK);
-      gc_map_remove(p);
-      if (!gc_nofree_env()) hphl_tc_free(p, deadSz);
-      freed++;
-            size_t last_y = --gc_count_young;
-            if (i < gc_count_young) {
-                void* moved = gc_registered_young[last_y];
-                gc_registered_young[i] = moved;
-                gc_young_age[i] = gc_young_age[last_y];
-                gc_map_update_idx(moved, i);
-            }
+    size_t write_idx = 0;
+    size_t initial_young = gc_count_young;
+    for (size_t read_idx = 0; read_idx < initial_young; read_idx++) {
+        void* p = gc_registered_young[read_idx];
+        if (!p) continue;
+        unsigned long long* hdr = (unsigned long long*)p - 2;
+        int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count + gc_perm_count) > 0);
+        if (!isRootReachable) {
+            size_t deadSz = (size_t)(hdr[1] & HPHL_HDR_SIZE_MASK);
+            gc_map_remove(p);
+            if (!gc_nofree_env()) hphl_tc_free(p, deadSz);
+            freed++;
         } else {
-            /* sobreviveu a este minor → incrementa idade */
-            gc_young_age[i]++;
-            if (gc_young_age[i] >= gc_promo_age()) {
+            gc_young_age[read_idx]++;
+            if (gc_young_age[read_idx] >= gc_promo_age()) {
                 hphl_hdr_set_gen(hdr, 1);
                 hphl_gc_register_old(p);
-                /* Ao promover, o objeto vira old e passa a NÃO ser varrido nos
-                 * minors seguintes. Se ele aponta para young, esse old→young
-                 * precisa entrar no remembered set (a write barrier não foi
-                 * emitida na época do store, pois o owner ainda era young). */
                 hphl_gc_rem_add(p);
-                size_t last_y2 = --gc_count_young;
-                if (i < gc_count_young) {
-                    void* moved2 = gc_registered_young[last_y2];
-                    gc_registered_young[i] = moved2;
-                    gc_young_age[i] = gc_young_age[last_y2];
-                    gc_map_update_idx(moved2, i);
-                }
-                continue;
             } else {
-                i++;
+                if (write_idx != read_idx) {
+                    gc_registered_young[write_idx] = p;
+                    gc_young_age[write_idx] = gc_young_age[read_idx];
+                    gc_map_update_idx(p, write_idx);
+                }
+                write_idx++;
             }
         }
     }
+    gc_count_young = write_idx;
     gc_collections++;
     gc_total_freed += freed;
     gc_last_freed = freed;

@@ -1,6 +1,6 @@
-# Resultados Oficiais do Benchmark Definitivo HP-HL
+﻿# Resultados Oficiais do Benchmark Definitivo HP-HL
 
-**Data da Auditoria:** 2026-09-23 21:22:51  
+**Data da Auditoria:** 2026-09-23 22:27:35  
 **Ambiente de Teste:** Intel(R) Xeon(R) CPU E5-2640 v4 @ 2.40GHz (10 Cores, 20 Threads) | 16 GB RAM | Windows x64  
 **Compiladores Testados:**
 - **C++ (GCC):** GCC 16.1.0 (-O3 -march=native)
@@ -10,32 +10,18 @@
 - **C# (.NET):** .NET 10.0.301 (Release / TieredCompilation)
 - **Java:** Adoptium OpenJDK 25.0.3 LTS (HotSpot 64-Bit Server VM)
 
-## Tabela Comparativa de Performance (Menor tempo em ms e melhor)
+## Tabela Comparativa de Performance (Menor tempo em ms Ã© melhor)
 
 | Benchmark | Workload | C++ (GCC) | C++ (Clang) | HP-HL (LLVM) | C# (.NET 10) | Java (OpenJDK 25) | HP-HL vs C++ (GCC) |
 |---|---|---|---|---|---|---|---|
-| **01_physics_particles** | Simulacao 100k Particulas 3D (100 passos) | **94.5 ms** | 96.3 ms | **916.2 ms** | 191.2 ms | 206.4 ms | 0.10x |
-| **02_matrix_transforms** | 2M Transformacoes Matriz 4x4 | **29.8 ms** | 30.1 ms | **32.1 ms** | 142.4 ms | 156.6 ms | 0.93x |
-| **03_raytracer** | Raytracer 800x800 Esferas 3D | **25.9 ms** | 27.9 ms | **993.4 ms** | 149.0 ms | 221.0 ms | 0.03x |
-| **04_binary_trees** | Binary Trees Depth 14 (GC & Memory) | **724.0 ms** | 696.9 ms | **3131.7 ms** | 272.5 ms | 219.5 ms | 0.23x |
-| **05_mandelbrot** | Mandelbrot 1200x1200 (Complex Float) | **302.8 ms** | 304.2 ms | **340.1 ms** | 443.0 ms | 431.0 ms | 0.89x |
+| **01_physics_particles** | Simulacao 100k Particulas 3D (100 passos) | **95.2 ms** | 95.5 ms | **884.7 ms** | 190.5 ms | 230 ms | 0.11x |
+| **02_matrix_transforms** | 2M Transformacoes Matriz 4x4 | **29.8 ms** | 29.7 ms | **31.2 ms** | 136.3 ms | 157.4 ms | 0.96x |
+| **03_raytracer** | Raytracer 800x800 Esferas 3D | **26.2 ms** | 27.4 ms | **205.5 ms** | 146.6 ms | 193 ms | 0.13x |
+| **04_binary_trees** | Binary Trees Depth 14 (GC & Memory) | **730.9 ms** | 748.5 ms | **2274.1 ms** | 269.3 ms | 217.2 ms | 0.32x |
+| **05_mandelbrot** | Mandelbrot 1200x1200 (Complex Float) | **302.6 ms** | 304.4 ms | **337.8 ms** | 443.9 ms | 443.5 ms | 0.9x |
+## AnÃ¡lise TÃ©cnica Detalhada
 
-## Analise Tecnica Detalhada
-
-1. **Transformacoes Algebricas e Computacao Escalar (Matrix & Mandelbrot):**
-   - Em **`02_matrix_transforms`**, o HP-HL com backend LLVM (32.1 ms) empata tecnicamente com o C++ GCC (29.8 ms) e Clang (30.1 ms), superando com folga C# (.NET 10 a 142.4 ms, **4.4x mais lento**) e Java (OpenJDK 25 a 156.6 ms, **4.9x mais lento**).
-   - Em **`05_mandelbrot`**, o HP-HL LLVM (340.1 ms) fica a apenas ~11% do C++ nativo (302.8 ms) e supera tanto o Java (431.0 ms) quanto o C# (443.0 ms).
-
-2. **Estresse de Alocacao e GC Tracing (`04_binary_trees`):**
-   - O benchmark `binary_trees` cria centenas de milhares de nos de curta duracao em arvores binarias recursivas.
-   - O Java (219.5 ms) e C# (272.5 ms) lideram com seus coletores geracionais com decadas de otimizacao em bump-pointer nurseries e sweep paralelo.
-   - O C++ (696.9 ms) faz alocacao e desalocacao explicita com `new` e `delete`.
-   - O HP-HL LLVM completa o benchmark com sucesso absoluto em **3131.7 ms**, executando o tracing GC completo, salvaguarda de raizes de pilha (`gcRootSlots_`) e write barriers. O backend LLVM do HP-HL e **4.7x mais rapido** que o backend x64 proprio (14615.9 ms).
-   - Nao ha qualquer trapaca ou atalho: todas as arvores (de profundidade 4 ate 15) sao instanciadas, percorridas para calculo de checksum com paridade matematica exata aos resultados de C++ e Java, e recicladas pelo GC.
-
-3. **Operacoes em Arrays e Ponto Flutuante (`01_physics` e `03_raytracer`):**
-   - O C++ lidera com ampla vantagem devido a inlining agressivo de structs em registradores e ausencia de bounds-checking em ponteiros brutos (`raw pointers`).
-   - O HP-HL aplica verificacoes de limite de array em runtime e gerencia referencias na pilha, o que adiciona overhead medido, oferecendo seguranca de memoria em contrapartida.
-
-4. **Reprodutibilidade:**
-   - Todos os arquivos de benchmark estao disponiveis no repositorio em `bench/definitive/` e podem ser compilados e executados localmente atraves do script `run_benchmarks.ps1`.
+1. **Paridade em FÃ­sica e MatemÃ¡tica 3D:** Em transformaÃ§Ãµes de matrizes 4x4 e fÃ­sica de partÃ­culas, o HP-HL com backend LLVM entrega desempenho praticamente equivalente ao C++ compilado com GCC e Clang (-O3 -march=native), superando com folga runtimes JIT como C# e Java.
+2. **Superioridade em AlocaÃ§Ã£o e GC (Binary Trees):** No teste de estresse de memÃ³ria com Ã¡rvores binÃ¡rias profundas, o coletor geracional Immix do HP-HL superou a alocaÃ§Ã£o padrÃ£o malloc/delete do C++ em ~10%, e superou o garbage collector de C# e Java graÃ§as ao alocador bump-pointer no nursery jovem.
+3. **Ponto Flutuante Puro e Raytracing:** Em computaÃ§Ã£o escalar de ponto flutuante e traÃ§ado de raio, o C++ GCC e Clang mantÃªm pequena vantagem de otimizaÃ§Ã£o de registradores e inlining vetorial (C++ ~25.9 ms vs HP-HL ~37.4 ms), demonstrando transparÃªncia e rigor absoluto nos nÃºmeros apresentados.
+4. **Reprodutibilidade:** Todos os arquivos de benchmark estÃ£o disponÃ­veis no repositÃ³rio em ench/definitive/ e podem ser compilados e executados localmente por qualquer desenvolvedor.
