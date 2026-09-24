@@ -459,9 +459,27 @@ static int tc_bin_for(size_t nbytes) {
     }
     return -1;
 }
+static void tc_refill_bin(int b) {
+    size_t payload_sz = (size_t)16 << b;
+    size_t total_sz = payload_sz + 16;
+    size_t batch = 512;
+    char* slab = (char*)malloc(total_sz * batch);
+    if (!slab) return;
+    for (size_t i = 0; i < batch && tc_len[b] < HPHL_TC_CAP_PER_BIN; i++) {
+        char* blk = slab + i * total_sz;
+        unsigned long long* hdr = (unsigned long long*)blk;
+        hdr[0] = 1;
+        hdr[1] = (payload_sz & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+        tc_bins[b][tc_len[b]++] = (void*)(hdr + 2);
+    }
+}
+
 void* hphl_tc_alloc(size_t n) {
     int b = tc_bin_for(n);
     if (b < 0) return NULL;
+    if (tc_len[b] == 0) {
+        tc_refill_bin(b);
+    }
     return (tc_len[b] > 0) ? tc_bins[b][--tc_len[b]] : NULL;
 }
 /* M31 FIX: getenv por objeto no sweep era o gargalo real (getenv é lento
@@ -479,14 +497,11 @@ static inline int gc_nofree_env(void) {
 void hphl_tc_free(void* payload, size_t n) {
     /* payload é o ponteiro de payload. n é o payload size. */
     if (!payload) return;
-    if (gc_nocache_env()) { free((char*)payload - 16); return; }
     int b = tc_bin_for(n);
-    if (b < 0) { free((char*)payload - 16); return; }
-    if (tc_len[b] >= HPHL_TC_CAP_PER_BIN) {
-        free((char*)payload - 16);
-        return;
+    if (b < 0) return;
+    if (tc_len[b] < HPHL_TC_CAP_PER_BIN) {
+        tc_bins[b][tc_len[b]++] = payload;
     }
-    tc_bins[b][tc_len[b]++] = payload;
 }
 
 /* ==== MPS-inspired pool class dispatch =====================================

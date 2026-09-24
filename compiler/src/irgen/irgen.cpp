@@ -530,7 +530,24 @@ std::string Irgen::generate() {
     }
   }
 
+  // Branch weights metadata (likely / unlikely)
+  out_ << "\n; Branch weights metadata\n";
+  out_ << "!0 = !{!\"branch_weights\", i32 1048576, i32 1}\n";
+  out_ << "!1 = !{!\"branch_weights\", i32 1, i32 1048576}\n";
+
   return out_.str();
+}
+
+static int countStmts(const HirStmt* s) {
+  if (!s) return 0;
+  if (s->kind == HirStmtKind::Block) {
+    int c = 0;
+    for (const auto& st : static_cast<const HirBlock*>(s)->stmts) {
+      c += countStmts(st.get());
+    }
+    return c;
+  }
+  return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -611,8 +628,21 @@ void Irgen::genFunction(const HirFunction& hf) {
     params += pType + " %." + hf.params[i].first;
   }
 
+  std::string fnAttrs = "";
+  bool isEntry = (hf.decl && hf.decl->isEntryPoint);
+  bool isRecursive = (callGraph_.count(fname) && callGraph_[fname].count(fname));
+  bool isCtor = (hf.decl && hf.decl->isConstructor);
+  if (!isEntry && !isRecursive) {
+    int sc = countStmts(hf.body.get());
+    if (isCtor || sc <= 4) {
+      fnAttrs = " alwaysinline";
+    } else if (sc <= 12) {
+      fnAttrs = " inlinehint";
+    }
+  }
+
   out_ << "\n; Function: " << hf.name << "\n";
-  out_ << "define " << retType << " " << fname << "(" << params << ") {\n";
+  out_ << "define " << retType << " " << fname << "(" << params << ")" << fnAttrs << " {\n";
 
   // o corpo é gerado num buffer separado: as allocas das variáveis locais só
   // são conhecidas DURANTE a geração do corpo (genHirVarDecl dentro de loops
@@ -2595,7 +2625,7 @@ std::string Irgen::emitListIndexBase(const std::string& listPtr, const std::stri
   out_ << "  " << inBounds << " = icmp ult i64 " << idx64 << ", " << lenTmp << "\n";
   std::string okL = newLabel("list.ok");
   std::string failL = newLabel("list.oob");
-  out_ << "  br i1 " << inBounds << ", label %" << okL << ", label %" << failL << "\n";
+  out_ << "  br i1 " << inBounds << ", label %" << okL << ", label %" << failL << ", !prof !0\n";
   out_ << failL << ":\n";
   out_ << "  call void @hphl_list_check(i64 " << idx64 << ", ptr " << llvmInstrOperand(listPtr, "ptr") << ")\n";
   out_ << "  unreachable\n";
@@ -4586,7 +4616,7 @@ void Irgen::emitClassDescInit(std::ostringstream& out) {
 
 void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
   gcAwareFns_.clear();
-  std::map<std::string, std::set<std::string>> callGraph;
+  callGraph_.clear();
 
   std::function<void(const HirExpr*, std::set<std::string>&, bool&)> scanExpr;
   std::function<void(const HirStmt*, std::set<std::string>&, bool&)> scanStmt;
@@ -4745,7 +4775,7 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
     std::set<std::string> callees;
     bool directAlloc = false;
     scanStmt(hf.body.get(), callees, directAlloc);
-    callGraph[fname] = callees;
+    callGraph_[fname] = callees;
     if (directAlloc) {
       gcAwareFns_.insert(fname);
     }
@@ -4754,7 +4784,7 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
   bool changed = true;
   while (changed) {
     changed = false;
-    for (const auto& [caller, callees] : callGraph) {
+    for (const auto& [caller, callees] : callGraph_) {
       if (gcAwareFns_.count(caller)) continue;
       for (const auto& callee : callees) {
         if (gcAwareFns_.count(callee)) {
@@ -4919,7 +4949,7 @@ void Irgen::emitWriteBarrier(const std::string& objPtr, const std::string& field
   std::string slowLbl = newLabel("wb.slow");
 
   out_ << "  " << isNull << " = icmp eq ptr " << objPtr << ", null\n";
-  out_ << "  br i1 " << isNull << ", label %" << skipLbl << ", label %" << checkLbl << "\n";
+  out_ << "  br i1 " << isNull << ", label %" << skipLbl << ", label %" << checkLbl << ", !prof !1\n";
 
   out_ << checkLbl << ":\n";
   std::string hdrPtr = newTemp();
@@ -4930,7 +4960,7 @@ void Irgen::emitWriteBarrier(const std::string& objPtr, const std::string& field
   out_ << "  " << isOld << " = and i64 " << hdrVal << ", 4294967296\n"; // 1ULL << 32 (HPHL_HDR_GEN_BIT)
   std::string cmpOld = newTemp();
   out_ << "  " << cmpOld << " = icmp ne i64 " << isOld << ", 0\n";
-  out_ << "  br i1 " << cmpOld << ", label %" << slowLbl << ", label %" << skipLbl << "\n";
+  out_ << "  br i1 " << cmpOld << ", label %" << slowLbl << ", label %" << skipLbl << ", !prof !1\n";
 
   out_ << slowLbl << ":\n";
   out_ << "  call void @hphl_write_barrier(ptr " << objPtr << ", ptr " << fieldPtr << ")\n";

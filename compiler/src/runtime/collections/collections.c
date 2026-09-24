@@ -83,8 +83,11 @@ void hphl_list_add_i(void* p, long long v) {
   HphlList* l = (HphlList*)p;
   if (l->count == l->capacity) hphl_list_grow(l);
   l->items[l->count++] = v;
-  /* v pode ser ponteiro jovem num buffer promovido → barreira (card-gated) */
-  hphl_write_barrier_slow(p, &l->items[l->count - 1]);
+  /* v pode ser ponteiro jovem num buffer promovido → barreira (apenas se l for old) */
+  unsigned long long* hdr = (unsigned long long*)p - 2;
+  if (__builtin_expect((hdr[1] & (1ULL << 32)) != 0, 0)) {
+    hphl_write_barrier_slow(p, &l->items[l->count - 1]);
+  }
 }
 
 void hphl_list_add_f(void* p, double v) {

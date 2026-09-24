@@ -206,6 +206,7 @@ private:
 
   // M33/v2 Fase 2: roots transientes (espelha x64 register_slots+pop_roots).
   std::unordered_set<std::string> gcAwareFns_;
+  std::map<std::string, std::set<std::string>> callGraph_;
   bool canGc_ = true;
   void analyzeGcAwareFunctions(const HirProgram& hir);
   std::vector<std::string> gcRootSlots_; // allocas com GC-pointer (funcao corrente)
