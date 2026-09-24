@@ -860,7 +860,8 @@ static size_t gc_alloc_threshold(void) {
     return gc_alloc_young_threshold;
 }
 
-static void gc_maybe_collect_on_alloc(void) {
+static inline void gc_maybe_collect_on_alloc(void) {
+    if (gc_count_young < GC_ALLOC_YOUNG_DEFAULT) return;
     size_t thr = gc_alloc_threshold();
     if (thr == 0) return;
     if (gc_in_collection) return;
@@ -1435,6 +1436,16 @@ static inline void hphl_fast_zero(void* p, size_t n) {
             "xorq %%rax, %%rax\n\t"
             "movq %%rax, (%0)\n\t"
             "movq %%rax, 8(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+        return;
+    }
+    if (n == 24) {
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            "movq %%rax, 16(%0)\n\t"
             : : "r"(p) : "rax", "memory"
         );
         return;

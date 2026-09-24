@@ -1,5 +1,5 @@
 ﻿{
-    "GeneratedAt":  "2026-09-24 16:23:18",
+    "GeneratedAt":  "2026-09-24 16:55:47",
     "Hardware":  {
                      "Cpu":  "Intel(R) Xeon(R) CPU E5-2640 v4 @ 2.40GHz",
                      "Cores":  10,
@@ -19,45 +19,45 @@
                     {
                         "Benchmark":  "01_physics_particles",
                         "Descricao":  "Simulacao 100k Particulas 3D (100 passos)",
-                        "CppGccMs":  94.9,
-                        "CppClangMs":  95.6,
-                        "HphlLlvmMs":  115,
-                        "HphlX64Ms":  348.9,
-                        "CSharpMs":  186,
-                        "JavaMs":  227.7,
-                        "RatioVsCppGcc":  0.83
+                        "CppGccMs":  95.8,
+                        "CppClangMs":  95.3,
+                        "HphlLlvmMs":  114.2,
+                        "HphlX64Ms":  344.7,
+                        "CSharpMs":  192.7,
+                        "JavaMs":  207.7,
+                        "RatioVsCppGcc":  0.84
                     },
                     {
                         "Benchmark":  "02_matrix_transforms",
                         "Descricao":  "2M Transformacoes Matriz 4x4",
-                        "CppGccMs":  30.1,
-                        "CppClangMs":  30.3,
-                        "HphlLlvmMs":  85,
-                        "HphlX64Ms":  166.1,
-                        "CSharpMs":  142.7,
-                        "JavaMs":  156.2,
-                        "RatioVsCppGcc":  0.35
+                        "CppGccMs":  29.4,
+                        "CppClangMs":  29,
+                        "HphlLlvmMs":  87.9,
+                        "HphlX64Ms":  168.7,
+                        "CSharpMs":  146.7,
+                        "JavaMs":  138.1,
+                        "RatioVsCppGcc":  0.33
                     },
                     {
                         "Benchmark":  "03_raytracer",
                         "Descricao":  "Raytracer 800x800 Esferas 3D",
-                        "CppGccMs":  25.9,
-                        "CppClangMs":  27,
-                        "HphlLlvmMs":  81.4,
-                        "HphlX64Ms":  367.3,
-                        "CSharpMs":  144,
-                        "JavaMs":  209.5,
-                        "RatioVsCppGcc":  0.32
+                        "CppGccMs":  25.8,
+                        "CppClangMs":  27.1,
+                        "HphlLlvmMs":  79.3,
+                        "HphlX64Ms":  391.9,
+                        "CSharpMs":  151.2,
+                        "JavaMs":  217.5,
+                        "RatioVsCppGcc":  0.33
                     },
                     {
                         "Benchmark":  "04_binary_trees",
                         "Descricao":  "Binary Trees Depth 14 (GC \u0026 Memory)",
-                        "CppGccMs":  746,
-                        "CppClangMs":  781,
-                        "HphlLlvmMs":  457.1,
+                        "CppGccMs":  741.4,
+                        "CppClangMs":  778.5,
+                        "HphlLlvmMs":  455.6,
                         "HphlX64Ms":  0,
-                        "CSharpMs":  265.1,
-                        "JavaMs":  214.1,
+                        "CSharpMs":  270.7,
+                        "JavaMs":  241.5,
                         "RatioVsCppGcc":  1.63
                     },
                     {
@@ -65,11 +65,11 @@
                         "Descricao":  "Mandelbrot 1200x1200 (Complex Float)",
                         "CppGccMs":  302.5,
                         "CppClangMs":  304.4,
-                        "HphlLlvmMs":  384.9,
-                        "HphlX64Ms":  1819.7,
-                        "CSharpMs":  439.3,
-                        "JavaMs":  434.4,
-                        "RatioVsCppGcc":  0.79
+                        "HphlLlvmMs":  353.8,
+                        "HphlX64Ms":  1821.7,
+                        "CSharpMs":  444.6,
+                        "JavaMs":  428.5,
+                        "RatioVsCppGcc":  0.86
                     }
                 ]
 }

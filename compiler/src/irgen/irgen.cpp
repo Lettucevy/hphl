@@ -164,11 +164,11 @@ std::string Irgen::llvmBinOp(BinOp op, const Type& t) {
   bool isFloat = t.kind == Type::Kind::Float;
   bool isUnsigned = t.kind == Type::Kind::UInt;
   switch (op) {
-    case BinOp::Add: return isFloat ? "fadd" : "add";
-    case BinOp::Sub: return isFloat ? "fsub" : "sub";
-    case BinOp::Mul: return isFloat ? "fmul" : "mul";
+    case BinOp::Add: return isFloat ? "fadd contract" : "add";
+    case BinOp::Sub: return isFloat ? "fsub contract" : "sub";
+    case BinOp::Mul: return isFloat ? "fmul contract" : "mul";
     case BinOp::Div:
-      if (isFloat) return "fdiv";
+      if (isFloat) return "fdiv contract";
       return isUnsigned ? "udiv" : "sdiv";
     case BinOp::Mod:
       return isUnsigned ? "urem" : "srem";
@@ -1000,7 +1000,11 @@ void Irgen::genFunction(const HirFunction& hf) {
     bool isRef = false;
     for (auto& rp : refParams) { if (rp.second == (int)i) { isRef = true; break; } }
     std::string pType = isRef ? ptrTo(llvmType(hf.params[i].second)) : llvmType(hf.params[i].second);
-    params += pType + " %." + hf.params[i].first;
+    std::string pAttrs = "";
+    if (hf.decl && i < hf.decl->params.size() && hf.decl->params[i]->byIn) {
+      pAttrs = " noalias nocapture readonly";
+    }
+    params += pType + pAttrs + " %." + hf.params[i].first;
   }
 
   std::string fnAttrs = "";
@@ -5207,14 +5211,17 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
   scanExpr = [&](const HirExpr* e, std::set<std::string>& callees, bool& directAlloc) {
     if (!e) return;
     switch (e->kind) {
-      case HirExprKind::New:
-      case HirExprKind::ArrayLit:
-      case HirExprKind::TupleLit:
-      case HirExprKind::OptCtor:
-      case HirExprKind::Lambda:
-      case HirExprKind::Spawn:
-        directAlloc = true;
+      case HirExprKind::New: {
+        const auto* n = static_cast<const HirNew*>(e);
+        if (sem_.classes().count(n->className) && sem_.classes().at(n->className).decl &&
+            sem_.classes().at(n->className).decl->isStruct) {
+          // Struct on stack (emitAllocaBytes) -> does not allocate from GC heap
+        } else {
+          directAlloc = true;
+        }
+        for (const auto& arg : n->args) scanExpr(arg.get(), callees, directAlloc);
         break;
+      }
       case HirExprKind::Binary: {
         const auto* b = static_cast<const HirBinary*>(e);
         if (b->type.kind == Type::Kind::String && b->op == BinOp::Add) directAlloc = true;
@@ -5302,7 +5309,12 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
           directAlloc = true;
         }
         if (vd->type.kind == Type::Kind::Class && !vd->init && !isInterfaceType(vd->type)) {
-          directAlloc = true;
+          if (sem_.classes().count(vd->type.name) && sem_.classes().at(vd->type.name).decl &&
+              sem_.classes().at(vd->type.name).decl->isStruct) {
+            // Struct on stack (emitAllocaBytes) -> does not allocate from GC heap
+          } else {
+            directAlloc = true;
+          }
         }
         if (vd->init) scanExpr(vd->init.get(), callees, directAlloc);
         break;
