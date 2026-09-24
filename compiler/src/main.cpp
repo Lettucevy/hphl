@@ -59,6 +59,8 @@ struct Options {
   std::string input;
   std::string output;
   std::string gcc;
+  std::string clang;   // Fase 2 (LTO): clang p/ emitir o bitcode do runtime
+  bool lto = false;    // Fase 2 (LTO): --lto funde runtime.bc ao módulo LLVM
   std::string backend;  // "ir" para LLVM IR textual, "llvm" para LLVM API
   int optLevel = 0;     // Milestone 4: 0 = sem otimização; 1..3 = -O1..-O3
   bool keepAsm = false;
@@ -98,6 +100,8 @@ void usage() {
       << "  -o <path>                Output executable or object path (default: <file>.exe)\n"
       << "  --backend <x64|llvm|ir>  Code generation backend (default: x64; ir emits .ll only, no executable)\n"
       << "  -O0, -O1, -O2, -O3       Optimization level for LLVM backend (default: -O0)\n"
+      << "  --lto                    Link-time optimization: merge runtime bitcode\n"
+      << "                           into the LLVM module (needs -O1+, native host only)\n"
       << "  --run                    Compile, link and execute the program immediately\n"
       << "  --keep-asm               Keep intermediate assembly (.s) or IR (.ll) file\n"
       << "  --no-link                Generate assembly/object without invoking linker\n"
@@ -238,6 +242,20 @@ std::string findGcc(const std::string& explicitPath) {
   return "gcc"; // confia no PATH
 }
 
+// Fase 2 (LTO): clang para emitir o bitcode do runtime (clang -emit-llvm).
+std::string findClang(const std::string& explicitPath) {
+  if (!explicitPath.empty() && fileExists(explicitPath)) return explicitPath;
+  const char* candidates[] = {
+      "C:\\msys64\\ucrt64\\bin\\clang.exe",
+      "C:\\msys64\\mingw64\\bin\\clang.exe",
+      nullptr,
+  };
+  for (int i = 0; candidates[i]; i++) {
+    if (fileExists(candidates[i])) return candidates[i];
+  }
+  return "clang"; // confia no PATH
+}
+
 // M10.5: linker WebAssembly para o passo --target wasm* (lld do LLVM)
 // L5 (Sprint 5): descoberta cross-platform via `where` (Windows) / `which` (Unix)
 // ou diretorios comuns do LLVM/MSYS2.
@@ -364,6 +382,41 @@ std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime)
   return obj;
 }
 
+// Fase 2 (LTO): runtime.bc — o mesmo TU do runtime compilado pelo clang com
+// -emit-llvm, cacheado ao lado do main.c e invalidado por mtime (mesmas
+// dependências do runtime.o). Usado para fundir ao módulo LLVM do usuário.
+std::string ensureRuntimeBc(const std::string& clang, const std::string& runtime) {
+  if (runtime.empty()) return "";
+  std::string bc = runtime.substr(0, runtime.size() - 2) + ".bc"; // main.c → main.bc
+  long long mBc = fileMtime(bc);
+  std::string runtimeDir = dirOf(runtime);
+  std::vector<std::string> runtimeDeps = {
+      runtimeDir + hphl::pathSep() + "runtime_api.h",
+      runtimeDir + hphl::pathSep() + "runtime.h",
+      runtimeDir + hphl::pathSep() + "core" + hphl::pathSep() + "core.c",
+      runtimeDir + hphl::pathSep() + "strings" + hphl::pathSep() + "strings.c",
+      runtimeDir + hphl::pathSep() + "concurrency" + hphl::pathSep() + "concurrency.c",
+      runtimeDir + hphl::pathSep() + "collections" + hphl::pathSep() + "collections.c",
+      runtimeDir + hphl::pathSep() + "debug" + hphl::pathSep() + "debug.c",
+      runtimeDir + hphl::pathSep() + "alloc" + hphl::pathSep() + "alloc.c",
+      runtimeDir + hphl::pathSep() + "gc" + hphl::pathSep() + "gc.c",
+      runtimeDir + hphl::pathSep() + "img" + hphl::pathSep() + "img.c",
+      runtimeDir + hphl::pathSep() + "net" + hphl::pathSep() + "socket.c",
+      runtimeDir + hphl::pathSep() + "mem" + hphl::pathSep() + "mem.c",
+  };
+  bool runtimeChanged = mBc < 0 || fileMtime(runtime) > mBc || fileMtime(clang) > mBc;
+  for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mBc;
+  if (runtimeChanged) {
+    std::string cmd = "\"" + clang + "\" -emit-llvm -O3 -march=native -mavx2 -c \"" + runtime + "\" -o \"" + bc + "\"";
+    if (run(cmd) != 0) {
+      std::cerr << "hphlc: --lto: falha ao emitir o bitcode do runtime em '" << bc << "'\n";
+      return "";
+    }
+    return bc;
+  }
+  return bc;
+}
+
 bool parseArgs(int argc, char** argv, Options& opts) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -379,6 +432,11 @@ bool parseArgs(int argc, char** argv, Options& opts) {
     } else if (a == "--gcc") {
       if (i + 1 >= argc) return false;
       opts.gcc = argv[++i];
+    } else if (a == "--clang") {
+      if (i + 1 >= argc) return false;
+      opts.clang = argv[++i];
+    } else if (a == "--lto") {
+      opts.lto = true;
     } else if (a == "--no-link") {
       opts.noLink = true;
     } else if (a == "--run") {
@@ -518,7 +576,15 @@ int compileSourceToObj(const std::string& src, const Options& optsIn,
     hphl::Irgen irgen(sem, src, opts.debug);
     std::string irText = irgen.generate();
     std::string lerr;
-    if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr, opts.target)) {
+    // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
+    std::string runtimeBc;
+    if (opts.lto && opts.backend == "llvm" && opts.target.empty() && opts.optLevel > 0) {
+      runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime());
+      if (runtimeBc.empty()) { errOut = "--lto: bitcode do runtime indisponível"; return 1; }
+    } else if (opts.lto && opts.backend == "llvm") {
+      std::cerr << "hphlc: aviso: --lto ignorado (exige backend llvm nativo com -O1+)\n";
+    }
+    if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr, opts.target, runtimeBc)) {
       errOut = "backend LLVM: " + lerr;
       return 1;
     }
@@ -711,6 +777,10 @@ Options projectOptsToOptions(const Options& base, const std::string& optsStr) {
       p.debug = true;
     } else if (a == "--target" && i + 1 < toks.size()) {
       p.target = toks[++i];
+    } else if (a == "--lto") {
+      p.lto = true;
+    } else if (a == "--clang" && i + 1 < toks.size()) {
+      p.clang = toks[++i];
     }
   }
   return p;
@@ -1437,7 +1507,18 @@ int main(int argc, char** argv) {
         }
         std::string objPath = dirOf(outBase) + sep + baseOf(opts.input) + ".tmp.o";
         std::string lerr;
-        if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr)) {
+        // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
+        std::string runtimeBc;
+        if (opts.lto && opts.target.empty() && opts.optLevel > 0) {
+          runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime());
+          if (runtimeBc.empty()) {
+            std::cerr << "hphlc: --lto: bitcode do runtime indisponível\n";
+            return 1;
+          }
+        } else if (opts.lto) {
+          std::cerr << "hphlc: aviso: --lto ignorado (exige backend llvm nativo com -O1+)\n";
+        }
+        if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr, opts.target, runtimeBc)) {
           std::cerr << "hphlc: backend LLVM: " << lerr << "\n";
           return 1;
         }

@@ -9,9 +9,11 @@
 
 #include "llvmapi.h"
 #include <llvm-c/Analysis.h>
+#include <llvm-c/BitReader.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/ErrorHandling.h>
 #include <llvm-c/IRReader.h>
+#include <llvm-c/Linker.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
 // C++ API para o pass manager: o LLVMRunPasses (C API) crasha (0xC0000005)
@@ -24,9 +26,84 @@
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Target/TargetMachine.h"
 #include <map>
+#include <set>
 #include <string>
 
 namespace hphl {
+
+// Fase 2 (LTO): linka o bitcode do runtime ao módulo do usuário e
+// internaliza os símbolos definidos pelo runtime. Retorna true + ltoMerged
+// em caso de sucesso. Exige optLevel > 0: o Irgen emite agregados de struct
+// na pilha com retorno de ponteiro interno + alwaysinline, o que só é
+// válido após o AlwaysInlinerPass (em -O0 o ponteiro pendurado escapa).
+static bool linkRuntimeBitcode(LLVMModuleRef userMod, LLVMContextRef ctx,
+                               const std::string& bcPath, std::string& err) {
+  LLVMMemoryBufferRef buf = nullptr;
+  char* msg = nullptr;
+  if (LLVMCreateMemoryBufferWithContentsOfFile(bcPath.c_str(), &buf, &msg)) {
+    err = std::string("lto: não foi possível ler o bitcode '") + bcPath + "'" +
+          (msg ? std::string(": ") + msg : "");
+    if (msg) LLVMDisposeMessage(msg);
+    return false;
+  }
+  LLVMModuleRef rtMod = nullptr;
+  if (LLVMGetBitcodeModuleInContext2(ctx, buf, &rtMod)) {
+    err = "lto: bitcode inválido em '" + bcPath +
+          "' (apague o .bc e recompile)";
+    LLVMDisposeMemoryBuffer(buf);
+    return false;
+  }
+  // Nomes definidos pelo runtime (para internalizar após o link). "main"
+  // nunca vem do runtime, mas é excluído por segurança.
+  std::set<std::string> rtFuncs;
+  for (LLVMValueRef f = LLVMGetFirstFunction(rtMod); f;
+       f = LLVMGetNextFunction(f)) {
+    if (LLVMIsDeclaration(f)) continue;
+    const char* n = LLVMGetValueName(f);
+    if (n && *n && std::string(n) != "main") rtFuncs.insert(n);
+  }
+  std::set<std::string> rtGlobals;
+  for (LLVMValueRef g = LLVMGetFirstGlobal(rtMod); g;
+       g = LLVMGetNextGlobal(g)) {
+    LLVMLinkage l = LLVMGetLinkage(g);
+    if (l == LLVMExternalLinkage || l == LLVMCommonLinkage) {
+      const char* n = LLVMGetValueName(g);
+      if (n && *n && std::string(n) != "main") rtGlobals.insert(n);
+    }
+  }
+  std::set<std::string> rtAliases;
+  for (LLVMValueRef a = LLVMGetFirstGlobalAlias(rtMod); a;
+       a = LLVMGetNextGlobalAlias(a)) {
+    if (LLVMIsDeclaration(a)) continue;
+    const char* n = LLVMGetValueName(a);
+    if (n && *n) rtAliases.insert(n);
+  }
+  // Alinha triple/layout do usuário aos do runtime (toolchain mingw-gnu)
+  // ANTES do link; o módulo do Irgen declara triple msvc por padrão.
+  const char* rtTriple = LLVMGetTarget(rtMod);
+  const char* rtDL = LLVMGetDataLayoutStr(rtMod);
+  if (rtTriple && *rtTriple) LLVMSetTarget(userMod, rtTriple);
+  if (rtDL && *rtDL) LLVMSetDataLayout(userMod, rtDL);
+  if (LLVMLinkModules2(userMod, rtMod)) {
+    err = "lto: falha ao linkar o bitcode '" + bcPath + "' ao módulo";
+    return false;
+  }
+  // Internaliza o que veio do runtime: o .o fundido continua linkável
+  // junto ao runtime.o tradicional, sem símbolos duplicados.
+  for (const auto& n : rtFuncs) {
+    LLVMValueRef f = LLVMGetNamedFunction(userMod, n.c_str());
+    if (f && !LLVMIsDeclaration(f)) LLVMSetLinkage(f, LLVMInternalLinkage);
+  }
+  for (const auto& n : rtGlobals) {
+    LLVMValueRef g = LLVMGetNamedGlobal(userMod, n.c_str());
+    if (g && !LLVMIsDeclaration(g)) LLVMSetLinkage(g, LLVMInternalLinkage);
+  }
+  for (const auto& n : rtAliases) {
+    LLVMValueRef a = LLVMGetNamedGlobalAlias(userMod, n.c_str(), n.size());
+    if (a && !LLVMIsDeclaration(a)) LLVMSetLinkage(a, LLVMInternalLinkage);
+  }
+  return true;
+}
 
 // Milestone 4: roda o pipeline default<O1..O3> do pass manager C++ do LLVM
 static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLevel, std::string& err) {
@@ -75,11 +152,15 @@ static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLe
 
 bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
                         int optLevel, std::string& err,
-                        const std::string& targetTriple) {
+                        const std::string& targetTriple,
+                        const std::string& runtimeBcPath) {
   // inicializa o target nativo (x86-64) — na C API do LLVM 22 os inits
   // por-target ficam atrás das macros LLVM_NATIVE_TARGET*
   LLVMInitializeNativeTarget();
   LLVMInitializeNativeAsmPrinter();
+  // Fase 2 (LTO): o runtime fundido contém inline asm (zeroing/cópia AVX2);
+  // a emissão precisa do asm parser nativo para processá-lo.
+  LLVMInitializeNativeAsmParser();
   if (!targetTriple.empty()) {
     // M10.5: alvos de cross-compilation compilados dentro do libLLVM-22
     // (llvm-config --targets-built confirma AArch64 e WebAssembly); a ordem
@@ -127,11 +208,56 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     return false;
   }
 
+  // Fase 2 (LTO): funde o bitcode do runtime antes de otimizar, de modo
+  // que o AlwaysInlinerPass + O1..O3 enxerguem os corpos dos fast-paths.
+  bool ltoMerged = false;
+  if (!runtimeBcPath.empty()) {
+    if (!targetTriple.empty()) {
+      err = "lto: --lto não é suportado com --target (cross-compilation)";
+      LLVMDisposeModule(mod);
+      LLVMContextDispose(ctx);
+      return false;
+    }
+    if (optLevel <= 0) {
+      err = "lto: --lto exige -O1 ou superior "
+            "(agregados de pilha exigem o AlwaysInlinerPass)";
+      LLVMDisposeModule(mod);
+      LLVMContextDispose(ctx);
+      return false;
+    }
+    if (!linkRuntimeBitcode(mod, ctx, runtimeBcPath, err)) {
+      LLVMDisposeModule(mod);
+      LLVMContextDispose(ctx);
+      return false;
+    }
+    ltoMerged = true;
+    if (LLVMVerifyModule(mod, LLVMReturnStatusAction, &msg)) {
+      err = msg ? msg : "IR inválido após o link LTO";
+      if (msg) LLVMDisposeMessage(msg);
+      LLVMDisposeModule(mod);
+      LLVMContextDispose(ctx);
+      return false;
+    }
+  }
+
   // M10.5: triple do host ou de cross-compilation (--target); a normalização
-  // cobre formas curtas como 'aarch64-linux-gnu' e 'wasm32'
-  char* triple = targetTriple.empty() ? LLVMGetDefaultTargetTriple()
-                                      : LLVMNormalizeTargetTriple(
-                                            targetTriple.c_str());
+  // cobre formas curtas como 'aarch64-linux-gnu' e 'wasm32'.
+  // Com LTO, o triple já foi alinhado ao do runtime (mingw-gnu) no link.
+  char* triple = nullptr;
+  if (ltoMerged) {
+    const char* t = LLVMGetTarget(mod);
+    triple = t ? LLVMCreateMessage(t) : nullptr;
+    if (!triple) {
+      err = "lto: módulo fundido sem target triple";
+      LLVMDisposeModule(mod);
+      LLVMContextDispose(ctx);
+      return false;
+    }
+  } else {
+    triple = targetTriple.empty() ? LLVMGetDefaultTargetTriple()
+                                  : LLVMNormalizeTargetTriple(
+                                        targetTriple.c_str());
+  }
   if (!triple) {
     err = "triple inválida: '" + targetTriple + "'";
     LLVMDisposeModule(mod);

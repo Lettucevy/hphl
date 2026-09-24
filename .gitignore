@@ -19,6 +19,9 @@ compiler/build/
 # LLVM IR gerado pelo backend (--backend ir/llvm)
 *.ll
 
+# Bitcode do runtime p/ --lto (cache como o runtime.o)
+*.bc
+
 # Saída da suite de testes
 tests/_out/
 tests/_out_ir/
