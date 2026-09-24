@@ -1,0 +1,56 @@
+module window.Events;
+
+public int EVENT_NONE() { return 0; }
+public int EVENT_WINDOW_CLOSE() { return 1; }
+public int EVENT_WINDOW_RESIZE() { return 2; }
+public int EVENT_KEY_DOWN() { return 3; }
+public int EVENT_KEY_UP() { return 4; }
+public int EVENT_MOUSE_MOVE() { return 5; }
+public int EVENT_MOUSE_DOWN() { return 6; }
+public int EVENT_MOUSE_UP() { return 7; }
+public int EVENT_MOUSE_SCROLL() { return 8; }
+public int EVENT_CHAR_INPUT() { return 9; }
+
+public struct Event {
+  public int type;
+  public int param1;
+  public int param2;
+  public int param3;
+  public double fparam;
+
+  public Event(int type, int p1, int p2, int p3, double fp) {
+    this.type = type;
+    this.param1 = p1;
+    this.param2 = p2;
+    this.param3 = p3;
+    this.fparam = fp;
+  }
+
+  public static Event Empty() {
+    return new Event(0, 0, 0, 0, 0.0);
+  }
+
+  public static Event Close() {
+    return new Event(1, 0, 0, 0, 0.0);
+  }
+
+  public static Event Resize(int width, int height) {
+    return new Event(2, width, height, 0, 0.0);
+  }
+
+  public static Event Key(bool isDown, int keyCode) {
+    return new Event(isDown ? 3 : 4, keyCode, 0, 0, 0.0);
+  }
+
+  public static Event MouseMove(int x, int y) {
+    return new Event(5, x, y, 0, 0.0);
+  }
+
+  public static Event MouseButton(bool isDown, int button, int x, int y) {
+    return new Event(isDown ? 6 : 7, button, x, y, 0.0);
+  }
+
+  public static Event Scroll(double delta) {
+    return new Event(8, 0, 0, 0, delta);
+  }
+}

@@ -1,0 +1,71 @@
+module vulkan.VkTypes;
+
+// Vulkan Results
+public int VK_SUCCESS() { return 0; }
+public int VK_NOT_READY() { return 1; }
+public int VK_TIMEOUT() { return 2; }
+public int VK_EVENT_SET() { return 3; }
+public int VK_EVENT_RESET() { return 4; }
+public int VK_INCOMPLETE() { return 5; }
+
+// Structure Types
+public int VK_STRUCTURE_TYPE_APPLICATION_INFO() { return 0; }
+public int VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO() { return 1; }
+public int VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO() { return 2; }
+public int VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO() { return 3; }
+public int VK_STRUCTURE_TYPE_SUBMIT_INFO() { return 4; }
+public int VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO() { return 5; }
+public int VK_STRUCTURE_TYPE_FENCE_CREATE_INFO() { return 8; }
+public int VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO() { return 9; }
+public int VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO() { return 12; }
+public int VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO() { return 14; }
+public int VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO() { return 15; }
+public int VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO() { return 16; }
+public int VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO() { return 18; }
+public int VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO() { return 19; }
+public int VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO() { return 20; }
+public int VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO() { return 22; }
+public int VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO() { return 23; }
+public int VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO() { return 24; }
+public int VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO() { return 26; }
+public int VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO() { return 30; }
+public int VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO() { return 38; }
+public int VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO() { return 39; }
+public int VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO() { return 40; }
+public int VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO() { return 42; }
+public int VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO() { return 43; }
+public int VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR() { return 1000001000; }
+public int VK_STRUCTURE_TYPE_PRESENT_INFO_KHR() { return 1000001001; }
+public int VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR() { return 1000009000; }
+
+// Buffer Usage Flags
+public int VK_BUFFER_USAGE_TRANSFER_SRC_BIT() { return 1; }
+public int VK_BUFFER_USAGE_TRANSFER_DST_BIT() { return 2; }
+public int VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT() { return 16; }
+public int VK_BUFFER_USAGE_STORAGE_BUFFER_BIT() { return 32; }
+public int VK_BUFFER_USAGE_INDEX_BUFFER_BIT() { return 64; }
+public int VK_BUFFER_USAGE_VERTEX_BUFFER_BIT() { return 128; }
+
+// Memory Properties
+public int VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT() { return 1; }
+public int VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT() { return 2; }
+public int VK_MEMORY_PROPERTY_HOST_COHERENT_BIT() { return 4; }
+
+// Pipeline Stages
+public int VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT() { return 1; }
+public int VK_PIPELINE_STAGE_VERTEX_INPUT_BIT() { return 4; }
+public int VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT() { return 1024; }
+
+// Formats
+public int VK_FORMAT_R8G8B8A8_UNORM() { return 37; }
+public int VK_FORMAT_B8G8R8A8_UNORM() { return 44; }
+public int VK_FORMAT_D32_SFLOAT() { return 126; }
+public int VK_COLOR_SPACE_SRGB_NONLINEAR_KHR() { return 0; }
+public int VK_PRESENT_MODE_FIFO_KHR() { return 2; }
+public int VK_PRESENT_MODE_MAILBOX_KHR() { return 1; }
+
+// Image Layouts
+public int VK_IMAGE_LAYOUT_UNDEFINED() { return 0; }
+public int VK_IMAGE_LAYOUT_GENERAL() { return 1; }
+public int VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL() { return 2; }
+public int VK_IMAGE_LAYOUT_PRESENT_SRC_KHR() { return 1000001002; }

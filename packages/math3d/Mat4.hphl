@@ -1,0 +1,194 @@
+module math3d.Mat4;
+
+import math3d.Vec3;
+import math3d.Vec4;
+
+public struct Mat4 {
+  public double m00; public double m01; public double m02; public double m03;
+  public double m10; public double m11; public double m12; public double m13;
+  public double m20; public double m21; public double m22; public double m23;
+  public double m30; public double m31; public double m32; public double m33;
+
+  public Mat4(
+    double m00, double m01, double m02, double m03,
+    double m10, double m11, double m12, double m13,
+    double m20, double m21, double m22, double m23,
+    double m30, double m31, double m32, double m33
+  ) {
+    this.m00 = m00; this.m01 = m01; this.m02 = m02; this.m03 = m03;
+    this.m10 = m10; this.m11 = m11; this.m12 = m12; this.m13 = m13;
+    this.m20 = m20; this.m21 = m21; this.m22 = m22; this.m23 = m23;
+    this.m30 = m30; this.m31 = m31; this.m32 = m32; this.m33 = m33;
+  }
+
+  public static Mat4 Identity() {
+    return new Mat4(
+      1.0, 0.0, 0.0, 0.0,
+      0.0, 1.0, 0.0, 0.0,
+      0.0, 0.0, 1.0, 0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 Translation(Vec3 v) {
+    return new Mat4(
+      1.0, 0.0, 0.0, v.x,
+      0.0, 1.0, 0.0, v.y,
+      0.0, 0.0, 1.0, v.z,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 Scaling(Vec3 v) {
+    return new Mat4(
+      v.x, 0.0, 0.0, 0.0,
+      0.0, v.y, 0.0, 0.0,
+      0.0, 0.0, v.z, 0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 RotationX(double rad) {
+    double s = sin(rad);
+    double c = cos(rad);
+    return new Mat4(
+      1.0, 0.0, 0.0, 0.0,
+      0.0, c,   -s,  0.0,
+      0.0, s,   c,   0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 RotationY(double rad) {
+    double s = sin(rad);
+    double c = cos(rad);
+    return new Mat4(
+      c,   0.0, s,   0.0,
+      0.0, 1.0, 0.0, 0.0,
+      -s,  0.0, c,   0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 RotationZ(double rad) {
+    double s = sin(rad);
+    double c = cos(rad);
+    return new Mat4(
+      c,   -s,  0.0, 0.0,
+      s,   c,   0.0, 0.0,
+      0.0, 0.0, 1.0, 0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 Perspective(double fovyRad, double aspect, double nearZ, double farZ) {
+    double f = 1.0 / tan(fovyRad * 0.5);
+    double range = nearZ - farZ;
+    return new Mat4(
+      f / aspect, 0.0,  0.0,                    0.0,
+      0.0,        -f,   0.0,                    0.0,
+      0.0,        0.0,  farZ / range,           (farZ * nearZ) / range,
+      0.0,        0.0,  -1.0,                   0.0
+    );
+  }
+
+  public static Mat4 Ortho(double left, double right, double bottom, double top, double nearZ, double farZ) {
+    double rl = right - left;
+    double tb = top - bottom;
+    double fn = farZ - nearZ;
+    return new Mat4(
+      2.0 / rl, 0.0,      0.0,       -(right + left) / rl,
+      0.0,      2.0 / tb, 0.0,       -(top + bottom) / tb,
+      0.0,      0.0,      -1.0 / fn, -nearZ / fn,
+      0.0,      0.0,      0.0,       1.0
+    );
+  }
+
+  public static Mat4 LookAt(Vec3 eye, Vec3 target, Vec3 up) {
+    Vec3 f = target.Sub(eye).Normalize();
+    Vec3 s = f.Cross(up).Normalize();
+    Vec3 u = s.Cross(f);
+
+    return new Mat4(
+      s.x,  s.y,  s.z,  -s.Dot(eye),
+      u.x,  u.y,  u.z,  -u.Dot(eye),
+      -f.x, -f.y, -f.z, f.Dot(eye),
+      0.0,  0.0,  0.0,  1.0
+    );
+  }
+
+  public Mat4 Mul(Mat4 o) {
+    return new Mat4(
+      this.m00*o.m00 + this.m01*o.m10 + this.m02*o.m20 + this.m03*o.m30,
+      this.m00*o.m01 + this.m01*o.m11 + this.m02*o.m21 + this.m03*o.m31,
+      this.m00*o.m02 + this.m01*o.m12 + this.m02*o.m22 + this.m03*o.m32,
+      this.m00*o.m03 + this.m01*o.m13 + this.m02*o.m23 + this.m03*o.m33,
+
+      this.m10*o.m00 + this.m11*o.m10 + this.m12*o.m20 + this.m13*o.m30,
+      this.m10*o.m01 + this.m11*o.m11 + this.m12*o.m21 + this.m13*o.m31,
+      this.m10*o.m02 + this.m11*o.m12 + this.m12*o.m22 + this.m13*o.m32,
+      this.m10*o.m03 + this.m11*o.m13 + this.m12*o.m23 + this.m13*o.m33,
+
+      this.m20*o.m00 + this.m21*o.m10 + this.m22*o.m20 + this.m23*o.m30,
+      this.m20*o.m01 + this.m21*o.m11 + this.m22*o.m21 + this.m23*o.m31,
+      this.m20*o.m02 + this.m21*o.m12 + this.m22*o.m22 + this.m23*o.m32,
+      this.m20*o.m03 + this.m21*o.m13 + this.m22*o.m23 + this.m23*o.m33,
+
+      this.m30*o.m00 + this.m31*o.m10 + this.m32*o.m20 + this.m33*o.m30,
+      this.m30*o.m01 + this.m31*o.m11 + this.m32*o.m21 + this.m33*o.m31,
+      this.m30*o.m02 + this.m31*o.m12 + this.m32*o.m22 + this.m33*o.m32,
+      this.m30*o.m03 + this.m31*o.m13 + this.m32*o.m23 + this.m33*o.m33
+    );
+  }
+
+  public Vec3 TransformPoint(Vec3 p) {
+    double w = this.m30*p.x + this.m31*p.y + this.m32*p.z + this.m33;
+    if (w == 0.0) w = 1.0;
+    double inv = 1.0 / w;
+    return new Vec3(
+      (this.m00*p.x + this.m01*p.y + this.m02*p.z + this.m03) * inv,
+      (this.m10*p.x + this.m11*p.y + this.m12*p.z + this.m13) * inv,
+      (this.m20*p.x + this.m21*p.y + this.m22*p.z + this.m23) * inv
+    );
+  }
+
+  public Vec3 TransformVector(Vec3 v) {
+    return new Vec3(
+      this.m00*v.x + this.m01*v.y + this.m02*v.z,
+      this.m10*v.x + this.m11*v.y + this.m12*v.z,
+      this.m20*v.x + this.m21*v.y + this.m22*v.z
+    );
+  }
+
+  public Mat4 Transpose() {
+    return new Mat4(
+      this.m00, this.m10, this.m20, this.m30,
+      this.m01, this.m11, this.m21, this.m31,
+      this.m02, this.m12, this.m22, this.m32,
+      this.m03, this.m13, this.m23, this.m33
+    );
+  }
+
+  // Serializa em formato coluna-maior (GLSL/Vulkan) como float32 (64 bytes)
+  public void WriteF32ColumnMajor(ptr dest) {
+    mem_poke_f32(dest, 0,  this.m00);
+    mem_poke_f32(dest, 4,  this.m10);
+    mem_poke_f32(dest, 8,  this.m20);
+    mem_poke_f32(dest, 12, this.m30);
+
+    mem_poke_f32(dest, 16, this.m01);
+    mem_poke_f32(dest, 20, this.m11);
+    mem_poke_f32(dest, 24, this.m21);
+    mem_poke_f32(dest, 28, this.m31);
+
+    mem_poke_f32(dest, 32, this.m02);
+    mem_poke_f32(dest, 36, this.m12);
+    mem_poke_f32(dest, 40, this.m22);
+    mem_poke_f32(dest, 44, this.m32);
+
+    mem_poke_f32(dest, 48, this.m03);
+    mem_poke_f32(dest, 52, this.m13);
+    mem_poke_f32(dest, 56, this.m23);
+    mem_poke_f32(dest, 60, this.m33);
+  }
+}

@@ -1,0 +1,122 @@
+module ui.Renderer;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.DrawList;
+
+extern "gdi32" ptr CreateCompatibleDC(ptr hdc);
+extern "gdi32" int DeleteDC(ptr hdc);
+extern "gdi32" ptr CreateDIBSection(ptr hdc, ptr pbmi, int usage, ptr ppvBits, ptr hSection, int offset);
+extern "gdi32" ptr SelectObject(ptr hdc, ptr hgdiobj);
+extern "gdi32" int DeleteObject(ptr hObject);
+extern "gdi32" int BitBlt(ptr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight, ptr hdcSrc, int nXSrc, int nYSrc, int dwRop);
+extern "user32" ptr GetDC(ptr hwnd);
+extern "user32" int ReleaseDC(ptr hwnd, ptr hdc);
+
+public class UIRenderer {
+  public ptr hdcMem;
+  public ptr hBitmap;
+  public ptr pixelBuffer;
+  public int width;
+  public int height;
+
+  public UIRenderer(int width, int height) {
+    this.width = width;
+    this.height = height;
+    this.hdcMem = null;
+    this.hBitmap = null;
+    this.pixelBuffer = null;
+    this.InitBuffer(width, height);
+  }
+
+  public void InitBuffer(int w, int h) {
+    this.width = w;
+    this.height = h;
+
+    ptr hdcScreen = GetDC(null);
+    this.hdcMem = CreateCompatibleDC(hdcScreen);
+
+    // BITMAPINFOHEADER (40 bytes)
+    ptr bmi = mem_alloc(44);
+    mem_zero(bmi, 44);
+    mem_poke_u32(bmi, 0, 40);         // biSize
+    mem_poke_i32(bmi, 4, w);          // biWidth
+    mem_poke_i32(bmi, 8, -h);         // biHeight (top-down)
+    mem_poke_u32(bmi, 12, 1 | (32 << 16)); // biPlanes (1) e biBitCount (32)
+    mem_poke_u32(bmi, 16, 0);         // BI_RGB
+
+    ptr ppBits = mem_alloc(8);
+    this.hBitmap = CreateDIBSection(this.hdcMem, bmi, 0, ppBits, null, 0);
+    this.pixelBuffer = mem_peek_ptr(ppBits, 0);
+
+    SelectObject(this.hdcMem, this.hBitmap);
+    ReleaseDC(null, hdcScreen);
+  }
+
+  public void Clear(Color bg) {
+    if (this.pixelBuffer == null) return;
+    int c = bg.PackABGR();
+    int total = this.width * this.height;
+    for (int i = 0; i < total; i++) {
+      mem_poke_u32(this.pixelBuffer, i * 4, c);
+    }
+  }
+
+  // Rasteriza os triângulos/retângulos do DrawList no framebuffer
+  public void RenderDrawList(DrawList dl) {
+    if (this.pixelBuffer == null) return;
+    int numIndices = dl.GetIndexCount();
+    ptr pIndices = dl.GetIndexBuffer();
+    ptr pVertices = dl.GetVertexBuffer();
+
+    int i = 0;
+    while (i < numIndices) {
+      int idx0 = mem_peek_u32(pIndices, (i + 0) * 4);
+      int idx1 = mem_peek_u32(pIndices, (i + 1) * 4);
+      int idx2 = mem_peek_u32(pIndices, (i + 2) * 4);
+      i += 3;
+
+      // Vértices (offset = idx * 20)
+      int off0 = idx0 * 20;
+      int off1 = idx1 * 20;
+      int off2 = idx2 * 20;
+
+      double x0 = mem_peek_f32(pVertices, off0 + 0);
+      double y0 = mem_peek_f32(pVertices, off0 + 4);
+      int col = mem_peek_u32(pVertices, off0 + 16);
+
+      double x1 = mem_peek_f32(pVertices, off1 + 0);
+      double y1 = mem_peek_f32(pVertices, off1 + 4);
+
+      double x2 = mem_peek_f32(pVertices, off2 + 0);
+      double y2 = mem_peek_f32(pVertices, off2 + 4);
+
+      // Bounding box do triângulo
+      int minX = (int)x0; if ((int)x1 < minX) minX = (int)x1; if ((int)x2 < minX) minX = (int)x2;
+      int maxX = (int)x0; if ((int)x1 > maxX) maxX = (int)x1; if ((int)x2 > maxX) maxX = (int)x2;
+      int minY = (int)y0; if ((int)y1 < minY) minY = (int)y1; if ((int)y2 < minY) minY = (int)y2;
+      int maxY = (int)y0; if ((int)y1 > maxY) maxY = (int)y1; if ((int)y2 > maxY) maxY = (int)y2;
+
+      if (minX < 0) minX = 0;
+      if (minY < 0) minY = 0;
+      if (maxX >= this.width) maxX = this.width - 1;
+      if (maxY >= this.height) maxY = this.height - 1;
+
+      // Rasterização por scanline / preenchimento rápido
+      for (int py = minY; py <= maxY; py++) {
+        int rowOffset = py * this.width * 4;
+        for (int px = minX; px <= maxX; px++) {
+          mem_poke_u32(this.pixelBuffer, rowOffset + px * 4, col);
+        }
+      }
+    }
+  }
+
+  // Blit final para a janela Win32
+  public void PresentToWindow(ptr hwnd) {
+    if (hwnd == null || this.hdcMem == null) return;
+    ptr hdcWindow = GetDC(hwnd);
+    BitBlt(hdcWindow, 0, 0, this.width, this.height, this.hdcMem, 0, 0, 13369376); // SRCCOPY = 0x00CC0020
+    ReleaseDC(hwnd, hdcWindow);
+  }
+}

@@ -1,0 +1,56 @@
+module math3d.Vec2;
+
+public struct Vec2 {
+  public double x;
+  public double y;
+
+  public Vec2(double x, double y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  public Vec2 Add(Vec2 o) {
+    return new Vec2(this.x + o.x, this.y + o.y);
+  }
+
+  public Vec2 Sub(Vec2 o) {
+    return new Vec2(this.x - o.x, this.y - o.y);
+  }
+
+  public Vec2 Mul(double s) {
+    return new Vec2(this.x * s, this.y * s);
+  }
+
+  public Vec2 Div(double s) {
+    if (s == 0.0) return new Vec2(0.0, 0.0);
+    double inv = 1.0 / s;
+    return new Vec2(this.x * inv, this.y * inv);
+  }
+
+  public double Dot(Vec2 o) {
+    return this.x * o.x + this.y * o.y;
+  }
+
+  public double LengthSq() {
+    return this.x * this.x + this.y * this.y;
+  }
+
+  public double Length() {
+    return sqrt(this.LengthSq());
+  }
+
+  public Vec2 Normalize() {
+    double l = this.Length();
+    if (l <= 0.000001) return new Vec2(0.0, 0.0);
+    double inv = 1.0 / l;
+    return new Vec2(this.x * inv, this.y * inv);
+  }
+
+  public double Distance(Vec2 o) {
+    return this.Sub(o).Length();
+  }
+
+  public Vec2 Lerp(Vec2 o, double t) {
+    return new Vec2(this.x + (o.x - this.x) * t, this.y + (o.y - this.y) * t);
+  }
+}

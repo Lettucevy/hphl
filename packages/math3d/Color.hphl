@@ -1,0 +1,65 @@
+module math3d.Color;
+
+public struct Color {
+  public double r;
+  public double g;
+  public double b;
+  public double a;
+
+  public Color(double r, double g, double b, double a) {
+    this.r = r;
+    this.g = g;
+    this.b = b;
+    this.a = a;
+  }
+
+  public static Color RGB(double r, double g, double b) {
+    return new Color(r, g, b, 1.0);
+  }
+
+  public static Color RGBA(double r, double g, double b, double a) {
+    return new Color(r, g, b, a);
+  }
+
+  public static Color White() { return new Color(1.0, 1.0, 1.0, 1.0); }
+  public static Color Black() { return new Color(0.0, 0.0, 0.0, 1.0); }
+  public static Color Red()   { return new Color(1.0, 0.0, 0.0, 1.0); }
+  public static Color Green() { return new Color(0.0, 1.0, 0.0, 1.0); }
+  public static Color Blue()  { return new Color(0.0, 0.0, 1.0, 1.0); }
+  public static Color Clear() { return new Color(0.0, 0.0, 0.0, 0.0); }
+
+  public int PackABGR() {
+    int ir = (int)(this.r * 255.0);
+    int ig = (int)(this.g * 255.0);
+    int ib = (int)(this.b * 255.0);
+    int ia = (int)(this.a * 255.0);
+    if (ir < 0) ir = 0; if (ir > 255) ir = 255;
+    if (ig < 0) ig = 0; if (ig > 255) ig = 255;
+    if (ib < 0) ib = 0; if (ib > 255) ib = 255;
+    if (ia < 0) ia = 0; if (ia > 255) ia = 255;
+
+    return (ia << 24) | (ib << 16) | (ig << 8) | ir;
+  }
+
+  public int PackRGBA() {
+    int ir = (int)(this.r * 255.0);
+    int ig = (int)(this.g * 255.0);
+    int ib = (int)(this.b * 255.0);
+    int ia = (int)(this.a * 255.0);
+    if (ir < 0) ir = 0; if (ir > 255) ir = 255;
+    if (ig < 0) ig = 0; if (ig > 255) ig = 255;
+    if (ib < 0) ib = 0; if (ib > 255) ib = 255;
+    if (ia < 0) ia = 0; if (ia > 255) ia = 255;
+
+    return (ir << 24) | (ig << 16) | (ib << 8) | ia;
+  }
+
+  public Color Lerp(Color target, double t) {
+    return new Color(
+      this.r + (target.r - this.r) * t,
+      this.g + (target.g - this.g) * t,
+      this.b + (target.b - this.b) * t,
+      this.a + (target.a - this.a) * t
+    );
+  }
+}

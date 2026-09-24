@@ -67,9 +67,21 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
   dirs.push_back(d1);
   std::string d2 = dirOf(mainFile_);
   if (canonicalPath(d2) != canonicalPath(d1)) dirs.push_back(d2);
+  if (std::find(dirs.begin(), dirs.end(), ".") == dirs.end()) {
+    dirs.push_back(".");
+  }
   for (const auto& sd : searchDirs_) {
     if (std::find(dirs.begin(), dirs.end(), sd) == dirs.end()) {
       dirs.push_back(sd);
+    }
+  }
+
+  // Auto-descoberta: subpasta 'packages' relativa ao arquivo atual ou projeto
+  size_t baseDirsCount = dirs.size();
+  for (size_t i = 0; i < baseDirsCount; i++) {
+    std::string pkgDir = dirs[i] + pathSep() + "packages";
+    if (std::find(dirs.begin(), dirs.end(), pkgDir) == dirs.end()) {
+      dirs.push_back(pkgDir);
     }
   }
 
@@ -78,7 +90,7 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
       std::string p = dir + pathSep() + n;
       if (fileExists(p)) return p;
     }
-    // Suporte a pacotes com lib.hphl ou entry especificado no manifesto
+    // Suporte a pacotes com lib.hphl ou entry especificado no manifesto (no próprio diretório)
     std::string toml = dir + pathSep() + "hphl.pkg.toml";
     std::string hpkg = dir + pathSep() + "package.hpkg";
     if (fileExists(toml) || fileExists(hpkg)) {
@@ -92,6 +104,25 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
         if (fileExists(libp)) return libp;
       }
     }
+    // Suporte a subpasta com o nome do pacote: dir/pkg/package.hpkg ou dir/pkg/lib.hphl
+    std::string subPkgDir = dir + pathSep() + imp.name;
+    std::string subToml = subPkgDir + pathSep() + "hphl.pkg.toml";
+    std::string subHpkg = subPkgDir + pathSep() + "package.hpkg";
+    if (fileExists(subToml) || fileExists(subHpkg)) {
+      PackageManifest m = loadManifest(subPkgDir);
+      if (m.valid) {
+        if (!m.entry.empty()) {
+          std::string ep = subPkgDir + pathSep() + m.entry;
+          if (fileExists(ep)) return ep;
+        }
+        std::string libp = subPkgDir + pathSep() + "lib.hphl";
+        if (fileExists(libp)) return libp;
+      }
+    }
+    std::string subLib = subPkgDir + pathSep() + "lib.hphl";
+    if (fileExists(subLib)) return subLib;
+    std::string subMain = subPkgDir + pathSep() + imp.name + ".hphl";
+    if (fileExists(subMain)) return subMain;
   }
   std::string searched;
   for (const auto& dir : dirs) searched += " '" + dir + "'";

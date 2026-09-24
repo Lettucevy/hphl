@@ -1,0 +1,183 @@
+module ui.Font;
+
+public double GetCharWidth(char c, double scale) {
+  return 6.0 * scale;
+}
+
+public double GetTextWidth(string text, double scale) {
+  return str_len(text) * 6.0 * scale;
+}
+
+public double GetTextHeight(double scale) {
+  return 9.0 * scale;
+}
+
+// Retorna máscara de 5 colunas para a linha row (0..6) do caractere ASCII c
+public int GetGlyphRow(char c, int row) {
+  int code = (int)c;
+
+  // Dígitos 0-9
+  if (code == 48) { // '0'
+    if (row == 0 || row == 6) return 14; // .###.
+    if (row == 1 || row == 5) return 17; // #...#
+    if (row == 2) return 19;             // #..##
+    if (row == 3) return 21;             // #.#.#
+    if (row == 4) return 25;             // ##..#
+    return 0;
+  }
+  if (code == 49) { // '1'
+    if (row == 0) return 4;
+    if (row == 1) return 12;
+    if (row >= 2 && row <= 5) return 4;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 50) { // '2'
+    if (row == 0) return 14;
+    if (row == 1) return 17;
+    if (row == 2) return 1;
+    if (row == 3) return 6;
+    if (row == 4) return 8;
+    if (row == 5) return 16;
+    if (row == 6) return 31;
+    return 0;
+  }
+  if (code >= 51 && code <= 57) { // 3..9
+    if (row == 0 || row == 6) return 14;
+    if (row == 3) return 14;
+    return 17;
+  }
+
+  // Letras maiúsculas
+  if (code >= 65 && code <= 90) {
+    if (code == 65) { // 'A'
+      if (row == 0) return 14;
+      if (row == 3) return 31;
+      return 17;
+    }
+    if (code == 66) { // 'B'
+      if (row == 0 || row == 3 || row == 6) return 30;
+      return 17;
+    }
+    if (code == 67) { // 'C'
+      if (row == 0 || row == 6) return 14;
+      return 16;
+    }
+    if (code == 68) { // 'D'
+      if (row == 0 || row == 6) return 30;
+      return 17;
+    }
+    if (code == 69) { // 'E'
+      if (row == 0 || row == 3 || row == 6) return 31;
+      return 16;
+    }
+    if (code == 70) { // 'F'
+      if (row == 0 || row == 3) return 31;
+      return 16;
+    }
+    if (code == 72) { // 'H'
+      if (row == 3) return 31;
+      return 17;
+    }
+    if (code == 73) { // 'I'
+      if (row == 0 || row == 6) return 14;
+      return 4;
+    }
+    if (code == 76) { // 'L'
+      if (row == 6) return 31;
+      return 16;
+    }
+    if (code == 79) { // 'O'
+      if (row == 0 || row == 6) return 14;
+      return 17;
+    }
+    if (code == 80) { // 'P'
+      if (row == 0 || row == 3) return 30;
+      if (row < 3) return 17;
+      return 16;
+    }
+    if (code == 83) { // 'S'
+      if (row == 0 || row == 3 || row == 6) return 14;
+      if (row < 3) return 16;
+      return 1;
+    }
+    if (code == 84) { // 'T'
+      if (row == 0) return 31;
+      return 4;
+    }
+    if (code == 88) { // 'X'
+      if (row == 0 || row == 6) return 17;
+      if (row == 1 || row == 5) return 10;
+      if (row == 2 || row == 4) return 4;
+      if (row == 3) return 4;
+      return 0;
+    }
+    // Padrão genérico de letra maiúscula
+    if (row == 0 || row == 6) return 14;
+    return 17;
+  }
+
+  // Letras minúsculas
+  if (code >= 97 && code <= 122) {
+    if (row < 2) return 0; // minúsculas ocupam linhas 2..6
+    if (row == 2 || row == 6) return 14;
+    if (row == 4) return 15;
+    return 17;
+  }
+
+  // Pontuação e símbolos
+  if (code == 32) return 0; // espaço
+  if (code == 46) { // '.'
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 44) { // ','
+    if (row == 5) return 4;
+    if (row == 6) return 8;
+    return 0;
+  }
+  if (code == 58) { // ':'
+    if (row == 2 || row == 5) return 4;
+    return 0;
+  }
+  if (code == 45) { // '-'
+    if (row == 3) return 14;
+    return 0;
+  }
+  if (code == 43) { // '+'
+    if (row == 3) return 31;
+    if (row == 1 || row == 2 || row == 4 || row == 5) return 4;
+    return 0;
+  }
+  if (code == 61) { // '='
+    if (row == 2 || row == 4) return 31;
+    return 0;
+  }
+  if (code == 95) { // '_'
+    if (row == 6) return 31;
+    return 0;
+  }
+  if (code == 47) { // '/'
+    if (row == 6) return 16;
+    if (row == 5) return 8;
+    if (row == 4) return 4;
+    if (row == 3) return 4;
+    if (row == 2) return 2;
+    if (row == 1) return 1;
+    return 0;
+  }
+  if (code == 60) { // '<'
+    if (row == 1 || row == 5) return 2;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 8;
+    return 0;
+  }
+  if (code == 62) { // '>'
+    if (row == 1 || row == 5) return 8;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 2;
+    return 0;
+  }
+
+  return 0;
+}

@@ -1,0 +1,18 @@
+{
+  "name": "math3d",
+  "version": "2.0.0",
+  "description": "High-performance 3D linear algebra and vector math library for HP-HL",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Vec2.hphl",
+    "Vec3.hphl",
+    "Vec4.hphl",
+    "Mat4.hphl",
+    "Quat.hphl",
+    "Ray.hphl",
+    "AABB.hphl",
+    "Color.hphl"
+  ],
+  "dependencies": []
+}

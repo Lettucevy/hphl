@@ -1,0 +1,184 @@
+module ui.Controls;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.Font;
+import ui.Context;
+
+public bool Button(UIContext ctx, string label, double width, double height) {
+  int id = ctx.NextId();
+  double textW = GetTextWidth(label, 1.0);
+  double textH = GetTextHeight(1.0);
+
+  double w = width;
+  double h = height;
+  if (w <= 0.0) w = textW + ctx.style.framePadding.x * 2.0;
+  if (h <= 0.0) h = textH + ctx.style.framePadding.y * 2.0;
+
+  Vec2 min = new Vec2(ctx.cursor.x, ctx.cursor.y);
+  Vec2 max = new Vec2(min.x + w, min.y + h);
+
+  bool hovered = ctx.IsHovered(min, max);
+  bool clicked = false;
+
+  if (hovered) {
+    ctx.hotId = id;
+    if (ctx.mouseClicked) {
+      ctx.activeId = id;
+    }
+  }
+
+  Color bg = ctx.style.buttonBg;
+  if (ctx.activeId == id) {
+    bg = ctx.style.buttonActive;
+    if (!ctx.mouseDown) {
+      if (hovered) {
+        clicked = true;
+      }
+      ctx.activeId = 0;
+    }
+  } else if (hovered) {
+    bg = ctx.style.buttonHovered;
+  }
+
+  // Desenha fundo do botão
+  ctx.drawList.AddRectFilled(min, max, bg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  // Centraliza texto
+  double tx = min.x + (w - textW) * 0.5;
+  double ty = min.y + (h - textH) * 0.5;
+  ctx.drawList.AddText(new Vec2(tx, ty), label, ctx.style.text, 1.0);
+
+  ctx.AdvanceCursor(w, h);
+  return clicked;
+}
+
+public void Label(UIContext ctx, string text) {
+  double textW = GetTextWidth(text, 1.0);
+  double textH = GetTextHeight(1.0);
+  Vec2 pos = new Vec2(ctx.cursor.x, ctx.cursor.y);
+
+  ctx.drawList.AddText(pos, text, ctx.style.text, 1.0);
+  ctx.AdvanceCursor(textW, textH);
+}
+
+public bool Checkbox(UIContext ctx, string label, bool checked) {
+  int id = ctx.NextId();
+  double size = 14.0;
+  Vec2 min = new Vec2(ctx.cursor.x, ctx.cursor.y);
+  Vec2 max = new Vec2(min.x + size, min.y + size);
+
+  double textW = GetTextWidth(label, 1.0);
+  Vec2 totalMax = new Vec2(max.x + ctx.style.itemSpacing.x + textW, max.y);
+
+  bool hovered = ctx.IsHovered(min, totalMax);
+  bool newState = checked;
+
+  if (hovered) {
+    ctx.hotId = id;
+    if (ctx.mouseClicked) {
+      newState = !checked;
+    }
+  }
+
+  Color bg = ctx.style.frameBg;
+  if (hovered) bg = ctx.style.frameHovered;
+
+  ctx.drawList.AddRectFilled(min, max, bg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  if (checked) {
+    Vec2 checkMin = new Vec2(min.x + 3.0, min.y + 3.0);
+    Vec2 checkMax = new Vec2(max.x - 3.0, max.y - 3.0);
+    ctx.drawList.AddRectFilled(checkMin, checkMax, ctx.style.highlight);
+  }
+
+  // Label ao lado
+  Vec2 tpos = new Vec2(max.x + ctx.style.itemSpacing.x, min.y + 2.0);
+  ctx.drawList.AddText(tpos, label, ctx.style.text, 1.0);
+
+  ctx.AdvanceCursor(size + ctx.style.itemSpacing.x + textW, size);
+  return newState;
+}
+
+public double SliderFloat(UIContext ctx, string label, double val, double minVal, double maxVal, double width) {
+  int id = ctx.NextId();
+  double w = width > 0.0 ? width : 160.0;
+  double h = 18.0;
+
+  Vec2 min = new Vec2(ctx.cursor.x, ctx.cursor.y);
+  Vec2 max = new Vec2(min.x + w, min.y + h);
+
+  bool hovered = ctx.IsHovered(min, max);
+  double newVal = val;
+
+  if (hovered && ctx.mouseClicked) {
+    ctx.activeId = id;
+  }
+
+  if (ctx.activeId == id) {
+    if (ctx.mouseDown) {
+      double frac = (ctx.mouseX - min.x) / w;
+      if (frac < 0.0) frac = 0.0;
+      if (frac > 1.0) frac = 1.0;
+      newVal = minVal + (maxVal - minVal) * frac;
+    } else {
+      ctx.activeId = 0;
+    }
+  }
+
+  // Fundo do slider
+  ctx.drawList.AddRectFilled(min, max, ctx.style.frameBg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  // Barra de progresso do valor
+  double range = maxVal - minVal;
+  double f = range > 0.0 ? (newVal - minVal) / range : 0.0;
+  if (f < 0.0) f = 0.0;
+  if (f > 1.0) f = 1.0;
+
+  Vec2 filledMax = new Vec2(min.x + w * f, max.y);
+  ctx.drawList.AddRectFilled(min, filledMax, ctx.style.highlight);
+
+  // Label do slider
+  double textW = GetTextWidth(label, 1.0);
+  Vec2 lpos = new Vec2(max.x + ctx.style.itemSpacing.x, min.y + 4.0);
+  ctx.drawList.AddText(lpos, label, ctx.style.text, 1.0);
+
+  ctx.AdvanceCursor(w + ctx.style.itemSpacing.x + textW, h);
+  return newVal;
+}
+
+public void ProgressBar(UIContext ctx, double fraction, double width, double height) {
+  double w = width > 0.0 ? width : 200.0;
+  double h = height > 0.0 ? height : 16.0;
+
+  Vec2 min = new Vec2(ctx.cursor.x, ctx.cursor.y);
+  Vec2 max = new Vec2(min.x + w, min.y + h);
+
+  double f = fraction;
+  if (f < 0.0) f = 0.0;
+  if (f > 1.0) f = 1.0;
+
+  ctx.drawList.AddRectFilled(min, max, ctx.style.frameBg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  if (f > 0.0) {
+    Vec2 fmax = new Vec2(min.x + w * f, max.y);
+    ctx.drawList.AddRectFilled(min, fmax, ctx.style.highlight);
+  }
+
+  ctx.AdvanceCursor(w, h);
+}
+
+public void Separator(UIContext ctx) {
+  Vec2 p1 = new Vec2(ctx.startX, ctx.cursor.y + 4.0);
+  Vec2 p2 = new Vec2(ctx.startX + ctx.windowWidth, ctx.cursor.y + 4.0);
+  ctx.drawList.AddLine(p1, p2, ctx.style.border, 1.0);
+  ctx.cursor.y += 9.0;
+}
+
+public void SameLine(UIContext ctx) {
+  ctx.sameLine = true;
+}

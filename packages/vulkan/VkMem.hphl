@@ -1,0 +1,140 @@
+module vulkan.VkMem;
+
+import vulkan.VkTypes;
+
+public ptr VkAllocAppInfo(string appName, int<64> apiVer) {
+  ptr p = mem_alloc(48);
+  mem_zero(p, 48);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_APPLICATION_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_ptr(p, 16, appName);
+  mem_poke_u32(p, 24, 1);
+  mem_poke_ptr(p, 32, null);
+  mem_poke_u32(p, 40, 1);
+  mem_poke_u32(p, 44, apiVer);
+  return p;
+}
+
+public ptr VkAllocInstCI(ptr appInfo, int extCount, ptr ppExt) {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, appInfo);
+  mem_poke_u32(p, 32, 0);
+  mem_poke_ptr(p, 40, null);
+  mem_poke_u32(p, 48, extCount);
+  mem_poke_ptr(p, 56, ppExt);
+  return p;
+}
+
+public ptr VkAllocWin32SurfaceCI(ptr hinst, ptr hwnd) {
+  ptr p = mem_alloc(40);
+  mem_zero(p, 40);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, hinst);
+  mem_poke_ptr(p, 32, hwnd);
+  return p;
+}
+
+public ptr VkAllocDevQueueCI(int qfi, ptr pPriority) {
+  ptr p = mem_alloc(40);
+  mem_zero(p, 40);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, qfi);
+  mem_poke_u32(p, 24, 1);
+  mem_poke_ptr(p, 32, pPriority);
+  return p;
+}
+
+public ptr VkAllocDevCI(ptr qci, int extCount, ptr ppExt) {
+  ptr p = mem_alloc(72);
+  mem_zero(p, 72);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_ptr(p, 24, qci);
+  mem_poke_u32(p, 32, 0);
+  mem_poke_ptr(p, 40, null);
+  mem_poke_u32(p, 48, extCount);
+  mem_poke_ptr(p, 56, ppExt);
+  mem_poke_ptr(p, 64, null);
+  return p;
+}
+
+public ptr VkAllocCommandPoolCI(int qfi) {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 2); // VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+  mem_poke_u32(p, 20, qfi);
+  return p;
+}
+
+public ptr VkAllocCommandBufferAI(ptr pool, int count) {
+  ptr p = mem_alloc(32);
+  mem_zero(p, 32);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_ptr(p, 16, pool);
+  mem_poke_u32(p, 24, 0); // VK_COMMAND_BUFFER_LEVEL_PRIMARY
+  mem_poke_u32(p, 28, count);
+  return p;
+}
+
+public ptr VkAllocCommandBufferBI() {
+  ptr p = mem_alloc(32);
+  mem_zero(p, 32);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, null);
+  return p;
+}
+
+public ptr VkAllocFenceCI(bool signaled) {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_FENCE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, signaled ? 1 : 0); // VK_FENCE_CREATE_SIGNALED_BIT
+  return p;
+}
+
+public ptr VkAllocSemaphoreCI() {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  return p;
+}
+
+public ptr VkAllocBufferCI(int<64> sizeBytes, int usage) {
+  ptr p = mem_alloc(56);
+  mem_zero(p, 56);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_i64(p, 24, sizeBytes);
+  mem_poke_u32(p, 32, usage);
+  mem_poke_u32(p, 36, 0); // VK_SHARING_MODE_EXCLUSIVE
+  return p;
+}
+
+public ptr VkAllocMemoryAI(int<64> sizeBytes, int memTypeIndex) {
+  ptr p = mem_alloc(32);
+  mem_zero(p, 32);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_i64(p, 16, sizeBytes);
+  mem_poke_u32(p, 24, memTypeIndex);
+  return p;
+}

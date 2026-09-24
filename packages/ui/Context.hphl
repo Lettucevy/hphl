@@ -1,0 +1,90 @@
+module ui.Context;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.DrawList;
+import ui.Style;
+
+public class UIContext {
+  public DrawList drawList;
+  public Style style;
+
+  public double mouseX;
+  public double mouseY;
+  public bool mouseDown;
+  public bool mouseClicked;
+  public bool prevMouseDown;
+
+  public Vec2 cursor;
+  public double startX;
+  public double startY;
+  public double windowWidth;
+  public double windowHeight;
+  public double lineHeight;
+  public bool sameLine;
+
+  public int hotId;
+  public int activeId;
+  public int idCounter;
+
+  public UIContext() {
+    this.drawList = new DrawList();
+    this.style = Style.Dark();
+    this.cursor = new Vec2(0.0, 0.0);
+    this.startX = 0.0;
+    this.startY = 0.0;
+    this.windowWidth = 0.0;
+    this.windowHeight = 0.0;
+    this.lineHeight = 20.0;
+    this.sameLine = false;
+
+    this.mouseX = 0.0;
+    this.mouseY = 0.0;
+    this.mouseDown = false;
+    this.mouseClicked = false;
+    this.prevMouseDown = false;
+
+    this.hotId = 0;
+    this.activeId = 0;
+    this.idCounter = 1;
+  }
+
+  public void BeginFrame(int mx, int my, bool isDown) {
+    this.mouseX = (double)mx;
+    this.mouseY = (double)my;
+    this.mouseDown = isDown;
+    this.mouseClicked = isDown && !this.prevMouseDown;
+    this.prevMouseDown = isDown;
+
+    this.drawList.Clear();
+    this.idCounter = 1;
+    this.hotId = 0;
+  }
+
+  public void EndFrame() {
+    if (!this.mouseDown) {
+      this.activeId = 0;
+    }
+  }
+
+  public int NextId() {
+    int id = this.idCounter;
+    this.idCounter += 1;
+    return id;
+  }
+
+  public bool IsHovered(Vec2 min, Vec2 max) {
+    return (this.mouseX >= min.x && this.mouseX <= max.x &&
+            this.mouseY >= min.y && this.mouseY <= max.y);
+  }
+
+  public void AdvanceCursor(double w, double h) {
+    if (this.sameLine) {
+      this.cursor.x += w + this.style.itemSpacing.x;
+      this.sameLine = false;
+    } else {
+      this.cursor.x = this.startX;
+      this.cursor.y += h + this.style.itemSpacing.y;
+    }
+  }
+}

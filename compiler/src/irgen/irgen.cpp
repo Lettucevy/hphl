@@ -1878,7 +1878,7 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
-    if (isStructType(curFnRetType_) && !curFnAlwaysInline_) {
+    if (isStructType(curFnRetType_)) {
       converted = genStructCopy(curFnRetType_, converted);
     }
     emitScopeReleases(excludeVar); // M33/v2 Fase 3: libera antes do pop e ret
@@ -3970,6 +3970,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         } else {
           arg = genHirExpr(c->args[i].get());
+          if (exprProducesI1(c->args[i].get())) {
+            std::string ext = newTemp();
+            out_ << "  " << ext << " = zext i1 " << arg << " to i8\n";
+            arg = ext;
+          }
           // struct por valor: cópia independente na callee se não for bloco fresco
           if (c->resolved && p < c->resolved->params.size() &&
               isStructType(c->resolved->params[p]->type) &&
@@ -4080,6 +4085,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
       }
       for (size_t i = start; i < c->args.size(); i++) {
         std::string arg = genHirExpr(c->args[i].get());
+        if (exprProducesI1(c->args[i].get())) {
+          std::string ext = newTemp();
+          out_ << "  " << ext << " = zext i1 " << arg << " to i8\n";
+          arg = ext;
+        }
         // struct por valor: cópia independente na callee se não for bloco fresco (params não incluem this)
         size_t pp = isMethod ? i - 1 : i;
         if (c->resolved && pp < c->resolved->params.size() &&
@@ -5861,10 +5871,11 @@ std::string Irgen::castPayloadFromI64(const std::string& v, const Type& t) {
 
 // estende um valor escalar para i64 (slot de env/payload de 8 bytes)
 std::string Irgen::extendToI64(const std::string& v, const Type& t) {
+  if (v == "null" || t.kind == Type::Kind::Void) return "0";
   std::string llvmTy = llvmType(t);
-  if (t.isPointer()) {
+  if (t.isPointer() || llvmTy == "ptr") {
     std::string tmp = newTemp();
-    out_ << "  " << tmp << " = ptrtoint " << llvmTy << " " << v << " to i64\n";
+    out_ << "  " << tmp << " = ptrtoint ptr " << v << " to i64\n";
     return tmp;
   }
   if (llvmTy == "i64") return v;

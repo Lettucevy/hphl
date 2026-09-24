@@ -1,0 +1,77 @@
+module sql.Statement;
+
+import sql.SQLite;
+
+public class Statement {
+  public ptr handle;
+
+  public Statement(ptr handle) {
+    this.handle = handle;
+  }
+
+  public void BindInt(int index, int val) {
+    if (this.handle != null) {
+      sqlite3_bind_int(this.handle, index, val);
+    }
+  }
+
+  public void BindDouble(int index, double val) {
+    if (this.handle != null) {
+      sqlite3_bind_double(this.handle, index, val);
+    }
+  }
+
+  public void BindString(int index, string val) {
+    if (this.handle != null) {
+      sqlite3_bind_text(this.handle, index, val, -1, null);
+    }
+  }
+
+  public void BindNull(int index) {
+    if (this.handle != null) {
+      sqlite3_bind_null(this.handle, index);
+    }
+  }
+
+  public int Step() {
+    if (this.handle == null) return -1;
+    return sqlite3_step(this.handle);
+  }
+
+  public bool Next() {
+    return this.Step() == SQLITE_ROW();
+  }
+
+  public void Reset() {
+    if (this.handle != null) {
+      sqlite3_reset(this.handle);
+    }
+  }
+
+  public void Finalize() {
+    if (this.handle != null) {
+      sqlite3_finalize(this.handle);
+      this.handle = null;
+    }
+  }
+
+  public int GetInt(int col) {
+    if (this.handle == null) return 0;
+    return sqlite3_column_int(this.handle, col);
+  }
+
+  public double GetDouble(int col) {
+    if (this.handle == null) return 0.0;
+    return sqlite3_column_double(this.handle, col);
+  }
+
+  public string GetString(int col) {
+    if (this.handle == null) return "";
+    return sqlite3_column_text(this.handle, col);
+  }
+
+  public int ColumnCount() {
+    if (this.handle == null) return 0;
+    return sqlite3_column_count(this.handle);
+  }
+}

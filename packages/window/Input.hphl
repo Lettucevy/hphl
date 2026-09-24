@@ -1,0 +1,98 @@
+module window.Input;
+
+// Códigos de teclas universais
+public int KEY_ESCAPE()    { return 27; }
+public int KEY_SPACE()     { return 32; }
+public int KEY_RETURN()    { return 13; }
+public int KEY_TAB()       { return 9; }
+public int KEY_BACKSPACE() { return 8; }
+public int KEY_LEFT()      { return 37; }
+public int KEY_UP()        { return 38; }
+public int KEY_RIGHT()     { return 39; }
+public int KEY_DOWN()      { return 40; }
+public int KEY_SHIFT()     { return 16; }
+public int KEY_CONTROL()   { return 17; }
+public int KEY_ALT()       { return 18; }
+
+public int KEY_A() { return 65; }
+public int KEY_B() { return 66; }
+public int KEY_C() { return 67; }
+public int KEY_D() { return 68; }
+public int KEY_E() { return 69; }
+public int KEY_F() { return 70; }
+public int KEY_G() { return 71; }
+public int KEY_H() { return 72; }
+public int KEY_I() { return 73; }
+public int KEY_J() { return 74; }
+public int KEY_K() { return 75; }
+public int KEY_L() { return 76; }
+public int KEY_M() { return 77; }
+public int KEY_N() { return 78; }
+public int KEY_O() { return 79; }
+public int KEY_P() { return 80; }
+public int KEY_Q() { return 81; }
+public int KEY_R() { return 82; }
+public int KEY_S() { return 83; }
+public int KEY_T() { return 84; }
+public int KEY_U() { return 85; }
+public int KEY_V() { return 86; }
+public int KEY_W() { return 87; }
+public int KEY_X() { return 88; }
+public int KEY_Y() { return 89; }
+public int KEY_Z() { return 90; }
+
+// Botões do mouse
+public int MOUSE_LEFT()   { return 0; }
+public int MOUSE_RIGHT()  { return 1; }
+public int MOUSE_MIDDLE() { return 2; }
+
+public class InputState {
+  public int mouseX;
+  public int mouseY;
+  public int deltaX;
+  public int deltaY;
+  public bool mouseLeft;
+  public bool mouseRight;
+  public bool mouseMiddle;
+  public double scrollDelta;
+  public ptr keyBuffer; // 256 bytes para rastrear estado de teclas
+
+  public InputState() {
+    this.mouseX = 0;
+    this.mouseY = 0;
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.mouseLeft = false;
+    this.mouseRight = false;
+    this.mouseMiddle = false;
+    this.scrollDelta = 0.0;
+    this.keyBuffer = mem_alloc(256);
+    mem_zero(this.keyBuffer, 256);
+  }
+
+  public void SetKeyDown(int vk, bool down) {
+    if (vk >= 0 && vk < 256) {
+      mem_poke_i32(this.keyBuffer, vk * 4, down ? 1 : 0);
+    }
+  }
+
+  public bool IsKeyDown(int vk) {
+    if (vk >= 0 && vk < 256) {
+      return mem_peek_i32(this.keyBuffer, vk * 4) != 0;
+    }
+    return false;
+  }
+
+  public void OnMouseMove(int newX, int newY) {
+    this.deltaX = newX - this.mouseX;
+    this.deltaY = newY - this.mouseY;
+    this.mouseX = newX;
+    this.mouseY = newY;
+  }
+
+  public void ResetFrame() {
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.scrollDelta = 0.0;
+  }
+}

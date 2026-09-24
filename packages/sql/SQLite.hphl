@@ -1,0 +1,33 @@
+module sql.SQLite;
+
+// Códigos de Retorno do SQLite
+public int SQLITE_OK() { return 0; }
+public int SQLITE_ROW() { return 100; }
+public int SQLITE_DONE() { return 101; }
+
+// Tipos de Coluna
+public int SQLITE_INTEGER() { return 1; }
+public int SQLITE_FLOAT() { return 2; }
+public int SQLITE_TEXT() { return 3; }
+public int SQLITE_BLOB() { return 4; }
+public int SQLITE_NULL() { return 5; }
+
+// FFI com sqlite3 (sqlite3.dll no Windows / libsqlite3.so no Linux)
+extern "sqlite3" int sqlite3_open(string filename, ptr ppDb);
+extern "sqlite3" int sqlite3_close(ptr db);
+extern "sqlite3" int sqlite3_prepare_v2(ptr db, string zSql, int nByte, ptr ppStmt, ptr pzTail);
+extern "sqlite3" int sqlite3_step(ptr stmt);
+extern "sqlite3" int sqlite3_reset(ptr stmt);
+extern "sqlite3" int sqlite3_finalize(ptr stmt);
+extern "sqlite3" int sqlite3_bind_int(ptr stmt, int idx, int val);
+extern "sqlite3" int sqlite3_bind_double(ptr stmt, int idx, double val);
+extern "sqlite3" int sqlite3_bind_text(ptr stmt, int idx, string val, int len, ptr dtor);
+extern "sqlite3" int sqlite3_bind_null(ptr stmt, int idx);
+extern "sqlite3" int sqlite3_column_count(ptr stmt);
+extern "sqlite3" int sqlite3_column_type(ptr stmt, int col);
+extern "sqlite3" string sqlite3_column_name(ptr stmt, int col);
+extern "sqlite3" int sqlite3_column_int(ptr stmt, int col);
+extern "sqlite3" double sqlite3_column_double(ptr stmt, int col);
+extern "sqlite3" string sqlite3_column_text(ptr stmt, int col);
+extern "sqlite3" string sqlite3_errmsg(ptr db);
+extern "sqlite3" int sqlite3_exec(ptr db, string sql, ptr callback, ptr arg, ptr errmsg);

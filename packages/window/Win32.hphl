@@ -1,0 +1,43 @@
+module window.Win32;
+
+extern "kernel32" ptr GetModuleHandleA(ptr name);
+extern "user32" int ShowWindow(ptr hwnd, int cmd);
+extern "user32" int UpdateWindow(ptr hwnd);
+extern "user32" ptr CreateWindowExA(int exStyle, string cls, string title, int style, int x, int y, int w, int h, ptr parent, ptr menu, ptr hinst, ptr param);
+extern "user32" int DestroyWindow(ptr hwnd);
+extern "user32" int PeekMessageA(ptr msg, ptr hwnd, int fmin, int fmax, int remove);
+extern "user32" int TranslateMessage(ptr msg);
+extern "user32" int DispatchMessageA(ptr msg);
+extern "user32" int GetAsyncKeyState(int vKey);
+extern "user32" int GetCursorPos(ptr point);
+extern "user32" int SetCursorPos(int x, int y);
+extern "user32" int ShowCursor(int show);
+extern "user32" int GetClientRect(ptr hwnd, ptr rect);
+extern "user32" int ClientToScreen(ptr hwnd, ptr point);
+extern "user32" int ScreenToClient(ptr hwnd, ptr point);
+extern "user32" int SetWindowTextA(ptr hwnd, string title);
+extern "user32" ptr GetDC(ptr hwnd);
+extern "user32" int ReleaseDC(ptr hwnd, ptr hdc);
+
+public ptr Win32GetModuleHandle() {
+  return GetModuleHandleA(null);
+}
+
+public ptr Win32CreateWindow(string title, int width, int height) {
+  ptr hinst = GetModuleHandleA(null);
+  // WS_OVERLAPPEDWINDOW (0x00CF0000) | WS_VISIBLE (0x10000000) = 0x10CF0000 (281993216)
+  // Ou classe "STATIC" com estilo popup/overlapped
+  int style = 13565952; // WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+  ptr hwnd = CreateWindowExA(0, "STATIC", title, style, -2147483648, -2147483648, width, height, null, null, hinst, null);
+  if (hwnd != null) {
+    ShowWindow(hwnd, 5); // SW_SHOW
+    UpdateWindow(hwnd);
+  }
+  return hwnd;
+}
+
+public void Win32DestroyWindow(ptr hwnd) {
+  if (hwnd != null) {
+    DestroyWindow(hwnd);
+  }
+}

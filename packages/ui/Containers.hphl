@@ -1,0 +1,105 @@
+module ui.Containers;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.Font;
+import ui.Context;
+
+public bool BeginWindow(UIContext ctx, string title, double x, double y, double w, double h) {
+  Vec2 min = new Vec2(x, y);
+  Vec2 max = new Vec2(x + w, y + h);
+
+  // Fundo da janela
+  ctx.drawList.AddRectFilled(min, max, ctx.style.windowBg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  // Barra de título (Header: 22px de altura)
+  double headerH = 22.0;
+  Vec2 headMin = min;
+  Vec2 headMax = new Vec2(max.x, min.y + headerH);
+  ctx.drawList.AddRectFilled(headMin, headMax, ctx.style.headerBg);
+  ctx.drawList.AddLine(new Vec2(headMin.x, headMax.y), headMax, ctx.style.border, 1.0);
+
+  // Texto do título
+  Vec2 tpos = new Vec2(headMin.x + 8.0, headMin.y + 6.0);
+  ctx.drawList.AddText(tpos, title, ctx.style.text, 1.0);
+
+  // Configura cursor para o conteúdo
+  ctx.startX = x + ctx.style.windowPadding.x;
+  ctx.startY = y + headerH + ctx.style.windowPadding.y;
+  ctx.cursor.x = ctx.startX;
+  ctx.cursor.y = ctx.startY;
+  ctx.windowWidth = w - ctx.style.windowPadding.x * 2.0;
+  ctx.windowHeight = h - headerH - ctx.style.windowPadding.y * 2.0;
+
+  return true;
+}
+
+public void EndWindow(UIContext ctx) {
+  // Conclui layout da janela atual
+}
+
+public void BeginPanel(UIContext ctx, double x, double y, double w, double h) {
+  Vec2 min = new Vec2(x, y);
+  Vec2 max = new Vec2(x + w, y + h);
+
+  ctx.drawList.AddRectFilled(min, max, ctx.style.panelBg);
+  ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  ctx.startX = x + ctx.style.windowPadding.x;
+  ctx.startY = y + ctx.style.windowPadding.y;
+  ctx.cursor.x = ctx.startX;
+  ctx.cursor.y = ctx.startY;
+  ctx.windowWidth = w - ctx.style.windowPadding.x * 2.0;
+  ctx.windowHeight = h - ctx.style.windowPadding.y * 2.0;
+}
+
+public void EndPanel(UIContext ctx) {
+}
+
+public void BeginMenuBar(UIContext ctx, double width) {
+  double h = 24.0;
+  Vec2 min = new Vec2(0.0, 0.0);
+  Vec2 max = new Vec2(width, h);
+
+  ctx.drawList.AddRectFilled(min, max, ctx.style.menuBarBg);
+  ctx.drawList.AddLine(new Vec2(0.0, h), max, ctx.style.border, 1.0);
+
+  ctx.startX = 8.0;
+  ctx.startY = 6.0;
+  ctx.cursor.x = ctx.startX;
+  ctx.cursor.y = ctx.startY;
+  ctx.sameLine = true;
+}
+
+public void EndMenuBar(UIContext ctx) {
+  ctx.sameLine = false;
+}
+
+public bool MenuItem(UIContext ctx, string label) {
+  int id = ctx.NextId();
+  double textW = GetTextWidth(label, 1.0);
+  double textH = GetTextHeight(1.0);
+  double w = textW + 12.0;
+  double h = 20.0;
+
+  Vec2 min = new Vec2(ctx.cursor.x, 2.0);
+  Vec2 max = new Vec2(min.x + w, min.y + h);
+
+  bool hovered = ctx.IsHovered(min, max);
+  bool clicked = false;
+
+  if (hovered) {
+    ctx.hotId = id;
+    ctx.drawList.AddRectFilled(min, max, ctx.style.buttonHovered);
+    if (ctx.mouseClicked) {
+      clicked = true;
+    }
+  }
+
+  Vec2 tpos = new Vec2(min.x + 6.0, min.y + 4.0);
+  ctx.drawList.AddText(tpos, label, ctx.style.text, 1.0);
+
+  ctx.cursor.x += w + 4.0;
+  return clicked;
+}

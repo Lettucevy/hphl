@@ -117,6 +117,7 @@ void usage() {
       << "  --jobs <N>               Parallel build jobs (0 = automatic)\n"
       << "  --task <name>            Compile specific task in project manifest\n"
       << "  --language <en|ptbr|es>  Language for compiler diagnostics and messages (default: en)\n"
+      << "  -I <dir>                 Add import search directory\n"
       << "  -v, --version            Display version information\n"
       << "  -h, --help               Display this help message\n";
 }
@@ -427,6 +428,11 @@ bool parseArgs(int argc, char** argv, Options& opts) {
     } else if (a == "-o") {
       if (i + 1 >= argc) return false;
       opts.output = argv[++i];
+    } else if (a == "-I") {
+      if (i + 1 >= argc) return false;
+      opts.depDirs.push_back(argv[++i]);
+    } else if (a.rfind("-I", 0) == 0 && a.size() > 2) {
+      opts.depDirs.push_back(a.substr(2));
     } else if (a == "--keep-asm") {
       opts.keepAsm = true;
     } else if (a == "--gcc") {
@@ -569,6 +575,9 @@ int compileSourceToObj(const std::string& src, const Options& optsIn,
   if (srcText.empty()) { errOut = hphl::messages().get("cli_empty_or_unreadable_source", {src}); std::cerr << errOut << "\n"; return 1; }
   hphl::Program prog;
   hphl::ImportLoader loader(src);
+  for (const auto& dd : opts.depDirs) {
+    loader.addSearchDir(dd);
+  }
   try { loader.load(src, prog); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); std::cerr << errOut << "\n"; return 1; }
   hphl::Semantic sem(&prog, src);
   try { sem.analyze(); sem.optimizeHir(); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); std::cerr << errOut << "\n"; return 1; }
@@ -855,6 +864,9 @@ int compileTask(BuildTask& t, const Options& baseOpts, const std::string& objRoo
     if (srcText.empty()) { errOut = hphl::messages().get("cli_empty_or_unreadable_source", {src}); return 1; }
     hphl::Program prog;
     hphl::ImportLoader loader(src);
+    for (const auto& dd : pOpts.depDirs) {
+      loader.addSearchDir(dd);
+    }
     try { loader.load(src, prog); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); return 1; }
     hphl::Semantic sem(&prog, src);
     try { sem.analyze(); sem.optimizeHir(); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); return 1; }
