@@ -447,8 +447,14 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
 /* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
  * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB). */
 #define HPHL_TC_CAP_PER_BIN 65536
-static HPHL_THREAD_LOCAL void* tc_bins[HPHL_TC_BIN_MAX][HPHL_TC_CAP_PER_BIN];
+static HPHL_THREAD_LOCAL void** tc_bins[HPHL_TC_BIN_MAX];
 static HPHL_THREAD_LOCAL size_t tc_len[HPHL_TC_BIN_MAX];
+
+static inline void tc_ensure_bin(int b) {
+    if (!tc_bins[b]) {
+        tc_bins[b] = (void**)malloc(sizeof(void*) * HPHL_TC_CAP_PER_BIN);
+    }
+}
 
 static int tc_bin_for(size_t nbytes) {
     /* nbytes = payload + header (total block size). */
@@ -460,6 +466,8 @@ static int tc_bin_for(size_t nbytes) {
     return -1;
 }
 static void tc_refill_bin(int b) {
+    tc_ensure_bin(b);
+    if (!tc_bins[b]) return;
     size_t payload_sz = (size_t)16 << b;
     size_t total_sz = payload_sz + 16;
     size_t batch = 2048;
@@ -480,7 +488,7 @@ void* hphl_tc_alloc(size_t n) {
     if (tc_len[b] == 0) {
         tc_refill_bin(b);
     }
-    return (tc_len[b] > 0) ? tc_bins[b][--tc_len[b]] : NULL;
+    return (tc_len[b] > 0 && tc_bins[b]) ? tc_bins[b][--tc_len[b]] : NULL;
 }
 /* M31 FIX: getenv por objeto no sweep era o gargalo real (getenv é lento
  * no Windows). Cache em static int lidos uma vez. */
@@ -499,7 +507,8 @@ void hphl_tc_free(void* payload, size_t n) {
     if (!payload) return;
     int b = tc_bin_for(n);
     if (b < 0) return;
-    if (tc_len[b] < HPHL_TC_CAP_PER_BIN) {
+    tc_ensure_bin(b);
+    if (tc_bins[b] && tc_len[b] < HPHL_TC_CAP_PER_BIN) {
         tc_bins[b][tc_len[b]++] = payload;
     }
 }

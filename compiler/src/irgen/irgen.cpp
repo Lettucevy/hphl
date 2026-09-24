@@ -164,11 +164,11 @@ std::string Irgen::llvmBinOp(BinOp op, const Type& t) {
   bool isFloat = t.kind == Type::Kind::Float;
   bool isUnsigned = t.kind == Type::Kind::UInt;
   switch (op) {
-    case BinOp::Add: return isFloat ? "fadd contract" : "add";
-    case BinOp::Sub: return isFloat ? "fsub contract" : "sub";
-    case BinOp::Mul: return isFloat ? "fmul contract" : "mul";
+    case BinOp::Add: return isFloat ? "fadd nnan ninf nsz contract" : "add";
+    case BinOp::Sub: return isFloat ? "fsub nnan ninf nsz contract" : "sub";
+    case BinOp::Mul: return isFloat ? "fmul nnan ninf nsz contract" : "mul";
     case BinOp::Div:
-      if (isFloat) return "fdiv contract";
+      if (isFloat) return "fdiv nnan ninf nsz contract";
       return isUnsigned ? "udiv" : "sdiv";
     case BinOp::Mod:
       return isUnsigned ? "urem" : "srem";
@@ -4584,7 +4584,16 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
     }
     // struct: cópia por valor (semântica de struct — bloco independente)
     if (isStructType(a->value->type)) {
-      if (a->target->kind == HirExprKind::Member || a->target->kind == HirExprKind::Index) {
+      if (a->target->kind == HirExprKind::Member) {
+        auto* mem = static_cast<const HirMember*>(a->target.get());
+        if (isStructType(mem->object->type)) {
+          if (!isFreshAlloc(a->value.get())) {
+            value = genStructStackCopy(a->value->type, value);
+          }
+        } else {
+          value = genStructCopy(a->value->type, value);
+        }
+      } else if (a->target->kind == HirExprKind::Index) {
         value = genStructCopy(a->value->type, value);
       } else if (!isFreshAlloc(a->value.get())) {
         value = genStructStackCopy(a->value->type, value);
