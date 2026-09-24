@@ -266,7 +266,7 @@ static inline int                hphl_hdr_gen(unsigned long long* hdr);
 static inline int gc_obj_alive_after_mark(unsigned long long* hdr, int has_roots);
 
 static int gc_is_registered(void* p) {
-    return gc_set_contains(p);
+    return hasGCHdr(p);
 }
 
 /* Percorre os slots de ponteiro de um objeto. Se o objeto tem classId,
@@ -446,14 +446,10 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
 #define HPHL_TC_BIN_MAX_SZ  2048
 /* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
  * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB). */
-#define HPHL_TC_CAP_PER_BIN 2048
-static void* tc_bins[HPHL_TC_BIN_MAX][HPHL_TC_CAP_PER_BIN];
-static size_t tc_len[HPHL_TC_BIN_MAX];
-static volatile int tc_lock = 0;
-static inline void tc_lock_acq(void) {
-    while (__sync_lock_test_and_set(&tc_lock, 1)) { /* spin */ }
-}
-static inline void tc_lock_rel(void) { __sync_lock_release(&tc_lock); }
+#define HPHL_TC_CAP_PER_BIN 16384
+static HPHL_THREAD_LOCAL void* tc_bins[HPHL_TC_BIN_MAX][HPHL_TC_CAP_PER_BIN];
+static HPHL_THREAD_LOCAL size_t tc_len[HPHL_TC_BIN_MAX];
+
 static int tc_bin_for(size_t nbytes) {
     /* nbytes = payload + header (total block size). */
     size_t s = 16;
@@ -466,10 +462,7 @@ static int tc_bin_for(size_t nbytes) {
 void* hphl_tc_alloc(size_t n) {
     int b = tc_bin_for(n);
     if (b < 0) return NULL;
-    tc_lock_acq();
-    void* hit = (tc_len[b] > 0) ? tc_bins[b][--tc_len[b]] : NULL;
-    tc_lock_rel();
-    return hit;
+    return (tc_len[b] > 0) ? tc_bins[b][--tc_len[b]] : NULL;
 }
 /* M31 FIX: getenv por objeto no sweep era o gargalo real (getenv é lento
  * no Windows). Cache em static int lidos uma vez. */
@@ -489,14 +482,11 @@ void hphl_tc_free(void* payload, size_t n) {
     if (gc_nocache_env()) { free((char*)payload - 16); return; }
     int b = tc_bin_for(n);
     if (b < 0) { free((char*)payload - 16); return; }
-    tc_lock_acq();
     if (tc_len[b] >= HPHL_TC_CAP_PER_BIN) {
-        tc_lock_rel();
         free((char*)payload - 16);
         return;
     }
     tc_bins[b][tc_len[b]++] = payload;
-    tc_lock_rel();
 }
 
 /* ==== MPS-inspired pool class dispatch =====================================
@@ -558,7 +548,7 @@ long long hphl_gc_stats_max_pause(void) { return gc_max_pause_ns; }
 long long hphl_gc_stats_last_freed(void) { return gc_last_freed; }
 
 /* M17 Fase 1: root set para tracing GC (pilha/globais) */
-#define GC_ROOT_INIT 64
+#define GC_ROOT_INIT 16384
 static void** gc_roots = NULL; // array de ponteiros para slots (void**)
 static size_t gc_root_cap = 0;
 static size_t gc_root_count = 0;
@@ -674,19 +664,79 @@ void hphl_gc_register_slots(const int64_t* offs, void* base, int n) {
 /* M33/v2 Fase 2 (LLVM+GC): batch por ENDERECOS DIRETOS (o LLVM nao tem
  * rbp+offsets estaveis em IR; allocas dao enderecos). Semantica identica a
  * register_slots: TRANSIENTES (LIFO via hphl_gc_pop_roots). */
-void hphl_gc_register_addrs(void* slots[], int n) {
-    if (!slots || n <= 0) return;
+static void gc_ensure_root_cap(size_t need) {
     if (!gc_roots) {
         gc_roots = (void**)malloc(GC_ROOT_INIT * sizeof(void*));
         gc_root_cap = GC_ROOT_INIT;
     }
-    if (gc_root_count + n > gc_root_cap) {
-        size_t nc = gc_root_cap;
-        while (nc < gc_root_count + n) nc *= 2;
+    if (gc_root_count + need > gc_root_cap) {
+        size_t nc = gc_root_cap ? gc_root_cap : GC_ROOT_INIT;
+        while (nc < gc_root_count + need) nc *= 2;
         void** nb = (void**)realloc(gc_roots, nc * sizeof(void*));
-        if (!nb) { hphl_panic("gc_register_addrs: sem memoria"); return; }
+        if (!nb) { hphl_panic("gc_roots: sem memoria"); return; }
         gc_roots = nb;
         gc_root_cap = nc;
+    }
+}
+
+void hphl_gc_push_root1(void* s0) {
+    if (__builtin_expect(!gc_roots || gc_root_count + 1 > gc_root_cap, 0)) gc_ensure_root_cap(1);
+    gc_roots[gc_root_count++] = (void**)s0;
+}
+
+void hphl_gc_push_root2(void* s0, void* s1) {
+    if (__builtin_expect(!gc_roots || gc_root_count + 2 > gc_root_cap, 0)) gc_ensure_root_cap(2);
+    size_t c = gc_root_count;
+    gc_roots[c]     = (void**)s0;
+    gc_roots[c + 1] = (void**)s1;
+    gc_root_count = c + 2;
+}
+
+void hphl_gc_push_root3(void* s0, void* s1, void* s2) {
+    if (__builtin_expect(!gc_roots || gc_root_count + 3 > gc_root_cap, 0)) gc_ensure_root_cap(3);
+    size_t c = gc_root_count;
+    gc_roots[c]     = (void**)s0;
+    gc_roots[c + 1] = (void**)s1;
+    gc_roots[c + 2] = (void**)s2;
+    gc_root_count = c + 3;
+}
+
+void hphl_gc_pop_roots1(void) {
+    if (gc_root_count > 0) gc_root_count--;
+}
+
+void hphl_gc_pop_roots2(void) {
+    if (gc_root_count >= 2) gc_root_count -= 2;
+    else gc_root_count = 0;
+}
+
+void hphl_gc_pop_roots3(void) {
+    if (gc_root_count >= 3) gc_root_count -= 3;
+    else gc_root_count = 0;
+}
+
+/* M33/v2 Fase 2 (LLVM+GC): batch por ENDERECOS DIRETOS (o LLVM nao tem
+ * rbp+offsets estaveis em IR; allocas dao enderecos). Semantica identica a
+ * register_slots: TRANSIENTES (LIFO via hphl_gc_pop_roots). */
+void hphl_gc_register_addrs(void* slots[], int n) {
+    if (!slots || n <= 0) return;
+    gc_ensure_root_cap((size_t)n);
+    if (n == 3) {
+        gc_roots[gc_root_count]     = slots[0];
+        gc_roots[gc_root_count + 1] = slots[1];
+        gc_roots[gc_root_count + 2] = slots[2];
+        gc_root_count += 3;
+        return;
+    }
+    if (n == 1) {
+        gc_roots[gc_root_count++] = slots[0];
+        return;
+    }
+    if (n == 2) {
+        gc_roots[gc_root_count]     = slots[0];
+        gc_roots[gc_root_count + 1] = slots[1];
+        gc_root_count += 2;
+        return;
     }
     for (int i = 0; i < n; i++) {
         void** slot = (void**)slots[i];
@@ -825,11 +875,9 @@ void hphl_gc_register(void* p) {
     gc_young_age = ab;
     gc_young_age_cap = new_cap;
   }
-  size_t idx = gc_count_young;
-  gc_young_age[idx] = 0;
-  gc_registered_young[idx] = p;
+  gc_young_age[gc_count_young] = 0;
+  gc_registered_young[gc_count_young] = p;
   gc_count_young++;
-  gc_map_add(p, idx, 0);
 }
 
 /* M18.2: usado em M18.5 para mover obj jovem promovido para a tabela old.
@@ -845,39 +893,11 @@ void hphl_gc_register_old(void* p) {
     gc_registered_old = nb;
     gc_cap_old = new_cap;
   }
-  size_t idx = gc_count_old;
-  gc_registered_old[idx] = p;
-  gc_count_old++;
-  gc_map_add(p, idx, 1);
+  gc_registered_old[gc_count_old++] = p;
 }
 
 void hphl_gc_unregister(void* p) {
   if (!p) return;
-  size_t idx; uint8_t gen;
-  if (gc_map_get(p, &idx, &gen)) {
-    gc_map_remove(p);
-    if (gen==0) {
-      if (idx >= gc_count_young) return;
-      size_t last = --gc_count_young;
-      if (idx < gc_count_young) {
-        void* moved = gc_registered_young[last];
-        gc_registered_young[idx] = moved;
-        gc_young_age[idx] = gc_young_age[last];
-        gc_map_update_idx(moved, idx);
-      }
-    } else {
-      if (idx >= gc_count_old) return;
-      size_t last = --gc_count_old;
-      if (idx < gc_count_old) {
-        void* moved = gc_registered_old[last];
-        gc_registered_old[idx] = moved;
-        gc_map_update_idx(moved, idx);
-      }
-    }
-    return;
-  }
-  /* fallback linear (desync) */
-  gc_map_remove(p);
   for (size_t i = 0; i < gc_count_young; i++) {
     if (gc_registered_young[i] == p) {
       gc_registered_young[i] = gc_registered_young[--gc_count_young];
@@ -1241,7 +1261,6 @@ long long hphl_gc_minor(void) {
         int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count + gc_perm_count) > 0);
         if (!isRootReachable) {
             size_t deadSz = (size_t)(hdr[1] & HPHL_HDR_SIZE_MASK);
-            gc_map_remove(p);
             if (!gc_nofree_env()) hphl_tc_free(p, deadSz);
             freed++;
         } else {
@@ -1254,7 +1273,6 @@ long long hphl_gc_minor(void) {
                 if (write_idx != read_idx) {
                     gc_registered_young[write_idx] = p;
                     gc_young_age[write_idx] = gc_young_age[read_idx];
-                    gc_map_update_idx(p, write_idx);
                 }
                 write_idx++;
             }
@@ -1381,6 +1399,24 @@ void hphl_gc(void) {
     }
 }
 
+static inline void hphl_fast_zero(void* p, size_t n) {
+    if (n == 24) {
+        ((unsigned long long*)p)[0] = 0;
+        ((unsigned long long*)p)[1] = 0;
+        ((unsigned long long*)p)[2] = 0;
+    } else if (n == 16) {
+        ((unsigned long long*)p)[0] = 0;
+        ((unsigned long long*)p)[1] = 0;
+    } else if (n == 32) {
+        ((unsigned long long*)p)[0] = 0;
+        ((unsigned long long*)p)[1] = 0;
+        ((unsigned long long*)p)[2] = 0;
+        ((unsigned long long*)p)[3] = 0;
+    } else {
+        memset(p, 0, n);
+    }
+}
+
 /* Fase 1 M14 - GC cooperativo: alocacao shared com registro */
 void* hphl_shared_alloc(size_t n) {
     /* M29 rpmalloc-inspired: tenta reusar bloco do thread cache (somente
@@ -1397,7 +1433,7 @@ void* hphl_shared_alloc(size_t n) {
              * header). Verificamos o magic antes de aceitar. */
             if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
                 hdr[0] = 1;
-                memset(reused, 0, n);
+                hphl_fast_zero(reused, n);
                 /* M33/v2: bloco reciclado carrega bits obsoletos da vida
                  * anterior (gen/mark/card/clsid/scanall) — reseta para
                  * estado young-limpo preservando size+magic validados */
@@ -1412,7 +1448,7 @@ void* hphl_shared_alloc(size_t n) {
     }
     unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    memset((void*)(hdr + 2), 0, n); /* objetos nascem zerados */
+    hphl_fast_zero((void*)(hdr + 2), n); /* objetos nascem zerados */
     hdr[0] = 1; /* refcount inicial */
     /* M18.1: size | gen=0 (young) | mark=0 | forward=0 | pinned=0 | card=0 | magic */
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
@@ -1443,7 +1479,7 @@ void* hphl_shared_alloc_typed(size_t n, int classId) {
             unsigned long long* hdr = (unsigned long long*)reused - 2;
             if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
                 hdr[0] = 1;
-                memset(reused, 0, n);
+                hphl_fast_zero(reused, n);
                 /* M33/v2: reseta bits obsoletos (ver shared_alloc) antes do clsid fresco */
                 hdr[1] = (hdr[1] & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
                 hphl_hdr_set_class_id(hdr, classId);
@@ -1455,7 +1491,7 @@ void* hphl_shared_alloc_typed(size_t n, int classId) {
     }
     unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    memset((void*)(hdr + 2), 0, n);
+    hphl_fast_zero((void*)(hdr + 2), n);
     hdr[0] = 1;
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
     hphl_hdr_set_class_id(hdr, classId);
@@ -1540,74 +1576,49 @@ long long hphl_gc_sweep(void) {
       if (hphl_gc_step(4096)) break;
   }
   long long freed = 0;
-  // sweep young — M18.5: promove sobreviventes para old
-  for (size_t i = 0; i < gc_count_young; ) {
-    void* p = gc_registered_young[i];
-    if (!p) {
-      size_t last_y0s = --gc_count_young;
-      if (i < gc_count_young) {
-        void* moved0s = gc_registered_young[last_y0s];
-        gc_registered_young[i] = moved0s;
-        gc_young_age[i] = gc_young_age[last_y0s];
-        gc_map_update_idx(moved0s, i);
-      }
-      continue;
-    }
+  // sweep young (two-pointer compaction)
+  size_t write_y = 0;
+  size_t init_y = gc_count_young;
+  for (size_t read_y = 0; read_y < init_y; read_y++) {
+    void* p = gc_registered_young[read_y];
+    if (!p) continue;
     unsigned long long* hdr = (unsigned long long*)p - 2;
-    int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count+gc_perm_count)>0);
+    int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count + gc_perm_count) > 0);
     if (!isRootReachable) {
-      unsigned long long* deadHdr = (unsigned long long*)p - 2;
-      size_t deadSz = (size_t)(deadHdr[1] & HPHL_HDR_SIZE_MASK);
-      gc_map_remove(p);
+      size_t deadSz = (size_t)(hdr[1] & HPHL_HDR_SIZE_MASK);
       hphl_tc_free(p, deadSz);
       freed++;
-      size_t last_y3 = --gc_count_young;
-      if (i < gc_count_young) {
-        void* moved3 = gc_registered_young[last_y3];
-        gc_registered_young[i] = moved3;
-        gc_young_age[i] = gc_young_age[last_y3];
-        gc_map_update_idx(moved3, i);
-      }
     } else {
-      /* M28 28.7: SEM promoção no major — mantém em young para o próximo
-       * ciclo. Causa: a promoção física com memcpy + free + realloc estava
-       * estourando a pilha com 1M+ objetos. Trade-off: young cresce até
-       * caber em working set; próximo major repete. */
-      i++;
+      if (write_y != read_y) {
+        gc_registered_young[write_y] = p;
+        gc_young_age[write_y] = gc_young_age[read_y];
+      }
+      write_y++;
     }
   }
-  // sweep old (mesma lógica — M18.6 separa minor/major)
-  for (size_t i = 0; i < gc_count_old; ) {
-    void* p = gc_registered_old[i];
-    if (!p) {
-      size_t last_o = --gc_count_old;
-      if (i < gc_count_old) {
-        void* moved_o = gc_registered_old[last_o];
-        gc_registered_old[i] = moved_o;
-        gc_map_update_idx(moved_o, i);
-      }
-      continue;
-    }
+  gc_count_young = write_y;
+
+  // sweep old (two-pointer compaction)
+  size_t write_o = 0;
+  size_t init_o = gc_count_old;
+  for (size_t read_o = 0; read_o < init_o; read_o++) {
+    void* p = gc_registered_old[read_o];
+    if (!p) continue;
     unsigned long long* hdr = (unsigned long long*)p - 2;
-    int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count+gc_perm_count)>0);
+    int isRootReachable = gc_obj_alive_after_mark(hdr, (gc_root_count + gc_perm_count) > 0);
     if (!isRootReachable) {
-      unsigned long long* deadHdr = (unsigned long long*)p - 2;
-      size_t deadSz = (size_t)(deadHdr[1] & HPHL_HDR_SIZE_MASK);
-      gc_map_remove(p);
-      unsigned long long* deadHdr2 = (unsigned long long*)p - 2;
-      deadHdr2[1] &= ~HPHL_HDR_CARD_BIT;
+      size_t deadSz = (size_t)(hdr[1] & HPHL_HDR_SIZE_MASK);
+      hdr[1] &= ~HPHL_HDR_CARD_BIT;
       hphl_tc_free(p, deadSz);
       freed++;
-      size_t last_o2 = --gc_count_old;
-      if (i < gc_count_old) {
-        void* moved_o2 = gc_registered_old[last_o2];
-        gc_registered_old[i] = moved_o2;
-        gc_map_update_idx(moved_o2, i);
-      }
     } else {
-      i++;
+      if (write_o != read_o) {
+        gc_registered_old[write_o] = p;
+      }
+      write_o++;
     }
   }
+  gc_count_old = write_o;
   gc_collections++;
   gc_total_freed += freed;
   gc_last_freed = freed;

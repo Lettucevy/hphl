@@ -205,13 +205,13 @@ private:
   void emitClassDescInit(std::ostringstream& out); // calls set_class_desc no Main
 
   // M33/v2 Fase 2: roots transientes (espelha x64 register_slots+pop_roots).
-  // Toda alloca local com GC-pointer entra em gcRootSlots_ (por funcao);
-  // no fim do prologo emite array+call register_addrs; antes de cada ret,
-  // load %.gccnt + pop_roots. Funcoes sem roots: so 1 store i32 0.
+  std::unordered_set<std::string> gcAwareFns_;
+  bool canGc_ = true;
+  void analyzeGcAwareFunctions(const HirProgram& hir);
   std::vector<std::string> gcRootSlots_; // allocas com GC-pointer (funcao corrente)
-  void gcFrameBegin(); // limpa gcRootSlots_ + alloca %.gccnt
-  void gcFrameEnd(); // array+call register_addrs (ou store 0) no fim do prologo
-  void emitGcPop(); // load %.gccnt + pop_roots (antes de cada ret)
+  void gcFrameBegin(); // limpa gcRootSlots_
+  void gcFrameEnd(); // array+call register_addrs (ou push_root) no fim do prologo
+  void emitGcPop(); // pop_roots (antes de cada ret)
 
   // M33/v2 Fase 3: scope-end releases (espelha x64 heapSlots_/listSlots_/mapSlots_).
   struct TrackedLocal {

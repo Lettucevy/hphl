@@ -1,5 +1,13 @@
 #pragma once
 #include "runtime.h"
+
+#if defined(__GNUC__) || defined(__clang__)
+#define HPHL_THREAD_LOCAL __thread
+#elif defined(_MSC_VER)
+#define HPHL_THREAD_LOCAL __declspec(thread)
+#else
+#define HPHL_THREAD_LOCAL _Thread_local
+#endif
 void hphl_panic(const char* msg);
 void hphl_dbg_exc_report(int cod, const char* msg);
 void hphl_install_crash_handler(void);
@@ -41,6 +49,12 @@ void hphl_gc_unregister_slots(const int64_t* offs, void* base, int n);
 void hphl_gc_pop_roots(int n);
 /* M33/v2 Fase 2: batch por enderecos diretos (LLVM allocas) — transiente */
 void hphl_gc_register_addrs(void** slots, int n);
+void hphl_gc_push_root1(void* s0);
+void hphl_gc_push_root2(void* s0, void* s1);
+void hphl_gc_push_root3(void* s0, void* s1, void* s2);
+void hphl_gc_pop_roots1(void);
+void hphl_gc_pop_roots2(void);
+void hphl_gc_pop_roots3(void);
 /* M33/v2 Fase 2b: bloco array de slots de ponteiro (scan total validado) */
 void* hphl_gc_alloc_array(size_t nbytes);
 /* M31: strings gerenciadas pelo GC (header + registro; sweep coleta) */

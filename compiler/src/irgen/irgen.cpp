@@ -297,6 +297,12 @@ std::string Irgen::generate() {
   // M33/v2 Fase 2: roots transientes (batch por enderecos)
   out_ << "declare void @hphl_gc_register_addrs(ptr, i32)\n";
   out_ << "declare void @hphl_gc_pop_roots(i32)\n";
+  out_ << "declare void @hphl_gc_push_root1(ptr)\n";
+  out_ << "declare void @hphl_gc_push_root2(ptr, ptr)\n";
+  out_ << "declare void @hphl_gc_push_root3(ptr, ptr, ptr)\n";
+  out_ << "declare void @hphl_gc_pop_roots1()\n";
+  out_ << "declare void @hphl_gc_pop_roots2()\n";
+  out_ << "declare void @hphl_gc_pop_roots3()\n";
   // M33/v2 Fase 3: scope-end releases
   out_ << "declare i64 @hphl_shared_release(ptr)\n";
   out_ << "declare void @hphl_list_free(ptr)\n";
@@ -452,6 +458,7 @@ std::string Irgen::generate() {
 
   // M33/v2 Fase 1: classIds + bitmaps antes de qualquer funcao (genHirNew usa)
   ensureClassDescs();
+  analyzeGcAwareFunctions(hir);
 
   // FFI nativo: `declare` para cada extern (sem corpo no HIR)
   {
@@ -537,6 +544,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   curFnRetType_ = hf.returnType;
   curFnDecl_ = hf.decl; // M10: para litParams (genéricos com valor)
   std::string fname = fnLabel(hf.decl);
+  canGc_ = (gcAwareFns_.find(fname) != gcAwareFns_.end());
   if (definedFns_.count(fname)) return;   // dedup: já emitimos esta função
   definedFns_.insert(fname);
   returned_ = false;
@@ -641,7 +649,7 @@ void Irgen::genFunction(const HirFunction& hf) {
     headBuf << "  store " << llvmTy << " %." << pName << ", " << ptrTo(llvmTy) << " "
          << slot << ", align 8\n";
     // M33/v2 Fase 2: spill de param com GC-pointer vira root transiente
-    if (isGcPointerField(pT)) gcRootSlots_.push_back(slot);
+    if (canGc_ && isGcPointerField(pT)) gcRootSlots_.push_back(slot);
     slotStack_[pName].push_back({slot, pT});
   }
 
@@ -877,7 +885,7 @@ std::string Irgen::emitAllocaSlot(const std::string& name, const Type& type) {
   prologue_ << "  " << slot << " = alloca " << llvmType(type) << ", align 8\n";
   // M33/v2 Fase 2: alloca com GC-pointer vira root transiente; zera para o
   // minor nunca ler lixo caso colete antes do primeiro store
-  if (isGcPointerField(type)) {
+  if (canGc_ && isGcPointerField(type)) {
     gcRootSlots_.push_back(slot);
     std::string lty = llvmType(type);
     prologue_ << "  store " << lty << " " << (lty == "ptr" ? "null" : "zeroinitializer")
@@ -4576,16 +4584,207 @@ void Irgen::emitClassDescInit(std::ostringstream& out) {
   }
 }
 
+void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
+  gcAwareFns_.clear();
+  std::map<std::string, std::set<std::string>> callGraph;
+
+  std::function<void(const HirExpr*, std::set<std::string>&, bool&)> scanExpr;
+  std::function<void(const HirStmt*, std::set<std::string>&, bool&)> scanStmt;
+
+  scanExpr = [&](const HirExpr* e, std::set<std::string>& callees, bool& directAlloc) {
+    if (!e) return;
+    switch (e->kind) {
+      case HirExprKind::New:
+      case HirExprKind::ArrayLit:
+      case HirExprKind::TupleLit:
+      case HirExprKind::OptCtor:
+      case HirExprKind::Lambda:
+      case HirExprKind::Spawn:
+        directAlloc = true;
+        break;
+      case HirExprKind::Binary: {
+        const auto* b = static_cast<const HirBinary*>(e);
+        if (b->type.kind == Type::Kind::String && b->op == BinOp::Add) directAlloc = true;
+        scanExpr(b->lhs.get(), callees, directAlloc);
+        scanExpr(b->rhs.get(), callees, directAlloc);
+        if (b->derivedEq) callees.insert(fnLabel(b->derivedEq));
+        if (b->derivedCmp) callees.insert(fnLabel(b->derivedCmp));
+        break;
+      }
+      case HirExprKind::Unary: {
+        const auto* u = static_cast<const HirUnary*>(e);
+        scanExpr(u->operand.get(), callees, directAlloc);
+        break;
+      }
+      case HirExprKind::Member: {
+        const auto* m = static_cast<const HirMember*>(e);
+        scanExpr(m->object.get(), callees, directAlloc);
+        if (m->propGet) callees.insert(fnLabel(m->propGet));
+        break;
+      }
+      case HirExprKind::Index: {
+        const auto* idx = static_cast<const HirIndex*>(e);
+        scanExpr(idx->object.get(), callees, directAlloc);
+        scanExpr(idx->index.get(), callees, directAlloc);
+        break;
+      }
+      case HirExprKind::Assign: {
+        const auto* a = static_cast<const HirAssign*>(e);
+        scanExpr(a->target.get(), callees, directAlloc);
+        scanExpr(a->value.get(), callees, directAlloc);
+        break;
+      }
+      case HirExprKind::Cast: {
+        const auto* c = static_cast<const HirCast*>(e);
+        scanExpr(c->operand.get(), callees, directAlloc);
+        break;
+      }
+      case HirExprKind::Call: {
+        const auto* c = static_cast<const HirCall*>(e);
+        if (c->kind == HirCallKind::ListNew || c->kind == HirCallKind::MapPut ||
+            c->kind == HirCallKind::ToStr || c->kind == HirCallKind::Serialize ||
+            c->kind == HirCallKind::FromInt || c->kind == HirCallKind::Indirect ||
+            c->kind == HirCallKind::Async || c->kind == HirCallKind::ActorCall) {
+          directAlloc = true;
+        } else if (c->kind == HirCallKind::Runtime) {
+          if (c->runtimeName.rfind("hphl_shared_alloc", 0) == 0 ||
+              c->runtimeName.rfind("hphl_str_", 0) == 0 ||
+              c->runtimeName.rfind("hphl_list_", 0) == 0 ||
+              c->runtimeName.rfind("hphl_map_", 0) == 0 ||
+              c->runtimeName.rfind("hphl_tuple_", 0) == 0) {
+            directAlloc = true;
+          }
+        }
+        if (c->resolved) {
+          callees.insert(fnLabel(c->resolved));
+        } else if (c->kind == HirCallKind::Normal || c->kind == HirCallKind::Indirect) {
+          directAlloc = true;
+        }
+        for (const auto& arg : c->args) {
+          scanExpr(arg.get(), callees, directAlloc);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  scanStmt = [&](const HirStmt* s, std::set<std::string>& callees, bool& directAlloc) {
+    if (!s) return;
+    switch (s->kind) {
+      case HirStmtKind::Block: {
+        const auto* b = static_cast<const HirBlock*>(s);
+        for (const auto& st : b->stmts) scanStmt(st.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::ExprStmt: {
+        scanExpr(static_cast<const HirExprStmt*>(s)->expr.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::VarDecl: {
+        const auto* vd = static_cast<const HirVarDecl*>(s);
+        if (vd->type.kind == Type::Kind::List || vd->type.kind == Type::Kind::Map ||
+            vd->type.kind == Type::Kind::Tuple) {
+          directAlloc = true;
+        }
+        if (vd->type.kind == Type::Kind::Class && !vd->init && !isInterfaceType(vd->type)) {
+          directAlloc = true;
+        }
+        if (vd->init) scanExpr(vd->init.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::If: {
+        const auto* i = static_cast<const HirIf*>(s);
+        scanExpr(i->cond.get(), callees, directAlloc);
+        scanStmt(i->thenBranch.get(), callees, directAlloc);
+        scanStmt(i->elseBranch.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::While: {
+        const auto* w = static_cast<const HirWhile*>(s);
+        scanExpr(w->cond.get(), callees, directAlloc);
+        scanStmt(w->body.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::DoWhile: {
+        const auto* dw = static_cast<const HirDoWhile*>(s);
+        scanStmt(dw->body.get(), callees, directAlloc);
+        scanExpr(dw->cond.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::For: {
+        const auto* f = static_cast<const HirFor*>(s);
+        scanStmt(f->init.get(), callees, directAlloc);
+        scanExpr(f->cond.get(), callees, directAlloc);
+        scanStmt(f->body.get(), callees, directAlloc);
+        scanExpr(f->step.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::Return: {
+        const auto* r = static_cast<const HirReturn*>(s);
+        if (r->value) scanExpr(r->value.get(), callees, directAlloc);
+        break;
+      }
+      case HirStmtKind::Try:
+      case HirStmtKind::Throw:
+      case HirStmtKind::Lock:
+      case HirStmtKind::Spawn:
+      case HirStmtKind::Parallel:
+      case HirStmtKind::ParallelForeach:
+        directAlloc = true;
+        break;
+      default:
+        break;
+    }
+  };
+
+  for (const auto& hf : hir.functions) {
+    if (!hf.body || !hf.decl) continue;
+    std::string fname = fnLabel(hf.decl);
+    std::set<std::string> callees;
+    bool directAlloc = false;
+    scanStmt(hf.body.get(), callees, directAlloc);
+    callGraph[fname] = callees;
+    if (directAlloc) {
+      gcAwareFns_.insert(fname);
+    }
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const auto& [caller, callees] : callGraph) {
+      if (gcAwareFns_.count(caller)) continue;
+      for (const auto& callee : callees) {
+        if (gcAwareFns_.count(callee)) {
+          gcAwareFns_.insert(caller);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+}
+
 // M33/v2 Fase 2 (LLVM+GC): roots transientes por funcao.
 void Irgen::gcFrameBegin() {
   gcRootSlots_.clear();
-  prologue_ << "  %.gccnt = alloca i32, align 8\n";
 }
 
 void Irgen::gcFrameEnd() {
   size_t n = gcRootSlots_.size();
-  if (n == 0) {
-    prologue_ << "  store i32 0, ptr %.gccnt, align 8\n";
+  if (n == 0) return;
+  if (n == 1) {
+    prologue_ << "  call void @hphl_gc_push_root1(ptr " << gcRootSlots_[0] << ")\n";
+    return;
+  }
+  if (n == 2) {
+    prologue_ << "  call void @hphl_gc_push_root2(ptr " << gcRootSlots_[0] << ", ptr " << gcRootSlots_[1] << ")\n";
+    return;
+  }
+  if (n == 3) {
+    prologue_ << "  call void @hphl_gc_push_root3(ptr " << gcRootSlots_[0] << ", ptr " << gcRootSlots_[1] << ", ptr " << gcRootSlots_[2] << ")\n";
     return;
   }
   prologue_ << "  %.gcroots = alloca [" << n << " x ptr], align 8\n";
@@ -4593,15 +4792,25 @@ void Irgen::gcFrameEnd() {
     prologue_ << "  %grt" << i << " = getelementptr [" << n << " x ptr], ptr %.gcroots, i32 0, i32 " << i << "\n";
     prologue_ << "  store ptr " << gcRootSlots_[i] << ", ptr %grt" << i << ", align 8\n";
   }
-  prologue_ << "  store i32 " << n << ", ptr %.gccnt, align 8\n";
   prologue_ << "  call void @hphl_gc_register_addrs(ptr %.gcroots, i32 " << n << ")\n";
 }
 
 void Irgen::emitGcPop() {
-  if (gcRootSlots_.empty()) return;
-  std::string c = newTemp();
-  out_ << "  " << c << " = load i32, ptr %.gccnt, align 8\n";
-  out_ << "  call void @hphl_gc_pop_roots(i32 " << c << ")\n";
+  size_t n = gcRootSlots_.size();
+  if (n == 0) return;
+  if (n == 1) {
+    out_ << "  call void @hphl_gc_pop_roots1()\n";
+    return;
+  }
+  if (n == 2) {
+    out_ << "  call void @hphl_gc_pop_roots2()\n";
+    return;
+  }
+  if (n == 3) {
+    out_ << "  call void @hphl_gc_pop_roots3()\n";
+    return;
+  }
+  out_ << "  call void @hphl_gc_pop_roots(i32 " << n << ")\n";
 }
 
 // M33/v2 Fase 3: scope-end releases
@@ -4702,9 +4911,32 @@ void Irgen::emitScopeReleases(const std::string& excludeName) {
   }
 }
 
-// M33/v2 Fase 4: write barrier
+// M33/v2 Fase 4: write barrier (inlined fast path for young generation objects)
 void Irgen::emitWriteBarrier(const std::string& objPtr, const std::string& fieldPtr) {
+  std::string isNull = newTemp();
+  std::string skipLbl = newLabel("wb.skip");
+  std::string checkLbl = newLabel("wb.check");
+  std::string slowLbl = newLabel("wb.slow");
+
+  out_ << "  " << isNull << " = icmp eq ptr " << objPtr << ", null\n";
+  out_ << "  br i1 " << isNull << ", label %" << skipLbl << ", label %" << checkLbl << "\n";
+
+  out_ << checkLbl << ":\n";
+  std::string hdrPtr = newTemp();
+  out_ << "  " << hdrPtr << " = getelementptr inbounds i8, ptr " << objPtr << ", i64 -8\n";
+  std::string hdrVal = newTemp();
+  out_ << "  " << hdrVal << " = load i64, ptr " << hdrPtr << ", align 8\n";
+  std::string isOld = newTemp();
+  out_ << "  " << isOld << " = and i64 " << hdrVal << ", 4294967296\n"; // 1ULL << 32 (HPHL_HDR_GEN_BIT)
+  std::string cmpOld = newTemp();
+  out_ << "  " << cmpOld << " = icmp ne i64 " << isOld << ", 0\n";
+  out_ << "  br i1 " << cmpOld << ", label %" << slowLbl << ", label %" << skipLbl << "\n";
+
+  out_ << slowLbl << ":\n";
   out_ << "  call void @hphl_write_barrier(ptr " << objPtr << ", ptr " << fieldPtr << ")\n";
+  out_ << "  br label %" << skipLbl << "\n";
+
+  out_ << skipLbl << ":\n";
 }
 
 std::string Irgen::genHirCellTag(const HirCellTag* ct) {
