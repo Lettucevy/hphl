@@ -156,6 +156,65 @@ Write-Host ("    C# Parallel.For: {0} ms" -f $(if ($medCs2 -ne "N/A") { "{0:N1}"
 Write-Host ("    Java Par.Stream: {0} ms" -f $(if ($medJava2 -ne "N/A") { "{0:N1}" -f $medJava2 } else { "N/A" }))
 
 # ==========================================================================
+# 3. Parallel Channel (1M mensagens, Produtor/Consumidor)
+# ==========================================================================
+Write-Host ""
+Write-Host "------------------------------------------------------------------------" -ForegroundColor Yellow
+Write-Host "[par_channel] 1M Mensagens Channel<T> (Produtor/Consumidor)" -ForegroundColor Yellow
+Write-Host "------------------------------------------------------------------------" -ForegroundColor Yellow
+
+Write-Host "  -> Compilando C++..."
+& $Gcc -O3 -march=native (Join-Path $ScriptDir "test_par_channel.cpp") -o (Join-Path $ScriptDir "par_channel_cpp.exe")
+
+Write-Host "  -> Compilando HP-HL LLVM (channel<int> + spawn)..."
+& $Hphlc --backend llvm -O3 (Join-Path $ScriptDir "test_par_channel.hphl") -o (Join-Path $ScriptDir "par_channel_hphl.exe") 2>$null
+
+# Warm-up
+Write-Host "  -> Aquecimento..."
+& (Join-Path $ScriptDir "par_channel_cpp.exe") | Out-Null
+& (Join-Path $ScriptDir "par_channel_hphl.exe") | Out-Null
+if (Test-Path $CsParExe) { & $CsParExe par_channel | Out-Null }
+if (Test-Path (Join-Path $JavaDir "ParallelBenchmark.class")) { & $Java -cp $JavaDir ParallelBenchmark par_channel | Out-Null }
+
+# Measure
+Write-Host "  -> Medindo 4 execucoes..."
+$tCpp3 = @(); $tHphl3 = @(); $tCs3 = @(); $tJava3 = @()
+
+for ($i = 0; $i -lt 4; $i++) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & (Join-Path $ScriptDir "par_channel_cpp.exe") | Out-Null
+    $sw.Stop(); $tCpp3 += $sw.Elapsed.TotalMilliseconds
+
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & (Join-Path $ScriptDir "par_channel_hphl.exe") | Out-Null
+    $sw.Stop(); $tHphl3 += $sw.Elapsed.TotalMilliseconds
+
+    if (Test-Path $CsParExe) {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        & $CsParExe par_channel | Out-Null
+        $sw.Stop(); $tCs3 += $sw.Elapsed.TotalMilliseconds
+    }
+
+    if (Test-Path (Join-Path $JavaDir "ParallelBenchmark.class")) {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        & $Java -cp $JavaDir ParallelBenchmark par_channel | Out-Null
+        $sw.Stop(); $tJava3 += $sw.Elapsed.TotalMilliseconds
+    }
+}
+
+$medCpp3  = ($tCpp3  | Sort-Object)[1]
+$medHphl3 = ($tHphl3 | Sort-Object)[1]
+$medCs3   = if ($tCs3.Count -gt 0)   { ($tCs3   | Sort-Object)[1] } else { "N/A" }
+$medJava3 = if ($tJava3.Count -gt 0) { ($tJava3 | Sort-Object)[1] } else { "N/A" }
+
+Write-Host ""
+Write-Host "  [par_channel] Resultados (mediana de 4, ms):" -ForegroundColor Green
+Write-Host ("    C++ (std::thread): {0:N1} ms" -f $medCpp3)
+Write-Host ("    HP-HL channel:     {0:N1} ms" -f $medHphl3)
+Write-Host ("    C# Channels:       {0} ms" -f $(if ($medCs3 -ne "N/A") { "{0:N1}" -f $medCs3 } else { "N/A" }))
+Write-Host ("    Java ArrayBlockQ:  {0} ms" -f $(if ($medJava3 -ne "N/A") { "{0:N1}" -f $medJava3 } else { "N/A" }))
+
+# ==========================================================================
 # Resumo Final
 # ==========================================================================
 Write-Host ""
@@ -163,10 +222,11 @@ Write-Host "====================================================================
 Write-Host "   RESUMO MULTI-THREAD (mediana de 4 execucoes, ms)" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host ("  {0,-25} {1,12} {2,12} {3,12} {4,12}" -f "Benchmark", "C++ OMP", "HP-HL", "C# TPL", "Java PS")
-Write-Host ("  {0,-25} {1,12} {2,12} {3,12} {4,12}" -f ("-" * 25), ("-" * 12), ("-" * 12), ("-" * 12), ("-" * 12))
-Write-Host ("  {0,-25} {1,12:N1} {2,12:N1} {3,12} {4,12}" -f "par_mandelbrot (1200x1200)", $medOmp, $medHphl, $(if ($medCs -ne "N/A") { "{0:N1}" -f $medCs } else { "N/A" }), $(if ($medJava -ne "N/A") { "{0:N1}" -f $medJava } else { "N/A" }))
-Write-Host ("  {0,-25} {1,12:N1} {2,12:N1} {3,12} {4,12}" -f "par_raytracer (800x800)", $medOmp2, $medHphl2, $(if ($medCs2 -ne "N/A") { "{0:N1}" -f $medCs2 } else { "N/A" }), $(if ($medJava2 -ne "N/A") { "{0:N1}" -f $medJava2 } else { "N/A" }))
+Write-Host ("  {0,-30} {1,12} {2,12} {3,12} {4,12}" -f "Benchmark", "C++", "HP-HL", "C#", "Java")
+Write-Host ("  {0,-30} {1,12} {2,12} {3,12} {4,12}" -f ("-" * 30), ("-" * 12), ("-" * 12), ("-" * 12), ("-" * 12))
+Write-Host ("  {0,-30} {1,12:N1} {2,12:N1} {3,12} {4,12}" -f "par_mandelbrot (1200x1200)", $medOmp, $medHphl, $(if ($medCs -ne "N/A") { "{0:N1}" -f $medCs } else { "N/A" }), $(if ($medJava -ne "N/A") { "{0:N1}" -f $medJava } else { "N/A" }))
+Write-Host ("  {0,-30} {1,12:N1} {2,12:N1} {3,12} {4,12}" -f "par_raytracer (800x800)", $medOmp2, $medHphl2, $(if ($medCs2 -ne "N/A") { "{0:N1}" -f $medCs2 } else { "N/A" }), $(if ($medJava2 -ne "N/A") { "{0:N1}" -f $medJava2 } else { "N/A" }))
+Write-Host ("  {0,-30} {1,12:N1} {2,12:N1} {3,12} {4,12}" -f "par_channel (1M mensagens)", $medCpp3, $medHphl3, $(if ($medCs3 -ne "N/A") { "{0:N1}" -f $medCs3 } else { "N/A" }), $(if ($medJava3 -ne "N/A") { "{0:N1}" -f $medJava3 } else { "N/A" }))
 
 # Single-core reference
 Write-Host ""

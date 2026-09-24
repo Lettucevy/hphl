@@ -1,4 +1,4 @@
-﻿// Auto-generated from codegen.cpp
+// Auto-generated from codegen.cpp
 #include "codegen.h"
 #include <cstdio>
 #include <functional>
@@ -409,6 +409,39 @@ std::string Codegen::peepholeX64(const std::string& text) {
           drop[j] = true;
           break;
         }
+      }
+      continue;
+    }
+    // R6: mov REG_A, REG_B ... mov REG_B, REG_A (ping-pong redundante) → deleta o 2º.
+    if ((o.mnem == "movq" || o.mnem == "movsd" || o.mnem == "movl" || o.mnem == "movss") &&
+        o.hasB && isReg(o.a) && isReg(o.b) && o.a != o.b) {
+      std::string regA = o.a, regB = o.b;
+      for (size_t j = i + 1; j < lines.size() && j < i + 6; j++) {
+        Op p;
+        if (!parse(lines[j], p)) continue;
+        if (isControl(p.mnem)) break;
+        if (writesReg(p, regA) || writesReg(p, regB)) break;
+        if (p.hasB && (p.mnem == o.mnem) && p.a == regB && p.b == regA) {
+          drop[j] = true;
+          break;
+        }
+      }
+      continue;
+    }
+    // R7: mov REG_A, REG_B ... mov REG_B, MEM → mov REG_A, MEM (store direto da fonte).
+    if ((o.mnem == "movsd" || o.mnem == "movq" || o.mnem == "movl") &&
+        o.hasB && isReg(o.a) && isReg(o.b) && o.a != o.b) {
+      std::string src = o.a, tmp = o.b;
+      for (size_t j = i + 1; j < lines.size() && j < i + 4; j++) {
+        Op p;
+        if (!parse(lines[j], p)) continue;
+        if (isControl(p.mnem)) break;
+        if (writesReg(p, src)) break;
+        if (p.hasB && p.mnem == o.mnem && p.a == tmp && isMem(p.b)) {
+          lines[j] = "  " + p.mnem + " " + src + ", " + p.b;
+          break;
+        }
+        break;
       }
       continue;
     }

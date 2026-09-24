@@ -521,7 +521,7 @@ void* hphl_channel_new(long long cap) {
     fprintf(stderr, "hphl: out of memory em channel_new\n");
     exit(1);
   }
-  InitializeCriticalSection(&c->cs);
+  InitializeCriticalSectionAndSpinCount(&c->cs, 4000);
   InitializeConditionVariable(&c->notFull);
   InitializeConditionVariable(&c->notEmpty);
   return c;
@@ -576,7 +576,7 @@ void hphl_channel_send(void* p, long long v) {
   c->buf[c->tail] = v;
   c->tail = (c->tail + 1) % c->capacity;
   c->count++;
-  WakeAllConditionVariable(&c->notEmpty);
+  WakeConditionVariable(&c->notEmpty);
   LeaveCriticalSection(&c->cs);
 }
 
@@ -593,7 +593,7 @@ long long hphl_channel_receive(void* p) {
   v = c->buf[c->head];
   c->head = (c->head + 1) % c->capacity;
   c->count--;
-  WakeAllConditionVariable(&c->notFull);
+  WakeConditionVariable(&c->notFull);
   LeaveCriticalSection(&c->cs);
   return v;
 }

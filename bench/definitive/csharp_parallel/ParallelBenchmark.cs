@@ -18,6 +18,7 @@ namespace DefinitiveBenchmark
             {
                 case "par_mandelbrot": RunParallelMandelbrot(); break;
                 case "par_raytracer":  RunParallelRaytracer();  break;
+                case "par_channel":    RunParallelChannel();    break;
                 default: Console.WriteLine("Unknown: " + args[0]); break;
             }
         }
@@ -148,6 +149,45 @@ namespace DefinitiveBenchmark
             });
             sw.Stop();
             Console.WriteLine($"Checksum: {totalIntensity}");
+            Console.WriteLine($"Time: {sw.ElapsedMilliseconds} ms");
+        }
+
+        static void RunParallelChannel()
+        {
+            int n = 1000000;
+            var ch = System.Threading.Channels.Channel.CreateBounded<int>(new System.Threading.Channels.BoundedChannelOptions(1024)
+            {
+                SingleWriter = true,
+                SingleReader = true
+            });
+            int total = 0;
+            var sw = Stopwatch.StartNew();
+
+            var prod = Task.Run(async () =>
+            {
+                for (int i = 1; i <= n; i++)
+                {
+                    await ch.Writer.WriteAsync(i);
+                }
+                ch.Writer.Complete();
+            });
+
+            var cons = Task.Run(async () =>
+            {
+                int s = 0;
+                while (await ch.Reader.WaitToReadAsync())
+                {
+                    while (ch.Reader.TryRead(out int x))
+                    {
+                        s += (x & 1);
+                    }
+                }
+                total = s;
+            });
+
+            Task.WaitAll(prod, cons);
+            sw.Stop();
+            Console.WriteLine($"Checksum: {total}");
             Console.WriteLine($"Time: {sw.ElapsedMilliseconds} ms");
         }
     }

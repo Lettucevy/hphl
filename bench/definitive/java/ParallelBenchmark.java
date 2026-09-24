@@ -9,6 +9,7 @@ public class ParallelBenchmark {
         switch (args[0].toLowerCase()) {
             case "par_mandelbrot": runParallelMandelbrot(); break;
             case "par_raytracer":  runParallelRaytracer();  break;
+            case "par_channel":    runParallelChannel();    break;
             default: System.out.println("Unknown: " + args[0]); break;
         }
     }
@@ -101,5 +102,48 @@ public class ParallelBenchmark {
         double d = Math.sqrt(x*x + y*y + z*z);
         if (d <= 0) return new double[]{x, y, z};
         return new double[]{x/d, y/d, z/d};
+    }
+
+    static void runParallelChannel() {
+        int n = 1000000;
+        java.util.concurrent.ArrayBlockingQueue<Integer> ch = new java.util.concurrent.ArrayBlockingQueue<>(1024);
+        int[] total = new int[1];
+        long t0 = System.nanoTime();
+
+        Thread prod = Thread.ofPlatform().start(() -> {
+            try {
+                for (int i = 1; i <= n; i++) {
+                    ch.put(i);
+                }
+                ch.put(-1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        Thread cons = Thread.ofPlatform().start(() -> {
+            try {
+                int s = 0;
+                int x = ch.take();
+                while (x != -1) {
+                    s += (x & 1);
+                    x = ch.take();
+                }
+                total[0] = s;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        try {
+            prod.join();
+            cons.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        System.out.println("Checksum: " + total[0]);
+        System.out.println("Time: " + ms + " ms");
     }
 }

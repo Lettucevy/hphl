@@ -1323,8 +1323,27 @@ void Codegen::genHirExpr(HirExpr* e) {
         emitText("movq %rdx, %rax");
         break;
       }
-      genHirExpr(ex->object.get());
-      emitText("movq %rax, %rdx");
+      bool directBase = false;
+      if (ex->object->kind == HirExprKind::This) {
+        Local* th = findLocal("this");
+        if (th) {
+          emitText("movq " + slotRef(th->slot) + ", %rdx");
+          directBase = true;
+        }
+      } else if (ex->object->kind == HirExprKind::Var) {
+        auto* vo = static_cast<HirVar*>(ex->object.get());
+        Local* vl = (!vo->isProperty) ? findLocal(vo->name) : nullptr;
+        if (vl && !vl->isGlobal && vl->tlsOffset < 0 && !vl->byRef &&
+            !isRegSlot(vl->slot) &&
+            (vl->type.kind == Type::Kind::Class || isStructType(vl->type))) {
+          emitText("movq " + slotRef(vl->slot) + ", %rdx");
+          directBase = true;
+        }
+      }
+      if (!directBase) {
+        genHirExpr(ex->object.get());
+        emitText("movq %rax, %rdx");
+      }
       if (isFloatType(ex->type)) {
         emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
       } else {
@@ -1553,7 +1572,7 @@ void Codegen::genHirExpr(HirExpr* e) {
               Local* cand = findLocal(static_cast<HirVar*>(obj)->name);
               if (cand && !cand->isGlobal && cand->tlsOffset < 0 &&
                   !cand->byRef && !isRegSlot(cand->slot) &&
-                  cand->type.kind == Type::Kind::Class)
+                  (cand->type.kind == Type::Kind::Class || isStructType(cand->type)))
                 ol = cand;
             }
             Local* base = nullptr;
@@ -1776,7 +1795,7 @@ void Codegen::genHirExpr(HirExpr* e) {
                 Local* cand = findLocal(static_cast<HirVar*>(obj)->name);
                 if (cand && !cand->isGlobal && cand->tlsOffset < 0 &&
                     !cand->byRef && !isRegSlot(cand->slot) &&
-                    cand->type.kind == Type::Kind::Class)
+                    (cand->type.kind == Type::Kind::Class || isStructType(cand->type)))
                   baseSlot = slotRef(cand->slot);
               }
             }
