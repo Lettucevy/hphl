@@ -396,8 +396,8 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_barrier_wait(ptr)\n";
   out_ << "declare void @hphl_tls_setup(i32)\n";
   out_ << "declare ptr @hphl_tls_block()\n";
-  out_ << "declare noalias ptr @hphl_struct_alloc(i64) willreturn nounwind\n";
-  out_ << "declare noalias ptr @hphl_struct_copy(ptr nocapture readonly, i64) willreturn nounwind\n";
+  out_ << "declare noalias ptr @hphl_struct_alloc(i64) nounwind allockind(\"alloc,zeroed\") allocsize(0)\n";
+  out_ << "declare noalias ptr @hphl_struct_copy(ptr nocapture readonly, i64) nounwind\n";
   out_ << "declare ptr @hphl_struct_save()\n";
   out_ << "declare void @hphl_struct_restore(ptr)\n";
   out_ << "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) willreturn nounwind\n";

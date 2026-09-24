@@ -951,12 +951,15 @@ void* hphl_struct_alloc(size_t n) {
   return p;
 }
 
-/* cópia por valor de struct: bloco novo e independente (hphl_struct_copy) */
+/* cópia por valor de struct: bloco novo e independente (hphl_struct_copy).
+ * NOTA: cada ramo copia EXATAMENTE n bytes. Ramos inexatos (ex: copiar 32B
+ * para n<32) corrompem o destino quando ele é um alloca de n bytes (SROA/LTO)
+ * em vez de um slot de slab. */
 void* hphl_struct_copy(const void* src, size_t n) {
   void* p = hphl_struct_alloc(n);
   if (n && src) {
 #if defined(__AVX2__)
-    if (n <= 32) {
+    if (n == 32) {
       __asm__ volatile (
         "vmovdqu (%1), %%ymm0\n\t"
         "vmovdqu %%ymm0, (%0)\n\t"
@@ -975,6 +978,30 @@ void* hphl_struct_copy(const void* src, size_t n) {
         "movq %%rax, 8(%0)\n\t"
         "movq 16(%1), %%rax\n\t"
         "movq %%rax, 16(%0)\n\t"
+        :
+        : "r"(p), "r"(src)
+        : "rax", "memory"
+      );
+      return p;
+    }
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+    if (n == 16) {
+      __asm__ volatile (
+        "movq (%1), %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
+        "movq 8(%1), %%rax\n\t"
+        "movq %%rax, 8(%0)\n\t"
+        :
+        : "r"(p), "r"(src)
+        : "rax", "memory"
+      );
+      return p;
+    }
+    if (n == 8) {
+      __asm__ volatile (
+        "movq (%1), %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
         :
         : "r"(p), "r"(src)
         : "rax", "memory"
