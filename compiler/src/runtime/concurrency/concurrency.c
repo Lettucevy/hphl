@@ -79,7 +79,7 @@ void hphl_lock_end(void* obj) {
  * ------------------------------------------------------------------------ */
 #define HPHL_MAX_TASKS_DEFAULT 512
 #define HPHL_MIN_WORKERS 2
-#define HPHL_MAX_WORKERS 8
+#define HPHL_MAX_WORKERS 128
 
 typedef struct HphlRegion HphlRegion;
 
@@ -285,7 +285,7 @@ static void hphl_ensure_pool(void) {
         exit(1);
       }
     }
-    InitializeCriticalSection(&hphl_q_cs);
+    InitializeCriticalSectionAndSpinCount(&hphl_q_cs, 4000);
     InitializeConditionVariable(&hphl_q_work);
     InitializeConditionVariable(&hphl_q_finished);
     InitializeConditionVariable(&hphl_q_drained);
@@ -348,7 +348,7 @@ void* hphl_spawn_task_ex(void (*fn)(void* env, void* res), void* env) {
   hphl_q_tail = (hphl_q_tail + 1) % hphl_q_cap;
   hphl_q_count++;
   hphl_pending++;
-  WakeAllConditionVariable(&hphl_q_work);
+  WakeConditionVariable(&hphl_q_work);
   LeaveCriticalSection(&hphl_q_cs);
   return t;
 }

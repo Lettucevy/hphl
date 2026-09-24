@@ -353,7 +353,7 @@ std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime)
   bool runtimeChanged = mObj < 0 || fileMtime(runtime) > mObj || fileMtime(gcc) > mObj;
   for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mObj;
   if (runtimeChanged) {
-    std::string cmd = "\"" + gcc + "\" -O3 -mavx2 -c \"" + runtime + "\" -o \"" + obj + "\"";
+    std::string cmd = "\"" + gcc + "\" -O3 -march=native -mavx2 -c \"" + runtime + "\" -o \"" + obj + "\"";
     if (run(cmd) != 0) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {obj}) << "\n";
       return "";
