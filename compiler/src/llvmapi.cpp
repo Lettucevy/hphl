@@ -33,7 +33,17 @@ static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLe
   try {
     llvm::Module* lm = llvm::unwrap(mod);
     llvm::TargetMachine* ltm = reinterpret_cast<llvm::TargetMachine*>(tm);
-    llvm::PassBuilder pb(ltm);
+    llvm::PipelineTuningOptions pto;
+    if (optLevel >= 2) {
+      pto.LoopInterleaving = true;
+      pto.LoopVectorization = true;
+      pto.SLPVectorization = true;
+      pto.LoopUnrolling = true;
+      if (optLevel >= 3) {
+        pto.LoopFusion = true;
+      }
+    }
+    llvm::PassBuilder pb(ltm, pto);
     llvm::LoopAnalysisManager lam;
     llvm::FunctionAnalysisManager fam;
     llvm::CGSCCAnalysisManager cgam;

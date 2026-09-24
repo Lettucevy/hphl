@@ -694,6 +694,120 @@ static void collectIndexedListVars(const HirStmt* s, std::set<std::string>& out)
   }
 }
 
+static void collectReadVarsInExpr(const HirExpr* e, std::set<std::string>& out) {
+  if (!e) return;
+  if (e->kind == HirExprKind::Var) {
+    out.insert(static_cast<const HirVar*>(e)->name);
+    return;
+  }
+  switch (e->kind) {
+    case HirExprKind::Binary: {
+      auto* b = static_cast<const HirBinary*>(e);
+      collectReadVarsInExpr(b->lhs.get(), out);
+      collectReadVarsInExpr(b->rhs.get(), out);
+      break;
+    }
+    case HirExprKind::Unary:
+      collectReadVarsInExpr(static_cast<const HirUnary*>(e)->operand.get(), out);
+      break;
+    case HirExprKind::Assign: {
+      auto* a = static_cast<const HirAssign*>(e);
+      if (a->target && a->target->kind != HirExprKind::Var) {
+        collectReadVarsInExpr(a->target.get(), out);
+      }
+      collectReadVarsInExpr(a->value.get(), out);
+      break;
+    }
+    case HirExprKind::Member:
+      collectReadVarsInExpr(static_cast<const HirMember*>(e)->object.get(), out);
+      break;
+    case HirExprKind::Index: {
+      auto* ix = static_cast<const HirIndex*>(e);
+      collectReadVarsInExpr(ix->object.get(), out);
+      collectReadVarsInExpr(ix->index.get(), out);
+      break;
+    }
+    case HirExprKind::Call: {
+      auto* c = static_cast<const HirCall*>(e);
+      for (const auto& arg : c->args) collectReadVarsInExpr(arg.get(), out);
+      break;
+    }
+    case HirExprKind::Cast:
+      collectReadVarsInExpr(static_cast<const HirCast*>(e)->operand.get(), out);
+      break;
+    case HirExprKind::New: {
+      auto* n = static_cast<const HirNew*>(e);
+      for (const auto& arg : n->args) collectReadVarsInExpr(arg.get(), out);
+      break;
+    }
+    case HirExprKind::ArrayLit: {
+      auto* al = static_cast<const HirArrayLit*>(e);
+      for (const auto& el : al->elements) collectReadVarsInExpr(el.get(), out);
+      break;
+    }
+    case HirExprKind::TupleLit: {
+      auto* tl = static_cast<const HirTupleLit*>(e);
+      for (const auto& el : tl->elements) collectReadVarsInExpr(el.get(), out);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+static void collectReadVarsInStmt(const HirStmt* s, std::set<std::string>& out) {
+  if (!s) return;
+  switch (s->kind) {
+    case HirStmtKind::Block: {
+      auto* b = static_cast<const HirBlock*>(s);
+      for (const auto& child : b->stmts) collectReadVarsInStmt(child.get(), out);
+      break;
+    }
+    case HirStmtKind::ExprStmt:
+      collectReadVarsInExpr(static_cast<const HirExprStmt*>(s)->expr.get(), out);
+      break;
+    case HirStmtKind::VarDecl: {
+      auto* vd = static_cast<const HirVarDecl*>(s);
+      if (vd->init) collectReadVarsInExpr(vd->init.get(), out);
+      break;
+    }
+    case HirStmtKind::If: {
+      auto* ifs = static_cast<const HirIf*>(s);
+      collectReadVarsInExpr(ifs->cond.get(), out);
+      collectReadVarsInStmt(ifs->thenBranch.get(), out);
+      if (ifs->elseBranch) collectReadVarsInStmt(ifs->elseBranch.get(), out);
+      break;
+    }
+    case HirStmtKind::For: {
+      auto* f = static_cast<const HirFor*>(s);
+      if (f->init) collectReadVarsInStmt(f->init.get(), out);
+      if (f->cond) collectReadVarsInExpr(f->cond.get(), out);
+      if (f->step) collectReadVarsInExpr(f->step.get(), out);
+      collectReadVarsInStmt(f->body.get(), out);
+      break;
+    }
+    case HirStmtKind::While: {
+      auto* w = static_cast<const HirWhile*>(s);
+      if (w->cond) collectReadVarsInExpr(w->cond.get(), out);
+      collectReadVarsInStmt(w->body.get(), out);
+      break;
+    }
+    case HirStmtKind::DoWhile: {
+      auto* dw = static_cast<const HirDoWhile*>(s);
+      collectReadVarsInStmt(dw->body.get(), out);
+      if (dw->cond) collectReadVarsInExpr(dw->cond.get(), out);
+      break;
+    }
+    case HirStmtKind::Return: {
+      auto* r = static_cast<const HirReturn*>(s);
+      if (r->value) collectReadVarsInExpr(r->value.get(), out);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 static bool isVarModifiedInExpr(const HirExpr* e, const std::string& varName) {
   if (!e) return false;
   if (e->kind == HirExprKind::Assign) {
@@ -768,6 +882,7 @@ static bool isVarModifiedInStmt(const HirStmt* s, const std::string& varName) {
       return isVarModifiedInExpr(static_cast<const HirExprStmt*>(s)->expr.get(), varName);
     case HirStmtKind::VarDecl: {
       auto* vd = static_cast<const HirVarDecl*>(s);
+      if (vd->name == varName) return true;
       return vd->init ? isVarModifiedInExpr(vd->init.get(), varName) : false;
     }
     case HirStmtKind::If: {
@@ -831,6 +946,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   prologue_.clear();
   trackedLocals_.clear(); // M33/v2 Fase 3: limpa locais rastreados
   hoistedLists_.clear();
+  hoistedVars_.clear();
   gcFrameBegin(); // M33/v2 Fase 2: %.gccnt + limpa gcRootSlots_
 
   // track parameter names (they use SSA values, not allocas)
@@ -1801,6 +1917,38 @@ void Irgen::genHirWhile(const HirWhile* w) {
     }
   }
 
+  // LICM: pré-carrega variáveis locais invariantes no preheader do while
+  std::set<std::string> readVars;
+  if (w->body) collectReadVarsInStmt(w->body.get(), readVars);
+  if (w->cond) collectReadVarsInExpr(w->cond.get(), readVars);
+  std::vector<std::string> hoistedVarsInThisLoop;
+  for (const auto& varName : readVars) {
+    if (!isVarModifiedInStmt(w->body.get(), varName) &&
+        (!w->cond || !isVarModifiedInExpr(w->cond.get(), varName))) {
+      auto it = slotStack_.find(varName);
+      if (it != slotStack_.end() && !it->second.empty()) {
+        std::string slot = it->second.back().first;
+        Type slotT = it->second.back().second;
+        bool slotIsRef = false;
+        if (!slot.empty() && slot[0] == '%') {
+          size_t dot = slot.find('.');
+          if (dot != std::string::npos && dot + 1 < slot.size() && slot[dot + 1] == 'l') {
+            if (slot[dot + 2] == 's') slotIsRef = true;
+          }
+        }
+        if (!slotIsRef && llvmType(slotT).find('*') == std::string::npos) {
+          std::string slotTy = llvmType(slotT);
+          std::string slotPtrTy = (slotTy == "ptr") ? "ptr" : (slotTy + "*");
+          std::string lval = newTemp();
+          out_ << "  " << lval << " = load " << slotTy << ", " << slotPtrTy << " "
+               << slot << ", align 8\n";
+          hoistedVars_[varName].push_back({slot, lval});
+          hoistedVarsInThisLoop.push_back(varName);
+        }
+      }
+    }
+  }
+
   out_ << "  br label %" << condLabel << "\n";
   out_ << condLabel << ":\n";
   emitCondBranch(w->cond.get(), bodyLabel, endLabel);
@@ -1816,6 +1964,10 @@ void Irgen::genHirWhile(const HirWhile* w) {
   for (const auto& listVar : hoistedInThisLoop) {
     hoistedLists_[listVar].pop_back();
     if (hoistedLists_[listVar].empty()) hoistedLists_.erase(listVar);
+  }
+  for (const auto& varName : hoistedVarsInThisLoop) {
+    hoistedVars_[varName].pop_back();
+    if (hoistedVars_[varName].empty()) hoistedVars_.erase(varName);
   }
 }
 
@@ -1869,6 +2021,40 @@ void Irgen::genHirFor(const HirFor* f) {
     }
   }
 
+  // LICM: pré-carrega variáveis locais invariantes no preheader do for
+  std::set<std::string> readVars;
+  if (f->body) collectReadVarsInStmt(f->body.get(), readVars);
+  if (f->cond) collectReadVarsInExpr(f->cond.get(), readVars);
+  if (f->step) collectReadVarsInExpr(f->step.get(), readVars);
+  std::vector<std::string> hoistedVarsInThisLoop;
+  for (const auto& varName : readVars) {
+    if (!isVarModifiedInStmt(f->body.get(), varName) &&
+        (!f->step || !isVarModifiedInExpr(f->step.get(), varName)) &&
+        (!f->cond || !isVarModifiedInExpr(f->cond.get(), varName))) {
+      auto it = slotStack_.find(varName);
+      if (it != slotStack_.end() && !it->second.empty()) {
+        std::string slot = it->second.back().first;
+        Type slotT = it->second.back().second;
+        bool slotIsRef = false;
+        if (!slot.empty() && slot[0] == '%') {
+          size_t dot = slot.find('.');
+          if (dot != std::string::npos && dot + 1 < slot.size() && slot[dot + 1] == 'l') {
+            if (slot[dot + 2] == 's') slotIsRef = true;
+          }
+        }
+        if (!slotIsRef && llvmType(slotT).find('*') == std::string::npos) {
+          std::string slotTy = llvmType(slotT);
+          std::string slotPtrTy = (slotTy == "ptr") ? "ptr" : (slotTy + "*");
+          std::string lval = newTemp();
+          out_ << "  " << lval << " = load " << slotTy << ", " << slotPtrTy << " "
+               << slot << ", align 8\n";
+          hoistedVars_[varName].push_back({slot, lval});
+          hoistedVarsInThisLoop.push_back(varName);
+        }
+      }
+    }
+  }
+
   out_ << "  br label %" << condLabel << "\n";
   out_ << condLabel << ":\n";
   if (f->cond) {
@@ -1890,6 +2076,10 @@ void Irgen::genHirFor(const HirFor* f) {
   for (const auto& listVar : hoistedInThisLoop) {
     hoistedLists_[listVar].pop_back();
     if (hoistedLists_[listVar].empty()) hoistedLists_.erase(listVar);
+  }
+  for (const auto& varName : hoistedVarsInThisLoop) {
+    hoistedVars_[varName].pop_back();
+    if (hoistedVars_[varName].empty()) hoistedVars_.erase(varName);
   }
 }
 
@@ -2639,6 +2829,12 @@ std::string tmp = newTemp();
   }
   // local variable: load from alloca slot or return the slot address (ref vars)
   {
+    if (hoistedVars_.count(v->name) && !hoistedVars_[v->name].empty()) {
+      std::string slotName = findLocalSlot(v->name);
+      if (slotName == hoistedVars_[v->name].back().slotName) {
+        return hoistedVars_[v->name].back().ssaValue;
+      }
+    }
     std::string tmp = newTemp();
     Type slotT = actualTypeOf(v);
     std::string slotTy = llvmType(slotT);

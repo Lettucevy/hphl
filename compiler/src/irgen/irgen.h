@@ -311,6 +311,11 @@ private:
     std::string itemsVal;
   };
   std::map<std::string, std::vector<HoistedListBuffer>> hoistedLists_;
+  struct HoistedVar {
+    std::string slotName;
+    std::string ssaValue;
+  };
+  std::map<std::string, std::vector<HoistedVar>> hoistedVars_;
   std::string emitListIndexBase(const std::string& listPtr, const std::string& idx64, const std::string& varName = "");
   std::string genHirArrayLit(const HirArrayLit* a);
 std::string genHirTupleLit(const HirTupleLit* a);
