@@ -168,6 +168,7 @@ private:
   // declara o slot E emite o `alloca` no PRÓLOGO (bloco de entrada da função)
   // — nunca no ponto de declaração (loops: stack cresce por iteração)
   std::string emitAllocaSlot(const std::string& name, const Type& type);
+  std::string emitAllocaBytes(size_t bytes);
   // slot para ESCRITA: devolve o slot corrente (parâmetros com slot de spill do
   // prólogo entram aqui; idêntico ao findLocalSlot — mantido para documentar
   // que ESCRITA sempre exige slot real, nunca o fallback "%.nome")

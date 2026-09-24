@@ -848,7 +848,7 @@ void* hphl_box_i64(long long v) {
 
 long long hphl_unbox_i64(void* p) { return *(long long*)p; }
 
-#define HPHL_SLAB_CHUNK_SIZE (1024 * 1024)
+#define HPHL_SLAB_CHUNK_SIZE (64 * 1024 * 1024)
 
 typedef struct HphlSlabChunk {
   struct HphlSlabChunk* next;

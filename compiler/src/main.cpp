@@ -353,7 +353,7 @@ std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime)
   bool runtimeChanged = mObj < 0 || fileMtime(runtime) > mObj || fileMtime(gcc) > mObj;
   for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mObj;
   if (runtimeChanged) {
-    std::string cmd = "\"" + gcc + "\" -O2 -c \"" + runtime + "\" -o \"" + obj + "\"";
+    std::string cmd = "\"" + gcc + "\" -O3 -mavx2 -c \"" + runtime + "\" -o \"" + obj + "\"";
     if (run(cmd) != 0) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {obj}) << "\n";
       return "";
@@ -1448,7 +1448,8 @@ int main(int argc, char** argv) {
         ensureOutputFileUnlocked(outBase);
         std::string gcc = findGcc(opts.gcc);
         std::string runtime = findRuntime();
-        std::string cmd = "\"" + gcc + "\" -O2 -o \"" + outBase + "\" \"" + objPath + "\"";
+        std::string optFlag = (opts.optLevel >= 3) ? "-O3" : ((opts.optLevel == 2) ? "-O2" : "-O1");
+        std::string cmd = "\"" + gcc + "\" " + optFlag + " -o \"" + outBase + "\" \"" + objPath + "\"";
         std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
         if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
         else if (!runtime.empty()) cmd += " \"" + runtime + "\"";

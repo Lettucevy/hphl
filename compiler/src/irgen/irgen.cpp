@@ -554,6 +554,31 @@ static int countStmts(const HirStmt* s) {
   return 1;
 }
 
+static bool hasLoop(const HirStmt* s) {
+  if (!s) return false;
+  switch (s->kind) {
+    case HirStmtKind::For:
+    case HirStmtKind::While:
+    case HirStmtKind::DoWhile:
+      return true;
+    case HirStmtKind::Block: {
+      auto* b = static_cast<const HirBlock*>(s);
+      for (const auto& child : b->stmts) {
+        if (hasLoop(child.get())) return true;
+      }
+      return false;
+    }
+    case HirStmtKind::If: {
+      auto* ifs = static_cast<const HirIf*>(s);
+      if (hasLoop(ifs->thenBranch.get())) return true;
+      if (hasLoop(ifs->elseBranch.get())) return true;
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Function generation
 // ---------------------------------------------------------------------------
@@ -641,8 +666,13 @@ void Irgen::genFunction(const HirFunction& hf) {
                          sem_.classes().at(hf.ownerClass).decl &&
                          sem_.classes().at(hf.ownerClass).decl->isStruct);
   int stmts = countStmts(hf.body.get());
-  if (!isEntry && !isRecursive && (isCtor || isStructMethod || stmts <= 15)) {
-    fnAttrs = " inlinehint";
+  bool loopFree = !hasLoop(hf.body.get());
+  if (!isEntry && !isRecursive) {
+    if (loopFree && (isCtor || isStructMethod || stmts <= 20)) {
+      fnAttrs = " alwaysinline";
+    } else if (stmts <= 40) {
+      fnAttrs = " inlinehint";
+    }
   }
 
   out_ << "\n; Function: " << hf.name << "\n";
@@ -925,6 +955,12 @@ std::string Irgen::emitAllocaSlot(const std::string& name, const Type& type) {
     prologue_ << "  store " << lty << " " << (lty == "ptr" ? "null" : "zeroinitializer")
               << ", ptr " << slot << ", align 8\n";
   }
+  return slot;
+}
+
+std::string Irgen::emitAllocaBytes(size_t bytes) {
+  std::string slot = "%.stk" + std::to_string(localCounter_++);
+  prologue_ << "  " << slot << " = alloca [" << bytes << " x i8], align 8\n";
   return slot;
 }
 
@@ -1281,7 +1317,9 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       auto& ci = sem_.classes().at(vd->type.name);
       std::string ptr = newTemp();
       auto idit = classIds_.find(vd->type.name);
-      if (idit != classIds_.end() && idit->second > 0) {
+      if (ci.decl && ci.decl->isStruct) {
+        out_ << "  " << ptr << " = call noalias ptr @hphl_struct_alloc(i64 " << ci.size << ")\n";
+      } else if (idit != classIds_.end() && idit->second > 0) {
         out_ << "  " << ptr << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
              << ci.size << ", i32 " << idit->second << ")\n";
       } else {

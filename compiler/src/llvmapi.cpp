@@ -21,8 +21,9 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Passes/OptimizationLevel.h"
-#include <map>
+#include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Target/TargetMachine.h"
+#include <map>
 #include <string>
 
 namespace hphl {
@@ -37,24 +38,20 @@ static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLe
     llvm::FunctionAnalysisManager fam;
     llvm::CGSCCAnalysisManager cgam;
     llvm::ModuleAnalysisManager mam;
-    if (ltm) {
-      pb.registerModuleAnalyses(mam);
-      pb.registerCGSCCAnalyses(cgam);
-      pb.registerFunctionAnalyses(fam);
-      pb.registerLoopAnalyses(lam);
-      pb.crossRegisterProxies(lam, fam, cgam, mam);
-    } else {
-      pb.registerModuleAnalyses(mam);
-      pb.registerCGSCCAnalyses(cgam);
-      pb.registerFunctionAnalyses(fam);
-      pb.registerLoopAnalyses(lam);
-      pb.crossRegisterProxies(lam, fam, cgam, mam);
-    }
+    pb.registerModuleAnalyses(mam);
+    pb.registerCGSCCAnalyses(cgam);
+    pb.registerFunctionAnalyses(fam);
+    pb.registerLoopAnalyses(lam);
+    pb.crossRegisterProxies(lam, fam, cgam, mam);
     llvm::OptimizationLevel level =
         (optLevel >= 3)  ? llvm::OptimizationLevel::O3
         : (optLevel == 2) ? llvm::OptimizationLevel::O2
                           : llvm::OptimizationLevel::O1;
-    llvm::ModulePassManager mpm = pb.buildPerModuleDefaultPipeline(level);
+    llvm::ModulePassManager mpm;
+    if (optLevel >= 2) {
+      mpm.addPass(llvm::AlwaysInlinerPass());
+    }
+    mpm.addPass(pb.buildPerModuleDefaultPipeline(level));
     mpm.run(*lm, mam);
   } catch (const std::exception& e) {
     err = "passes falharam: " + std::string(e.what());
