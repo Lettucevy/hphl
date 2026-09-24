@@ -63,3 +63,5 @@ int hphl_gc_is_managed(void* p);
 void hphl_gc_free_managed(void* p);
 void* hphl_struct_alloc(size_t n);
 void* hphl_struct_copy(const void* src, size_t n);
+void* hphl_struct_save(void);
+void hphl_struct_restore(void* mark);

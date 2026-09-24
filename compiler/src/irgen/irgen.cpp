@@ -396,8 +396,10 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_barrier_wait(ptr)\n";
   out_ << "declare void @hphl_tls_setup(i32)\n";
   out_ << "declare ptr @hphl_tls_block()\n";
-  out_ << "declare ptr @hphl_struct_alloc(i64)\n";
-  out_ << "declare ptr @hphl_struct_copy(ptr, i64)\n\n";
+  out_ << "declare noalias ptr @hphl_struct_alloc(i64) willreturn nounwind\n";
+  out_ << "declare noalias ptr @hphl_struct_copy(ptr nocapture readonly, i64) willreturn nounwind\n";
+  out_ << "declare ptr @hphl_struct_save()\n";
+  out_ << "declare void @hphl_struct_restore(ptr)\n\n";
   if (debug_) {
     out_ << "declare void @hphl_dbg_trap(i64)\n";
     out_ << "declare void @hphl_dbg_enter_frame(i64, ptr)\n";
@@ -534,6 +536,8 @@ std::string Irgen::generate() {
   out_ << "\n; Branch weights metadata\n";
   out_ << "!0 = !{!\"branch_weights\", i32 1048576, i32 1}\n";
   out_ << "!1 = !{!\"branch_weights\", i32 1, i32 1048576}\n";
+  out_ << "!2 = distinct !{!2, !3}\n";
+  out_ << "!3 = !{!\"llvm.loop.vectorize.enable\", i1 true}\n";
 
   return out_.str();
 }
@@ -632,13 +636,13 @@ void Irgen::genFunction(const HirFunction& hf) {
   bool isEntry = (hf.decl && hf.decl->isEntryPoint);
   bool isRecursive = (callGraph_.count(fname) && callGraph_[fname].count(fname));
   bool isCtor = (hf.decl && hf.decl->isConstructor);
-  if (!isEntry && !isRecursive) {
-    int sc = countStmts(hf.body.get());
-    if (isCtor || sc <= 4) {
-      fnAttrs = " alwaysinline";
-    } else if (sc <= 12) {
-      fnAttrs = " inlinehint";
-    }
+  bool isStructMethod = (hf.decl && !hf.ownerClass.empty() &&
+                         sem_.classes().count(hf.ownerClass) &&
+                         sem_.classes().at(hf.ownerClass).decl &&
+                         sem_.classes().at(hf.ownerClass).decl->isStruct);
+  int stmts = countStmts(hf.body.get());
+  if (!isEntry && !isRecursive && (isCtor || isStructMethod || stmts <= 15)) {
+    fnAttrs = " inlinehint";
   }
 
   out_ << "\n; Function: " << hf.name << "\n";
@@ -1552,7 +1556,7 @@ void Irgen::genHirFor(const HirFor* f) {
 
   out_ << stepLabel << ":\n";
   if (f->step) genHirExpr(f->step.get());
-  emitBrIfOpen(condLabel);
+  if (!curBlockTerminated()) out_ << "  br label %" << condLabel << ", !llvm.loop !2\n";
   out_ << endLabel << ":\n";
 }
 
@@ -3365,9 +3369,10 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         } else {
           arg = genHirExpr(c->args[i].get());
-          // struct por valor: cópia independente na callee
+          // struct por valor: cópia independente na callee se não for bloco fresco
           if (c->resolved && p < c->resolved->params.size() &&
-              isStructType(c->resolved->params[p]->type))
+              isStructType(c->resolved->params[p]->type) &&
+              !isFreshAlloc(c->args[i].get()))
             arg = genStructCopy(c->resolved->params[p]->type, arg);
           // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param
           if (c->resolved && p < c->resolved->params.size() &&
@@ -3474,10 +3479,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
       }
       for (size_t i = start; i < c->args.size(); i++) {
         std::string arg = genHirExpr(c->args[i].get());
-        // struct por valor: cópia independente na callee (params não incluem this)
+        // struct por valor: cópia independente na callee se não for bloco fresco (params não incluem this)
         size_t pp = isMethod ? i - 1 : i;
         if (c->resolved && pp < c->resolved->params.size() &&
-            isStructType(c->resolved->params[pp]->type))
+            isStructType(c->resolved->params[pp]->type) &&
+            !isFreshAlloc(c->args[i].get()))
           arg = genStructCopy(c->resolved->params[pp]->type, arg);
         if (!callArgs.empty()) callArgs += ", ";
         callArgs += llvmCallOperand(arg, llvmType(c->args[i]->type));
@@ -3972,8 +3978,10 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         return value;
       }
     }
-    // struct: cópia por valor (semântica de struct — bloco independente)
-    if (isStructType(a->value->type)) value = genStructCopy(a->value->type, value);
+    // struct: cópia por valor (semântica de struct — bloco independente),
+    // exceto quando o valor já é bloco fresco (new / chamada de método/ctor)
+    if (isStructType(a->value->type) && !isFreshAlloc(a->value.get()))
+      value = genStructCopy(a->value->type, value);
     // M10.1b: atribuição a variável tuple clona (semântica de valor)
     if (a->type.kind == Type::Kind::Tuple && a->target->kind == HirExprKind::Var &&
         a->value->kind != HirExprKind::TupleLit) {
@@ -5583,18 +5591,19 @@ bool Irgen::isInterfaceType(const Type& t) const {
 std::string Irgen::genStructCopy(const Type& t, const std::string& val) {
   auto& ci = sem_.classes().at(t.name);
   std::string tmp = newTemp();
-  out_ << "  " << tmp << " = call ptr @hphl_struct_copy(ptr " << val
+  out_ << "  " << tmp << " = call noalias ptr @hphl_struct_copy(ptr " << val
        << ", i64 " << ci.size << ")\n";
   return tmp;
 }
 
-// expr que já produz bloco fresco (New / chamada de ctor) — não aliam
+// expr que já produz bloco fresco (New / chamada de ctor / retorno de struct por valor) — não aliam
 bool Irgen::isFreshAlloc(const HirExpr* e) const {
   if (!e) return false;
   if (e->kind == HirExprKind::New) return true;
   if (e->kind == HirExprKind::Call) {
     auto* c = static_cast<const HirCall*>(e);
-    return c->resolved && c->resolved->isConstructor;
+    if (c->resolved && c->resolved->isConstructor) return true;
+    if (isStructType(e->type)) return true;
   }
   return false;
 }

@@ -869,9 +869,41 @@ static HPHL_THREAD_LOCAL HphlSlabChunk* g_struct_chunks = NULL;
 void* hphl_struct_alloc(size_t n) {
   size_t sz = (n + 15) & ~15;
   if (sz == 0) sz = 16;
-  if (g_struct_slab_cur + sz <= g_struct_slab_end) {
+  if (__builtin_expect(g_struct_slab_cur + sz <= g_struct_slab_end, 1)) {
     char* p = g_struct_slab_cur;
     g_struct_slab_cur += sz;
+#if defined(__AVX2__)
+    if (sz == 32) {
+      __asm__ volatile (
+        "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+        "vmovdqu %%ymm0, (%0)\n\t"
+        : : "r"(p) : "ymm0", "memory"
+      );
+      return p;
+    }
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+    if (sz == 16) {
+      __asm__ volatile (
+        "xorq %%rax, %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
+        "movq %%rax, 8(%0)\n\t"
+        : : "r"(p) : "rax", "memory"
+      );
+      return p;
+    }
+    if (sz == 32) {
+      __asm__ volatile (
+        "xorq %%rax, %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
+        "movq %%rax, 8(%0)\n\t"
+        "movq %%rax, 16(%0)\n\t"
+        "movq %%rax, 24(%0)\n\t"
+        : : "r"(p) : "rax", "memory"
+      );
+      return p;
+    }
+#endif
     memset(p, 0, sz);
     return p;
   }
@@ -891,8 +923,45 @@ void* hphl_struct_alloc(size_t n) {
 /* cópia por valor de struct: bloco novo e independente (hphl_struct_copy) */
 void* hphl_struct_copy(const void* src, size_t n) {
   void* p = hphl_struct_alloc(n);
-  if (n && src) memcpy(p, src, n);
+  if (n && src) {
+#if defined(__AVX2__)
+    if (n <= 32) {
+      __asm__ volatile (
+        "vmovdqu (%1), %%ymm0\n\t"
+        "vmovdqu %%ymm0, (%0)\n\t"
+        :
+        : "r"(p), "r"(src)
+        : "ymm0", "memory"
+      );
+      return p;
+    }
+#elif defined(__x86_64__) || defined(_M_X64)
+    if (n == 24) {
+      __asm__ volatile (
+        "movq (%1), %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
+        "movq 8(%1), %%rax\n\t"
+        "movq %%rax, 8(%0)\n\t"
+        "movq 16(%1), %%rax\n\t"
+        "movq %%rax, 16(%0)\n\t"
+        :
+        : "r"(p), "r"(src)
+        : "rax", "memory"
+      );
+      return p;
+    }
+#endif
+    memcpy(p, src, n);
+  }
   return p;
+}
+
+void* hphl_struct_save(void) {
+  return (void*)g_struct_slab_cur;
+}
+
+void hphl_struct_restore(void* mark) {
+  g_struct_slab_cur = (char*)mark;
 }
 
 /* ---------------------------------------------------------------------------

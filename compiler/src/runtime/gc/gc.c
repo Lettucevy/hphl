@@ -446,7 +446,7 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
 #define HPHL_TC_BIN_MAX_SZ  2048
 /* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
  * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB). */
-#define HPHL_TC_CAP_PER_BIN 16384
+#define HPHL_TC_CAP_PER_BIN 65536
 static HPHL_THREAD_LOCAL void* tc_bins[HPHL_TC_BIN_MAX][HPHL_TC_CAP_PER_BIN];
 static HPHL_THREAD_LOCAL size_t tc_len[HPHL_TC_BIN_MAX];
 
@@ -462,7 +462,7 @@ static int tc_bin_for(size_t nbytes) {
 static void tc_refill_bin(int b) {
     size_t payload_sz = (size_t)16 << b;
     size_t total_sz = payload_sz + 16;
-    size_t batch = 512;
+    size_t batch = 2048;
     char* slab = (char*)malloc(total_sz * batch);
     if (!slab) return;
     for (size_t i = 0; i < batch && tc_len[b] < HPHL_TC_CAP_PER_BIN; i++) {
@@ -844,7 +844,7 @@ long long hphl_gc_major(void);
 /* M30: dispara minor GC durante alocação quando young cresce demais.
  * Evita acumular milhões de objetos mortos até o epílogo de Main.
  * Override: HPHL_GC_ALLOC_THRESHOLD=<N> (default 32768 objetos young). */
-#define GC_ALLOC_YOUNG_DEFAULT 32768  /* M_RV1 E11: default 32K young objects (was 0 = disabled) */
+#define GC_ALLOC_YOUNG_DEFAULT 65536  /* M_RV1 E11: default 64K young objects */
 static size_t gc_alloc_young_threshold = 0;
 static int gc_in_collection = 0;
 
@@ -913,16 +913,20 @@ void hphl_gc_register_old(void* p) {
 
 void hphl_gc_unregister(void* p) {
   if (!p) return;
-  for (size_t i = 0; i < gc_count_young; i++) {
-    if (gc_registered_young[i] == p) {
-      gc_registered_young[i] = gc_registered_young[--gc_count_young];
-      gc_young_age[i] = gc_young_age[gc_count_young];
+  size_t ny = gc_count_young;
+  for (size_t i = ny; i > 0; i--) {
+    if (gc_registered_young[i - 1] == p) {
+      size_t last = --gc_count_young;
+      gc_registered_young[i - 1] = gc_registered_young[last];
+      gc_young_age[i - 1] = gc_young_age[last];
       return;
     }
   }
-  for (size_t i = 0; i < gc_count_old; i++) {
-    if (gc_registered_old[i] == p) {
-      gc_registered_old[i] = gc_registered_old[--gc_count_old];
+  size_t no = gc_count_old;
+  for (size_t i = no; i > 0; i--) {
+    if (gc_registered_old[i - 1] == p) {
+      size_t last = --gc_count_old;
+      gc_registered_old[i - 1] = gc_registered_old[last];
       return;
     }
   }
@@ -1415,21 +1419,108 @@ void hphl_gc(void) {
 }
 
 static inline void hphl_fast_zero(void* p, size_t n) {
+#if defined(__x86_64__) || defined(_M_X64)
     if (n == 24) {
-        ((unsigned long long*)p)[0] = 0;
-        ((unsigned long long*)p)[1] = 0;
-        ((unsigned long long*)p)[2] = 0;
-    } else if (n == 16) {
-        ((unsigned long long*)p)[0] = 0;
-        ((unsigned long long*)p)[1] = 0;
-    } else if (n == 32) {
-        ((unsigned long long*)p)[0] = 0;
-        ((unsigned long long*)p)[1] = 0;
-        ((unsigned long long*)p)[2] = 0;
-        ((unsigned long long*)p)[3] = 0;
-    } else {
-        memset(p, 0, n);
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            "movq %%rax, 16(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+        return;
     }
+    if (n == 16) {
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+        return;
+    }
+    if (n == 32) {
+#if defined(__AVX2__)
+        __asm__ volatile (
+            "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+            "vmovdqu %%ymm0, (%0)\n\t"
+            : : "r"(p) : "ymm0", "memory"
+        );
+#else
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            "movq %%rax, 16(%0)\n\t"
+            "movq %%rax, 24(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+#endif
+        return;
+    }
+    if (n == 48) {
+#if defined(__AVX2__)
+        __asm__ volatile (
+            "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+            "vmovdqu %%ymm0, (%0)\n\t"
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, 32(%0)\n\t"
+            "movq %%rax, 40(%0)\n\t"
+            : : "r"(p) : "rax", "ymm0", "memory"
+        );
+#else
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            "movq %%rax, 16(%0)\n\t"
+            "movq %%rax, 24(%0)\n\t"
+            "movq %%rax, 32(%0)\n\t"
+            "movq %%rax, 40(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+#endif
+        return;
+    }
+    if (n == 64) {
+#if defined(__AVX2__)
+        __asm__ volatile (
+            "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+            "vmovdqu %%ymm0, (%0)\n\t"
+            "vmovdqu %%ymm0, 32(%0)\n\t"
+            : : "r"(p) : "ymm0", "memory"
+        );
+#else
+        __asm__ volatile (
+            "xorq %%rax, %%rax\n\t"
+            "movq %%rax, (%0)\n\t"
+            "movq %%rax, 8(%0)\n\t"
+            "movq %%rax, 16(%0)\n\t"
+            "movq %%rax, 24(%0)\n\t"
+            "movq %%rax, 32(%0)\n\t"
+            "movq %%rax, 40(%0)\n\t"
+            "movq %%rax, 48(%0)\n\t"
+            "movq %%rax, 56(%0)\n\t"
+            : : "r"(p) : "rax", "memory"
+        );
+#endif
+        return;
+    }
+    if (n == 128) {
+#if defined(__AVX2__)
+        __asm__ volatile (
+            "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+            "vmovdqu %%ymm0, (%0)\n\t"
+            "vmovdqu %%ymm0, 32(%0)\n\t"
+            "vmovdqu %%ymm0, 64(%0)\n\t"
+            "vmovdqu %%ymm0, 96(%0)\n\t"
+            : : "r"(p) : "ymm0", "memory"
+        );
+        return;
+#endif
+    }
+#endif
+    memset(p, 0, n);
 }
 
 /* Fase 1 M14 - GC cooperativo: alocacao shared com registro */
