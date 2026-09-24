@@ -881,6 +881,24 @@ void* hphl_struct_alloc(size_t n) {
       );
       return p;
     }
+    if (sz == 48) {
+      __asm__ volatile (
+        "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+        "vmovdqu %%ymm0, (%0)\n\t"
+        "vmovdqu %%xmm0, 32(%0)\n\t"
+        : : "r"(p) : "ymm0", "memory"
+      );
+      return p;
+    }
+    if (sz == 64) {
+      __asm__ volatile (
+        "vpxor %%ymm0, %%ymm0, %%ymm0\n\t"
+        "vmovdqu %%ymm0, (%0)\n\t"
+        "vmovdqu %%ymm0, 32(%0)\n\t"
+        : : "r"(p) : "ymm0", "memory"
+      );
+      return p;
+    }
 #endif
 #if defined(__x86_64__) || defined(_M_X64)
     if (sz == 16) {
@@ -899,6 +917,19 @@ void* hphl_struct_alloc(size_t n) {
         "movq %%rax, 8(%0)\n\t"
         "movq %%rax, 16(%0)\n\t"
         "movq %%rax, 24(%0)\n\t"
+        : : "r"(p) : "rax", "memory"
+      );
+      return p;
+    }
+    if (sz == 48) {
+      __asm__ volatile (
+        "xorq %%rax, %%rax\n\t"
+        "movq %%rax, (%0)\n\t"
+        "movq %%rax, 8(%0)\n\t"
+        "movq %%rax, 16(%0)\n\t"
+        "movq %%rax, 24(%0)\n\t"
+        "movq %%rax, 32(%0)\n\t"
+        "movq %%rax, 40(%0)\n\t"
         : : "r"(p) : "rax", "memory"
       );
       return p;

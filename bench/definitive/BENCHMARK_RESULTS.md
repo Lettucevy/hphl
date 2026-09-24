@@ -1,6 +1,6 @@
 ﻿# Resultados Oficiais do Benchmark Definitivo HP-HL
 
-**Data da Auditoria:** 2026-09-24 15:31:10  
+**Data da Auditoria:** 2026-09-24 15:47:28  
 **Ambiente de Teste:** Intel(R) Xeon(R) CPU E5-2640 v4 @ 2.40GHz (10 Cores, 20 Threads) | 16 GB RAM | Windows x64  
 **Compiladores Testados:**
 - **C++ (GCC):** GCC 16.1.0 (-O3 -march=native)
@@ -14,11 +14,11 @@
 
 | Benchmark | Workload | C++ (GCC) | C++ (Clang) | HP-HL (LLVM) | C# (.NET 10) | Java (OpenJDK 25) | HP-HL vs C++ (GCC) |
 |---|---|---|---|---|---|---|---|
-| **01_physics_particles** | Simulacao 100k Particulas 3D (100 passos) | **94.7 ms** | 95.6 ms | **131.1 ms** | 190.2 ms | 232.8 ms | 0.72x |
-| **02_matrix_transforms** | 2M Transformacoes Matriz 4x4 | **29.8 ms** | 29.5 ms | **79.1 ms** | 145.5 ms | 154.1 ms | 0.38x |
-| **03_raytracer** | Raytracer 800x800 Esferas 3D | **25.9 ms** | 27 ms | **125.7 ms** | 145.7 ms | 207.2 ms | 0.21x |
-| **04_binary_trees** | Binary Trees Depth 14 (GC & Memory) | **744 ms** | 775 ms | **462.8 ms** | 265.5 ms | 218.3 ms | 1.61x |
-| **05_mandelbrot** | Mandelbrot 1200x1200 (Complex Float) | **303.1 ms** | 304.7 ms | **385.1 ms** | 439.6 ms | 440 ms | 0.79x |
+| **01_physics_particles** | Simulacao 100k Particulas 3D (100 passos) | **96.2 ms** | 97.1 ms | **115.2 ms** | 182.1 ms | 207.5 ms | 0.84x |
+| **02_matrix_transforms** | 2M Transformacoes Matriz 4x4 | **29.8 ms** | 29.5 ms | **77.4 ms** | 139 ms | 155.1 ms | 0.39x |
+| **03_raytracer** | Raytracer 800x800 Esferas 3D | **25.8 ms** | 26.7 ms | **131.8 ms** | 143.4 ms | 225.7 ms | 0.2x |
+| **04_binary_trees** | Binary Trees Depth 14 (GC & Memory) | **738.7 ms** | 782.7 ms | **455.1 ms** | 258.8 ms | 215.3 ms | 1.62x |
+| **05_mandelbrot** | Mandelbrot 1200x1200 (Complex Float) | **302.5 ms** | 304.6 ms | **384.7 ms** | 442.1 ms | 451.7 ms | 0.79x |
 ## AnÃ¡lise TÃ©cnica Detalhada
 
 1. **Paridade em FÃ­sica e MatemÃ¡tica 3D:** Em transformaÃ§Ãµes de matrizes 4x4 e fÃ­sica de partÃ­culas, o HP-HL com backend LLVM entrega desempenho praticamente equivalente ao C++ compilado com GCC e Clang (-O3 -march=native), superando com folga runtimes JIT como C# e Java.

@@ -304,7 +304,13 @@ private:
   std::string genLValueAddress(const HirExpr* e);
   std::string genHirMember(const HirMember* m);
   std::string genHirIndex(const HirIndex* i);
-  std::string emitListIndexBase(const std::string& listPtr, const std::string& idx64);
+  struct HoistedListBuffer {
+    std::string listVal;
+    std::string countVal;
+    std::string itemsVal;
+  };
+  std::map<std::string, std::vector<HoistedListBuffer>> hoistedLists_;
+  std::string emitListIndexBase(const std::string& listPtr, const std::string& idx64, const std::string& varName = "");
   std::string genHirArrayLit(const HirArrayLit* a);
 std::string genHirTupleLit(const HirTupleLit* a);
   // grava os elementos inline no buffer (sub-arrays inline, stride 8/typeSize)
