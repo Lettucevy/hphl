@@ -149,6 +149,7 @@ private:
   bool entryPointFn_ = false;        // dentro do entry point (main: i32)
   Type curFnRetType_;                // tipo de retorno da função corrente
   FunctionDecl* curFnDecl_ = nullptr; // M10: decl corrente (litParams)
+  bool curFnAlwaysInline_ = false;    // função corrente é alwaysinline
 
   // locais: slots (allocas) ÚNICOS por declaração (nomes SSA não podem ser
   // redefinidos — dois `for (var i...)` no mesmo escopo colidiriam). Pilha de
@@ -357,6 +358,8 @@ std::string genHirTupleLit(const HirTupleLit* a);
   bool isInterfaceType(const Type& t) const;
   // envolve o valor (ponteiro do bloco) em hphl_struct_copy → bloco independente
   std::string genStructCopy(const Type& t, const std::string& val);
+  // cópia na stack via alloca + llvm.memcpy para structs locais de semântica de valor
+  std::string genStructStackCopy(const Type& t, const std::string& val);
   // expr que já produz bloco fresco (New / chamada de ctor) — não aliam
   bool isFreshAlloc(const HirExpr* e) const;
 };

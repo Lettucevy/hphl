@@ -286,7 +286,7 @@ std::string Irgen::generate() {
       out_ << "declare " << retTy << " @" << sig << "\n";
     }
   }
-  out_ << "declare double @sqrt(double)\n";
+  out_ << "declare double @llvm.sqrt.f64(double) willreturn nounwind readnone\n";
   out_ << "declare void @hphl_arena_reset(ptr)\n";
   out_ << "declare noalias ptr @malloc(i64)\n";
   out_ << "declare noalias ptr @calloc(i64, i64)\n";
@@ -399,7 +399,9 @@ std::string Irgen::generate() {
   out_ << "declare noalias ptr @hphl_struct_alloc(i64) willreturn nounwind\n";
   out_ << "declare noalias ptr @hphl_struct_copy(ptr nocapture readonly, i64) willreturn nounwind\n";
   out_ << "declare ptr @hphl_struct_save()\n";
-  out_ << "declare void @hphl_struct_restore(ptr)\n\n";
+  out_ << "declare void @hphl_struct_restore(ptr)\n";
+  out_ << "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) willreturn nounwind\n";
+  out_ << "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) willreturn nounwind\n\n";
   if (debug_) {
     out_ << "declare void @hphl_dbg_trap(i64)\n";
     out_ << "declare void @hphl_dbg_enter_frame(i64, ptr)\n";
@@ -903,6 +905,7 @@ void Irgen::genFunction(const HirFunction& hf) {
       fnAttrs = " inlinehint";
     }
   }
+  curFnAlwaysInline_ = (!fnAttrs.empty() && fnAttrs.find("alwaysinline") != std::string::npos);
 
   out_ << "\n; Function: " << hf.name << "\n";
   out_ << "define " << retType << " " << fname << "(" << params << ")" << fnAttrs << " {\n";
@@ -1547,7 +1550,9 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       std::string ptr = newTemp();
       auto idit = classIds_.find(vd->type.name);
       if (ci.decl && ci.decl->isStruct) {
-        out_ << "  " << ptr << " = call noalias ptr @hphl_struct_alloc(i64 " << ci.size << ")\n";
+        ptr = emitAllocaBytes(ci.size);
+        out_ << "  call void @llvm.memset.p0.i64(ptr align 8 " << ptr
+             << ", i8 0, i64 " << ci.size << ", i1 false)\n";
       } else if (idit != classIds_.end() && idit->second > 0) {
         out_ << "  " << ptr << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
              << ci.size << ", i32 " << idit->second << ")\n";
@@ -1592,9 +1597,9 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
     }
     std::string val = toI8Store(genHirExpr(vd->init.get()), vd->init.get(), vd->type);
     // struct: cópia por valor, exceto quando o init já é bloco fresco
-    // (new / chamada de ctor) — como o codegen x64
+    // (new / chamada de ctor) — cópia na stack para variáveis locais
     if (isStructType(vd->type) && !isFreshAlloc(vd->init.get()))
-      val = genStructCopy(vd->type, val);
+      val = genStructStackCopy(vd->type, val);
     std::string converted = convertForStore(val, actualTypeOf(vd->init.get()), llvmTy);
     std::string slotTy = (llvmTy == "ptr") ? "ptr" : (llvmTy + "*");
     out_ << "  store " << llvmTy << " " << converted << ", " << slotTy << " " << allocaName << ", align 8\n";
@@ -1731,6 +1736,9 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
+    if (isStructType(curFnRetType_) && !curFnAlwaysInline_) {
+      converted = genStructCopy(curFnRetType_, converted);
+    }
     emitScopeReleases(excludeVar); // M33/v2 Fase 3: libera antes do pop e ret
     emitGcPop(); // M33/v2 Fase 2: pop antes do ret (valor já computado acima)
     out_ << "  ret " << retTy << " " << converted << "\n";
@@ -3148,11 +3156,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
       return tmp;
     }
     case HirCallKind::Sqrt: {
-      // M11-bench: sqrt(x) via libm — arg convertido para double
+      // M11-bench: sqrt(x) via LLVM intrinsic — emite sqrtsd direto sem call externo
       std::string v = genHirExpr(c->args[0].get());
       std::string dv = convertForStore(v, actualTypeOf(c->args[0].get()), "double");
       std::string tmp = newTemp();
-      out_ << "  " << tmp << " = call double @sqrt(double " << dv << ")\n";
+      out_ << "  " << tmp << " = call double @llvm.sqrt.f64(double " << dv << ")\n";
       return tmp;
     }
     case HirCallKind::ArenaReset: {
@@ -3221,6 +3229,9 @@ std::string Irgen::genHirCall(const HirCall* c) {
       Type et = *c->args[0]->type.elem;
       std::string list = genHirExpr(c->args[0].get());
       std::string v = genHirExpr(c->args[1].get());
+      if (isStructType(et)) {
+        v = genStructCopy(et, v);
+      }
       if (et.kind == Type::Kind::Float) {
         std::string arg = convertForStore(v, actualTypeOf(c->args[1].get()), "double");
         out_ << "  call void @hphl_list_add_f(" << llvmCallOperand(list, "ptr")
@@ -3246,8 +3257,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
         k = extendToI64(kraw, *c->args[0]->type.elem);
       }
       std::string vraw = genHirExpr(c->args[2].get());
-      std::string v;
       Type vt = *c->args[0]->type.elem2;
+      if (isStructType(vt)) {
+        vraw = genStructCopy(vt, vraw);
+      }
+      std::string v;
       if (vt.kind == Type::Kind::Float) {
         // double bits → i64 (bitcast)
         std::string bc = newTemp();
@@ -3722,7 +3736,7 @@ std::string Irgen::genHirCall(const HirCall* c) {
           if (c->resolved && p < c->resolved->params.size() &&
               isStructType(c->resolved->params[p]->type) &&
               !isFreshAlloc(c->args[i].get()))
-            arg = genStructCopy(c->resolved->params[p]->type, arg);
+            arg = genStructStackCopy(c->resolved->params[p]->type, arg);
           // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param
           if (c->resolved && p < c->resolved->params.size() &&
               c->resolved->params[p]->type.kind == Type::Kind::Float &&
@@ -3833,7 +3847,7 @@ std::string Irgen::genHirCall(const HirCall* c) {
         if (c->resolved && pp < c->resolved->params.size() &&
             isStructType(c->resolved->params[pp]->type) &&
             !isFreshAlloc(c->args[i].get()))
-          arg = genStructCopy(c->resolved->params[pp]->type, arg);
+          arg = genStructStackCopy(c->resolved->params[pp]->type, arg);
         if (!callArgs.empty()) callArgs += ", ";
         callArgs += llvmCallOperand(arg, llvmType(c->args[i]->type));
       }
@@ -4330,10 +4344,14 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         return value;
       }
     }
-    // struct: cópia por valor (semântica de struct — bloco independente),
-    // exceto quando o valor já é bloco fresco (new / chamada de método/ctor)
-    if (isStructType(a->value->type) && !isFreshAlloc(a->value.get()))
-      value = genStructCopy(a->value->type, value);
+    // struct: cópia por valor (semântica de struct — bloco independente)
+    if (isStructType(a->value->type)) {
+      if (a->target->kind == HirExprKind::Member || a->target->kind == HirExprKind::Index) {
+        value = genStructCopy(a->value->type, value);
+      } else if (!isFreshAlloc(a->value.get())) {
+        value = genStructStackCopy(a->value->type, value);
+      }
+    }
     // M10.1b: atribuição a variável tuple clona (semântica de valor)
     if (a->type.kind == Type::Kind::Tuple && a->target->kind == HirExprKind::Var &&
         a->value->kind != HirExprKind::TupleLit) {
@@ -4837,7 +4855,7 @@ std::string Irgen::genHirNew(const HirNew* n) {
   std::string raw = newTemp();
   auto idit = classIds_.find(n->className);
   if (ci.decl && ci.decl->isStruct) {
-    out_ << "  " << raw << " = call noalias ptr @hphl_struct_alloc(i64 " << ci.size << ")\n";
+    raw = emitAllocaBytes(ci.size);
   } else if (idit != classIds_.end() && idit->second > 0) {
     out_ << "  " << raw << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
          << ci.size << ", i32 " << idit->second << ")\n";
@@ -4858,6 +4876,11 @@ std::string Irgen::genHirNew(const HirNew* n) {
       std::string argType;
       if (i < n->ctor->params.size()) {
         argType = llvmType(n->ctor->params[i]->type);
+        if (isStructType(n->ctor->params[i]->type) &&
+            !n->ctor->params[i]->byIn &&
+            !isFreshAlloc(n->args[i].get())) {
+          arg = genStructStackCopy(n->ctor->params[i]->type, arg);
+        }
         // FFI v2 fix: arg int p/ param float do ctor — converte
         if (n->ctor->params[i]->type.kind == Type::Kind::Float &&
             n->args[i]->type.kind != Type::Kind::Float)
@@ -5953,6 +5976,16 @@ std::string Irgen::genStructCopy(const Type& t, const std::string& val) {
   out_ << "  " << tmp << " = call noalias ptr @hphl_struct_copy(ptr " << val
        << ", i64 " << ci.size << ")\n";
   return tmp;
+}
+
+// cópia na stack via alloca + llvm.memcpy para structs locais de semântica de valor
+std::string Irgen::genStructStackCopy(const Type& t, const std::string& val) {
+  std::string canon = canonClassName(t.name);
+  auto& ci = sem_.classes().at(canon);
+  std::string slot = emitAllocaBytes(ci.size);
+  out_ << "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 " << slot
+       << ", ptr align 8 " << val << ", i64 " << ci.size << ", i1 false)\n";
+  return slot;
 }
 
 // expr que já produz bloco fresco (New / chamada de ctor / retorno de struct por valor) — não aliam
