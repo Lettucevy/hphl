@@ -1490,8 +1490,13 @@ void Codegen::genNew(NewExpr* n) {
   int bytes = 16 + ((32 + stackArgs * 8 + 15) & ~15);
   emitText("subq $" + std::to_string(bytes) + ", %rsp");
   /* M27: typed allocation if class has descriptor (bitmap-based GC) */
+  auto cit = sem_.classes().find(n->className);
+  bool isStruct = cit != sem_.classes().end() && cit->second.decl && cit->second.decl->isStruct;
   auto it = classIdMap_.find(n->className);
-  if (it != classIdMap_.end() && it->second > 0) {
+  if (isStruct) {
+    emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
+    emitRuntimeCall("hphl_struct_alloc");
+  } else if (it != classIdMap_.end() && it->second > 0) {
     int cid = it->second;
     emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
     emitText("movq $" + std::to_string(cid) + ", %rdx\n");

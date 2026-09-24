@@ -1,4 +1,4 @@
-class Particle {
+struct Particle {
     public float<64> x;
     public float<64> y;
     public float<64> z;
