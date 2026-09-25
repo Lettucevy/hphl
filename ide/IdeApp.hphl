@@ -1,0 +1,203 @@
+module ide.IdeApp;
+
+import window;
+import ui;
+import math3d.Vec2;
+import math3d.Color;
+import ide.EditorTab;
+
+extern int system(string cmd);
+
+public class IdeApp {
+  public list<EditorTab> tabs;
+  public int activeTab;
+  public list<string> projectFiles;
+  public list<string> consoleOutput;
+  public string statusMessage;
+
+  public IdeApp() {
+    this.activeTab = 0;
+    this.statusMessage = "Pronto. HP-HL v2 Compiler ativo.";
+
+    this.projectFiles.Add("main.hphl");
+    this.projectFiles.Add("packages/math3d/lib.hphl");
+    this.projectFiles.Add("packages/window/lib.hphl");
+    this.projectFiles.Add("packages/ui/lib.hphl");
+    this.projectFiles.Add("packages/vulkan/lib.hphl");
+    this.projectFiles.Add("packages/sql/lib.hphl");
+
+    EditorTab initialTab = new EditorTab("main.hphl", "main.hphl");
+    initialTab.LoadFromFile();
+    this.tabs.Add(initialTab);
+
+    this.consoleOutput.Add("[HP-HL Studio IDE v2.0 - 100% Nativo HP-HL]");
+    this.consoleOutput.Add("Workspace carregado com sucesso.");
+    this.consoleOutput.Add("Compilador: hphlc (Backend LLVM 22 Nativo)");
+  }
+
+  public void OpenFile(string path) {
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (this.tabs[i].filePath == path) {
+        this.activeTab = i;
+        return;
+      }
+    }
+    EditorTab tab = new EditorTab(path, path);
+    tab.LoadFromFile();
+    this.tabs.Add(tab);
+    this.activeTab = this.tabs.Length - 1;
+    this.statusMessage = "Arquivo aberto: " + path;
+  }
+
+  public void BuildProject() {
+    this.consoleOutput.Add("> hphlc --backend llvm -O2 main.hphl -o main.exe");
+    this.statusMessage = "Compilando projeto...";
+    int rc = system("compiler\\bin\\hphlc.exe --backend llvm -O2 main.hphl -o main.exe");
+    if (rc == 0) {
+      this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0).");
+      this.statusMessage = "Build concluído com sucesso!";
+    } else {
+      this.consoleOutput.Add("[Erro] Falha na compilação. Código: " + rc);
+      this.statusMessage = "Build falhou.";
+    }
+  }
+
+  public void RunProject() {
+    this.BuildProject();
+    this.consoleOutput.Add("> Executando main.exe...");
+    this.statusMessage = "Executando...";
+    int rc = system("main.exe");
+    this.consoleOutput.Add("[Processo finalizado com código " + rc + "]");
+    this.statusMessage = "Execução finalizada.";
+  }
+
+  public void Render(Window win, UIContext ui) {
+    double screenW = (double)win.GetWidth();
+    double screenH = (double)win.GetHeight();
+
+    // 1. Menu Superior
+    BeginMenuBar(ui, screenW);
+    if (MenuItem(ui, "Novo Arquivo")) {
+      EditorTab tab = new EditorTab("untitled.hphl", "Sem Título");
+      tab.LoadFromFile();
+      this.tabs.Add(tab);
+      this.activeTab = this.tabs.Length - 1;
+    }
+    if (MenuItem(ui, "Salvar (Ctrl+S)")) {
+      if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+        this.tabs[this.activeTab].SaveToFile();
+        this.statusMessage = "Salvo: " + this.tabs[this.activeTab].filePath;
+      }
+    }
+    if (MenuItem(ui, "Compilar (F7)")) {
+      this.BuildProject();
+    }
+    if (MenuItem(ui, "Executar (F5)")) {
+      this.RunProject();
+    }
+    EndMenuBar(ui);
+
+    double topY = 26.0;
+    double bottomH = 24.0;
+    double consoleH = 150.0;
+    double centerH = screenH - topY - bottomH - consoleH;
+
+    // 2. Painel Esquerdo: Explorador de Projeto (230px)
+    double leftW = 230.0;
+    BeginPanel(ui, 0.0, topY, leftW, centerH);
+    Label(ui, "EXPLORADOR DE ARQUIVOS");
+    Separator(ui);
+    Label(ui, "Projeto: HPHL Core");
+
+    for (int i = 0; i < this.projectFiles.Length; i++) {
+      string file = this.projectFiles[i];
+      if (Button(ui, "  " + file, leftW - 16.0, 18.0)) {
+        this.OpenFile(file);
+      }
+    }
+    EndPanel(ui);
+
+    // 3. Painel Central: Abas e Editor de Código
+    double editorX = leftW;
+    double editorW = screenW - leftW;
+
+    // Barra de Abas
+    ui.drawList.AddRectFilled(new Vec2(editorX, topY), new Vec2(screenW, topY + 24.0), new Color(0.14, 0.14, 0.16, 1.0));
+    ui.drawList.AddLine(new Vec2(editorX, topY + 24.0), new Vec2(screenW, topY + 24.0), ui.style.border, 1.0);
+
+    double tabCursorX = editorX + 4.0;
+    for (int i = 0; i < this.tabs.Length; i++) {
+      EditorTab t = this.tabs[i];
+      double tw = GetTextWidth(t.title, 1.0) + 16.0;
+      Vec2 tmin = new Vec2(tabCursorX, topY + 2.0);
+      Vec2 tmax = new Vec2(tabCursorX + tw, topY + 22.0);
+
+      bool isSel = (this.activeTab == i);
+      ui.drawList.AddRectFilled(tmin, tmax, isSel ? ui.style.panelBg : ui.style.buttonBg);
+      ui.drawList.AddRect(tmin, tmax, ui.style.border, 1.0);
+      ui.drawList.AddText(new Vec2(tmin.x + 8.0, tmin.y + 4.0), t.title, isSel ? ui.style.text : ui.style.textDisabled, 1.0);
+
+      if (ui.mouseClicked && ui.IsHovered(tmin, tmax)) {
+        this.activeTab = i;
+      }
+      tabCursorX += tw + 4.0;
+    }
+
+    // Área do Editor
+    double codeAreaY = topY + 24.0;
+    double codeAreaH = centerH - 24.0;
+    ui.drawList.AddRectFilled(new Vec2(editorX, codeAreaY), new Vec2(screenW, codeAreaY + codeAreaH), new Color(0.10, 0.10, 0.12, 1.0));
+
+    // Gutter de Números de Linha (38px)
+    double gutterW = 38.0;
+    ui.drawList.AddRectFilled(new Vec2(editorX, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), new Color(0.12, 0.12, 0.14, 1.0));
+    ui.drawList.AddLine(new Vec2(editorX + gutterW, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), ui.style.border, 1.0);
+
+    // Linhas de Código
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      double lineH = 14.0;
+      int maxVisibleLines = (int)(codeAreaH / lineH);
+
+      for (int i = 0; i < maxVisibleLines && i < curTab.lines.Length; i++) {
+        double lineY = codeAreaY + 4.0 + (double)i * lineH;
+        int lineNum = i + 1;
+
+        // Gutter
+        string lnumStr = "" + lineNum;
+        ui.drawList.AddText(new Vec2(editorX + 6.0, lineY), lnumStr, ui.style.textDisabled, 1.0);
+
+        // Código com Syntax Highlighting
+        string codeLine = curTab.lines[i];
+        Color lineCol = ui.style.text;
+        if (str_len(codeLine) > 0 && codeLine[0] == '/') {
+          lineCol = new Color(0.35, 0.70, 0.35, 1.0); // Comentário
+        } else if (starts_with(codeLine, "module ") || starts_with(codeLine, "import ") || starts_with(codeLine, "class ") || starts_with(codeLine, "struct ") || starts_with(codeLine, "public ") || starts_with(codeLine, "void ")) {
+          lineCol = new Color(0.35, 0.65, 0.95, 1.0); // Palavra-chave
+        }
+        ui.drawList.AddText(new Vec2(editorX + gutterW + 8.0, lineY), codeLine, lineCol, 1.0);
+      }
+    }
+
+    // 4. Painel Inferior: Terminal & Console de Build
+    double consoleY = topY + centerH;
+    BeginPanel(ui, 0.0, consoleY, screenW, consoleH);
+    Label(ui, "CONSOLE DE SAIDA DO COMPILADOR & TERMINAL");
+    Separator(ui);
+
+    for (int i = 0; i < this.consoleOutput.Length; i++) {
+      Label(ui, this.consoleOutput[i]);
+    }
+    EndPanel(ui);
+
+    // 5. Barra de Status Inferior
+    double statusY = screenH - bottomH;
+    ui.drawList.AddRectFilled(new Vec2(0.0, statusY), new Vec2(screenW, screenH), ui.style.menuBarBg);
+    ui.drawList.AddLine(new Vec2(0.0, statusY), new Vec2(screenW, statusY), ui.style.border, 1.0);
+
+    ui.drawList.AddText(new Vec2(8.0, statusY + 6.0), this.statusMessage, ui.style.text, 1.0);
+    string meta = "HP-HL Studio 2.0 | UTF-8 | LLVM 22 AOT";
+    double metaW = GetTextWidth(meta, 1.0);
+    ui.drawList.AddText(new Vec2(screenW - metaW - 12.0, statusY + 6.0), meta, ui.style.textDisabled, 1.0);
+  }
+}

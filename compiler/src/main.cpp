@@ -993,8 +993,12 @@ int runBuildProject(const Options& cliOpts) {
     outPath = projDir + sep + outPath.substr(2);
   }
   // topológica
+  std::string targetTask = cliOpts.buildTask;
+  if (targetTask.empty()) {
+    targetTask = proj["entry_task"].asString("");
+  }
   std::vector<std::string> order;
-  if (!topoSortTasks(tasks, cliOpts.buildTask, order, errOut)) {
+  if (!topoSortTasks(tasks, targetTask, order, errOut)) {
     std::cerr << "hphlc: " << errOut << "\n";
     return 1;
   }

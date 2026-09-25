@@ -3,6 +3,7 @@ module ui.Renderer;
 import math3d.Vec2;
 import math3d.Color;
 import ui.DrawList;
+import window.Win32;
 
 extern "gdi32" ptr CreateCompatibleDC(ptr hdc);
 extern "gdi32" int DeleteDC(ptr hdc);
@@ -10,8 +11,6 @@ extern "gdi32" ptr CreateDIBSection(ptr hdc, ptr pbmi, int usage, ptr ppvBits, p
 extern "gdi32" ptr SelectObject(ptr hdc, ptr hgdiobj);
 extern "gdi32" int DeleteObject(ptr hObject);
 extern "gdi32" int BitBlt(ptr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight, ptr hdcSrc, int nXSrc, int nYSrc, int dwRop);
-extern "user32" ptr GetDC(ptr hwnd);
-extern "user32" int ReleaseDC(ptr hwnd, ptr hdc);
 
 public class UIRenderer {
   public ptr hdcMem;

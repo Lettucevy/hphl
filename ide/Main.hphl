@@ -1,0 +1,33 @@
+module main;
+
+import window;
+import ui;
+import math3d.Vec2;
+import math3d.Color;
+import ide.EditorTab;
+import ide.IdeApp;
+
+void Main() {
+  Window win = OpenWindow("HP-HL Studio v2.0 - IDE Oficial (Nativo HP-HL)", 1200, 780);
+  UIContext ui = CreateUIContext();
+  UIRenderer renderer = CreateUIRenderer(1200, 780);
+  IdeApp app = new IdeApp();
+
+  print("[HP-HL Studio] Inicializando IDE oficial escrita 100% em HP-HL...\n");
+  print("[HP-HL Studio] Interface renderizada via hphl.ui e hphl.window.\n");
+
+  while (!win.ShouldClose()) {
+    win.PollEvents();
+    ui.BeginFrame(win.input.mouseX, win.input.mouseY, win.input.mouseLeft);
+
+    app.Render(win, ui);
+
+    ui.EndFrame();
+    renderer.Clear(ui.style.windowBg);
+    renderer.RenderDrawList(ui.drawList);
+    renderer.PresentToWindow(win.GetNativeHandle());
+  }
+
+  win.Close();
+  print("[HP-HL Studio] Encerrado com sucesso.\n");
+}

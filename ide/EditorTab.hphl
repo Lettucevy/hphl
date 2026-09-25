@@ -1,0 +1,38 @@
+module ide.EditorTab;
+
+public class EditorTab {
+  public string filePath;
+  public string title;
+  public list<string> lines;
+  public int cursorLine;
+  public int scrollLine;
+  public bool dirty;
+
+  public EditorTab(string path, string title) {
+    this.filePath = path;
+    this.title = title;
+    this.cursorLine = 0;
+    this.scrollLine = 0;
+    this.dirty = false;
+  }
+
+  public void LoadFromFile() {
+    if (file_exists(this.filePath)) {
+      this.lines = read_lines(this.filePath);
+    } else {
+      list<string> l;
+      l.Add("// Novo arquivo HP-HL v2.0");
+      l.Add("module main;");
+      l.Add("");
+      l.Add("void Main() {");
+      l.Add("  print(\"Hello from HP-HL Studio!\\n\");");
+      l.Add("}");
+      this.lines = l;
+    }
+  }
+
+  public void SaveToFile() {
+    write_lines(this.filePath, this.lines);
+    this.dirty = false;
+  }
+}

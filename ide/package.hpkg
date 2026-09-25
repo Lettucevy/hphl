@@ -1,0 +1,16 @@
+{
+  "name": "hphl_studio",
+  "version": "2.0.0",
+  "description": "Official cross-platform IDE for HP-HL written 100% in HP-HL",
+  "entry": "Main.hphl",
+  "sources": [
+    "Main.hphl",
+    "EditorTab.hphl",
+    "IdeApp.hphl"
+  ],
+  "dependencies": [
+    "math3d",
+    "window",
+    "ui"
+  ]
+}
