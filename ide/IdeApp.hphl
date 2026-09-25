@@ -12,10 +12,12 @@ public class IdeApp {
   public list<string> projectFiles;
   public list<string> consoleOutput;
   public string statusMessage;
+  public bool autoScrollTerminal;
 
   public IdeApp() {
     this.activeTab = 0;
     this.statusMessage = "Pronto. HP-HL v2 Compiler ativo.";
+    this.autoScrollTerminal = false;
 
     list<EditorTab> tb;
     this.tabs = tb;
@@ -28,9 +30,16 @@ public class IdeApp {
 
     this.RefreshProjectFiles();
 
-    EditorTab initialTab = new EditorTab("main.hphl", "main.hphl");
+    string defaultFile = "main.hphl";
+    if (!file_exists(defaultFile)) {
+      if (file_exists("ide/main.hphl")) {
+        defaultFile = "ide/main.hphl";
+      }
+    }
+
+    EditorTab initialTab = new EditorTab(defaultFile, defaultFile);
     initialTab.LoadFromFile();
-    if (!file_exists("main.hphl")) {
+    if (!file_exists(defaultFile)) {
       initialTab.SaveToFile();
     }
     this.tabs.Add(initialTab);
@@ -38,7 +47,7 @@ public class IdeApp {
     this.consoleOutput.Add("[HP-HL IDE v3.0 - Dear ImGui + DirectX 11 + HP-HL AOT]");
     this.consoleOutput.Add("Workspace carregado com sucesso.");
     this.consoleOutput.Add("Compilador: hphlc (Backend LLVM Nativo)");
-    this.consoleOutput.Add("Atalhos: F5 = Executar, F7 = Compilar, Ctrl+S = Salvar");
+    this.consoleOutput.Add("Atalhos: F5 = Executar, Ctrl+F5 = Console Ext, F7 = Compilar, Ctrl+S = Salvar");
   }
 
   public void RefreshProjectFiles() {
@@ -70,6 +79,15 @@ public class IdeApp {
         string ie = ideEntries[i];
         if (ends_with(ie, ".hphl") || ends_with(ie, ".hpkg")) {
           files.Add("ide/" + ie);
+        }
+      }
+    }
+    if (file_exists("examples/showcase/SkiaInteractiveDemo")) {
+      list<string> skiaEntries = list_dir("examples/showcase/SkiaInteractiveDemo");
+      for (int i = 0; i < skiaEntries.Length; i++) {
+        string se = skiaEntries[i];
+        if (ends_with(se, ".hphl")) {
+          files.Add("examples/showcase/SkiaInteractiveDemo/" + se);
         }
       }
     }
@@ -126,13 +144,42 @@ public class IdeApp {
   }
 
   public string GetIncludeFlags() {
-    string flags = "";
-    if (file_exists("packages")) flags = flags + " -I packages";
-    if (file_exists("..\\packages")) flags = flags + " -I ..\\packages";
-    if (file_exists("C:\\Projetos\\HPHL\\packages")) flags = flags + " -I C:\\Projetos\\HPHL\\packages";
-    if (file_exists("..")) flags = flags + " -I ..";
-    if (file_exists("C:\\Projetos\\HPHL")) flags = flags + " -I C:\\Projetos\\HPHL";
-    return flags;
+    if (file_exists("packages")) {
+      return " -I packages -I .";
+    }
+    if (file_exists("..\\packages")) {
+      return " -I ..\\packages -I ..";
+    }
+    return " -I C:\\Projetos\\HPHL\\packages -I C:\\Projetos\\HPHL";
+  }
+
+  public void NavigateToError(string line) {
+    int c1 = index_of(line, ".hphl:");
+    if (c1 >= 0) {
+      string file = sub_str(line, 0, c1 + 5);
+      int startNum = c1 + 6;
+      string numStr = "";
+      for (int i = startNum; i < str_len(line); i++) {
+        string ch = char_at(line, i);
+        int chCode = ord(ch, 0);
+        if (chCode >= 48 && chCode <= 57) {
+          numStr = numStr + ch;
+        } else {
+          break;
+        }
+      }
+      if (str_len(numStr) > 0) {
+        int lineNum = parse_int(numStr);
+        this.OpenFile(file);
+        if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+          EditorTab curTab = this.tabs[this.activeTab];
+          if (lineNum > 0) {
+            curTab.SetCursor(lineNum - 1, 0);
+          }
+          this.statusMessage = "Navegando para " + file + " (linha " + numStr + ")";
+        }
+      }
+    }
   }
 
   public bool BuildProject() {
@@ -145,24 +192,30 @@ public class IdeApp {
     if (!file_exists(targetFile)) {
       this.consoleOutput.Add("[Erro] Arquivo fonte não encontrado: " + targetFile);
       this.statusMessage = "Arquivo não encontrado.";
+      this.autoScrollTerminal = true;
       return false;
     }
 
     if (file_exists("ide_build.log")) remove_file("ide_build.log");
+    if (file_exists("output_run.exe")) remove_file("output_run.exe");
 
     string comp = this.GetCompilerPath();
     string incFlags = this.GetIncludeFlags();
     string outExe = "output_run.exe";
-    string libFlag = "set HPHL_LIBDIR=C:\\Projetos\\HPHL\\packages\\imgui&& ";
-    string logFile = "ide_build.log";
-    string cmd = libFlag + comp + incFlags + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\" > \"" + logFile + "\" 2>&1";
+
+    string batContent = "@echo off\r\n";
+    batContent = batContent + "set \"HPHL_LIBDIR=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL\"\r\n";
+    batContent = batContent + comp + incFlags + " --backend llvm -O2 " + targetFile + " -o " + outExe + " > ide_build.log 2>&1\r\n";
+    write_file("_ide_build.bat", batContent);
 
     this.consoleOutput.Add("> " + comp + incFlags + " --backend llvm -O2 " + targetFile + " -o " + outExe);
     this.statusMessage = "Compilando " + targetFile + "...";
-    int rc = system(cmd);
+    this.autoScrollTerminal = true;
 
-    if (file_exists(logFile)) {
-      list<string> logLines = read_lines(logFile);
+    int rc = system("call _ide_build.bat");
+
+    if (file_exists("ide_build.log")) {
+      list<string> logLines = read_lines("ide_build.log");
       for (int i = 0; i < logLines.Length; i++) {
         string ll = logLines[i];
         if (str_len(ll) > 0) {
@@ -171,13 +224,15 @@ public class IdeApp {
       }
     }
 
-    if (rc == 0) {
-      this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0). Gerado: " + outExe);
+    if (rc == 0 && file_exists(outExe)) {
+      this.consoleOutput.Add("[Sucesso] Compilado com sucesso (exit code 0). Gerado: " + outExe);
       this.statusMessage = "Build concluído com sucesso!";
+      this.autoScrollTerminal = true;
       return true;
     } else {
       this.consoleOutput.Add("[Erro] Falha na compilação. Código de retorno: " + toString(rc));
       this.statusMessage = "Build falhou.";
+      this.autoScrollTerminal = true;
       return false;
     }
   }
@@ -186,25 +241,30 @@ public class IdeApp {
     bool ok = this.BuildProject();
     if (!ok) {
       this.consoleOutput.Add("[Abortado] Execução cancelada devido a erros de compilação.");
+      this.autoScrollTerminal = true;
       return;
     }
     string exePath = "output_run.exe";
     if (!file_exists(exePath)) {
       this.consoleOutput.Add("[Erro] Executável não encontrado: " + exePath);
+      this.autoScrollTerminal = true;
       return;
     }
-    this.consoleOutput.Add("> Executando .\\output_run.exe...");
+    this.consoleOutput.Add("> Executando output_run.exe no terminal integrado...");
     this.statusMessage = "Executando output_run.exe...";
+    this.autoScrollTerminal = true;
 
     if (file_exists("ide_run.log")) remove_file("ide_run.log");
 
-    string runLog = "ide_run.log";
-    string pathEnv = "set PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL;%PATH%&& ";
-    string runCmd = pathEnv + ".\\output_run.exe > \"" + runLog + "\" 2>&1";
-    int rc = system(runCmd);
+    string runBat = "@echo off\r\n";
+    runBat = runBat + "set \"PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL;%PATH%\"\r\n";
+    runBat = runBat + "output_run.exe > ide_run.log 2>&1\r\n";
+    write_file("_ide_run.bat", runBat);
 
-    if (file_exists(runLog)) {
-      list<string> runLines = read_lines(runLog);
+    int rc = system("call _ide_run.bat");
+
+    if (file_exists("ide_run.log")) {
+      list<string> runLines = read_lines("ide_run.log");
       for (int i = 0; i < runLines.Length; i++) {
         string rl = runLines[i];
         if (str_len(rl) > 0) {
@@ -214,7 +274,35 @@ public class IdeApp {
     }
 
     this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + "]");
-    this.statusMessage = "Execução finalizada.";
+    this.statusMessage = "Execução finalizada (código " + toString(rc) + ").";
+    this.autoScrollTerminal = true;
+  }
+
+  public void RunExternal() {
+    bool ok = this.BuildProject();
+    if (!ok) {
+      this.consoleOutput.Add("[Abortado] Execução cancelada devido a erros de compilação.");
+      this.autoScrollTerminal = true;
+      return;
+    }
+    string exePath = "output_run.exe";
+    if (!file_exists(exePath)) {
+      this.consoleOutput.Add("[Erro] Executável não encontrado: " + exePath);
+      this.autoScrollTerminal = true;
+      return;
+    }
+    this.consoleOutput.Add("> Abrindo console externo interativo...");
+    this.statusMessage = "Executando em console externo...";
+    this.autoScrollTerminal = true;
+
+    string runBat = "@echo off\r\n";
+    runBat = runBat + "set \"PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL;%PATH%\"\r\n";
+    runBat = runBat + "start \"HP-HL Console\" cmd /c \"output_run.exe & echo. & pause\"\r\n";
+    write_file("_ide_run_ext.bat", runBat);
+
+    system("call _ide_run_ext.bat");
+    this.consoleOutput.Add("[Console externo iniciado]");
+    this.autoScrollTerminal = true;
   }
 
   public void HandleShortcuts(Window win) {
@@ -222,11 +310,17 @@ public class IdeApp {
     for (int i = 0; i < win.input.pressedKeys.Length; i++) {
       int vk = win.input.pressedKeys[i];
       if (vk == KEY_F5()) {
-        this.RunProject();
+        if (ctrl) {
+          this.RunExternal();
+        } else {
+          this.RunProject();
+        }
       } else if (vk == KEY_F7()) {
         this.BuildProject();
       } else if (ctrl && vk == KEY_S()) {
         this.SaveActiveTab();
+      } else if (ctrl && vk == KEY_N()) {
+        this.NewFile();
       }
     }
   }
@@ -275,11 +369,14 @@ public class IdeApp {
         if (ImGuiMenuItemShortcut("Compilar", "F7")) {
           this.BuildProject();
         }
-        if (ImGuiMenuItemShortcut("Executar", "F5")) {
+        if (ImGuiMenuItemShortcut("Executar (Integrado)", "F5")) {
           this.RunProject();
         }
+        if (ImGuiMenuItemShortcut("Executar (Console Externo)", "Ctrl+F5")) {
+          this.RunExternal();
+        }
         ImGuiSeparator();
-        if (ImGuiMenuItem("Limpar Console")) {
+        if (ImGuiMenuItem("Limpar Terminal")) {
           list<string> emptyCo;
           this.consoleOutput = emptyCo;
         }
@@ -290,6 +387,7 @@ public class IdeApp {
         if (ImGuiMenuItem("Sobre o HP-HL")) {
           this.consoleOutput.Add("[HP-HL] High Performance Hardware Language v2.0 / IDE v3.0");
           this.consoleOutput.Add("[HP-HL] Compilador nativo LLVM AOT + Dear ImGui DirectX 11.");
+          this.autoScrollTerminal = true;
         }
         ImGuiEndMenu();
       }
@@ -303,6 +401,10 @@ public class IdeApp {
         this.RunProject();
       }
       ImGuiSameLine();
+      if (ImGuiButton("Console Ext (Ctrl+F5)", 160.0, 26.0)) {
+        this.RunExternal();
+      }
+      ImGuiSameLine();
       if (ImGuiButton("Compilar (F7)", 110.0, 26.0)) {
         this.BuildProject();
       }
@@ -311,7 +413,7 @@ public class IdeApp {
         this.SaveActiveTab();
       }
       ImGuiSameLine();
-      if (ImGuiButton("+ Novo", 75.0, 26.0)) {
+      if (ImGuiButton("+ Novo (Ctrl+N)", 110.0, 26.0)) {
         this.NewFile();
       }
       ImGuiSameLine();
@@ -320,8 +422,8 @@ public class IdeApp {
       }
       ImGuiSameLine();
       ImGuiText(" |  Status: " + this.statusMessage);
-      ImGuiEnd();
     }
+    ImGuiEnd();
 
     // Painel Explorador de Arquivos
     if (ImGuiBegin("Explorador de Arquivos")) {
@@ -334,8 +436,8 @@ public class IdeApp {
           this.OpenFile(f);
         }
       }
-      ImGuiEnd();
     }
+    ImGuiEnd();
 
     // Painel Editor de Código
     if (ImGuiBegin("Editor de Codigo")) {
@@ -356,13 +458,15 @@ public class IdeApp {
           EditorTab curTab = this.tabs[this.activeTab];
           double availW = ImGuiGetContentRegionAvailX();
           double availH = ImGuiGetContentRegionAvailY();
+          if (availW < 50.0) availW = 50.0;
+          if (availH < 50.0) availH = 50.0;
           curTab.Render(availW, availH);
         }
       } else {
         ImGuiText("Nenhum arquivo aberto.");
       }
-      ImGuiEnd();
     }
+    ImGuiEnd();
 
     // Painel Terminal / Console
     if (ImGuiBegin("Terminal")) {
@@ -371,12 +475,24 @@ public class IdeApp {
         this.consoleOutput = emptyCo;
       }
       ImGuiSameLine();
+      if (ImGuiSmallButton("Console Externo")) {
+        this.RunExternal();
+      }
+      ImGuiSameLine();
       ImGuiTextDisabled("Linhas: " + toString(this.consoleOutput.Length));
       ImGuiSeparator();
 
       if (ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false)) {
         for (int i = 0; i < this.consoleOutput.Length; i++) {
           string line = this.consoleOutput[i];
+          bool hasLoc = index_of(line, ".hphl:") >= 0;
+          if (hasLoc) {
+            if (ImGuiSmallButton(">> Ir##" + toString(i))) {
+              this.NavigateToError(line);
+            }
+            ImGuiSameLine();
+          }
+
           if (starts_with(line, "[Erro]") || index_of(line, "error:") >= 0) {
             ImGuiTextColored(1.0, 0.35, 0.35, 1.0, line);
           } else if (starts_with(line, "[Sucesso]")) {
@@ -389,9 +505,14 @@ public class IdeApp {
             ImGuiText(line);
           }
         }
-        ImGuiEndChild();
+
+        if (this.autoScrollTerminal) {
+          ImGuiScrollToBottom();
+          this.autoScrollTerminal = false;
+        }
       }
-      ImGuiEnd();
+      ImGuiEndChild();
     }
+    ImGuiEnd();
   }
 }

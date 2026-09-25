@@ -39,6 +39,10 @@ public class EditorTab {
     }
   }
 
+  public void SetCursor(int line, int col) {
+    this.editor.SetCursorPosition(line, col);
+  }
+
   public void Close() {
     this.editor.Close();
   }

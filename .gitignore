@@ -25,6 +25,8 @@ imgui.ini
 *.log
 ide/*.log
 ide/untitled*.hphl
+_ide_*.bat
+output_run.exe
 
 # Saída da suite de testes
 tests/_out/

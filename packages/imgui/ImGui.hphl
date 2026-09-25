@@ -317,6 +317,12 @@ public class CodeEditor {
     return 0;
   }
 
+  public void SetCursorPosition(int line, int col) {
+    if (this.handle != null) {
+      TextEditor_SetCursorPosition(this.handle, line, col);
+    }
+  }
+
   public void Close() {
     if (this.handle != null) {
       TextEditor_Destroy(this.handle);
