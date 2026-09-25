@@ -41,6 +41,8 @@ extern "cimgui" bool Hphl_igCollapsingHeader(string label, int flags);
 extern "cimgui" void Hphl_igSetNextWindowPos(double posX, double posY, int cond);
 extern "cimgui" void Hphl_igSetNextWindowSize(double sizeX, double sizeY, int cond);
 extern "cimgui" void Hphl_igDockSpaceOverViewport();
+extern "cimgui" void Hphl_igDockSpaceWithDefaultLayout(string dockspace_name);
+extern "cimgui" void Hphl_igResetDockLayout();
 extern "cimgui" void Hphl_igShowDemoWindow(ptr p_open);
 extern "cimgui" void Hphl_igSetScrollHereY(double center_y_ratio);
 extern "cimgui" double Hphl_igGetScrollY();
@@ -230,8 +232,24 @@ public bool ImGuiCollapsingHeader(string label) {
   return Hphl_igCollapsingHeader(label, 0);
 }
 
+public void ImGuiSetNextWindowPos(double x, double y) {
+  Hphl_igSetNextWindowPos(x, y, 0);
+}
+
+public void ImGuiSetNextWindowSize(double w, double h) {
+  Hphl_igSetNextWindowSize(w, h, 0);
+}
+
 public void ImGuiDockSpaceOverViewport() {
   Hphl_igDockSpaceOverViewport();
+}
+
+public void ImGuiDockSpaceWithDefaultLayout(string dockspace_name) {
+  Hphl_igDockSpaceWithDefaultLayout(dockspace_name);
+}
+
+public void ImGuiResetDockLayout() {
+  Hphl_igResetDockLayout();
 }
 
 public void ImGuiShowDemoWindow() {

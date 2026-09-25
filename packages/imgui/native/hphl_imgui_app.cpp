@@ -87,14 +87,52 @@ static void SetupFontsAndStyle() {
 
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 4.0f;
+    style.WindowRounding = 3.0f;
+    style.ChildRounding = 3.0f;
     style.FrameRounding = 3.0f;
     style.PopupRounding = 3.0f;
     style.ScrollbarRounding = 4.0f;
     style.GrabRounding = 3.0f;
     style.TabRounding = 3.0f;
     style.ItemSpacing = ImVec2(8.0f, 6.0f);
-    style.FramePadding = ImVec2(6.0f, 4.0f);
+    style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
+    style.FramePadding = ImVec2(7.0f, 4.0f);
+    style.WindowBorderSize = 1.0f;
+    style.FrameBorderSize = 0.0f;
+    style.PopupBorderSize = 1.0f;
+
+    ImVec4* colors = style.Colors;
+    colors[ImGuiCol_WindowBg]             = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
+    colors[ImGuiCol_ChildBg]              = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
+    colors[ImGuiCol_PopupBg]              = ImVec4(0.14f, 0.14f, 0.17f, 0.98f);
+    colors[ImGuiCol_Border]               = ImVec4(0.24f, 0.24f, 0.28f, 0.75f);
+    colors[ImGuiCol_FrameBg]              = ImVec4(0.18f, 0.18f, 0.22f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.24f, 0.24f, 0.28f, 1.00f);
+    colors[ImGuiCol_FrameBgActive]        = ImVec4(0.28f, 0.28f, 0.33f, 1.00f);
+    colors[ImGuiCol_TitleBg]              = ImVec4(0.11f, 0.11f, 0.13f, 1.00f);
+    colors[ImGuiCol_TitleBgActive]        = ImVec4(0.15f, 0.15f, 0.18f, 1.00f);
+    colors[ImGuiCol_TitleBgCollapsed]     = ImVec4(0.10f, 0.10f, 0.12f, 0.80f);
+    colors[ImGuiCol_MenuBarBg]            = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.10f, 0.10f, 0.12f, 0.60f);
+    colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.26f, 0.26f, 0.30f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.35f, 0.35f, 0.40f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.42f, 0.42f, 0.48f, 1.00f);
+    colors[ImGuiCol_Button]               = ImVec4(0.20f, 0.22f, 0.26f, 1.00f);
+    colors[ImGuiCol_ButtonHovered]        = ImVec4(0.26f, 0.30f, 0.38f, 1.00f);
+    colors[ImGuiCol_ButtonActive]         = ImVec4(0.16f, 0.45f, 0.78f, 1.00f);
+    colors[ImGuiCol_Header]               = ImVec4(0.20f, 0.22f, 0.27f, 1.00f);
+    colors[ImGuiCol_HeaderHovered]        = ImVec4(0.26f, 0.28f, 0.34f, 1.00f);
+    colors[ImGuiCol_HeaderActive]         = ImVec4(0.18f, 0.45f, 0.75f, 1.00f);
+    colors[ImGuiCol_Separator]            = ImVec4(0.24f, 0.24f, 0.28f, 0.80f);
+    colors[ImGuiCol_SeparatorHovered]     = ImVec4(0.30f, 0.30f, 0.36f, 1.00f);
+    colors[ImGuiCol_SeparatorActive]      = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
+    colors[ImGuiCol_Tab]                  = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+    colors[ImGuiCol_TabHovered]           = ImVec4(0.24f, 0.26f, 0.32f, 1.00f);
+    colors[ImGuiCol_TabActive]            = ImVec4(0.18f, 0.20f, 0.24f, 1.00f);
+    colors[ImGuiCol_TabUnfocused]         = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
+    colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.15f, 0.16f, 0.18f, 1.00f);
+    colors[ImGuiCol_DockingPreview]       = ImVec4(0.26f, 0.59f, 0.98f, 0.70f);
+    colors[ImGuiCol_DockingEmptyBg]       = ImVec4(0.08f, 0.08f, 0.10f, 1.00f);
 }
 
 // ==== Vulkan Internal Routines ====
@@ -610,6 +648,47 @@ __declspec(dllexport) void Hphl_igSetNextWindowPos(double posX, double posY, int
 
 __declspec(dllexport) void Hphl_igSetNextWindowSize(double sizeX, double sizeY, int cond) {
     ImGui::SetNextWindowSize(ImVec2((float)sizeX, (float)sizeY), cond);
+}
+
+static bool g_ResetDockLayoutNeeded = false;
+
+__declspec(dllexport) void Hphl_igResetDockLayout() {
+    g_ResetDockLayoutNeeded = true;
+}
+
+__declspec(dllexport) void Hphl_igDockSpaceWithDefaultLayout(const char* dockspace_name) {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGuiID dockspace_id = ImGui::GetID(dockspace_name ? dockspace_name : "HphlMainDockSpace");
+
+    ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace_id);
+    if (g_ResetDockLayoutNeeded || node == NULL || node->ChildNodes[0] == NULL) {
+        g_ResetDockLayoutNeeded = false;
+        ImGui::DockBuilderRemoveNode(dockspace_id);
+        ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodePos(dockspace_id, viewport->WorkPos);
+        ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
+
+        ImGuiID dock_main = dockspace_id;
+        ImGuiID dock_toolbar = 0;
+        ImGuiID dock_bottom = 0;
+        ImGuiID dock_left = 0;
+
+        // Split top for Toolbar
+        ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Up, 0.055f, &dock_toolbar, &dock_main);
+        // Split bottom 28% for Terminal
+        ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.28f, &dock_bottom, &dock_main);
+        // Split left 20% for File Explorer
+        ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, &dock_left, &dock_main);
+
+        ImGui::DockBuilderDockWindow("Barra de Ferramentas", dock_toolbar);
+        ImGui::DockBuilderDockWindow("Explorador de Arquivos", dock_left);
+        ImGui::DockBuilderDockWindow("Editor de Codigo", dock_main);
+        ImGui::DockBuilderDockWindow("Terminal", dock_bottom);
+
+        ImGui::DockBuilderFinish(dockspace_id);
+    }
+
+    ImGui::DockSpaceOverViewport(dockspace_id, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
 }
 
 __declspec(dllexport) void Hphl_igDockSpaceOverViewport() {

@@ -159,6 +159,22 @@ public class IdeApp {
     }
   }
 
+  public void CloseTab(int idx) {
+    if (idx >= 0 && idx < this.tabs.Length) {
+      list<EditorTab> newTabs;
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (i != idx) {
+          newTabs.Add(this.tabs[i]);
+        }
+      }
+      this.tabs = newTabs;
+      if (this.activeTab >= this.tabs.Length) {
+        this.activeTab = this.tabs.Length - 1;
+      }
+      this.statusMessage = "Aba fechada.";
+    }
+  }
+
   public string GetCompilerPath() {
     if (file_exists("compiler\\bin\\hphlc.exe")) return "compiler\\bin\\hphlc.exe";
     if (file_exists("..\\compiler\\bin\\hphlc.exe")) return "..\\compiler\\bin\\hphlc.exe";
@@ -461,6 +477,8 @@ public class IdeApp {
         this.SaveActiveTab();
       } else if (ctrl && vk == KEY_N()) {
         this.NewFile();
+      } else if (ctrl && vk == KEY_W()) {
+        this.CloseTab(this.activeTab);
       }
     }
   }
@@ -656,8 +674,8 @@ public class IdeApp {
   public void Render(Window win) {
     this.HandleShortcuts(win);
 
-    // Root dockspace sobre todo o viewport da janela
-    ImGuiDockSpaceOverViewport();
+    // Layout DockSpace automático com splits padronizados (Topo: Ferramentas, Esquerda: Arquivos, Centro: Editor, Baixo: Terminal)
+    ImGuiDockSpaceWithDefaultLayout("HphlMainDockSpace");
 
     // Renderizar Modais (Paleta de Comandos e Busca Global)
     this.RenderCommandPalette(win);
@@ -672,6 +690,10 @@ public class IdeApp {
         if (ImGuiMenuItemShortcut("Salvar", "Ctrl+S")) {
           this.SaveActiveTab();
         }
+        if (ImGuiMenuItemShortcut("Fechar Arquivo", "Ctrl+W")) {
+          this.CloseTab(this.activeTab);
+        }
+        ImGuiSeparator();
         if (ImGuiMenuItem("Recarregar Arquivos")) {
           this.RefreshProjectFiles();
         }
@@ -755,6 +777,21 @@ public class IdeApp {
         ImGuiEndMenu();
       }
 
+      if (ImGuiBeginMenu("Janela")) {
+        if (ImGuiMenuItem("Restaurar Layout Padrão")) {
+          ImGuiResetDockLayout();
+          this.statusMessage = "Layout padrão restaurado com sucesso.";
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut("Paleta de Comandos", "Ctrl+Shift+P")) {
+          this.showCommandPalette = true;
+        }
+        if (ImGuiMenuItemShortcut("Busca Global", "Ctrl+Shift+F")) {
+          this.showGlobalSearch = true;
+        }
+        ImGuiEndMenu();
+      }
+
       if (ImGuiBeginMenu("Ajuda")) {
         if (ImGuiMenuItem("Sobre o HP-HL")) {
           this.consoleOutput.Add("[HP-HL] High Performance Hardware Language v2.0 / IDE v3.0");
@@ -767,79 +804,133 @@ public class IdeApp {
       ImGuiEndMainMenuBar();
     }
 
-    // Painel Barra de Ferramentas / Status
-    if (ImGuiBegin("Ferramentas")) {
-      if (ImGuiButton("> Executar (F5)", 125.0, 26.0)) {
+    // Barra de Ferramentas Superior
+    if (ImGuiBeginFlags("Barra de Ferramentas", 64 | 8 | 4)) {
+      // Grupo 1: Execução e Compilação
+      ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
+      if (ImGuiButton("> Executar (F5)", 115.0, 26.0)) {
         this.RunProject();
       }
+      ImGuiPopTextColor();
+
+      ImGuiSameLine();
+      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+      if (ImGuiButton("Compilar (F7)", 105.0, 26.0)) {
+        this.BuildProject();
+      }
+      ImGuiPopTextColor();
+
       ImGuiSameLine();
       if (ImGuiButton("Console Ext (Ctrl+F5)", 150.0, 26.0)) {
         this.RunExternal();
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("Compilar (F7)", 105.0, 26.0)) {
-        this.BuildProject();
-      }
+      ImGuiTextDisabled("|");
+
+      // Grupo 2: Navegação & Análise
       ImGuiSameLine();
-      if (ImGuiButton("Paleta (Ctrl+Shift+P)", 150.0, 26.0)) {
+      if (ImGuiButton("Paleta (Ctrl+Shift+P)", 145.0, 26.0)) {
         this.showCommandPalette = true;
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("Buscar (Ctrl+Shift+F)", 150.0, 26.0)) {
+      if (ImGuiButton("Buscar (Ctrl+Shift+F)", 145.0, 26.0)) {
         this.showGlobalSearch = true;
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("ASM (Ctrl+D)", 95.0, 26.0)) {
+      if (ImGuiButton("ASM x64 (Ctrl+D)", 120.0, 26.0)) {
         this.ViewDisassembly();
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("IR", 45.0, 26.0)) {
+      if (ImGuiButton("LLVM IR", 70.0, 26.0)) {
         this.ViewLlvmIr();
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("Backend: " + this.selectedBackend, 110.0, 26.0)) {
+      ImGuiTextDisabled("|");
+
+      // Grupo 3: Backend & Otimização
+      ImGuiSameLine();
+      if (ImGuiButton("Backend: " + this.selectedBackend, 115.0, 26.0)) {
         if (this.selectedBackend == "llvm") {
           this.selectedBackend = "x64";
         } else {
           this.selectedBackend = "llvm";
         }
+        this.statusMessage = "Backend alterado para: " + this.selectedBackend;
       }
+
       ImGuiSameLine();
       if (ImGuiButton("-O" + toString(this.selectedOpt), 50.0, 26.0)) {
         this.selectedOpt = (this.selectedOpt + 1) % 4;
+        this.statusMessage = "Otimização alterada para: -O" + toString(this.selectedOpt);
       }
+
       ImGuiSameLine();
-      if (ImGuiButton(this.enableLto ? "LTO: ON" : "LTO: OFF", 80.0, 26.0)) {
+      if (ImGuiButton(this.enableLto ? "LTO: ON" : "LTO: OFF", 75.0, 26.0)) {
         this.enableLto = !this.enableLto;
+        this.statusMessage = "LTO: " + (this.enableLto ? "Ativado" : "Desativado");
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("Salvar (Ctrl+S)", 110.0, 26.0)) {
-        this.SaveActiveTab();
-      }
+      ImGuiTextDisabled("|");
+
+      // Grupo 4: Arquivos
       ImGuiSameLine();
       if (ImGuiButton("+ Novo (Ctrl+N)", 110.0, 26.0)) {
         this.NewFile();
       }
+
       ImGuiSameLine();
-      if (ImGuiButton("Recarregar", 90.0, 26.0)) {
+      if (ImGuiButton("Salvar (Ctrl+S)", 105.0, 26.0)) {
+        this.SaveActiveTab();
+      }
+
+      ImGuiSameLine();
+      if (ImGuiButton("Recarregar", 85.0, 26.0)) {
         this.RefreshProjectFiles();
       }
-      ImGuiSameLine();
-      ImGuiText(" |  Status: " + this.statusMessage);
     }
     ImGuiEnd();
 
     // Painel Explorador de Arquivos
     if (ImGuiBegin("Explorador de Arquivos")) {
-      ImGuiText("PROJETO");
+      ImGuiInputTextWithHint("##FileFilter", "Filtrar arquivos...", 2);
+      string fFilter = down_case(ImGuiGetInputText(2));
+
+      ImGuiSpacing();
+      ImGuiTextDisabled("PROJETO (" + toString(this.projectFiles.Length) + " arquivos)");
       ImGuiSeparator();
 
-      for (int i = 0; i < this.projectFiles.Length; i++) {
-        string f = this.projectFiles[i];
-        if (ImGuiButton(f, -1.0, 22.0)) {
-          this.OpenFile(f);
+      if (ImGuiBeginChild("FileListScroll", 0.0, 0.0, false)) {
+        string currentActivePath = "";
+        if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+          currentActivePath = this.tabs[this.activeTab].filePath;
+        }
+
+        for (int i = 0; i < this.projectFiles.Length; i++) {
+          string f = this.projectFiles[i];
+          if (str_len(fFilter) > 0 && !contains(down_case(f), fFilter)) {
+            continue;
+          }
+
+          bool isSelected = (f == currentActivePath);
+          
+          string badge = "[HL] ";
+          if (ends_with(f, ".s")) badge = "[ASM] ";
+          else if (ends_with(f, ".ll")) badge = "[IR] ";
+          else if (ends_with(f, ".md")) badge = "[DOC] ";
+          else if (ends_with(f, ".hpkg")) badge = "[PKG] ";
+
+          if (ImGuiSelectable(badge + f, isSelected)) {
+            this.OpenFile(f);
+          }
         }
       }
+      ImGuiEndChild();
     }
     ImGuiEnd();
 
@@ -867,12 +958,13 @@ public class IdeApp {
           curTab.Render(availW, availH);
         }
       } else {
-        ImGuiText("Nenhum arquivo aberto.");
+        ImGuiSpacing();
+        ImGuiTextDisabled("Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
       }
     }
     ImGuiEnd();
 
-    // Painel Terminal / Console
+    // Painel Terminal / Console Integrado
     if (ImGuiBegin("Terminal")) {
       if (ImGuiSmallButton("Limpar Terminal")) {
         list<string> emptyCo;
@@ -916,6 +1008,49 @@ public class IdeApp {
         }
       }
       ImGuiEndChild();
+    }
+    ImGuiEnd();
+
+    // Barra de Status Fixa no Rodapé
+    this.RenderStatusBar(win);
+  }
+
+  public void RenderStatusBar(Window win) {
+    double winW = (double)win.GetWidth();
+    double winH = (double)win.GetHeight();
+    ImGuiSetNextWindowPos(0.0, winH - 26.0);
+    ImGuiSetNextWindowSize(winW, 26.0);
+
+    int flags = 2 | 4 | 8 | 32 | 1024; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings
+    if (ImGuiBeginFlags("StatusBar", flags)) {
+      // Indicador de status com cor dinâmica
+      if (starts_with(this.statusMessage, "Build falhou") || starts_with(this.statusMessage, "Erro") || starts_with(this.statusMessage, "[Erro]")) {
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + this.statusMessage);
+      } else if (starts_with(this.statusMessage, "Build concluído") || starts_with(this.statusMessage, "Pronto") || starts_with(this.statusMessage, "[Sucesso]")) {
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● " + this.statusMessage);
+      } else {
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● " + this.statusMessage);
+      }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Informações do Arquivo Ativo
+      ImGuiSameLine();
+      if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+        EditorTab curTab = this.tabs[this.activeTab];
+        string fileInfo = curTab.title + (curTab.dirty ? " *" : "");
+        ImGuiText("Arquivo: " + fileInfo + "  (" + curTab.filePath + ")");
+      } else {
+        ImGuiText("Nenhum arquivo ativo");
+      }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Backend e Engine Gráfica
+      ImGuiSameLine();
+      ImGuiText("Backend: " + this.selectedBackend + " (-O" + toString(this.selectedOpt) + (this.enableLto ? " LTO" : "") + ")  |  Vulkan 1.3 (60 FPS)  |  UTF-8");
     }
     ImGuiEnd();
   }
