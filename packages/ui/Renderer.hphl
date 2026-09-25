@@ -52,6 +52,20 @@ public class UIRenderer {
     ReleaseDC(null, hdcScreen);
   }
 
+  public void Resize(int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    if (w == this.width && h == this.height) return;
+    if (this.hBitmap != null) {
+      DeleteObject(this.hBitmap);
+      this.hBitmap = null;
+    }
+    if (this.hdcMem != null) {
+      DeleteDC(this.hdcMem);
+      this.hdcMem = null;
+    }
+    this.InitBuffer(w, h);
+  }
+
   public void Clear(Color bg) {
     if (this.pixelBuffer == null) return;
     int c = bg.PackABGR();
@@ -100,6 +114,7 @@ public class UIRenderer {
       if (minY < 0) minY = 0;
       if (maxX >= this.width) maxX = this.width - 1;
       if (maxY >= this.height) maxY = this.height - 1;
+      if (minX > maxX || minY > maxY) continue;
 
       // Rasterização por scanline / preenchimento rápido
       for (int py = minY; py <= maxY; py++) {

@@ -18,6 +18,11 @@ void Main() {
 
   while (!win.ShouldClose()) {
     win.PollEvents();
+    int curW = win.GetWidth();
+    int curH = win.GetHeight();
+    if (curW > 0 && curH > 0 && (curW != renderer.width || curH != renderer.height)) {
+      renderer.Resize(curW, curH);
+    }
     ui.BeginFrame(win.input.mouseX, win.input.mouseY, win.input.mouseLeft);
 
     app.Render(win, ui);

@@ -64,8 +64,26 @@ public class Window {
       int has = PeekMessageA(this.msgBuf, null, 0, 0, 1);
       while (has != 0) {
         int msg = mem_peek_u32(this.msgBuf, 8);
-        if (msg == 18) { // WM_QUIT
+        if (msg == 16 || msg == 18 || msg == 2) { // WM_CLOSE (16) | WM_QUIT (18) | WM_DESTROY (2)
           this.shouldClose = true;
+        } else if (msg == 5) { // WM_SIZE (0x0005)
+          int lparam = mem_peek_i32(this.msgBuf, 24);
+          int w = lparam & 65535;
+          int h = (lparam >> 16) & 65535;
+          if (w > 0 && h > 0) {
+            this.width = w;
+            this.height = h;
+          }
+        } else if (msg == 522) { // WM_MOUSEWHEEL (0x020A)
+          int wp = mem_peek_i32(this.msgBuf, 16);
+          int delta = (wp >> 16);
+          if (delta > 32767) delta = delta - 65536;
+          if (delta == 0) {
+            int hi = mem_peek_i32(this.msgBuf, 20);
+            delta = (hi >> 16);
+            if (delta > 32767) delta = delta - 65536;
+          }
+          this.input.scrollDelta = (double)delta / 120.0;
         } else if (msg == 258) { // WM_CHAR (0x0102)
           int charCode = mem_peek_i32(this.msgBuf, 16);
           this.input.OnChar(charCode);
@@ -104,10 +122,6 @@ public class Window {
       this.input.SetKeyDown(KEY_UP(),     (GetAsyncKeyState(38) & 32768) != 0);
       this.input.SetKeyDown(KEY_RIGHT(),  (GetAsyncKeyState(39) & 32768) != 0);
       this.input.SetKeyDown(KEY_DOWN(),   (GetAsyncKeyState(40) & 32768) != 0);
-
-      if (this.input.IsKeyDown(KEY_ESCAPE())) {
-        this.shouldClose = true;
-      }
     }
   }
 

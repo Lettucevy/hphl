@@ -538,10 +538,43 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
           (unsigned long long)ep->ContextRecord->Rdx,
           (unsigned long long)ep->ContextRecord->R8,
           (unsigned long long)ep->ContextRecord->R9,
-          (unsigned long long)((char*)ep->ContextRecord->Rsp - (char*)self),
           p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
           (unsigned long)mbiRip.Protect, (unsigned long)mbiRdi.Protect, (unsigned long)mbiRsp.Protect);
   fflush(stderr);
+
+  // M34: Grava arquivo de log no disco para diagnóstico persistente mesmo após fechamento da janela
+  FILE* flog = fopen("crash.log", "w");
+  if (!flog) flog = fopen("hphl_crash.log", "w");
+  if (flog) {
+    fprintf(flog, "=== HP-HL CRASH REPORT ===\n");
+    fprintf(flog, "ExceptionCode:    0x%08lx\n", (unsigned long)ep->ExceptionRecord->ExceptionCode);
+    fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
+    fprintf(flog, "RIP Offset:       0x%llx\n", (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self));
+    fprintf(flog, "RAX: 0x%016llx  RBX: 0x%016llx  RCX: 0x%016llx  RDX: 0x%016llx\n",
+            (unsigned long long)ep->ContextRecord->Rax, (unsigned long long)ep->ContextRecord->Rbx,
+            (unsigned long long)ep->ContextRecord->Rcx, (unsigned long long)ep->ContextRecord->Rdx);
+    fprintf(flog, "RSI: 0x%016llx  RDI: 0x%016llx  RBP: 0x%016llx  RSP: 0x%016llx\n",
+            (unsigned long long)ep->ContextRecord->Rsi, (unsigned long long)ep->ContextRecord->Rdi,
+            (unsigned long long)ep->ContextRecord->Rbp, (unsigned long long)ep->ContextRecord->Rsp);
+    fprintf(flog, "R8:  0x%016llx  R9:  0x%016llx  R10: 0x%016llx  R11: 0x%016llx\n",
+            (unsigned long long)ep->ContextRecord->R8, (unsigned long long)ep->ContextRecord->R9,
+            (unsigned long long)ep->ContextRecord->R10, (unsigned long long)ep->ContextRecord->R11);
+    fprintf(flog, "R12: 0x%016llx  R13: 0x%016llx  R14: 0x%016llx  R15: 0x%016llx\n",
+            (unsigned long long)ep->ContextRecord->R12, (unsigned long long)ep->ContextRecord->R13,
+            (unsigned long long)ep->ContextRecord->R14, (unsigned long long)ep->ContextRecord->R15);
+    fprintf(flog, "RIP Bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n\n",
+            p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+    fprintf(flog, "--- Call Stack Quadwords (RSP top 32) ---\n");
+    unsigned long long* sp = (unsigned long long*)ep->ContextRecord->Rsp;
+    for (int i = 0; i < 32; i++) {
+      MEMORY_BASIC_INFORMATION mbi;
+      if (VirtualQuery(&sp[i], &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+        fprintf(flog, "[RSP+%03x] 0x%016llx\n", i * 8, sp[i]);
+      }
+    }
+    fflush(flog);
+    fclose(flog);
+  }
   return EXCEPTION_CONTINUE_SEARCH;
 }
 #else

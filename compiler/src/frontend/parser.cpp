@@ -2115,6 +2115,20 @@ std::unique_ptr<Expr> Parser::parsePostfix() {
         int depth = 1;
         size_t i = pos_ + 1;
         while (i < tokens_.size()) {
+          if (tokens_[i].type == TokenType::Semicolon ||
+              tokens_[i].type == TokenType::LBrace ||
+              tokens_[i].type == TokenType::RBrace ||
+              tokens_[i].type == TokenType::AndAnd ||
+              tokens_[i].type == TokenType::OrOr ||
+              tokens_[i].type == TokenType::EqEq ||
+              tokens_[i].type == TokenType::NotEq ||
+              tokens_[i].type == TokenType::Plus ||
+              tokens_[i].type == TokenType::Minus ||
+              tokens_[i].type == TokenType::Star ||
+              tokens_[i].type == TokenType::Slash ||
+              tokens_[i].type == TokenType::Assign) {
+            break;
+          }
           if (tokens_[i].type == TokenType::Lt) { depth++; i++; continue; }
           if (tokens_[i].type == TokenType::Shr) {
             depth -= 2;

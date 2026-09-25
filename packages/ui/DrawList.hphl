@@ -13,8 +13,8 @@ public class DrawList {
   public int maxIndices;
 
   public DrawList() {
-    this.maxVertices = 65536;
-    this.maxIndices = 196608;
+    this.maxVertices = 262144;
+    this.maxIndices = 786432;
     this.vtxBuffer = mem_alloc(this.maxVertices * 20); // 20 bytes por vértice
     this.idxBuffer = mem_alloc(this.maxIndices * 4);   // 4 bytes por índice
     this.vtxCount = 0;
@@ -24,6 +24,23 @@ public class DrawList {
   public void Clear() {
     this.vtxCount = 0;
     this.idxCount = 0;
+  }
+
+  public void EnsureCapacity(int neededVtx, int neededIdx) {
+    if (this.vtxCount + neededVtx > this.maxVertices || this.idxCount + neededIdx > this.maxIndices) {
+      int newMaxVtx = this.maxVertices * 2;
+      int newMaxIdx = this.maxIndices * 2;
+      ptr newVtx = mem_alloc(newMaxVtx * 20);
+      ptr newIdx = mem_alloc(newMaxIdx * 4);
+      mem_copy(newVtx, this.vtxBuffer, this.vtxCount * 20);
+      mem_copy(newIdx, this.idxBuffer, this.idxCount * 4);
+      mem_free(this.vtxBuffer);
+      mem_free(this.idxBuffer);
+      this.vtxBuffer = newVtx;
+      this.idxBuffer = newIdx;
+      this.maxVertices = newMaxVtx;
+      this.maxIndices = newMaxIdx;
+    }
   }
 
   public int AddVertex(double x, double y, double u, double v, int col) {
@@ -46,6 +63,8 @@ public class DrawList {
   }
 
   public void AddRectFilled(Vec2 min, Vec2 max, Color col) {
+    this.EnsureCapacity(4, 6);
+    if (this.vtxCount + 4 > this.maxVertices || this.idxCount + 6 > this.maxIndices) return;
     int c = col.PackABGR();
     int i0 = this.AddVertex(min.x, min.y, 0.0, 0.0, c);
     int i1 = this.AddVertex(max.x, min.y, 1.0, 0.0, c);
@@ -74,6 +93,9 @@ public class DrawList {
   }
 
   public void AddLine(Vec2 p1, Vec2 p2, Color col, double thickness) {
+    this.EnsureCapacity(4, 6);
+    if (this.vtxCount + 4 > this.maxVertices || this.idxCount + 6 > this.maxIndices) return;
+
     Vec2 d = p2.Sub(p1).Normalize();
     Vec2 n = new Vec2(-d.y, d.x).Mul(thickness * 0.5);
 
@@ -103,11 +125,19 @@ public class DrawList {
       for (int row = 0; row < 7; row++) {
         int mask = GetGlyphRow(c, row);
         if (mask != 0) {
-          for (int colIdx = 0; colIdx < 5; colIdx++) {
+          int colIdx = 0;
+          while (colIdx < 5) {
             if ((mask & (16 >> colIdx)) != 0) {
-              double px = curX + colIdx * dotSize;
-              double py = pos.y + row * dotSize;
-              this.AddRectFilled(new Vec2(px, py), new Vec2(px + dotSize, py + dotSize), col);
+              int runLen = 1;
+              while (colIdx + runLen < 5 && (mask & (16 >> (colIdx + runLen))) != 0) {
+                runLen++;
+              }
+              double px = curX + (double)colIdx * dotSize;
+              double py = pos.y + (double)row * dotSize;
+              this.AddRectFilled(new Vec2(px, py), new Vec2(px + (double)runLen * dotSize, py + dotSize), col);
+              colIdx += runLen;
+            } else {
+              colIdx++;
             }
           }
         }
