@@ -274,6 +274,11 @@ static inline int is_address_readable(void* p) {
     last_valid_page = page;
     return 1;
 }
+#else
+static inline int is_address_readable(void* p) {
+    (void)p;
+    return 1;
+}
 #endif
 
 /* Validação segura de ponteiro GC: além de plausibilidade (alinhamento +
@@ -319,6 +324,7 @@ static int gc_is_registered(void* p) {
 typedef int (*gc_visit_fn)(void* child, void* ud);
 static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
     if (!p) return 1;
+    if (!is_address_readable(p)) return 1;
     unsigned long long* hdr = (unsigned long long*)p - 2;
     size_t sz = (size_t)hphl_hdr_size(hdr);
     if (sz == 0) return 1;
@@ -329,6 +335,7 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
     if (cd && cd->bitmap) {
         int nbytes = cd->nbytes;
         for (size_t s = 0; s < slots; s++) {
+            if (((uintptr_t)&fields[s] & 0xFFF) == 0 && !is_address_readable(&fields[s])) break;
             int byte = (int)(s / 8);
             if (byte < nbytes) {
                 if (!(cd->bitmap[byte] & (1u << (s % 8)))) continue;
@@ -351,6 +358,7 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
         int scanAll = (hdr[1] & HPHL_HDR_SCAN_ALL_BIT) != 0;
         size_t lim = scanAll ? slots : (slots < 64 ? slots : 64);
         for (size_t s = 0; s < lim; s++) {
+            if (((uintptr_t)&fields[s] & 0xFFF) == 0 && !is_address_readable(&fields[s])) break;
             void* cand = (void*)(uintptr_t)fields[s];
             if (!gc_is_registered(cand)) continue;
             if (!hasGCHdr(cand)) continue;
@@ -548,7 +556,10 @@ void hphl_tc_free(void* payload, size_t n) {
     /* payload é o ponteiro de payload. n é o payload size. */
     if (!payload) return;
     int b = tc_bin_for(n);
-    if (b < 0) return;
+    if (b < 0) {
+        free((char*)payload - 16);
+        return;
+    }
     tc_ensure_bin(b);
     if (tc_bins[b] && tc_len[b] < HPHL_TC_CAP_PER_BIN) {
         tc_bins[b][tc_len[b]++] = payload;
@@ -1599,26 +1610,24 @@ void* hphl_shared_alloc(size_t n) {
         reused = hphl_tc_alloc(n);
         if (reused) {
             unsigned long long* hdr = (unsigned long long*)reused - 2;
-            /* Bloco de cache: hdr[1] já tem size + magic (cache não altera
-             * header). Verificamos o magic antes de aceitar. */
-            if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
+            /* Bloco de cache: validamos magic. Cada bloco no bin b tem
+             * capacidade física garantida >= n. */
+            if (hdr[1] & HPHL_HDR_MAGIC_BIT) {
                 hdr[0] = 1;
                 hphl_fast_zero(reused, n);
-                /* M33/v2: bloco reciclado carrega bits obsoletos da vida
-                 * anterior (gen/mark/card/clsid/scanall) — reseta para
-                 * estado young-limpo preservando size+magic validados */
-                hdr[1] = (hdr[1] & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+                /* M33/v2: reseta bits obsoletos e registra o tamanho real n
+                 * para que o GC escaneie apenas os slots reais do objeto. */
+                hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
                 hphl_gc_register(reused);
                 return reused;
             }
-            /* magic ausente (provavelmente alocado via malloc bruto) —
-             * descartamos e alocamos fresco abaixo. */
-            free((char*)reused - 16);
         }
     }
-    unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
+    int b = tc_bin_for(n);
+    size_t alloc_sz = (b >= 0) ? ((size_t)16 << b) : n;
+    unsigned long long* hdr = (unsigned long long*)malloc(alloc_sz + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + n + 16);
+    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + alloc_sz + 16);
     hphl_fast_zero((void*)(hdr + 2), n); /* objetos nascem zerados */
     hdr[0] = 1; /* refcount inicial */
     /* M18.1: size | gen=0 (young) | mark=0 | forward=0 | pinned=0 | card=0 | magic */
@@ -1648,21 +1657,22 @@ void* hphl_shared_alloc_typed(size_t n, int classId) {
         void* reused = hphl_tc_alloc(n);
         if (reused) {
             unsigned long long* hdr = (unsigned long long*)reused - 2;
-            if ((hdr[1] & HPHL_HDR_MAGIC_BIT) && (hdr[1] & HPHL_HDR_SIZE_MASK) >= n) {
+            if (hdr[1] & HPHL_HDR_MAGIC_BIT) {
                 hdr[0] = 1;
                 hphl_fast_zero(reused, n);
                 /* M33/v2: reseta bits obsoletos (ver shared_alloc) antes do clsid fresco */
-                hdr[1] = (hdr[1] & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+                hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
                 hphl_hdr_set_class_id(hdr, classId);
                 hphl_gc_register(reused);
                 return reused;
             }
-            free((char*)reused - 16);
         }
     }
-    unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
+    int b = tc_bin_for(n);
+    size_t alloc_sz = (b >= 0) ? ((size_t)16 << b) : n;
+    unsigned long long* hdr = (unsigned long long*)malloc(alloc_sz + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + n + 16);
+    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + alloc_sz + 16);
     hphl_fast_zero((void*)(hdr + 2), n);
     hdr[0] = 1;
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
