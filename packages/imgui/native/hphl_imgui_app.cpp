@@ -77,12 +77,35 @@ static void SetupFontsAndStyle() {
     ImFontConfig font_cfg;
     font_cfg.OversampleH = 2;
     font_cfg.OversampleV = 2;
-    if (GetFileAttributesA("C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES) {
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 16.0f, &font_cfg);
-    } else if (GetFileAttributesA("C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES) {
+    if (GetFileAttributesA("C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES) {
         io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, &font_cfg);
+    } else if (GetFileAttributesA("C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES) {
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 16.0f, &font_cfg);
     } else {
         io.Fonts->AddFontDefault();
+    }
+
+    // Carregar e mesclar fonte RemixIcon (Unicode PUA: 0xEA00 - 0xF8FF)
+    static const ImWchar icons_ranges[] = { 0xEA00, 0xF8FF, 0 };
+    ImFontConfig icons_config;
+    icons_config.MergeMode = true;
+    icons_config.PixelSnapH = true;
+    icons_config.OversampleH = 2;
+    icons_config.OversampleV = 2;
+    icons_config.GlyphMinAdvanceX = 16.0f;
+
+    const char* remix_paths[] = {
+        "remixicon.ttf",
+        "ide/remixicon.ttf",
+        "packages/imgui/remixicon.ttf",
+        "C:\\Projetos\\HPHL\\ide\\remixicon.ttf",
+        "C:\\Projetos\\HPHL\\packages\\imgui\\remixicon.ttf"
+    };
+    for (int i = 0; i < 5; i++) {
+        if (GetFileAttributesA(remix_paths[i]) != INVALID_FILE_ATTRIBUTES) {
+            io.Fonts->AddFontFromFileTTF(remix_paths[i], 16.0f, &icons_config, icons_ranges);
+            break;
+        }
     }
 
     ImGui::StyleColorsDark();
@@ -870,6 +893,31 @@ __declspec(dllexport) bool Hphl_igIsMouseDoubleClicked(int button) {
 
 __declspec(dllexport) void Hphl_igDummy(double width, double height) {
     ImGui::Dummy(ImVec2((float)width, (float)height));
+}
+
+__declspec(dllexport) const char* Hphl_RiIcon(const char* name) {
+    if (!name) return "";
+    if (strcmp(name, "play") == 0) return "\xEF\x80\x8A";          // ri-play-fill
+    if (strcmp(name, "hammer") == 0) return "\xEE\xB7\xAE";        // ri-hammer-fill
+    if (strcmp(name, "terminal") == 0) return "\xEF\x87\xB5";      // ri-terminal-box-fill
+    if (strcmp(name, "search") == 0) return "\xEF\x83\x91";        // ri-search-line
+    if (strcmp(name, "palette") == 0) return "\xEE\xBF\x84";       // ri-palette-fill
+    if (strcmp(name, "settings") == 0) return "\xEF\x83\xA5";      // ri-settings-3-fill
+    if (strcmp(name, "cpu") == 0) return "\xEE\xAF\xB0";           // ri-cpu-line
+    if (strcmp(name, "file") == 0) return "\xEE\xB3\x90";          // ri-file-code-fill
+    if (strcmp(name, "file_add") == 0) return "\xEE\xB3\x88";      // ri-file-add-fill
+    if (strcmp(name, "folder") == 0) return "\xEE\xB5\xA1";        // ri-folder-fill
+    if (strcmp(name, "folder_add") == 0) return "\xEE\xB5\x99";    // ri-folder-add-fill
+    if (strcmp(name, "git") == 0) return "\xEE\xB6\xBC";           // ri-git-branch-fill
+    if (strcmp(name, "refresh") == 0) return "\xEF\x81\xA4";       // ri-refresh-line
+    if (strcmp(name, "save") == 0) return "\xEF\x82\xB2";          // ri-save-fill
+    if (strcmp(name, "add") == 0) return "\xEE\xA8\x92";           // ri-add-fill
+    if (strcmp(name, "close") == 0) return "\xEE\xAE\x99";         // ri-close-line
+    if (strcmp(name, "error") == 0) return "\xEE\xB2\xA0";         // ri-error-warning-fill
+    if (strcmp(name, "package") == 0) return "\xEF\x8B\xB4";       // ri-box-3-fill
+    if (strcmp(name, "bug") == 0) return "\xEE\xAC\x86";           // ri-bug-fill
+    if (strcmp(name, "check") == 0) return "\xEE\xAD\xBA";         // ri-check-line
+    return "";
 }
 
 #ifdef __cplusplus

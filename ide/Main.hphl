@@ -37,3 +37,4 @@ void Main() {
   print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
 
+

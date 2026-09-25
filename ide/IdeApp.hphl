@@ -26,6 +26,12 @@ public class IdeApp {
   public bool showPackageManager;
   public int bottomTab;
   public list<string> diagnosticErrors;
+  public bool showFindBar;
+  public string findQuery;
+  public string gitBranch;
+  public bool findFocusNeeded;
+  public int findTotalMatches;
+  public int findCurrentIndex;
 
   public IdeApp() {
     this.activeTab = 0;
@@ -42,6 +48,40 @@ public class IdeApp {
     this.selectedBackend = "llvm";
     this.selectedOpt = 2;
     this.enableLto = false;
+    this.showFindBar = false;
+    this.findQuery = "";
+    this.findFocusNeeded = false;
+    this.findTotalMatches = 0;
+    this.findCurrentIndex = 0;
+    this.gitBranch = "dev-v2";
+
+    if (file_exists(".git/HEAD")) {
+      string headContent = read_file(".git/HEAD");
+      int r = index_of(headContent, "refs/heads/");
+      if (r >= 0) {
+        string b = sub_str(headContent, r + 11, str_len(headContent) - (r + 11));
+        string cleanB = "";
+        for (int bi = 0; bi < str_len(b); bi++) {
+          string ch = char_at(b, bi);
+          int code = ord(ch, 0);
+          if (code > 32) cleanB = cleanB + ch;
+        }
+        if (str_len(cleanB) > 0) this.gitBranch = cleanB;
+      }
+    } else if (file_exists("../.git/HEAD")) {
+      string headContent = read_file("../.git/HEAD");
+      int r = index_of(headContent, "refs/heads/");
+      if (r >= 0) {
+        string b = sub_str(headContent, r + 11, str_len(headContent) - (r + 11));
+        string cleanB = "";
+        for (int bi = 0; bi < str_len(b); bi++) {
+          string ch = char_at(b, bi);
+          int code = ord(ch, 0);
+          if (code > 32) cleanB = cleanB + ch;
+        }
+        if (str_len(cleanB) > 0) this.gitBranch = cleanB;
+      }
+    }
 
     list<string> de;
     this.diagnosticErrors = de;
@@ -270,6 +310,109 @@ public class IdeApp {
     this.statusMessage = "Busca concluída: " + toString(res.Length) + " ocorrências.";
   }
 
+  public void OpenFindBar() {
+    this.showFindBar = true;
+    this.findFocusNeeded = true;
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      string sel = curTab.GetSelectedText();
+      if (str_len(sel) > 0 && index_of(sel, "\n") < 0) {
+        this.findQuery = sel;
+        ImGuiSetInputText(7, sel);
+      }
+    }
+  }
+
+  public void CloseFindBar() {
+    this.showFindBar = false;
+  }
+
+  public void FindInActiveEditor(bool backward) {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    if (str_len(this.findQuery) == 0) {
+      this.statusMessage = "Digite um termo para pesquisar.";
+      return;
+    }
+    EditorTab curTab = this.tabs[this.activeTab];
+    string content = curTab.editor.GetText();
+    if (str_len(content) == 0) return;
+
+    string lQuery = down_case(this.findQuery);
+    int qLen = str_len(this.findQuery);
+
+    int curLine = curTab.GetCursorLine();
+    int curCol = curTab.GetCursorColumn();
+
+    // Parse lines from content
+    list<string> lines;
+    string curL = "";
+    for (int ci = 0; ci < str_len(content); ci++) {
+      string ch = char_at(content, ci);
+      if (ch == "\n") {
+        lines.Add(curL);
+        curL = "";
+      } else if (ch != "\r") {
+        curL = curL + ch;
+      }
+    }
+    lines.Add(curL);
+
+    // Find all matches: list of line, col
+    list<int> matchLines;
+    list<int> matchCols;
+    for (int li = 0; li < lines.Length; li++) {
+      string lineStr = lines[li];
+      string lLine = down_case(lineStr);
+      int startIdx = 0;
+      while (startIdx < str_len(lLine)) {
+        string rem = sub_str(lLine, startIdx, str_len(lLine) - startIdx);
+        int idx = index_of(rem, lQuery);
+        if (idx < 0) break;
+        int col = startIdx + idx;
+        matchLines.Add(li);
+        matchCols.Add(col);
+        startIdx = col + qLen;
+      }
+    }
+
+    this.findTotalMatches = matchLines.Length;
+    if (matchLines.Length == 0) {
+      this.findCurrentIndex = 0;
+      this.statusMessage = "Nenhuma ocorrência encontrada para '" + this.findQuery + "'.";
+      return;
+    }
+
+    int chosen = -1;
+    if (!backward) {
+      for (int m = 0; m < matchLines.Length; m++) {
+        int ml = matchLines[m];
+        int mc = matchCols[m];
+        if (ml > curLine || (ml == curLine && mc > curCol)) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen < 0) chosen = 0;
+    } else {
+      for (int m = matchLines.Length - 1; m >= 0; m--) {
+        int ml = matchLines[m];
+        int mc = matchCols[m];
+        if (ml < curLine || (ml == curLine && mc < curCol)) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen < 0) chosen = matchLines.Length - 1;
+    }
+
+    this.findCurrentIndex = chosen + 1;
+    int targetLine = matchLines[chosen];
+    int targetCol = matchCols[chosen];
+    curTab.SetSelection(targetLine, targetCol, targetLine, targetCol + qLen);
+    this.statusMessage = "Localizado " + toString(this.findCurrentIndex) + " de " + toString(this.findTotalMatches) + " ocorrências.";
+  }
+
   public void ViewDisassembly() {
     string targetFile = "main.hphl";
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
@@ -373,6 +516,10 @@ public class IdeApp {
     this.statusMessage = "Compilando " + targetFile + " [" + this.selectedBackend + " -O" + toString(this.selectedOpt) + "]...";
     this.autoScrollTerminal = true;
 
+    for (int t = 0; t < this.tabs.Length; t++) {
+      this.tabs[t].ClearErrorMarkers();
+    }
+
     int rc = system("call _ide_build.bat");
 
     list<string> diags;
@@ -389,6 +536,45 @@ public class IdeApp {
       }
     }
     this.diagnosticErrors = diags;
+
+    // Anotar marcadores visuais de erro nos arquivos abertos
+    for (int d = 0; d < diags.Length; d++) {
+      string dline = diags[d];
+      int c1 = index_of(dline, ".hphl:");
+      if (c1 >= 0) {
+        string file = sub_str(dline, 0, c1 + 5);
+        int startNum = c1 + 6;
+        string numStr = "";
+        for (int i = startNum; i < str_len(dline); i++) {
+          string ch = char_at(dline, i);
+          int chCode = ord(ch, 0);
+          if (chCode >= 48 && chCode <= 57) {
+            numStr = numStr + ch;
+          } else {
+            break;
+          }
+        }
+        if (str_len(numStr) > 0) {
+          int lineNum = parse_int(numStr);
+          string msg = dline;
+          int errIdx = index_of(dline, "error:");
+          if (errIdx >= 0) {
+            msg = sub_str(dline, errIdx, str_len(dline) - errIdx);
+          } else {
+            int warnIdx = index_of(dline, "warning:");
+            if (warnIdx >= 0) {
+              msg = sub_str(dline, warnIdx, str_len(dline) - warnIdx);
+            }
+          }
+          for (int t = 0; t < this.tabs.Length; t++) {
+            EditorTab tab = this.tabs[t];
+            if (ends_with(tab.filePath, file) || ends_with(file, tab.filePath) || ends_with(tab.title, file) || ends_with(file, tab.title)) {
+              tab.AddErrorMarker(lineNum, msg);
+            }
+          }
+        }
+      }
+    }
 
     if (rc == 0 && file_exists(outExe)) {
       this.consoleOutput.Add("[Sucesso] Compilado com sucesso (exit code 0). Gerado: " + outExe);
@@ -492,6 +678,10 @@ public class IdeApp {
         this.showCommandPalette = true;
       } else if (ctrl && shift && vk == KEY_F()) {
         this.showGlobalSearch = true;
+      } else if (ctrl && !shift && vk == KEY_F()) {
+        this.OpenFindBar();
+      } else if (vk == KEY_ESCAPE() && this.showFindBar) {
+        this.CloseFindBar();
       } else if (ctrl && vk == KEY_D()) {
         this.ViewDisassembly();
       } else if (ctrl && vk == KEY_S()) {
@@ -984,6 +1174,9 @@ public class IdeApp {
         if (ImGuiMenuItemShortcut("Paleta de Comandos", "Ctrl+Shift+P")) {
           this.showCommandPalette = true;
         }
+        if (ImGuiMenuItemShortcut("Localizar no Arquivo...", "Ctrl+F")) {
+          this.OpenFindBar();
+        }
         if (ImGuiMenuItemShortcut("Busca Global em Arquivos", "Ctrl+Shift+F")) {
           this.showGlobalSearch = true;
         }
@@ -1089,7 +1282,7 @@ public class IdeApp {
     if (ImGuiBeginFlags("Barra de Ferramentas", 2048 | 32)) {
       // Grupo 1: Execução e Compilação
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton("> Executar [F5]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_PLAY() + " Executar [F5]", 0.0, 26.0)) {
         this.RunProject();
       }
       ImGuiPopTextColor();
@@ -1097,14 +1290,14 @@ public class IdeApp {
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      if (ImGuiButton("Compilar [F7]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_HAMMER() + " Compilar [F7]", 0.0, 26.0)) {
         this.BuildProject();
       }
       ImGuiPopTextColor();
       ImGuiSetTooltip("Compilar Projeto Ativo (F7)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Console Ext [Ctrl+F5]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_TERMINAL() + " Console Ext [Ctrl+F5]", 0.0, 26.0)) {
         this.RunExternal();
       }
       ImGuiSetTooltip("Executar em Console Externo Interativo (Ctrl+F5)");
@@ -1114,25 +1307,25 @@ public class IdeApp {
 
       // Grupo 2: Navegação & Análise
       ImGuiSameLine();
-      if (ImGuiButton("Paleta [Ctrl+Shift+P]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_PALETTE() + " Paleta [Ctrl+Shift+P]", 0.0, 26.0)) {
         this.showCommandPalette = true;
       }
       ImGuiSetTooltip("Abrir Paleta de Comandos (Ctrl+Shift+P)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Buscar [Ctrl+Shift+F]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_SEARCH() + " Buscar [Ctrl+Shift+F]", 0.0, 26.0)) {
         this.showGlobalSearch = true;
       }
       ImGuiSetTooltip("Busca Global em Arquivos do Projeto (Ctrl+Shift+F)");
 
       ImGuiSameLine();
-      if (ImGuiButton("ASM x64 [Ctrl+D]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_CPU() + " ASM x64 [Ctrl+D]", 0.0, 26.0)) {
         this.ViewDisassembly();
       }
       ImGuiSetTooltip("Visualizar Código Desassembly x64 (Ctrl+D)");
 
       ImGuiSameLine();
-      if (ImGuiButton("LLVM IR", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_FILE() + " LLVM IR", 0.0, 26.0)) {
         this.ViewLlvmIr();
       }
       ImGuiSetTooltip("Visualizar Código Intermediário LLVM IR (.ll)");
@@ -1142,7 +1335,7 @@ public class IdeApp {
 
       // Grupo 3: Backend & Otimização
       ImGuiSameLine();
-      if (ImGuiButton("Backend: " + this.selectedBackend, 0.0, 26.0)) {
+      if (ImGuiButton(ICON_SETTINGS() + " Backend: " + this.selectedBackend, 0.0, 26.0)) {
         if (this.selectedBackend == "llvm") {
           this.selectedBackend = "x64";
         } else {
@@ -1171,31 +1364,31 @@ public class IdeApp {
 
       // Grupo 4: Projetos & Arquivos
       ImGuiSameLine();
-      if (ImGuiButton("+ Projeto [Ctrl+Shift+N]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_FOLDER_ADD() + " + Projeto [Ctrl+Shift+N]", 0.0, 26.0)) {
         this.showNewProjectWizard = true;
       }
       ImGuiSetTooltip("Assistente de Novo Projeto a partir de Modelos (Ctrl+Shift+N)");
 
       ImGuiSameLine();
-      if (ImGuiButton("+ Novo [Ctrl+N]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_FILE_ADD() + " + Novo [Ctrl+N]", 0.0, 26.0)) {
         this.NewFile();
       }
       ImGuiSetTooltip("Criar Novo Arquivo (Ctrl+N)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Salvar [Ctrl+S]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_SAVE() + " Salvar [Ctrl+S]", 0.0, 26.0)) {
         this.SaveActiveTab();
       }
       ImGuiSetTooltip("Salvar Arquivo Ativo (Ctrl+S)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Pacotes", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_PACKAGE() + " Pacotes", 0.0, 26.0)) {
         this.showPackageManager = true;
       }
       ImGuiSetTooltip("Gerenciador de Pacotes & Bibliotecas HP-HL");
 
       ImGuiSameLine();
-      if (ImGuiButton("Recarregar", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_REFRESH() + " Recarregar", 0.0, 26.0)) {
         this.RefreshProjectFiles();
       }
       ImGuiSetTooltip("Recarregar Lista de Arquivos do Projeto");
@@ -1225,11 +1418,12 @@ public class IdeApp {
 
           bool isSelected = (f == currentActivePath);
           
-          string badge = "[HL] ";
-          if (ends_with(f, ".s")) badge = "[ASM] ";
-          else if (ends_with(f, ".ll")) badge = "[IR] ";
-          else if (ends_with(f, ".md")) badge = "[DOC] ";
-          else if (ends_with(f, ".hpkg")) badge = "[PKG] ";
+          string badge = ICON_FILE_CODE() + " ";
+          if (ends_with(f, ".s")) badge = ICON_CPU() + " ";
+          else if (ends_with(f, ".ll")) badge = ICON_FILE() + " ";
+          else if (ends_with(f, ".md")) badge = ICON_FILE() + " ";
+          else if (ends_with(f, ".hpkg") || ends_with(f, ".json")) badge = ICON_PACKAGE() + " ";
+          else if (contains(f, "/") || contains(f, "\\")) badge = ICON_FOLDER() + " ";
 
           if (ImGuiSelectable(badge + f, isSelected)) {
             this.OpenFile(f);
@@ -1264,7 +1458,7 @@ public class IdeApp {
         if (Hphl_igBeginTabBar("EditorTabs", 0)) {
           for (int i = 0; i < this.tabs.Length; i++) {
             EditorTab tab = this.tabs[i];
-            string tabName = tab.title + (tab.dirty ? " *" : "");
+            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "");
             if (Hphl_igBeginTabItem(tabName, null, 0)) {
               this.activeTab = i;
               Hphl_igEndTabItem();
@@ -1275,6 +1469,47 @@ public class IdeApp {
 
         if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
           EditorTab curTab = this.tabs[this.activeTab];
+
+          if (this.showFindBar) {
+            ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+            ImGuiText(ICON_SEARCH() + " Localizar:");
+            ImGuiPopTextColor();
+            ImGuiSameLine();
+
+            if (this.findFocusNeeded) {
+              ImGuiSetKeyboardFocusHere();
+              this.findFocusNeeded = false;
+            }
+
+            ImGuiInputTextWithHint("##EditorFindInput", "Buscar no arquivo...", 7);
+            bool enterPressed = ImGuiIsKeyPressed(525, false);
+            bool shiftDown = win.input.IsKeyDown(KEY_SHIFT());
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton("Próximo") || (enterPressed && !shiftDown)) {
+              this.FindInActiveEditor(false);
+            }
+            ImGuiSetTooltip("Localizar Próxima Ocorrência (Enter)");
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton("Anterior") || (enterPressed && shiftDown)) {
+              this.FindInActiveEditor(true);
+            }
+            ImGuiSetTooltip("Localizar Ocorrência Anterior (Shift+Enter)");
+
+            if (this.findTotalMatches > 0) {
+              ImGuiSameLine();
+              ImGuiTextDisabled(toString(this.findCurrentIndex) + "/" + toString(this.findTotalMatches));
+            }
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton(ICON_CLOSE() + "##CloseFind")) {
+              this.CloseFindBar();
+            }
+            ImGuiSetTooltip("Fechar Barra de Busca (Esc)");
+            ImGuiSeparator();
+          }
+
           double availW = ImGuiGetContentRegionAvailX();
           double availH = ImGuiGetContentRegionAvailY();
           if (availW < 50.0) availW = 50.0;
@@ -1291,11 +1526,12 @@ public class IdeApp {
     // Painel Inferior (Terminal e Problemas)
     if (ImGuiBegin("Terminal")) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
-        if (Hphl_igBeginTabItem("Terminal", null, 0)) {
+        string termTitle = ICON_TERMINAL() + " Terminal";
+        if (Hphl_igBeginTabItem(termTitle, null, 0)) {
           this.bottomTab = 0;
           Hphl_igEndTabItem();
         }
-        string probTitle = "Problemas (" + toString(this.diagnosticErrors.Length) + ")";
+        string probTitle = ICON_ERROR() + " Problemas (" + toString(this.diagnosticErrors.Length) + ")";
         if (Hphl_igBeginTabItem(probTitle, null, 0)) {
           this.bottomTab = 1;
           Hphl_igEndTabItem();
@@ -1389,11 +1625,11 @@ public class IdeApp {
     if (ImGuiBeginFlags("StatusBar", flags)) {
       // Indicador de status com cor dinâmica
       if (starts_with(this.statusMessage, "Build falhou") || starts_with(this.statusMessage, "Erro") || starts_with(this.statusMessage, "[Erro]")) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + this.statusMessage);
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + this.statusMessage);
       } else if (starts_with(this.statusMessage, "Build concluído") || starts_with(this.statusMessage, "Pronto") || starts_with(this.statusMessage, "[Sucesso]")) {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● " + this.statusMessage);
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " " + this.statusMessage);
       } else {
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● " + this.statusMessage);
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CHECK() + " " + this.statusMessage);
       }
 
       ImGuiSameLine();
@@ -1404,17 +1640,29 @@ public class IdeApp {
       if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
         EditorTab curTab = this.tabs[this.activeTab];
         string fileInfo = curTab.title + (curTab.dirty ? " *" : "");
-        ImGuiText("Arquivo: " + fileInfo + "  (" + curTab.filePath + ")");
+        int curLine = curTab.GetCursorLine() + 1;
+        int curCol = curTab.GetCursorColumn() + 1;
+        int totLines = curTab.GetTotalLines();
+        ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " linhas)");
       } else {
-        ImGuiText("Nenhum arquivo ativo");
+        ImGuiText(ICON_FILE() + " Nenhum arquivo ativo");
       }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Controle de Versão / Git Branch
+      ImGuiSameLine();
+      ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
+      ImGuiText(ICON_GIT() + " " + this.gitBranch);
+      ImGuiPopTextColor();
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Backend e Engine Gráfica
       ImGuiSameLine();
-      ImGuiText("Backend: " + this.selectedBackend + " (-O" + toString(this.selectedOpt) + (this.enableLto ? " LTO" : "") + ")  |  Vulkan 1.3 (60 FPS)  |  UTF-8");
+      ImGuiText(ICON_CPU() + " " + this.selectedBackend + " (-O" + toString(this.selectedOpt) + (this.enableLto ? " LTO" : "") + ")  |  Vulkan 1.3  |  UTF-8");
     }
     ImGuiEnd();
   }

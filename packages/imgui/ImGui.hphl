@@ -85,6 +85,7 @@ extern "cimgui" bool Hphl_igRadioButton(string label, bool active);
 extern "cimgui" bool Hphl_igBeginPopupContextItem(string str_id, int popup_flags);
 extern "cimgui" bool Hphl_igIsMouseDoubleClicked(int button);
 extern "cimgui" void Hphl_igDummy(double width, double height);
+extern "cimgui" string Hphl_RiIcon(string name);
 
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
@@ -106,6 +107,13 @@ extern "cimgui" void TextEditor_Paste(ptr handle);
 extern "cimgui" void TextEditor_SelectAll(ptr handle);
 extern "cimgui" bool TextEditor_HasSelection(ptr handle);
 extern "cimgui" void TextEditor_SetReadOnly(ptr handle, bool readOnly);
+extern "cimgui" int  TextEditor_GetCursorLine(ptr handle);
+extern "cimgui" int  TextEditor_GetCursorColumn(ptr handle);
+extern "cimgui" void TextEditor_ClearErrorMarkers(ptr handle);
+extern "cimgui" void TextEditor_AddErrorMarker(ptr handle, int line, string msg);
+extern "cimgui" void TextEditor_ToggleBreakpoint(ptr handle, int line);
+extern "cimgui" void TextEditor_SetSelection(ptr handle, int startLine, int startCol, int endLine, int endCol);
+extern "cimgui" string TextEditor_GetSelectedText(ptr handle);
 
 // ==== Wrappers de Alto Nivel em HP-HL ====
 
@@ -377,6 +385,30 @@ public void ImGuiDummy(double width, double height) {
   Hphl_igDummy(width, height);
 }
 
+// ==== RemixIcon Wrappers ====
+public string RiIcon(string name)        { return Hphl_RiIcon(name); }
+public string ICON_PLAY()               { return Hphl_RiIcon("play"); }
+public string ICON_HAMMER()             { return Hphl_RiIcon("hammer"); }
+public string ICON_TERMINAL()           { return Hphl_RiIcon("terminal"); }
+public string ICON_SEARCH()             { return Hphl_RiIcon("search"); }
+public string ICON_PALETTE()            { return Hphl_RiIcon("palette"); }
+public string ICON_SETTINGS()           { return Hphl_RiIcon("settings"); }
+public string ICON_CPU()                { return Hphl_RiIcon("cpu"); }
+public string ICON_FILE()               { return Hphl_RiIcon("file"); }
+public string ICON_FILE_CODE()          { return Hphl_RiIcon("file"); }
+public string ICON_FILE_ADD()           { return Hphl_RiIcon("file_add"); }
+public string ICON_FOLDER()             { return Hphl_RiIcon("folder"); }
+public string ICON_FOLDER_ADD()         { return Hphl_RiIcon("folder_add"); }
+public string ICON_GIT()                { return Hphl_RiIcon("git"); }
+public string ICON_REFRESH()            { return Hphl_RiIcon("refresh"); }
+public string ICON_SAVE()               { return Hphl_RiIcon("save"); }
+public string ICON_ADD()                { return Hphl_RiIcon("add"); }
+public string ICON_CLOSE()              { return Hphl_RiIcon("close"); }
+public string ICON_ERROR()              { return Hphl_RiIcon("error"); }
+public string ICON_PACKAGE()            { return Hphl_RiIcon("package"); }
+public string ICON_BUG()                { return Hphl_RiIcon("bug"); }
+public string ICON_CHECK()              { return Hphl_RiIcon("check"); }
+
 public bool ImGuiTreeNode(string label) {
   return Hphl_igTreeNode(label);
 }
@@ -461,6 +493,37 @@ public class CodeEditor {
     if (this.handle != null) {
       TextEditor_SetCursorPosition(this.handle, line, col);
     }
+  }
+
+  public int GetCursorLine() {
+    if (this.handle != null) return TextEditor_GetCursorLine(this.handle);
+    return 0;
+  }
+
+  public int GetCursorColumn() {
+    if (this.handle != null) return TextEditor_GetCursorColumn(this.handle);
+    return 0;
+  }
+
+  public void ClearErrorMarkers() {
+    if (this.handle != null) TextEditor_ClearErrorMarkers(this.handle);
+  }
+
+  public void AddErrorMarker(int line, string msg) {
+    if (this.handle != null) TextEditor_AddErrorMarker(this.handle, line, msg);
+  }
+
+  public void ToggleBreakpoint(int line) {
+    if (this.handle != null) TextEditor_ToggleBreakpoint(this.handle, line);
+  }
+
+  public void SetSelection(int startLine, int startCol, int endLine, int endCol) {
+    if (this.handle != null) TextEditor_SetSelection(this.handle, startLine, startCol, endLine, endCol);
+  }
+
+  public string GetSelectedText() {
+    if (this.handle != null) return TextEditor_GetSelectedText(this.handle);
+    return "";
   }
 
   public void Close() {

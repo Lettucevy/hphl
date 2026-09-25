@@ -165,6 +165,52 @@ __declspec(dllexport) void TextEditor_SetReadOnly(void* handle, bool readOnly) {
     static_cast<TextEditor*>(handle)->SetReadOnly(readOnly);
 }
 
+__declspec(dllexport) int TextEditor_GetCursorLine(void* handle) {
+    if (!handle) return 0;
+    return static_cast<TextEditor*>(handle)->GetCursorPosition().mLine;
+}
+
+__declspec(dllexport) int TextEditor_GetCursorColumn(void* handle) {
+    if (!handle) return 0;
+    return static_cast<TextEditor*>(handle)->GetCursorPosition().mColumn;
+}
+
+__declspec(dllexport) void TextEditor_ClearErrorMarkers(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SetErrorMarkers(TextEditor::ErrorMarkers());
+}
+
+__declspec(dllexport) void TextEditor_AddErrorMarker(void* handle, int line, const char* msg) {
+    if (!handle) return;
+    TextEditor* te = static_cast<TextEditor*>(handle);
+    auto markers = te->GetErrorMarkers();
+    markers[line] = msg ? msg : "Erro";
+    te->SetErrorMarkers(markers);
+}
+
+__declspec(dllexport) void TextEditor_ToggleBreakpoint(void* handle, int line) {
+    if (!handle) return;
+    TextEditor* te = static_cast<TextEditor*>(handle);
+    auto bps = te->GetBreakpoints();
+    if (bps.count(line)) bps.erase(line);
+    else bps.insert(line);
+    te->SetBreakpoints(bps);
+}
+
+static std::string g_selectedTextBuffer;
+__declspec(dllexport) const char* TextEditor_GetSelectedText(void* handle) {
+    if (!handle) return "";
+    g_selectedTextBuffer = static_cast<TextEditor*>(handle)->GetSelectedText();
+    return g_selectedTextBuffer.c_str();
+}
+
+__declspec(dllexport) void TextEditor_SetSelection(void* handle, int startLine, int startCol, int endLine, int endCol) {
+    if (!handle) return;
+    TextEditor* te = static_cast<TextEditor*>(handle);
+    te->SetSelection(TextEditor::Coordinates(startLine, startCol), TextEditor::Coordinates(endLine, endCol));
+    te->SetCursorPosition(TextEditor::Coordinates(endLine, endCol));
+}
+
 #ifdef __cplusplus
 }
 #endif

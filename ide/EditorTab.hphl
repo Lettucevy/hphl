@@ -43,6 +43,62 @@ public class EditorTab {
     this.editor.SetCursorPosition(line, col);
   }
 
+  public int GetCursorLine() {
+    return this.editor.GetCursorLine();
+  }
+
+  public int GetCursorColumn() {
+    return this.editor.GetCursorColumn();
+  }
+
+  public int GetTotalLines() {
+    return this.editor.GetTotalLines();
+  }
+
+  public void ClearErrorMarkers() {
+    this.editor.ClearErrorMarkers();
+  }
+
+  public void AddErrorMarker(int line, string msg) {
+    this.editor.AddErrorMarker(line, msg);
+  }
+
+  public void ToggleBreakpoint(int line) {
+    this.editor.ToggleBreakpoint(line);
+  }
+
+  public void Undo() {
+    this.editor.Undo();
+  }
+
+  public void Redo() {
+    this.editor.Redo();
+  }
+
+  public void Copy() {
+    this.editor.Copy();
+  }
+
+  public void Cut() {
+    this.editor.Cut();
+  }
+
+  public void Paste() {
+    this.editor.Paste();
+  }
+
+  public void SelectAll() {
+    this.editor.SelectAll();
+  }
+
+  public void SetSelection(int startLine, int startCol, int endLine, int endCol) {
+    this.editor.SetSelection(startLine, startCol, endLine, endCol);
+  }
+
+  public string GetSelectedText() {
+    return this.editor.GetSelectedText();
+  }
+
   public void Close() {
     this.editor.Close();
   }
