@@ -258,12 +258,36 @@ static inline int isPlausibleGC(void* p) {
     }
     return 1;
 }
+#ifdef _WIN32
+static inline int is_address_readable(void* p) {
+    static HPHL_THREAD_LOCAL uintptr_t last_valid_page = 0;
+    uintptr_t page = (uintptr_t)p & ~(uintptr_t)0xFFF;
+    if (page != 0 && page == last_valid_page) return 1;
+
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return 0;
+    if (mbi.State != MEM_COMMIT) return 0;
+    if ((mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+                        PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) return 0;
+    if (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return 0;
+
+    last_valid_page = page;
+    return 1;
+}
+#endif
+
 /* Validação segura de ponteiro GC: além de plausibilidade (alinhamento +
  * limite mínimo), exige que o bit MAGIC em hdr[1] esteja setado. Isso só
  * acontece para blocos emitidos por hphl_shared_alloc*, então inteiros
  * arbitrários ou ponteiros para memória não-GC nunca passam. */
 static inline int hasGCHdr(void* p) {
     if (!isPlausibleGC(p)) return 0;
+#ifdef _WIN32
+    if (!is_address_readable((char*)p - 8)) return 0;
+    if (((uintptr_t)p & 0xFFF) < 16) {
+        if (!is_address_readable((char*)p - 16)) return 0;
+    }
+#endif
     unsigned long long* hdr = (unsigned long long*)p - 2;
     unsigned long long w = hdr[1];
     if ((w & HPHL_HDR_MAGIC_BIT) == 0) return 0;

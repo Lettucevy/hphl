@@ -98,24 +98,60 @@ public class IdeApp {
     this.statusMessage = "Arquivo aberto: " + path;
   }
 
-  public void BuildProject() {
-    this.consoleOutput.Add("> hphlc --backend llvm -O2 main.hphl -o main.exe");
-    this.statusMessage = "Compilando projeto...";
-    int rc = system("compiler\\bin\\hphlc.exe --backend llvm -O2 main.hphl -o main.exe");
+  public string GetCompilerPath() {
+    if (file_exists("compiler\\bin\\hphlc.exe")) return "compiler\\bin\\hphlc.exe";
+    if (file_exists("..\\compiler\\bin\\hphlc.exe")) return "..\\compiler\\bin\\hphlc.exe";
+    if (file_exists("C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe")) return "C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe";
+    return "hphlc.exe";
+  }
+
+  public bool BuildProject() {
+    string targetFile = "main.hphl";
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      if (curTab.dirty) {
+        curTab.SaveToFile();
+        this.statusMessage = "Arquivo salvo: " + curTab.filePath;
+      }
+      targetFile = curTab.filePath;
+    }
+    if (!file_exists(targetFile)) {
+      this.consoleOutput.Add("[Erro] Arquivo fonte não encontrado: " + targetFile);
+      this.statusMessage = "Arquivo não encontrado.";
+      return false;
+    }
+
+    string comp = this.GetCompilerPath();
+    string outExe = "output_run.exe";
+    string cmd = comp + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\"";
+    this.consoleOutput.Add("> " + cmd);
+    this.statusMessage = "Compilando " + targetFile + "...";
+    int rc = system(cmd);
     if (rc == 0) {
-      this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0).");
+      this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0). Gerado: " + outExe);
       this.statusMessage = "Build concluído com sucesso!";
+      return true;
     } else {
-      this.consoleOutput.Add("[Erro] Falha na compilação. Código: " + toString(rc));
+      this.consoleOutput.Add("[Erro] Falha na compilação. Código de retorno: " + toString(rc));
       this.statusMessage = "Build falhou.";
+      return false;
     }
   }
 
   public void RunProject() {
-    this.BuildProject();
-    this.consoleOutput.Add("> Executando main.exe...");
-    this.statusMessage = "Executando...";
-    int rc = system("main.exe");
+    bool ok = this.BuildProject();
+    if (!ok) {
+      this.consoleOutput.Add("[Abortado] Execução cancelada devido a erros de compilação.");
+      return;
+    }
+    string exePath = "output_run.exe";
+    if (!file_exists(exePath)) {
+      this.consoleOutput.Add("[Erro] Executável não encontrado: " + exePath);
+      return;
+    }
+    this.consoleOutput.Add("> Executando " + exePath + "...");
+    this.statusMessage = "Executando " + exePath + "...";
+    int rc = system(exePath);
     this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + "]");
     this.statusMessage = "Execução finalizada.";
   }
