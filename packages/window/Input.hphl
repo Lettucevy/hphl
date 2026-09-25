@@ -76,6 +76,10 @@ public class InputState {
     this.scrollDelta = 0.0;
     this.keyBuffer = mem_alloc(1024);
     mem_zero(this.keyBuffer, 1024);
+    list<int> tc;
+    this.typedChars = tc;
+    list<int> pk;
+    this.pressedKeys = pk;
   }
 
   public void SetKeyDown(int vk, bool down) {

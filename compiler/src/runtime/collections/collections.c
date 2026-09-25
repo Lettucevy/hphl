@@ -80,6 +80,7 @@ static void hphl_list_grow(HphlList* l) {
 }
 
 void hphl_list_add_i(void* p, long long v) {
+  if (!p) return;
   HphlList* l = (HphlList*)p;
   if (l->count == l->capacity) hphl_list_grow(l);
   l->items[l->count++] = v;
@@ -91,6 +92,7 @@ void hphl_list_add_i(void* p, long long v) {
 }
 
 void hphl_list_add_f(void* p, double v) {
+  if (!p) return;
   HphlList* l = (HphlList*)p;
   if (l->count == l->capacity) hphl_list_grow(l);
   memcpy(l->items + l->count, &v, sizeof(double));

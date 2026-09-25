@@ -16,6 +16,8 @@ public class EditorTab {
     this.cursorCol = 0;
     this.scrollLine = 0;
     this.dirty = false;
+    list<string> ln;
+    this.lines = ln;
   }
 
   public void LoadFromFile() {

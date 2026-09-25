@@ -19,6 +19,15 @@ public class IdeApp {
     this.activeTab = 0;
     this.statusMessage = "Pronto. HP-HL v2 Compiler ativo.";
 
+    list<EditorTab> tb;
+    this.tabs = tb;
+
+    list<string> pf;
+    this.projectFiles = pf;
+
+    list<string> co;
+    this.consoleOutput = co;
+
     this.RefreshProjectFiles();
 
     EditorTab initialTab = new EditorTab("main.hphl", "main.hphl");
@@ -91,7 +100,7 @@ public class IdeApp {
       this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0).");
       this.statusMessage = "Build concluído com sucesso!";
     } else {
-      this.consoleOutput.Add("[Erro] Falha na compilação. Código: " + rc);
+      this.consoleOutput.Add("[Erro] Falha na compilação. Código: " + toString(rc));
       this.statusMessage = "Build falhou.";
     }
   }
@@ -101,7 +110,7 @@ public class IdeApp {
     this.consoleOutput.Add("> Executando main.exe...");
     this.statusMessage = "Executando...";
     int rc = system("main.exe");
-    this.consoleOutput.Add("[Processo finalizado com código " + rc + "]");
+    this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + "]");
     this.statusMessage = "Execução finalizada.";
   }
 
@@ -287,7 +296,7 @@ public class IdeApp {
         int lineNum = lineIdx + 1;
 
         // Gutter
-        string lnumStr = "" + lineNum;
+        string lnumStr = toString(lineNum);
         ui.drawList.AddText(new Vec2(editorX + 6.0, lineY), lnumStr, ui.style.textDisabled, 1.0);
 
         // Código com Syntax Highlighting
@@ -329,7 +338,7 @@ public class IdeApp {
     string curPosInfo = "";
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
-      curPosInfo = " | Lin " + (curTab.cursorLine + 1) + ", Col " + (curTab.cursorCol + 1);
+      curPosInfo = " | Lin " + toString(curTab.cursorLine + 1) + ", Col " + toString(curTab.cursorCol + 1);
     }
     ui.drawList.AddText(new Vec2(8.0, statusY + 6.0), this.statusMessage + curPosInfo, ui.style.text, 1.0);
 

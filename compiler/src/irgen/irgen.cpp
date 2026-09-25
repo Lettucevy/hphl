@@ -3447,6 +3447,12 @@ std::string Irgen::genHirCall(const HirCall* c) {
       return genLValueAddress(c->args[0].get());
     }
     case HirCallKind::ListAdd: {
+      if (c->args[1]->kind == HirExprKind::Var) {
+        const HirVar* sv = static_cast<const HirVar*>(c->args[1].get());
+        if (isRefPointerType(sv->type)) {
+          escapeLocal(sv->name);
+        }
+      }
       // list.Add(v): elemento em 8 bytes (float → double, escalar → i64)
       Type et = *c->args[0]->type.elem;
       std::string list = genHirExpr(c->args[0].get());
@@ -3467,6 +3473,12 @@ std::string Irgen::genHirCall(const HirCall* c) {
       return "";
     }
     case HirCallKind::MapPut: {
+      if (c->args[2]->kind == HirExprKind::Var) {
+        const HirVar* sv = static_cast<const HirVar*>(c->args[2].get());
+        if (isRefPointerType(sv->type)) {
+          escapeLocal(sv->name);
+        }
+      }
       std::string m = genHirExpr(c->args[0].get());
       // chave/valor: ponteiro → i64 (ptrtoint), float → double bits, resto → i64
       std::string kraw = genHirExpr(c->args[1].get());
@@ -4676,6 +4688,12 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         }
       }
     } else if (a->target->kind == HirExprKind::Member) {
+      if (a->value->kind == HirExprKind::Var) {
+        const HirVar* sv = static_cast<const HirVar*>(a->value.get());
+        if (isRefPointerType(sv->type)) {
+          escapeLocal(sv->name);
+        }
+      }
       // For member targets (this.field), compute the address directly
       const HirMember* m = static_cast<const HirMember*>(a->target.get());
       std::string targetType = llvmType(m->type);
@@ -4698,6 +4716,12 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         emitWriteBarrier(obj, ptrTmp);
       }
     } else if (a->target->kind == HirExprKind::Index) {
+      if (a->value->kind == HirExprKind::Var) {
+        const HirVar* sv = static_cast<const HirVar*>(a->value.get());
+        if (isRefPointerType(sv->type)) {
+          escapeLocal(sv->name);
+        }
+      }
       // For index targets (arr[i]), compute the address directly
       const HirIndex* idx = static_cast<const HirIndex*>(a->target.get());
       std::string targetType = llvmType(idx->type);
