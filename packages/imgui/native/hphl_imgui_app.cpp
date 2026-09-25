@@ -856,6 +856,22 @@ __declspec(dllexport) void Hphl_igSetTooltip(const char* text) {
     }
 }
 
+__declspec(dllexport) bool Hphl_igRadioButton(const char* label, bool active) {
+    return ImGui::RadioButton(label ? label : "", active);
+}
+
+__declspec(dllexport) bool Hphl_igBeginPopupContextItem(const char* str_id, int popup_flags) {
+    return ImGui::BeginPopupContextItem(str_id, popup_flags);
+}
+
+__declspec(dllexport) bool Hphl_igIsMouseDoubleClicked(int button) {
+    return ImGui::IsMouseDoubleClicked((ImGuiMouseButton)button);
+}
+
+__declspec(dllexport) void Hphl_igDummy(double width, double height) {
+    ImGui::Dummy(ImVec2((float)width, (float)height));
+}
+
 #ifdef __cplusplus
 }
 #endif
