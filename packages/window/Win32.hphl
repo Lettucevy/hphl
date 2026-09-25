@@ -44,9 +44,9 @@ public ptr Win32CreateWindow(string title, int width, int height) {
   mem_poke_ptr(wc, 64, (ptr)"HPHL_WINDOW"); // lpszClassName
   RegisterClassA(wc);
 
-  // WS_OVERLAPPEDWINDOW (0x00CF0000 = 13565952) | WS_VISIBLE (0x10000000 = 268435456)
-  // Estilo padrão completo: arrastar pela legenda, redimensionar em todas as bordas, minimizar, maximizar e fechar
-  int style = 281993216; // 0x10CF0000
+  // WS_OVERLAPPEDWINDOW (0x00CF0000 = 13565952) | WS_VISIBLE (0x10000000 = 268435456) = 282001408
+  // Estilo padrão completo: arrastar pela legenda, redimensionar em todas as bordas, minimizar, maximizar (WS_MAXIMIZEBOX) e fechar
+  int style = 282001408; // 0x10CF0000
   ptr hwnd = CreateWindowExA(0, "HPHL_WINDOW", title, style, -2147483648, -2147483648, width, height, null, null, hinst, null);
   if (hwnd != null) {
     ShowWindow(hwnd, 5); // SW_SHOW

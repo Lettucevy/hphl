@@ -680,6 +680,11 @@ __declspec(dllexport) void Hphl_igDockSpaceWithDefaultLayout(const char* dockspa
         // Split left 20% for File Explorer
         ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, &dock_left, &dock_main);
 
+        ImGuiDockNode* toolbar_node = ImGui::DockBuilderGetNode(dock_toolbar);
+        if (toolbar_node) {
+            toolbar_node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar;
+        }
+
         ImGui::DockBuilderDockWindow("Barra de Ferramentas", dock_toolbar);
         ImGui::DockBuilderDockWindow("Explorador de Arquivos", dock_left);
         ImGui::DockBuilderDockWindow("Editor de Codigo", dock_main);
@@ -843,6 +848,12 @@ __declspec(dllexport) bool Hphl_igIsItemClicked(int mouse_button) {
 
 __declspec(dllexport) bool Hphl_igIsKeyPressed(int key, bool repeat) {
     return ImGui::IsKeyPressed((ImGuiKey)key, repeat);
+}
+
+__declspec(dllexport) void Hphl_igSetTooltip(const char* text) {
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", text ? text : "");
+    }
 }
 
 #ifdef __cplusplus

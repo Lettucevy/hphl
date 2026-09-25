@@ -80,6 +80,7 @@ extern "cimgui" void Hphl_igCloseCurrentPopup();
 extern "cimgui" void Hphl_igSetKeyboardFocusHere(int offset);
 extern "cimgui" bool Hphl_igIsItemClicked(int mouse_button);
 extern "cimgui" bool Hphl_igIsKeyPressed(int key, bool repeat);
+extern "cimgui" void Hphl_igSetTooltip(string text);
 
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
@@ -350,6 +351,10 @@ public bool ImGuiIsItemClicked() {
 
 public bool ImGuiIsKeyPressed(int key, bool repeat) {
   return Hphl_igIsKeyPressed(key, repeat);
+}
+
+public void ImGuiSetTooltip(string text) {
+  Hphl_igSetTooltip(text);
 }
 
 public bool ImGuiTreeNode(string label) {

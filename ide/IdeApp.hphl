@@ -805,56 +805,64 @@ public class IdeApp {
     }
 
     // Barra de Ferramentas Superior
-    if (ImGuiBeginFlags("Barra de Ferramentas", 64 | 8 | 4)) {
+    // Flags: 2048 (HorizontalScrollbar) | 32 (NoCollapse)
+    if (ImGuiBeginFlags("Barra de Ferramentas", 2048 | 32)) {
       // Grupo 1: Execução e Compilação
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton("> Executar (F5)", 115.0, 26.0)) {
+      if (ImGuiButton("> Executar [F5]", 0.0, 26.0)) {
         this.RunProject();
       }
       ImGuiPopTextColor();
+      ImGuiSetTooltip("Executar Projeto no Terminal Integrado (F5)");
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      if (ImGuiButton("Compilar (F7)", 105.0, 26.0)) {
+      if (ImGuiButton("Compilar [F7]", 0.0, 26.0)) {
         this.BuildProject();
       }
       ImGuiPopTextColor();
+      ImGuiSetTooltip("Compilar Projeto Ativo (F7)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Console Ext (Ctrl+F5)", 150.0, 26.0)) {
+      if (ImGuiButton("Console Ext [Ctrl+F5]", 0.0, 26.0)) {
         this.RunExternal();
       }
+      ImGuiSetTooltip("Executar em Console Externo Interativo (Ctrl+F5)");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Grupo 2: Navegação & Análise
       ImGuiSameLine();
-      if (ImGuiButton("Paleta (Ctrl+Shift+P)", 145.0, 26.0)) {
+      if (ImGuiButton("Paleta [Ctrl+Shift+P]", 0.0, 26.0)) {
         this.showCommandPalette = true;
       }
+      ImGuiSetTooltip("Abrir Paleta de Comandos (Ctrl+Shift+P)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Buscar (Ctrl+Shift+F)", 145.0, 26.0)) {
+      if (ImGuiButton("Buscar [Ctrl+Shift+F]", 0.0, 26.0)) {
         this.showGlobalSearch = true;
       }
+      ImGuiSetTooltip("Busca Global em Arquivos do Projeto (Ctrl+Shift+F)");
 
       ImGuiSameLine();
-      if (ImGuiButton("ASM x64 (Ctrl+D)", 120.0, 26.0)) {
+      if (ImGuiButton("ASM x64 [Ctrl+D]", 0.0, 26.0)) {
         this.ViewDisassembly();
       }
+      ImGuiSetTooltip("Visualizar Código Desassembly x64 (Ctrl+D)");
 
       ImGuiSameLine();
-      if (ImGuiButton("LLVM IR", 70.0, 26.0)) {
+      if (ImGuiButton("LLVM IR", 0.0, 26.0)) {
         this.ViewLlvmIr();
       }
+      ImGuiSetTooltip("Visualizar Código Intermediário LLVM IR (.ll)");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Grupo 3: Backend & Otimização
       ImGuiSameLine();
-      if (ImGuiButton("Backend: " + this.selectedBackend, 115.0, 26.0)) {
+      if (ImGuiButton("Backend: " + this.selectedBackend, 0.0, 26.0)) {
         if (this.selectedBackend == "llvm") {
           this.selectedBackend = "x64";
         } else {
@@ -862,37 +870,43 @@ public class IdeApp {
         }
         this.statusMessage = "Backend alterado para: " + this.selectedBackend;
       }
+      ImGuiSetTooltip("Alternar Backend do Compilador (LLVM AOT / x64 Nativo)");
 
       ImGuiSameLine();
-      if (ImGuiButton("-O" + toString(this.selectedOpt), 50.0, 26.0)) {
+      if (ImGuiButton("-O" + toString(this.selectedOpt), 0.0, 26.0)) {
         this.selectedOpt = (this.selectedOpt + 1) % 4;
         this.statusMessage = "Otimização alterada para: -O" + toString(this.selectedOpt);
       }
+      ImGuiSetTooltip("Ciclar Nível de Otimização (-O0, -O1, -O2, -O3)");
 
       ImGuiSameLine();
-      if (ImGuiButton(this.enableLto ? "LTO: ON" : "LTO: OFF", 75.0, 26.0)) {
+      if (ImGuiButton(this.enableLto ? "LTO: ON" : "LTO: OFF", 0.0, 26.0)) {
         this.enableLto = !this.enableLto;
         this.statusMessage = "LTO: " + (this.enableLto ? "Ativado" : "Desativado");
       }
+      ImGuiSetTooltip("Alternar Link-Time Optimization (--lto)");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Grupo 4: Arquivos
       ImGuiSameLine();
-      if (ImGuiButton("+ Novo (Ctrl+N)", 110.0, 26.0)) {
+      if (ImGuiButton("+ Novo [Ctrl+N]", 0.0, 26.0)) {
         this.NewFile();
       }
+      ImGuiSetTooltip("Criar Novo Arquivo (Ctrl+N)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Salvar (Ctrl+S)", 105.0, 26.0)) {
+      if (ImGuiButton("Salvar [Ctrl+S]", 0.0, 26.0)) {
         this.SaveActiveTab();
       }
+      ImGuiSetTooltip("Salvar Arquivo Ativo (Ctrl+S)");
 
       ImGuiSameLine();
-      if (ImGuiButton("Recarregar", 85.0, 26.0)) {
+      if (ImGuiButton("Recarregar", 0.0, 26.0)) {
         this.RefreshProjectFiles();
       }
+      ImGuiSetTooltip("Recarregar Lista de Arquivos do Projeto");
     }
     ImGuiEnd();
 
