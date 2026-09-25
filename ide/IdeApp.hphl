@@ -32,6 +32,9 @@ public class IdeApp {
 
     EditorTab initialTab = new EditorTab("main.hphl", "main.hphl");
     initialTab.LoadFromFile();
+    if (!file_exists("main.hphl")) {
+      initialTab.SaveToFile();
+    }
     this.tabs.Add(initialTab);
 
     this.consoleOutput.Add("[HP-HL IDE v2.0 - 100% Nativo HP-HL]");
@@ -119,9 +122,10 @@ public class IdeApp {
     string targetFile = "main.hphl";
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
-      if (curTab.dirty) {
+      if (curTab.dirty || !file_exists(curTab.filePath)) {
         curTab.SaveToFile();
         this.statusMessage = "Arquivo salvo: " + curTab.filePath;
+        this.RefreshProjectFiles();
       }
       targetFile = curTab.filePath;
     }
@@ -130,6 +134,8 @@ public class IdeApp {
       this.statusMessage = "Arquivo não encontrado.";
       return false;
     }
+
+    if (file_exists("ide_build.log")) remove_file("ide_build.log");
 
     string comp = this.GetCompilerPath();
     string incFlags = this.GetIncludeFlags();
@@ -173,11 +179,13 @@ public class IdeApp {
       this.consoleOutput.Add("[Erro] Executável não encontrado: " + exePath);
       return;
     }
-    this.consoleOutput.Add("> Executando " + exePath + "...");
-    this.statusMessage = "Executando " + exePath + "...";
+    this.consoleOutput.Add("> Executando .\\output_run.exe...");
+    this.statusMessage = "Executando output_run.exe...";
+
+    if (file_exists("ide_run.log")) remove_file("ide_run.log");
 
     string runLog = "ide_run.log";
-    string runCmd = "\"" + exePath + "\" > \"" + runLog + "\" 2>&1";
+    string runCmd = ".\\output_run.exe > \"" + runLog + "\" 2>&1";
     int rc = system(runCmd);
 
     if (file_exists(runLog)) {
@@ -304,10 +312,19 @@ public class IdeApp {
     // 1. Menu Superior
     BeginMenuBar(ui, screenW);
     if (MenuItem(ui, "Novo Arquivo")) {
-      EditorTab tab = new EditorTab("untitled.hphl", "Sem Título");
+      string newPath = "untitled.hphl";
+      int fileNum = 1;
+      while (file_exists(newPath)) {
+        fileNum++;
+        newPath = "untitled_" + toString(fileNum) + ".hphl";
+      }
+      EditorTab tab = new EditorTab(newPath, newPath);
       tab.LoadFromFile();
+      tab.SaveToFile();
       this.tabs.Add(tab);
       this.activeTab = this.tabs.Length - 1;
+      this.RefreshProjectFiles();
+      this.statusMessage = "Novo arquivo criado: " + newPath;
     }
     if (MenuItem(ui, "Salvar (Ctrl+S)")) {
       if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
