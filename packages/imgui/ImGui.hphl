@@ -62,6 +62,21 @@ extern "cimgui" void Hphl_igEndTabBar();
 extern "cimgui" bool Hphl_igBeginTabItem(string label, ptr p_open, int flags);
 extern "cimgui" void Hphl_igEndTabItem();
 
+// ==== InputText & Modal Popups ====
+extern "cimgui" bool Hphl_igInputText(string label, int buf_id, int flags);
+extern "cimgui" bool Hphl_igInputTextWithHint(string label, string hint, int buf_id, int flags);
+extern "cimgui" string Hphl_igGetInputText(int buf_id);
+extern "cimgui" void Hphl_igSetInputText(int buf_id, string text);
+extern "cimgui" bool Hphl_igCheckboxSlot(string label, int slot);
+extern "cimgui" bool Hphl_igGetBoolSlot(int slot);
+extern "cimgui" void Hphl_igSetBoolSlot(int slot, bool val);
+extern "cimgui" void Hphl_igOpenPopup(string str_id, int flags);
+extern "cimgui" bool Hphl_igBeginPopupModal(string name, int flags);
+extern "cimgui" void Hphl_igEndPopup();
+extern "cimgui" void Hphl_igCloseCurrentPopup();
+extern "cimgui" void Hphl_igSetKeyboardFocusHere(int offset);
+extern "cimgui" bool Hphl_igIsItemClicked(int mouse_button);
+
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
 extern "cimgui" void TextEditor_Destroy(ptr handle);
@@ -251,6 +266,58 @@ public void ImGuiColumns(int count, string id, bool border) {
 
 public void ImGuiNextColumn() {
   Hphl_igNextColumn();
+}
+
+public bool ImGuiInputText(string label, int buf_id) {
+  return Hphl_igInputText(label, buf_id, 0);
+}
+
+public bool ImGuiInputTextWithHint(string label, string hint, int buf_id) {
+  return Hphl_igInputTextWithHint(label, hint, buf_id, 0);
+}
+
+public string ImGuiGetInputText(int buf_id) {
+  return Hphl_igGetInputText(buf_id);
+}
+
+public void ImGuiSetInputText(int buf_id, string text) {
+  Hphl_igSetInputText(buf_id, text);
+}
+
+public bool ImGuiCheckboxSlot(string label, int slot) {
+  return Hphl_igCheckboxSlot(label, slot);
+}
+
+public bool ImGuiGetBoolSlot(int slot) {
+  return Hphl_igGetBoolSlot(slot);
+}
+
+public void ImGuiSetBoolSlot(int slot, bool val) {
+  Hphl_igSetBoolSlot(slot, val);
+}
+
+public void ImGuiOpenPopup(string str_id) {
+  Hphl_igOpenPopup(str_id, 0);
+}
+
+public bool ImGuiBeginPopupModal(string name) {
+  return Hphl_igBeginPopupModal(name, 0);
+}
+
+public void ImGuiEndPopup() {
+  Hphl_igEndPopup();
+}
+
+public void ImGuiCloseCurrentPopup() {
+  Hphl_igCloseCurrentPopup();
+}
+
+public void ImGuiSetKeyboardFocusHere() {
+  Hphl_igSetKeyboardFocusHere(0);
+}
+
+public bool ImGuiIsItemClicked() {
+  return Hphl_igIsItemClicked(0);
 }
 
 public bool ImGuiTreeNode(string label) {

@@ -687,6 +687,70 @@ __declspec(dllexport) void Hphl_igPopStyleColor(int count) {
     ImGui::PopStyleColor(count);
 }
 
+// ==== InputText & Modal Helpers ====
+static char g_InputTextBuffers[16][1024];
+static bool g_BoolStates[16];
+
+__declspec(dllexport) bool Hphl_igInputText(const char* label, int buf_id, int flags) {
+    if (buf_id < 0 || buf_id >= 16) return false;
+    return ImGui::InputText(label, g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
+}
+
+__declspec(dllexport) bool Hphl_igInputTextWithHint(const char* label, const char* hint, int buf_id, int flags) {
+    if (buf_id < 0 || buf_id >= 16) return false;
+    return ImGui::InputTextWithHint(label, hint ? hint : "", g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
+}
+
+__declspec(dllexport) const char* Hphl_igGetInputText(int buf_id) {
+    if (buf_id < 0 || buf_id >= 16) return "";
+    return g_InputTextBuffers[buf_id];
+}
+
+__declspec(dllexport) void Hphl_igSetInputText(int buf_id, const char* text) {
+    if (buf_id < 0 || buf_id >= 16) return;
+    strncpy(g_InputTextBuffers[buf_id], text ? text : "", sizeof(g_InputTextBuffers[buf_id]) - 1);
+    g_InputTextBuffers[buf_id][sizeof(g_InputTextBuffers[buf_id]) - 1] = '\0';
+}
+
+__declspec(dllexport) bool Hphl_igCheckboxSlot(const char* label, int slot) {
+    if (slot < 0 || slot >= 16) return false;
+    return ImGui::Checkbox(label, &g_BoolStates[slot]);
+}
+
+__declspec(dllexport) bool Hphl_igGetBoolSlot(int slot) {
+    if (slot < 0 || slot >= 16) return false;
+    return g_BoolStates[slot];
+}
+
+__declspec(dllexport) void Hphl_igSetBoolSlot(int slot, bool val) {
+    if (slot < 0 || slot >= 16) return;
+    g_BoolStates[slot] = val;
+}
+
+__declspec(dllexport) void Hphl_igOpenPopup(const char* str_id, int flags) {
+    ImGui::OpenPopup(str_id, flags);
+}
+
+__declspec(dllexport) bool Hphl_igBeginPopupModal(const char* name, int flags) {
+    return ImGui::BeginPopupModal(name, NULL, flags);
+}
+
+__declspec(dllexport) void Hphl_igEndPopup() {
+    ImGui::EndPopup();
+}
+
+__declspec(dllexport) void Hphl_igCloseCurrentPopup() {
+    ImGui::CloseCurrentPopup();
+}
+
+__declspec(dllexport) void Hphl_igSetKeyboardFocusHere(int offset) {
+    ImGui::SetKeyboardFocusHere(offset);
+}
+
+__declspec(dllexport) bool Hphl_igIsItemClicked(int mouse_button) {
+    return ImGui::IsItemClicked(mouse_button);
+}
+
 #ifdef __cplusplus
 }
 #endif
