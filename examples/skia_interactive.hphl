@@ -64,11 +64,11 @@ void Main() {
   int winW = 920;
   int winH = 640;
   Window win = OpenWindow("HP-HL + Google Skia 2D Vector Engine Showcase", winW, winH);
-  print("[Skia Demo] Inicializando Google Skia Canvas...\n");
+  print("[Skia Demo] Initializing Google Skia Canvas...\n");
 
   SkiaCanvas canvas = new SkiaCanvas(win.GetNativeHandle(), winW, winH);
 
-  // Paints reutilizáveis
+  // Reusable paints
   SkiaPaint cardBgPaint = new SkiaPaint();
   cardBgPaint.SetColor(0xE01E1F29);
 
@@ -92,7 +92,7 @@ void Main() {
 
   SkiaPath wavePath = new SkiaPath();
 
-  // Criação de partículas
+  // Create particles with vibrant palette
   list<int> colors;
   colors.Add(0xFF00D2FF); // Cyan
   colors.Add(0xFFFF3366); // Pink
@@ -113,12 +113,12 @@ void Main() {
     particles.Add(new Particle(px, py, vx, vy, r, col));
   }
 
-  print("[Skia Demo] Particulas criadas. Loop de renderizacao iniciado a 60 FPS.\n");
+  print("[Skia Demo] Particles initialized. Interactive render loop started at 60 FPS.\n");
 
   double angle = 0.0;
   int frameCount = 0;
 
-  // Executa o loop interativo continuo
+  // Interactive render loop
   while (!win.ShouldClose()) {
     win.PollEvents();
 
@@ -134,10 +134,10 @@ void Main() {
     double my = (double)win.input.mouseY;
     bool mouseAttract = win.input.mouseLeft;
 
-    // 1. Limpa o fundo (Deep modern slate)
+    // 1. Clear background (Deep modern slate)
     canvas.Clear(0xFF0F111A);
 
-    // 2. Ondas Bézier animadas no fundo
+    // 2. Animated Bézier background waves
     angle = angle + 0.03;
     wavePath.Reset();
     double waveBaseY = (double)winH - 70.0;
@@ -156,7 +156,7 @@ void Main() {
     wavePath.Close();
     canvas.DrawPath(wavePath, wavePaint);
 
-    // 3. Atualiza partículas e desenha conexões (Constelação)
+    // 3. Update particles and draw constellation lines
     for (int i = 0; i < particles.Length; i++) {
       particles[i].Update(winW, winH, mx, my, mouseAttract);
     }
@@ -168,7 +168,7 @@ void Main() {
         double dx = p1.x - p2.x;
         double dy = p1.y - p2.y;
         double distSq = dx * dx + dy * dy;
-        if (distSq < 16000.0) { // Distância ~125px
+        if (distSq < 16000.0) { // Distance ~125px
           double alphaRatio = 1.0 - (sqrt(distSq) / 126.0);
           int alpha = (int)(alphaRatio * 140.0);
           int lineColor = (alpha * 16777216) | (p1.color & 16777215);
@@ -178,7 +178,7 @@ void Main() {
       }
     }
 
-    // 4. Desenha as partículas com brilho radial
+    // 4. Render particles with radial glow
     for (int i = 0; i < particles.Length; i++) {
       Particle p = particles[i];
       particlePaint.SetRadialGradient(p.x, p.y, p.radius * 2.2, p.color, p.color & 16777215);
@@ -188,9 +188,9 @@ void Main() {
       canvas.DrawCircle(p.x, p.y, p.radius, particlePaint);
     }
 
-    // 5. Card Neumórfico Central / Painel de Informações
-    double cardW = 420.0;
-    double cardH = 130.0;
+    // 5. Central Neumorphic Card / Info Panel
+    double cardW = 440.0;
+    double cardH = 135.0;
     double cardX = ((double)winW - cardW) * 0.5;
     double cardY = 35.0;
 
@@ -198,16 +198,16 @@ void Main() {
     canvas.DrawRoundRect(cardX, cardY, cardW, cardH, 14.0, 14.0, cardBorderPaint);
 
     canvas.DrawText("HP-HL + Google Skia 2D Vector Canvas", cardX + 22.0, cardY + 36.0, 18.0, textPaint);
-    canvas.DrawText("Motor 2D ultra-fluido com antialiasing subpixel", cardX + 22.0, cardY + 62.0, 14.0, subTextPaint);
-    canvas.DrawText("Interativo: clique com botao esquerdo p/ atrair particulas", cardX + 22.0, cardY + 86.0, 13.0, subTextPaint);
-    canvas.DrawText("Particulas ativas: " + toString(particles.Length) + "  |  Frame: " + toString(frameCount), cardX + 22.0, cardY + 110.0, 13.0, textPaint);
+    canvas.DrawText("Hardware-accelerated 2D vector engine with subpixel AA", cardX + 22.0, cardY + 62.0, 14.0, subTextPaint);
+    canvas.DrawText("Interactive: Click & drag with left mouse button to attract", cardX + 22.0, cardY + 86.0, 13.0, subTextPaint);
+    canvas.DrawText("Active Particles: " + toString(particles.Length) + "  |  Frame: " + toString(frameCount), cardX + 22.0, cardY + 112.0, 13.0, textPaint);
 
-    // 6. Apresenta o frame final à janela Win32
+    // 6. Present frame to Win32 window
     canvas.Present();
     frameCount++;
   }
 
   canvas.Shutdown();
   win.Close();
-  print("[Skia Demo] Finalizado com sucesso absoluto!\n");
+  print("[Skia Demo] Closed successfully.\n");
 }
