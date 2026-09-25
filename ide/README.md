@@ -1,22 +1,28 @@
-# HP-HL Studio IDE v2.0
+# HP-HL IDE v2.0
 
 > Ambiente Integrado de Desenvolvimento (IDE) oficial, leve e de alta performance, escrito **100% nativo em HP-HL**.
 
-O **HP-HL Studio** foi construído para servir como o ambiente primário de edição, navegação e compilação para desenvolvedores HP-HL. Ele substitui a antiga implementação baseada em C# Avalonia por um binário AOT ultraleve (~400 KB) compilado diretamente pelo backend LLVM da linguagem.
+A **HP-HL IDE** é o ambiente primário e oficial de edição, navegação e compilação para desenvolvedores HP-HL. Totalmente desacoplada de runtimes externos, ela substitui a antiga implementação baseada em C# Avalonia por um binário AOT nativo ultraleve (~420 KB) gerado via backend LLVM com renderização a 60 FPS via `hphl.ui` e `hphl.window`.
 
 ---
 
 ## ✨ Recursos
 
-* **100% Escrito em HP-HL**: Demonstração completa de dogfooding da linguagem e dos seus pacotes oficiais.
-* **Interface Gráfica com `hphl.ui`**: Menus imediatos, painéis encaixáveis, abas de arquivos e renderização de fontes e formas geométricas aceleradas.
-* **Gerenciamento de Abas**: Suporte a múltiplos arquivos abertos simultaneamente, com detecção de estado modificado (`dirty`).
-* **Editor de Código com Syntax Highlighting**: Realce de sintaxe em tempo real para palavras-chave (`module`, `import`, `class`, `struct`, `public`, `void`) e comentários.
-* **Explorador de Arquivos do Projeto**: Navegação rápida entre arquivos do core, da stdlib e de pacotes oficiais (`packages/`).
-* **Console e Terminal Integrados**: Execução direta de comandos do compilador `hphlc` com captura do código de saída do processo.
+* **100% Nativo em HP-HL**: Exemplo completo de dogfooding da linguagem e de seus pacotes oficiais (`math3d`, `window`, `ui`).
+* **Edição de Texto em Tempo Real**:
+  * Inserção de caracteres ASCII e símbolos.
+  * Suporte a `Tab` (indentação automática com 2 espaços).
+  * Quebra de linha inteligente com `Enter`.
+  * Remoção com `Backspace` e `Delete` (com mescla de linhas).
+  * Cursor interativo com posicionamento por clique do mouse e navegação via setas direcionais, `Home` e `End`.
+  * Auto-scroll para manter a linha do cursor sempre visível.
+* **Explorador Dinâmico do Projeto**: Escaneamento automático de pastas com `list_dir(path)` exibindo módulos `.hphl`, manifestos `.hpkg`, níveis `.lvl` e documentações `.md`.
+* **Gerenciamento de Abas**: Multi-arquivo com indicador visual de alterações pendentes (`*`).
+* **Editor com Syntax Highlighting**: Cores temáticas para palavras-chave, controle de fluxo e comentários.
+* **Console e Terminal Integrados**: Execução direta de comandos do compilador `hphlc` com relatório de status e código de retorno.
 * **Atalhos Produtivos**:
-  * `F7`: Compilar projeto com otimizações (`-O2`).
-  * `F5`: Compilar e rodar o executável gerado.
+  * `F7`: Compilar projeto via `hphlc -O2`.
+  * `F5`: Compilar e executar imediatamente.
   * `Ctrl+S`: Salvar arquivo da aba ativa.
 
 ---
@@ -33,7 +39,7 @@ Para compilar a IDE nativamente:
 powershell -ExecutionPolicy Bypass -File ide\build_ide.ps1
 ```
 
-O compilador `hphlc` com backend LLVM gerará o executável nativo `ide/HPHLStudio.exe`.
+O binário nativo `ide/HPHL_IDE.exe` será gerado.
 
 ---
 
@@ -41,9 +47,9 @@ O compilador `hphlc` com backend LLVM gerará o executável nativo `ide/HPHLStud
 
 ```text
 ide/
-├── EditorTab.hphl     # Modelo de documento, buffer de linhas e operações de disco
-├── IdeApp.hphl        # Aplicação principal, gerenciamento de janelas e layout dos painéis
-├── Main.hphl          # Ponto de entrada (Main), inicialização da janela e loop de 60 FPS
+├── EditorTab.hphl     # Buffer de texto, manipulação de cursor, inserção e deleção
+├── IdeApp.hphl        # Layout visual, explorador dinâmico, loop de entrada e renderização
+├── Main.hphl          # Ponto de entrada, inicialização de Window e ciclo a 60 FPS
 ├── build_ide.ps1      # Script de compilação automatizada via hphlc
 └── package.hpkg       # Manifesto de pacote padrão do HP-HL
 ```

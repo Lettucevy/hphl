@@ -1,5 +1,5 @@
 {
-  "name": "hphl_studio",
+  "name": "hphl_ide",
   "version": "2.0.0",
   "description": "Official cross-platform IDE for HP-HL written 100% in HP-HL",
   "entry": "Main.hphl",

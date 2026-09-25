@@ -18,6 +18,7 @@ extern "user32" int ScreenToClient(ptr hwnd, ptr point);
 extern "user32" int SetWindowTextA(ptr hwnd, string title);
 extern "user32" ptr GetDC(ptr hwnd);
 extern "user32" int ReleaseDC(ptr hwnd, ptr hdc);
+extern "user32" ptr SetFocus(ptr hwnd);
 
 public ptr Win32GetModuleHandle() {
   return GetModuleHandleA(null);
@@ -32,6 +33,7 @@ public ptr Win32CreateWindow(string title, int width, int height) {
   if (hwnd != null) {
     ShowWindow(hwnd, 5); // SW_SHOW
     UpdateWindow(hwnd);
+    SetFocus(hwnd);
   }
   return hwnd;
 }

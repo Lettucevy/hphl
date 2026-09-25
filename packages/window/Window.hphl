@@ -66,6 +66,15 @@ public class Window {
         int msg = mem_peek_u32(this.msgBuf, 8);
         if (msg == 18) { // WM_QUIT
           this.shouldClose = true;
+        } else if (msg == 258) { // WM_CHAR (0x0102)
+          int charCode = mem_peek_i32(this.msgBuf, 16);
+          this.input.OnChar(charCode);
+        } else if (msg == 256) { // WM_KEYDOWN (0x0100)
+          int vk = mem_peek_i32(this.msgBuf, 16);
+          this.input.OnKeyDown(vk);
+        } else if (msg == 257) { // WM_KEYUP (0x0101)
+          int vk = mem_peek_i32(this.msgBuf, 16);
+          this.input.SetKeyDown(vk, false);
         }
         TranslateMessage(this.msgBuf);
         DispatchMessageA(this.msgBuf);

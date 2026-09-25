@@ -1,18 +1,21 @@
 module window.Input;
 
 // Códigos de teclas universais
+public int KEY_BACKSPACE() { return 8; }
+public int KEY_TAB()       { return 9; }
+public int KEY_RETURN()    { return 13; }
+public int KEY_SHIFT()     { return 16; }
+public int KEY_CONTROL()   { return 17; }
+public int KEY_ALT()       { return 18; }
 public int KEY_ESCAPE()    { return 27; }
 public int KEY_SPACE()     { return 32; }
-public int KEY_RETURN()    { return 13; }
-public int KEY_TAB()       { return 9; }
-public int KEY_BACKSPACE() { return 8; }
+public int KEY_END()       { return 35; }
+public int KEY_HOME()      { return 36; }
 public int KEY_LEFT()      { return 37; }
 public int KEY_UP()        { return 38; }
 public int KEY_RIGHT()     { return 39; }
 public int KEY_DOWN()      { return 40; }
-public int KEY_SHIFT()     { return 16; }
-public int KEY_CONTROL()   { return 17; }
-public int KEY_ALT()       { return 18; }
+public int KEY_DELETE()    { return 46; }
 
 public int KEY_A() { return 65; }
 public int KEY_B() { return 66; }
@@ -41,6 +44,9 @@ public int KEY_X() { return 88; }
 public int KEY_Y() { return 89; }
 public int KEY_Z() { return 90; }
 
+public int KEY_F5() { return 116; }
+public int KEY_F7() { return 118; }
+
 // Botões do mouse
 public int MOUSE_LEFT()   { return 0; }
 public int MOUSE_RIGHT()  { return 1; }
@@ -55,7 +61,9 @@ public class InputState {
   public bool mouseRight;
   public bool mouseMiddle;
   public double scrollDelta;
-  public ptr keyBuffer; // 256 bytes para rastrear estado de teclas
+  public ptr keyBuffer; // 1024 bytes (256 * 4) para rastrear estado de teclas
+  public list<int> typedChars;
+  public list<int> pressedKeys;
 
   public InputState() {
     this.mouseX = 0;
@@ -66,8 +74,8 @@ public class InputState {
     this.mouseRight = false;
     this.mouseMiddle = false;
     this.scrollDelta = 0.0;
-    this.keyBuffer = mem_alloc(256);
-    mem_zero(this.keyBuffer, 256);
+    this.keyBuffer = mem_alloc(1024);
+    mem_zero(this.keyBuffer, 1024);
   }
 
   public void SetKeyDown(int vk, bool down) {
@@ -83,6 +91,22 @@ public class InputState {
     return false;
   }
 
+  public void OnKeyDown(int vk) {
+    this.SetKeyDown(vk, true);
+    this.pressedKeys.Add(vk);
+  }
+
+  public void OnChar(int code) {
+    this.typedChars.Add(code);
+  }
+
+  public bool IsKeyPressed(int vk) {
+    for (int i = 0; i < this.pressedKeys.Length; i++) {
+      if (this.pressedKeys[i] == vk) return true;
+    }
+    return false;
+  }
+
   public void OnMouseMove(int newX, int newY) {
     this.deltaX = newX - this.mouseX;
     this.deltaY = newY - this.mouseY;
@@ -94,5 +118,9 @@ public class InputState {
     this.deltaX = 0;
     this.deltaY = 0;
     this.scrollDelta = 0.0;
+    list<int> emptyC;
+    this.typedChars = emptyC;
+    list<int> emptyK;
+    this.pressedKeys = emptyK;
   }
 }

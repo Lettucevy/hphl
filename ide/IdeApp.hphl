@@ -19,20 +19,54 @@ public class IdeApp {
     this.activeTab = 0;
     this.statusMessage = "Pronto. HP-HL v2 Compiler ativo.";
 
-    this.projectFiles.Add("main.hphl");
-    this.projectFiles.Add("packages/math3d/lib.hphl");
-    this.projectFiles.Add("packages/window/lib.hphl");
-    this.projectFiles.Add("packages/ui/lib.hphl");
-    this.projectFiles.Add("packages/vulkan/lib.hphl");
-    this.projectFiles.Add("packages/sql/lib.hphl");
+    this.RefreshProjectFiles();
 
     EditorTab initialTab = new EditorTab("main.hphl", "main.hphl");
     initialTab.LoadFromFile();
     this.tabs.Add(initialTab);
 
-    this.consoleOutput.Add("[HP-HL Studio IDE v2.0 - 100% Nativo HP-HL]");
+    this.consoleOutput.Add("[HP-HL IDE v2.0 - 100% Nativo HP-HL]");
     this.consoleOutput.Add("Workspace carregado com sucesso.");
-    this.consoleOutput.Add("Compilador: hphlc (Backend LLVM 22 Nativo)");
+    this.consoleOutput.Add("Compilador: hphlc (Backend LLVM 22 AOT Nativo)");
+    this.consoleOutput.Add("Edicao habilitada: digite no codigo, navegue com setas, F7 compila, F5 executa.");
+  }
+
+  public void RefreshProjectFiles() {
+    list<string> files;
+    list<string> rootEntries = list_dir(".");
+    for (int i = 0; i < rootEntries.Length; i++) {
+      string entry = rootEntries[i];
+      if (ends_with(entry, ".hphl") || ends_with(entry, ".hpkg") || ends_with(entry, ".lvl") || ends_with(entry, ".md")) {
+        files.Add(entry);
+      }
+    }
+    if (file_exists("packages")) {
+      list<string> pkgs = list_dir("packages");
+      for (int i = 0; i < pkgs.Length; i++) {
+        string pkg = pkgs[i];
+        string subDir = "packages/" + pkg;
+        list<string> subEntries = list_dir(subDir);
+        for (int j = 0; j < subEntries.Length; j++) {
+          string se = subEntries[j];
+          if (ends_with(se, ".hphl") || ends_with(se, ".hpkg")) {
+            files.Add(subDir + "/" + se);
+          }
+        }
+      }
+    }
+    if (file_exists("ide")) {
+      list<string> ideEntries = list_dir("ide");
+      for (int i = 0; i < ideEntries.Length; i++) {
+        string ie = ideEntries[i];
+        if (ends_with(ie, ".hphl") || ends_with(ie, ".hpkg")) {
+          files.Add("ide/" + ie);
+        }
+      }
+    }
+    if (files.Length == 0) {
+      files.Add("main.hphl");
+    }
+    this.projectFiles = files;
   }
 
   public void OpenFile(string path) {
@@ -71,6 +105,81 @@ public class IdeApp {
     this.statusMessage = "Execução finalizada.";
   }
 
+  public void HandleInput(Window win, UIContext ui, double editorX, double codeAreaY, double codeAreaW, double codeAreaH, double gutterW, double lineH) {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    // Clique do mouse para posicionar o cursor no código
+    if (ui.mouseClicked) {
+      if (ui.mouseX >= editorX + gutterW && ui.mouseX <= editorX + codeAreaW &&
+          ui.mouseY >= codeAreaY && ui.mouseY <= codeAreaY + codeAreaH) {
+        int lineIdx = (int)((ui.mouseY - codeAreaY) / lineH) + curTab.scrollLine;
+        if (lineIdx >= 0 && lineIdx < curTab.lines.Length) {
+          curTab.cursorLine = lineIdx;
+          double textRelX = ui.mouseX - (editorX + gutterW + 8.0);
+          int colIdx = 0;
+          if (textRelX > 0.0) {
+            colIdx = (int)((textRelX + 3.0) / 6.0);
+          }
+          int lineLen = str_len(curTab.lines[lineIdx]);
+          if (colIdx > lineLen) colIdx = lineLen;
+          curTab.cursorCol = colIdx;
+        }
+      }
+    }
+
+    // Processa caracteres digitados (WM_CHAR)
+    for (int i = 0; i < win.input.typedChars.Length; i++) {
+      int code = win.input.typedChars[i];
+      if (code >= 32 && code <= 126) {
+        curTab.InsertChar(code);
+      } else if (code == 9) { // Tab -> 2 espaços
+        curTab.InsertChar(32);
+        curTab.InsertChar(32);
+      }
+    }
+
+    // Processa teclas de controle (WM_KEYDOWN)
+    bool isCtrl = win.input.IsKeyDown(KEY_CONTROL());
+    for (int i = 0; i < win.input.pressedKeys.Length; i++) {
+      int vk = win.input.pressedKeys[i];
+      if (vk == KEY_BACKSPACE()) {
+        curTab.Backspace();
+      } else if (vk == KEY_RETURN()) {
+        curTab.InsertNewline();
+      } else if (vk == KEY_DELETE()) {
+        curTab.Delete();
+      } else if (vk == KEY_LEFT()) {
+        curTab.MoveLeft();
+      } else if (vk == KEY_RIGHT()) {
+        curTab.MoveRight();
+      } else if (vk == KEY_UP()) {
+        curTab.MoveUp();
+      } else if (vk == KEY_DOWN()) {
+        curTab.MoveDown();
+      } else if (vk == KEY_HOME()) {
+        curTab.MoveHome();
+      } else if (vk == KEY_END()) {
+        curTab.MoveEnd();
+      } else if (vk == KEY_F5()) {
+        this.RunProject();
+      } else if (vk == KEY_F7()) {
+        this.BuildProject();
+      } else if (isCtrl && (vk == KEY_S() || vk == 83)) {
+        curTab.SaveToFile();
+        this.statusMessage = "Salvo: " + curTab.filePath;
+      }
+    }
+
+    // Garante que a linha atual do cursor fique visível (auto-scroll)
+    int maxVisible = (int)(codeAreaH / lineH);
+    if (curTab.cursorLine < curTab.scrollLine) {
+      curTab.scrollLine = curTab.cursorLine;
+    } else if (curTab.cursorLine >= curTab.scrollLine + maxVisible) {
+      curTab.scrollLine = curTab.cursorLine - maxVisible + 1;
+    }
+  }
+
   public void Render(Window win, UIContext ui) {
     double screenW = (double)win.GetWidth();
     double screenH = (double)win.GetHeight();
@@ -89,6 +198,10 @@ public class IdeApp {
         this.statusMessage = "Salvo: " + this.tabs[this.activeTab].filePath;
       }
     }
+    if (MenuItem(ui, "Atualizar Arquivos")) {
+      this.RefreshProjectFiles();
+      this.statusMessage = "Lista de arquivos atualizada.";
+    }
     if (MenuItem(ui, "Compilar (F7)")) {
       this.BuildProject();
     }
@@ -99,7 +212,7 @@ public class IdeApp {
 
     double topY = 26.0;
     double bottomH = 24.0;
-    double consoleH = 150.0;
+    double consoleH = 140.0;
     double centerH = screenH - topY - bottomH - consoleH;
 
     // 2. Painel Esquerdo: Explorador de Projeto (230px)
@@ -107,11 +220,10 @@ public class IdeApp {
     BeginPanel(ui, 0.0, topY, leftW, centerH);
     Label(ui, "EXPLORADOR DE ARQUIVOS");
     Separator(ui);
-    Label(ui, "Projeto: HPHL Core");
 
     for (int i = 0; i < this.projectFiles.Length; i++) {
       string file = this.projectFiles[i];
-      if (Button(ui, "  " + file, leftW - 16.0, 18.0)) {
+      if (Button(ui, " " + file, leftW - 16.0, 18.0)) {
         this.OpenFile(file);
       }
     }
@@ -128,14 +240,15 @@ public class IdeApp {
     double tabCursorX = editorX + 4.0;
     for (int i = 0; i < this.tabs.Length; i++) {
       EditorTab t = this.tabs[i];
-      double tw = GetTextWidth(t.title, 1.0) + 16.0;
+      string titleDisplay = t.title + (t.dirty ? " *" : "");
+      double tw = GetTextWidth(titleDisplay, 1.0) + 16.0;
       Vec2 tmin = new Vec2(tabCursorX, topY + 2.0);
       Vec2 tmax = new Vec2(tabCursorX + tw, topY + 22.0);
 
       bool isSel = (this.activeTab == i);
       ui.drawList.AddRectFilled(tmin, tmax, isSel ? ui.style.panelBg : ui.style.buttonBg);
       ui.drawList.AddRect(tmin, tmax, ui.style.border, 1.0);
-      ui.drawList.AddText(new Vec2(tmin.x + 8.0, tmin.y + 4.0), t.title, isSel ? ui.style.text : ui.style.textDisabled, 1.0);
+      ui.drawList.AddText(new Vec2(tmin.x + 8.0, tmin.y + 4.0), titleDisplay, isSel ? ui.style.text : ui.style.textDisabled, 1.0);
 
       if (ui.mouseClicked && ui.IsHovered(tmin, tmax)) {
         this.activeTab = i;
@@ -153,29 +266,47 @@ public class IdeApp {
     ui.drawList.AddRectFilled(new Vec2(editorX, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), new Color(0.12, 0.12, 0.14, 1.0));
     ui.drawList.AddLine(new Vec2(editorX + gutterW, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), ui.style.border, 1.0);
 
-    // Linhas de Código
+    double lineH = 14.0;
+
+    // Processa a entrada de teclado e mouse do editor
+    this.HandleInput(win, ui, editorX, codeAreaY, editorW, codeAreaH, gutterW, lineH);
+
+    // Linhas de Código e Cursor
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
-      double lineH = 14.0;
       int maxVisibleLines = (int)(codeAreaH / lineH);
 
-      for (int i = 0; i < maxVisibleLines && i < curTab.lines.Length; i++) {
+      int nowMs = now_ms();
+      bool cursorBlink = ((nowMs / 500) % 2 == 0);
+
+      for (int i = 0; i < maxVisibleLines; i++) {
+        int lineIdx = curTab.scrollLine + i;
+        if (lineIdx >= curTab.lines.Length) break;
+
         double lineY = codeAreaY + 4.0 + (double)i * lineH;
-        int lineNum = i + 1;
+        int lineNum = lineIdx + 1;
 
         // Gutter
         string lnumStr = "" + lineNum;
         ui.drawList.AddText(new Vec2(editorX + 6.0, lineY), lnumStr, ui.style.textDisabled, 1.0);
 
         // Código com Syntax Highlighting
-        string codeLine = curTab.lines[i];
+        string codeLine = curTab.lines[lineIdx];
         Color lineCol = ui.style.text;
         if (str_len(codeLine) > 0 && codeLine[0] == '/') {
-          lineCol = new Color(0.35, 0.70, 0.35, 1.0); // Comentário
+          lineCol = new Color(0.40, 0.75, 0.40, 1.0); // Comentário
         } else if (starts_with(codeLine, "module ") || starts_with(codeLine, "import ") || starts_with(codeLine, "class ") || starts_with(codeLine, "struct ") || starts_with(codeLine, "public ") || starts_with(codeLine, "void ")) {
           lineCol = new Color(0.35, 0.65, 0.95, 1.0); // Palavra-chave
+        } else if (starts_with(codeLine, "  public ") || starts_with(codeLine, "  void ") || starts_with(codeLine, "  return ") || starts_with(codeLine, "  if ") || starts_with(codeLine, "  for ")) {
+          lineCol = new Color(0.45, 0.70, 0.95, 1.0);
         }
         ui.drawList.AddText(new Vec2(editorX + gutterW + 8.0, lineY), codeLine, lineCol, 1.0);
+
+        // Cursor do Editor
+        if (lineIdx == curTab.cursorLine && cursorBlink) {
+          double curPixelX = editorX + gutterW + 8.0 + (double)curTab.cursorCol * 6.0;
+          ui.drawList.AddRectFilled(new Vec2(curPixelX, lineY), new Vec2(curPixelX + 2.0, lineY + 12.0), new Color(0.95, 0.95, 0.95, 1.0));
+        }
       }
     }
 
@@ -195,8 +326,14 @@ public class IdeApp {
     ui.drawList.AddRectFilled(new Vec2(0.0, statusY), new Vec2(screenW, screenH), ui.style.menuBarBg);
     ui.drawList.AddLine(new Vec2(0.0, statusY), new Vec2(screenW, statusY), ui.style.border, 1.0);
 
-    ui.drawList.AddText(new Vec2(8.0, statusY + 6.0), this.statusMessage, ui.style.text, 1.0);
-    string meta = "HP-HL Studio 2.0 | UTF-8 | LLVM 22 AOT";
+    string curPosInfo = "";
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      curPosInfo = " | Lin " + (curTab.cursorLine + 1) + ", Col " + (curTab.cursorCol + 1);
+    }
+    ui.drawList.AddText(new Vec2(8.0, statusY + 6.0), this.statusMessage + curPosInfo, ui.style.text, 1.0);
+
+    string meta = "HP-HL IDE 2.0 | UTF-8 | LLVM 22 AOT";
     double metaW = GetTextWidth(meta, 1.0);
     ui.drawList.AddText(new Vec2(screenW - metaW - 12.0, statusY + 6.0), meta, ui.style.textDisabled, 1.0);
   }

@@ -8,13 +8,13 @@ import ide.EditorTab;
 import ide.IdeApp;
 
 void Main() {
-  Window win = OpenWindow("HP-HL Studio v2.0 - IDE Oficial (Nativo HP-HL)", 1200, 780);
+  Window win = OpenWindow("HP-HL IDE v2.0 (100% HP-HL Nativo)", 1200, 780);
   UIContext ui = CreateUIContext();
   UIRenderer renderer = CreateUIRenderer(1200, 780);
   IdeApp app = new IdeApp();
 
-  print("[HP-HL Studio] Inicializando IDE oficial escrita 100% em HP-HL...\n");
-  print("[HP-HL Studio] Interface renderizada via hphl.ui e hphl.window.\n");
+  print("[HP-HL IDE] Inicializando IDE oficial da linguagem HP-HL...\n");
+  print("[HP-HL IDE] Renderizacao ativa via hphl.ui e hphl.window a 60 FPS.\n");
 
   while (!win.ShouldClose()) {
     win.PollEvents();
@@ -29,5 +29,5 @@ void Main() {
   }
 
   win.Close();
-  print("[HP-HL Studio] Encerrado com sucesso.\n");
+  print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
