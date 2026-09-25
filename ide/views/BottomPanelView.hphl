@@ -10,26 +10,26 @@ public class BottomPanelView {
   public void Render(IdeViewModel vm) {
     if (ImGuiBegin(vm.i18n.T("pnl_terminal"))) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
-        string termTitle = ICON_TERMINAL() + " " + vm.i18n.T("pnl_terminal");
+        string termTitle = ICON_TERMINAL() + " " + vm.i18n.T("pnl_terminal") + "###BottomTabTerm";
         if (Hphl_igBeginTabItem(termTitle, null, 0)) {
           vm.bottomTab = 0;
           Hphl_igEndTabItem();
         }
 
-        string probTitle = ICON_ERROR() + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")";
+        string probTitle = ICON_ERROR() + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")###BottomTabProb";
         if (Hphl_igBeginTabItem(probTitle, null, 0)) {
           vm.bottomTab = 1;
           Hphl_igEndTabItem();
         }
 
-        string debugTitle = ICON_BUG() + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")";
+        string debugTitle = ICON_BUG() + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")###BottomTabDbg";
         if (Hphl_igBeginTabItem(debugTitle, null, 0)) {
           vm.bottomTab = 2;
           Hphl_igEndTabItem();
         }
 
         int gitCount = vm.git.modifiedFiles.Length + vm.git.untrackedFiles.Length + vm.git.stagedFiles.Length;
-        string gitTitle = ICON_GIT() + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")";
+        string gitTitle = ICON_GIT() + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")###BottomTabGit";
         if (Hphl_igBeginTabItem(gitTitle, null, 0)) {
           vm.bottomTab = 3;
           Hphl_igEndTabItem();

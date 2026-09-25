@@ -36,15 +36,24 @@ public class ExplorerView {
             vm.NewFile();
           }
         } else {
+          string icCode = ICON_FILE_CODE();
+          string icCpu = ICON_CPU();
+          string icPkg = ICON_PACKAGE();
+          string icFile = ICON_FILE();
+          string activePath = "";
+          if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+            activePath = vm.tabs[vm.activeTab].filePath;
+          }
+
           for (int i = 0; i < vm.project.files.Length; i++) {
             string f = vm.project.files[i];
-            string icon = ICON_FILE();
+            string icon = icFile;
             if (ends_with(f, ".hphl")) {
-              icon = ICON_FILE_CODE();
+              icon = icCode;
             } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
-              icon = ICON_CPU();
+              icon = icCpu;
             } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
-              icon = ICON_PACKAGE();
+              icon = icPkg;
             }
 
             // Exibir apenas o nome relativo para ficar limpo
@@ -56,12 +65,7 @@ public class ExplorerView {
               displayName = sub_str(f, 2, str_len(f) - 2);
             }
 
-            bool isSelected = false;
-            if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
-              if (vm.tabs[vm.activeTab].filePath == f) {
-                isSelected = true;
-              }
-            }
+            bool isSelected = (activePath == f);
 
             if (ImGuiSelectable(icon + " " + displayName + "##" + toString(i), isSelected)) {
               vm.OpenFile(f);

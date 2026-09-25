@@ -11,36 +11,45 @@ public class FileService {
            ends_with(name, ".ps1");
   }
 
+  public bool ShouldIgnoreFolder(string name) {
+    return name == "." || name == ".." || name == ".git" || name == ".vs" ||
+           name == ".vscode" || name == "bin" || name == "obj" || name == "build" ||
+           name == "node_modules" || name == "dist" || name == "bench" ||
+           name == "tests" || name == "tools" || name == "selfhost" ||
+           name == "scratch" || name == ".system_generated" || name == "tmp";
+  }
+
   public list<string> ScanDirectory(string rootDir) {
     list<string> files;
     list<string> entries = list_dir(rootDir);
     for (int i = 0; i < entries.Length; i++) {
+      if (files.Length >= 120) break;
       string entry = entries[i];
-      if (entry == "." || entry == ".." || entry == ".git" || entry == ".vs" || entry == "bin" || entry == "obj" || entry == ".vscode") {
-        continue;
-      }
+      if (this.ShouldIgnoreFolder(entry)) continue;
+
       string fullPath = rootDir == "." ? entry : (rootDir + "\\" + entry);
       if (this.IsSupportedFile(entry)) {
         files.Add(fullPath);
       } else {
-        // Tentar listar como subdiretório (nível 1)
+        // Subdiretório nível 1 (apenas se não for ignorado)
         list<string> subEntries = list_dir(fullPath);
         for (int s = 0; s < subEntries.Length; s++) {
+          if (files.Length >= 120) break;
           string se = subEntries[s];
-          if (se != "." && se != ".." && se != ".git" && se != ".vs" && se != "bin" && se != "obj") {
-            string subPath = fullPath + "\\" + se;
-            if (this.IsSupportedFile(se)) {
-              files.Add(subPath);
-            } else {
-              // Tentar listar como subdiretório (nível 2)
-              list<string> sub2 = list_dir(subPath);
-              for (int k = 0; k < sub2.Length; k++) {
-                string se2 = sub2[k];
-                if (se2 != "." && se2 != ".." && se2 != ".git") {
-                  if (this.IsSupportedFile(se2)) {
-                    files.Add(subPath + "\\" + se2);
-                  }
-                }
+          if (this.ShouldIgnoreFolder(se)) continue;
+
+          string subPath = fullPath + "\\" + se;
+          if (this.IsSupportedFile(se)) {
+            files.Add(subPath);
+          } else {
+            // Subdiretório nível 2 (ex: src/models)
+            list<string> sub2 = list_dir(subPath);
+            for (int k = 0; k < sub2.Length; k++) {
+              if (files.Length >= 120) break;
+              string se2 = sub2[k];
+              if (this.ShouldIgnoreFolder(se2)) continue;
+              if (this.IsSupportedFile(se2)) {
+                files.Add(subPath + "\\" + se2);
               }
             }
           }
