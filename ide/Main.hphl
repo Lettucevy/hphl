@@ -2,7 +2,6 @@ module main;
 
 import window;
 import imgui;
-import ide.EditorTab;
 import ide.IdeApp;
 
 void Main() {

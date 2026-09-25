@@ -44,8 +44,18 @@ public int KEY_X() { return 88; }
 public int KEY_Y() { return 89; }
 public int KEY_Z() { return 90; }
 
-public int KEY_F5() { return 116; }
-public int KEY_F7() { return 118; }
+public int KEY_F1()  { return 112; }
+public int KEY_F2()  { return 113; }
+public int KEY_F3()  { return 114; }
+public int KEY_F4()  { return 115; }
+public int KEY_F5()  { return 116; }
+public int KEY_F6()  { return 117; }
+public int KEY_F7()  { return 118; }
+public int KEY_F8()  { return 119; }
+public int KEY_F9()  { return 120; }
+public int KEY_F10() { return 121; }
+public int KEY_F11() { return 122; }
+public int KEY_F12() { return 123; }
 
 // Botões do mouse
 public int MOUSE_LEFT()   { return 0; }

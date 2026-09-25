@@ -12,6 +12,7 @@ extern "cimgui" void Hphl_ImGui_NewFrame();
 extern "cimgui" void Hphl_ImGui_Render(double r, double g, double b, double a);
 extern "cimgui" void Hphl_ImGui_Present(int vsync);
 extern "cimgui" void Hphl_ImGui_Shutdown();
+extern "cimgui" void Hphl_ImGui_SetTheme(int themeId);
 
 // ==== ImGui Core Widgets ====
 extern "cimgui" bool Hphl_igBegin(string name, int flags);
@@ -151,6 +152,10 @@ public void ImGuiPresent(int vsync) {
 
 public void ImGuiShutdown() {
   Hphl_ImGui_Shutdown();
+}
+
+public void ImGuiSetTheme(int themeId) {
+  Hphl_ImGui_SetTheme(themeId);
 }
 
 public bool ImGuiBegin(string name) {

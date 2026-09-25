@@ -1,0 +1,93 @@
+module ide.views.PreferencesModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class PreferencesModal {
+  public PreferencesModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (vm.showPreferences) {
+      ImGuiSetBoolSlot(9, true);
+      ImGuiOpenPopup(vm.i18n.T("pref_title"));
+      vm.showPreferences = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(vm.i18n.T("pref_title"), 9)) {
+      bool closePref = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(9)) {
+        closePref = true;
+      }
+
+      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+      ImGuiText("PREFERÊNCIAS & CONFIGURAÇÕES DA IDE");
+      ImGuiPopTextColor();
+      ImGuiTextDisabled("Personalize temas, idiomas, editor e opções de compilação.");
+      ImGuiSeparator();
+
+      // Seção 1: Tema da Interface
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_theme") + ":");
+      if (ImGuiRadioButton(vm.i18n.T("theme_oled"), vm.preferences.theme == 0)) {
+        vm.SetTheme(0);
+      }
+      if (ImGuiRadioButton(vm.i18n.T("theme_dark"), vm.preferences.theme == 1)) {
+        vm.SetTheme(1);
+      }
+      if (ImGuiRadioButton(vm.i18n.T("theme_light"), vm.preferences.theme == 2)) {
+        vm.SetTheme(2);
+      }
+      if (ImGuiRadioButton(vm.i18n.T("theme_classic"), vm.preferences.theme == 3)) {
+        vm.SetTheme(3);
+      }
+
+      ImGuiSeparator();
+
+      // Seção 2: Idioma / Localização
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_lang") + ":");
+      if (ImGuiRadioButton("Português (pt-BR)", vm.preferences.language == "pt-BR")) {
+        vm.SetLanguage("pt-BR");
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("English (en-US)", vm.preferences.language == "en-US")) {
+        vm.SetLanguage("en-US");
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("Español (es-ES)", vm.preferences.language == "es-ES")) {
+        vm.SetLanguage("es-ES");
+      }
+
+      ImGuiSeparator();
+
+      // Seção 3: Opções do Compilador e Editor
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Compilador & Build:");
+      ImGuiText("Backend Padrão:");
+      if (ImGuiRadioButton("LLVM AOT (Alta Performance)", vm.project.backend == "llvm")) {
+        vm.project.backend = "llvm";
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("x64 Nativo (Compilação Instantânea)", vm.project.backend == "x64")) {
+        vm.project.backend = "x64";
+      }
+
+      ImGuiText("Nível de Otimização:");
+      if (ImGuiRadioButton("-O0", vm.project.optimization == 0)) vm.project.optimization = 0;
+      ImGuiSameLine();
+      if (ImGuiRadioButton("-O1", vm.project.optimization == 1)) vm.project.optimization = 1;
+      ImGuiSameLine();
+      if (ImGuiRadioButton("-O2 (Padrão)", vm.project.optimization == 2)) vm.project.optimization = 2;
+      ImGuiSameLine();
+      if (ImGuiRadioButton("-O3", vm.project.optimization == 3)) vm.project.optimization = 3;
+
+      ImGuiSeparator();
+      if (ImGuiButton("Salvar & Fechar", 140.0, 28.0)) {
+        closePref = true;
+      }
+
+      if (closePref) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

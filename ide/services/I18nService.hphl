@@ -1,0 +1,77 @@
+module ide.services.I18nService;
+
+public class I18nService {
+  public string currentLang;
+
+  public I18nService(string lang) {
+    this.currentLang = lang;
+  }
+
+  public void SetLanguage(string lang) {
+    this.currentLang = lang;
+  }
+
+  public string T(string key) {
+    bool isEn = this.currentLang == "en-US";
+    bool isEs = this.currentLang == "es-ES";
+
+    // Menus
+    if (key == "menu_file")       return isEn ? "File" : (isEs ? "Archivo" : "Arquivo");
+    if (key == "menu_edit")       return isEn ? "Edit" : (isEs ? "Editar" : "Editar");
+    if (key == "menu_run")        return isEn ? "Run" : (isEs ? "Ejecutar" : "Executar");
+    if (key == "menu_options")    return isEn ? "Options" : (isEs ? "Opciones" : "Opções");
+    if (key == "menu_window")     return isEn ? "Window" : (isEs ? "Ventana" : "Janela");
+    if (key == "menu_help")       return isEn ? "Help" : (isEs ? "Ayuda" : "Ajuda");
+
+    // Ações de arquivo
+    if (key == "act_new_project") return isEn ? "New Project..." : (isEs ? "Nuevo Proyecto..." : "Novo Projeto...");
+    if (key == "act_new_file")    return isEn ? "New File" : (isEs ? "Nuevo Archivo" : "Novo Arquivo");
+    if (key == "act_open_folder") return isEn ? "Open Folder..." : (isEs ? "Abrir Carpeta..." : "Abrir Pasta...");
+    if (key == "act_save")        return isEn ? "Save" : (isEs ? "Guardar" : "Salvar");
+    if (key == "act_close")       return isEn ? "Close" : (isEs ? "Cerrar" : "Fechar");
+    if (key == "act_refresh")     return isEn ? "Refresh Files" : (isEs ? "Recargar Archivos" : "Recarregar Arquivos");
+    if (key == "act_exit")        return isEn ? "Exit" : (isEs ? "Salir" : "Sair");
+
+    // Ações de edição
+    if (key == "act_cmd_palette") return isEn ? "Command Palette" : (isEs ? "Paleta de Comandos" : "Paleta de Comandos");
+    if (key == "act_find")        return isEn ? "Find in File" : (isEs ? "Buscar en Archivo" : "Localizar no Arquivo");
+    if (key == "act_global_find") return isEn ? "Global Search" : (isEs ? "Búsqueda Global" : "Busca Global em Arquivos");
+    if (key == "act_undo")        return isEn ? "Undo" : (isEs ? "Deshacer" : "Desfazer");
+    if (key == "act_redo")        return isEn ? "Redo" : (isEs ? "Rehacer" : "Refazer");
+
+    // Execução e Compilação
+    if (key == "act_compile")     return isEn ? "Compile Project [F7]" : (isEs ? "Compilar Proyecto [F7]" : "Compilar Projeto [F7]");
+    if (key == "act_run")         return isEn ? "Run [F5]" : (isEs ? "Ejecutar [F5]" : "Executar [F5]");
+    if (key == "act_run_ext")     return isEn ? "External Console [Ctrl+F5]" : (isEs ? "Consola Externa [Ctrl+F5]" : "Console Externo [Ctrl+F5]");
+    if (key == "act_disasm")      return isEn ? "x64 Disassembly [Ctrl+D]" : (isEs ? "Desensamblado x64 [Ctrl+D]" : "Desassembly x64 [Ctrl+D]");
+    if (key == "act_llvm_ir")     return isEn ? "LLVM IR (.ll)" : (isEs ? "LLVM IR (.ll)" : "LLVM IR (.ll)");
+
+    // Painéis
+    if (key == "pnl_explorer")    return isEn ? "EXPLORER" : (isEs ? "EXPLORADOR" : "EXPLORADOR");
+    if (key == "pnl_editor")      return isEn ? "Code Editor" : (isEs ? "Editor de Código" : "Editor de Código");
+    if (key == "pnl_terminal")    return isEn ? "Terminal" : (isEs ? "Terminal" : "Terminal");
+    if (key == "pnl_problems")    return isEn ? "Problems" : (isEs ? "Problemas" : "Problemas");
+    if (key == "pnl_debugger")    return isEn ? "Debugger" : (isEs ? "Depurador" : "Depurador");
+    if (key == "pnl_git")         return isEn ? "Source Control" : (isEs ? "Control de Versiones" : "Controle de Versão");
+
+    // Configurações e Preferências
+    if (key == "pref_title")      return isEn ? "IDE Preferences & Settings" : (isEs ? "Preferencias y Ajustes de la IDE" : "Preferências & Configurações da IDE");
+    if (key == "pref_theme")      return isEn ? "Interface Theme" : (isEs ? "Tema de Interfaz" : "Tema da Interface");
+    if (key == "pref_lang")       return isEn ? "Language" : (isEs ? "Idioma" : "Idioma");
+    if (key == "theme_oled")      return isEn ? "OLED Pure Black (High Contrast)" : (isEs ? "OLED Negro Puro (Alto Contraste)" : "OLED Pure Black (Alto Contraste)");
+    if (key == "theme_dark")      return isEn ? "Modern Dark (Graphite / VS Code)" : (isEs ? "Modern Dark (Grafito / VS Code)" : "Modern Dark (Grafite / VS Code)");
+    if (key == "theme_light")     return isEn ? "Light Minimal" : (isEs ? "Claro Minimalista" : "Light Minimalista");
+    if (key == "theme_classic")   return isEn ? "Classic ImGui" : (isEs ? "ImGui Clásico" : "ImGui Clássico");
+
+    // Templates
+    if (key == "wiz_title")       return isEn ? "CREATE NEW HP-HL PROJECT" : (isEs ? "CREAR NUEVO PROYECTO HP-HL" : "CRIAR NOVO PROJETO HP-HL");
+    if (key == "tmpl_console")    return isEn ? "Console Application (Standard CLI)" : (isEs ? "Aplicación de Consola (CLI Estándar)" : "Aplicação de Console (CLI Padrão)");
+    if (key == "tmpl_gui")        return isEn ? "GUI App (Vulkan 1.3 + ImGui Package)" : (isEs ? "App GUI (Vulkan 1.3 + Paquete ImGui)" : "Interface Gráfica (Vulkan 1.3 + Pacote ImGui)");
+    if (key == "tmpl_skia")       return isEn ? "2D Graphics App (Skia Canvas Package)" : (isEs ? "Gráficos 2D (Paquete Skia Canvas)" : "Gráficos 2D Acelerados (Pacote Skia Canvas)");
+    if (key == "tmpl_http")       return isEn ? "HTTP Web Server (Native Sockets)" : (isEs ? "Servidor Web HTTP (Sockets Nativos)" : "Servidor Web HTTP (Sockets Nativos)");
+    if (key == "tmpl_raytracer")  return isEn ? "3D Raytracer (Vector Math & Multi-threading)" : (isEs ? "Raytracer 3D (Matemática Vectorial)" : "Raytracer 3D (Matemática Vetorial & Concorrência)");
+    if (key == "tmpl_lib")        return isEn ? "Reusable Package / Library (lib.hphl)" : (isEs ? "Biblioteca / Paquete Reutilizable" : "Biblioteca / Pacote Reutilizável (lib.hphl)");
+
+    return key;
+  }
+}

@@ -1,0 +1,22 @@
+module ide.models.Project;
+
+public class Project {
+  public string rootPath;
+  public string name;
+  public string entryFile;
+  public string backend;
+  public int optimization;
+  public bool lto;
+  public list<string> files;
+
+  public Project(string root) {
+    this.rootPath = root;
+    this.name = "MeuProjeto";
+    this.entryFile = "main.hphl";
+    this.backend = "llvm";
+    this.optimization = 2;
+    this.lto = false;
+    list<string> fl;
+    this.files = fl;
+  }
+}

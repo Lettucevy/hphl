@@ -1,4 +1,4 @@
-module ide.EditorTab;
+module ide.models.EditorTab;
 
 import imgui;
 

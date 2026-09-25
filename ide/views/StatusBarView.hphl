@@ -1,0 +1,73 @@
+module ide.views.StatusBarView;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class StatusBarView {
+  public StatusBarView() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    double winW = (double)win.GetWidth();
+    double winH = (double)win.GetHeight();
+    ImGuiSetNextWindowPos(0.0, winH - 26.0);
+    ImGuiSetNextWindowSize(winW, 26.0);
+
+    int flags = 2 | 4 | 8 | 32 | 1024; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings
+    if (ImGuiBeginFlags("StatusBar", flags)) {
+      // Indicador de status com cor dinâmica
+      if (starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]")) {
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + vm.statusMessage);
+      } else if (starts_with(vm.statusMessage, "Build concluído") || starts_with(vm.statusMessage, "Pronto") || starts_with(vm.statusMessage, "[Sucesso]")) {
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " " + vm.statusMessage);
+      } else {
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CHECK() + " " + vm.statusMessage);
+      }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Informações do Arquivo Ativo
+      ImGuiSameLine();
+      if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+        EditorTab curTab = vm.tabs[vm.activeTab];
+        string fileInfo = curTab.title + (curTab.dirty ? " *" : "");
+        int curLine = curTab.GetCursorLine() + 1;
+        int curCol = curTab.GetCursorColumn() + 1;
+        int totLines = curTab.GetTotalLines();
+        ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " linhas)");
+      } else {
+        ImGuiText(ICON_FILE() + " Nenhum arquivo ativo");
+      }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Diagnósticos responsivos
+      ImGuiSameLine();
+      if (vm.diagnostics.Length > 0) {
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + toString(vm.diagnostics.Length) + " problema(s)");
+      } else {
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " 0 problemas");
+      }
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Controle de Versão / Git Branch
+      ImGuiSameLine();
+      ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
+      ImGuiText(ICON_GIT() + " " + vm.git.branch);
+      ImGuiPopTextColor();
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Backend e Engine Gráfica
+      ImGuiSameLine();
+      ImGuiText(ICON_CPU() + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  Vulkan 1.3  |  " + vm.preferences.language);
+    }
+    ImGuiEnd();
+  }
+}

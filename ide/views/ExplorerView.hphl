@@ -1,0 +1,79 @@
+module ide.views.ExplorerView;
+
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class ExplorerView {
+  public ExplorerView() {}
+
+  public void Render(IdeViewModel vm) {
+    if (ImGuiBegin("Arquivos")) {
+      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+      ImGuiText(ICON_FOLDER() + " " + vm.project.name);
+      ImGuiPopTextColor();
+      ImGuiTextDisabled(vm.project.rootPath);
+      ImGuiSeparator();
+
+      if (ImGuiSmallButton(ICON_FOLDER_ADD() + " Pasta")) {
+        vm.showOpenFolderModal = true;
+      }
+      ImGuiSameLine();
+      if (ImGuiSmallButton(ICON_FILE_ADD() + " Arquivo")) {
+        vm.NewFile();
+      }
+      ImGuiSameLine();
+      if (ImGuiSmallButton(ICON_REFRESH() + " Atualizar")) {
+        vm.RefreshProjectFiles();
+      }
+      ImGuiSeparator();
+
+      if (ImGuiBeginChild("FileList", 0.0, 0.0, false)) {
+        for (int i = 0; i < vm.project.files.Length; i++) {
+          string f = vm.project.files[i];
+          string icon = ICON_FILE();
+          if (ends_with(f, ".hphl")) {
+            icon = ICON_FILE_CODE();
+          } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
+            icon = ICON_CPU();
+          } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
+            icon = ICON_PACKAGE();
+          }
+
+          // Exibir apenas o nome relativo para ficar limpo
+          string displayName = f;
+          if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
+            int pLen = str_len(vm.project.rootPath) + 1;
+            displayName = sub_str(f, pLen, str_len(f) - pLen);
+          }
+
+          bool isSelected = false;
+          if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+            if (vm.tabs[vm.activeTab].filePath == f) {
+              isSelected = true;
+            }
+          }
+
+          if (ImGuiSelectable(icon + " " + displayName + "##" + toString(i), isSelected)) {
+            vm.OpenFile(f);
+          }
+
+          // Menu de Contexto
+          if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(i))) {
+            if (ImGuiMenuItem("Abrir no Editor")) {
+              vm.OpenFile(f);
+            }
+            ImGuiSeparator();
+            if (ImGuiMenuItem("Excluir Arquivo")) {
+              vm.fileService.Delete(f);
+              vm.RefreshProjectFiles();
+              vm.statusMessage = "Arquivo excluído: " + f;
+            }
+            ImGuiEndPopup();
+          }
+        }
+      }
+      ImGuiEndChild();
+    }
+    ImGuiEnd();
+  }
+}

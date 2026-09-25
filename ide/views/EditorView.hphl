@@ -1,0 +1,83 @@
+module ide.views.EditorView;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class EditorView {
+  public EditorView() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (ImGuiBegin("Editor de Codigo")) {
+      if (vm.tabs.Length > 0) {
+        if (Hphl_igBeginTabBar("EditorTabs", 0)) {
+          for (int i = 0; i < vm.tabs.Length; i++) {
+            EditorTab tab = vm.tabs[i];
+            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "");
+            if (Hphl_igBeginTabItem(tabName, null, 0)) {
+              vm.activeTab = i;
+              Hphl_igEndTabItem();
+            }
+          }
+          Hphl_igEndTabBar();
+        }
+
+        if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+          EditorTab curTab = vm.tabs[vm.activeTab];
+
+          // Barra de Busca Inline (Ctrl+F)
+          if (vm.showFindBar) {
+            ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+            ImGuiText(ICON_SEARCH() + " Localizar:");
+            ImGuiPopTextColor();
+            ImGuiSameLine();
+
+            if (vm.findFocusNeeded) {
+              ImGuiSetKeyboardFocusHere();
+              vm.findFocusNeeded = false;
+            }
+
+            ImGuiInputTextWithHint("##EditorFindInput", "Buscar no arquivo...", 7);
+            bool enterPressed = ImGuiIsKeyPressed(525, false);
+            bool shiftDown = win.input.IsKeyDown(KEY_SHIFT());
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton("Próximo") || (enterPressed && !shiftDown)) {
+              vm.FindInActiveEditor(false);
+            }
+            ImGuiSetTooltip("Localizar Próxima Ocorrência (Enter)");
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton("Anterior") || (enterPressed && shiftDown)) {
+              vm.FindInActiveEditor(true);
+            }
+            ImGuiSetTooltip("Localizar Ocorrência Anterior (Shift+Enter)");
+
+            if (vm.findTotalMatches > 0) {
+              ImGuiSameLine();
+              ImGuiTextDisabled(toString(vm.findCurrentIndex) + "/" + toString(vm.findTotalMatches));
+            }
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton(ICON_CLOSE() + "##CloseFind")) {
+              vm.CloseFindBar();
+            }
+            ImGuiSetTooltip("Fechar Barra de Busca (Esc)");
+            ImGuiSeparator();
+          }
+
+          double availW = ImGuiGetContentRegionAvailX();
+          double availH = ImGuiGetContentRegionAvailY();
+          if (availW < 50.0) availW = 50.0;
+          if (availH < 50.0) availH = 50.0;
+          curTab.Render(availW, availH);
+        }
+      } else {
+        ImGuiSpacing();
+        ImGuiTextDisabled("Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
+      }
+    }
+    ImGuiEnd();
+  }
+}

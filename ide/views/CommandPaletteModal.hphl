@@ -1,0 +1,115 @@
+module ide.views.CommandPaletteModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class CommandPaletteModal {
+  public CommandPaletteModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (vm.showCommandPalette) {
+      ImGuiSetBoolSlot(0, true);
+      ImGuiOpenPopup("Paleta de Comandos");
+      ImGuiSetInputText(0, "");
+      vm.paletteFocusNeeded = true;
+      vm.showCommandPalette = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable("Paleta de Comandos", 0)) {
+      bool closePalette = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(0)) {
+        closePalette = true;
+      }
+
+      ImGuiText("PALETA DE COMANDOS (HP-HL STUDIO)");
+      ImGuiSeparator();
+
+      if (vm.paletteFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        vm.paletteFocusNeeded = false;
+      }
+
+      ImGuiInputTextWithHint("##CmdFilter", "Digite um comando ou atalho...", 0);
+      string q = down_case(ImGuiGetInputText(0));
+      ImGuiSeparator();
+
+      if (ImGuiBeginChild("CmdList", 520.0, 280.0, true)) {
+        if (str_len(q) == 0 || contains(q, "exec") || contains(q, "rod") || contains(q, "f5")) {
+          if (ImGuiButton("> Executar Projeto (Terminal Integrado)  [F5]", -1.0, 24.0)) {
+            vm.RunProject();
+            closePalette = true;
+          }
+          if (ImGuiButton("> Executar em Console Externo  [Ctrl+F5]", -1.0, 24.0)) {
+            vm.RunExternal();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "comp") || contains(q, "build") || contains(q, "f7")) {
+          if (ImGuiButton("> Compilar Projeto  [F7]", -1.0, 24.0)) {
+            vm.BuildProject();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "depur") || contains(q, "break") || contains(q, "f9")) {
+          if (ImGuiButton("> Alternar Breakpoint no Cursor  [F9]", -1.0, 24.0)) {
+            vm.ToggleActiveBreakpoint();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "asm") || contains(q, "disasm") || contains(q, "ctrl+d")) {
+          if (ImGuiButton("> Desassembly: Ver Código Assembly x64  [Ctrl+D]", -1.0, 24.0)) {
+            vm.ViewDisassembly();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "ir") || contains(q, "llvm")) {
+          if (ImGuiButton("> LLVM IR: Ver Código Intermediário (.ll)", -1.0, 24.0)) {
+            vm.ViewLlvmIr();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "pref") || contains(q, "tema") || contains(q, "idioma") || contains(q, "config")) {
+          if (ImGuiButton("> Preferências: Temas e Idiomas  [Ctrl+,]", -1.0, 24.0)) {
+            vm.showPreferences = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "past") || contains(q, "folder") || contains(q, "abrir")) {
+          if (ImGuiButton("> Abrir Pasta de Projeto no Explorador...", -1.0, 24.0)) {
+            vm.showOpenFolderModal = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "busc") || contains(q, "find") || contains(q, "search")) {
+          if (ImGuiButton("> Localizar no Arquivo Atual  [Ctrl+F]", -1.0, 24.0)) {
+            vm.OpenFindBar();
+            closePalette = true;
+          }
+          if (ImGuiButton("> Busca Global em Todos os Arquivos  [Ctrl+Shift+F]", -1.0, 24.0)) {
+            vm.showGlobalSearch = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "proj") || contains(q, "wizard") || contains(q, "ctrl+shift+n")) {
+          if (ImGuiButton("> Assistente de Novo Projeto  [Ctrl+Shift+N]", -1.0, 24.0)) {
+            vm.showNewProjectWizard = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "pkg") || contains(q, "pacote") || contains(q, "pack")) {
+          if (ImGuiButton("> Gerenciador de Pacotes HP-HL", -1.0, 24.0)) {
+            vm.showPackageManager = true;
+            closePalette = true;
+          }
+        }
+      }
+      ImGuiEndChild();
+
+      if (closePalette) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

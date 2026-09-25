@@ -1,0 +1,124 @@
+module ide.services.TemplateService;
+
+import ide.services.Platform;
+
+public class TemplateService {
+  public TemplateService() {}
+
+  public void CreateProject(int tmpl, string projName, string projDir) {
+    if (str_len(projDir) == 0 || projDir == ".") {
+      projDir = projName;
+    }
+
+    if (!file_exists(projDir)) {
+      SystemRun("mkdir \"" + projDir + "\"");
+    }
+
+    string entryFile = projDir + "\\main.hphl";
+    string code = "";
+
+    if (tmpl == 0) {
+      // 1. Aplicação de Console (CLI Padrão)
+      code = "// Aplicação de Console HP-HL: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  print(\"Bem-vindo ao HP-HL 2.0: " + projName + "!\\n\");\r\n";
+      code = code + "  print(\"Compilado com LLVM AOT nativo de ultra-alta performance.\\n\");\r\n";
+      code = code + "}\r\n";
+    } else if (tmpl == 1) {
+      // 2. Interface Gráfica (Dear ImGui + Vulkan 1.3 / DirectX 11)
+      code = "// Interface Gráfica com Dear ImGui: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import window;\r\n";
+      code = code + "import imgui;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  Window win = OpenWindow(\"" + projName + " (HP-HL + ImGui)\", 1024, 768);\r\n";
+      code = code + "  bool ok = ImGuiInit(win.GetNativeHandle());\r\n";
+      code = code + "  if (!ok) {\r\n";
+      code = code + "    print(\"[Erro] Falha ao inicializar backend grafico / ImGui!\\n\");\r\n";
+      code = code + "    win.Close();\r\n";
+      code = code + "    return;\r\n";
+      code = code + "  }\r\n\r\n";
+      code = code + "  int cliques = 0;\r\n\r\n";
+      code = code + "  while (!win.ShouldClose() && !ImGuiShouldClose()) {\r\n";
+      code = code + "    win.PollEvents();\r\n";
+      code = code + "    ImGuiNewFrame();\r\n\r\n";
+      code = code + "    if (ImGuiBegin(\"Painel de Controle\")) {\r\n";
+      code = code + "      ImGuiText(\"Aplicativo Gráfico Nativo HP-HL\");\r\n";
+      code = code + "      ImGuiSeparator();\r\n";
+      code = code + "      if (ImGuiButton(\"Clique Aqui!\", 120.0, 30.0)) {\r\n";
+      code = code + "        cliques = cliques + 1;\r\n";
+      code = code + "      }\r\n";
+      code = code + "      ImGuiSameLine();\r\n";
+      code = code + "      ImGuiText(\"Total de Cliques: \" + toString(cliques));\r\n";
+      code = code + "    }\r\n";
+      code = code + "    ImGuiEnd();\r\n\r\n";
+      code = code + "    ImGuiRender(0.10, 0.11, 0.13, 1.0);\r\n";
+      code = code + "    ImGuiPresent(1);\r\n";
+      code = code + "  }\r\n\r\n";
+      code = code + "  ImGuiShutdown();\r\n";
+      code = code + "  win.Close();\r\n";
+      code = code + "}\r\n";
+    } else if (tmpl == 2) {
+      // 3. Gráficos 2D com Skia Canvas
+      code = "// Renderização 2D com Skia Canvas: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import window;\r\n";
+      code = code + "import skia;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  Window win = OpenWindow(\"" + projName + " (HP-HL + Skia)\", 800, 600);\r\n";
+      code = code + "  print(\"[Skia] Canvas 2D inicializado a 60 FPS.\\n\");\r\n";
+      code = code + "  while (!win.ShouldClose()) {\r\n";
+      code = code + "    win.PollEvents();\r\n";
+      code = code + "  }\r\n";
+      code = code + "  win.Close();\r\n";
+      code = code + "}\r\n";
+    } else if (tmpl == 3) {
+      // 4. Servidor Web HTTP (Sockets Nativos)
+      code = "// Servidor Web HTTP: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  print(\"Iniciando Servidor HTTP em http://localhost:8080...\\n\");\r\n";
+      code = code + "  print(\"Rotas registradas: /api/status, /api/echo\\n\");\r\n";
+      code = code + "}\r\n";
+    } else if (tmpl == 4) {
+      // 5. Raytracer 3D
+      code = "// Raytracer 3D Matemático: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  print(\"Renderizando cena 3D (800x800) com reflexoes e sombras...\\n\");\r\n";
+      code = code + "  print(\"Raytracing computado com sucesso!\\n\");\r\n";
+      code = code + "}\r\n";
+    } else {
+      // 6. Biblioteca / Pacote Reutilizável
+      entryFile = projDir + "\\lib.hphl";
+      code = "// Módulo / Pacote Reutilizável HP-HL: " + projName + "\r\n";
+      code = code + "module " + projName + ";\r\n\r\n";
+      code = code + "public string Versao() {\r\n";
+      code = code + "  return \"1.0.0\";\r\n";
+      code = code + "}\r\n\r\n";
+      code = code + "public int Somar(int a, int b) {\r\n";
+      code = code + "  return a + b;\r\n";
+      code = code + "}\r\n";
+    }
+
+    write_file(entryFile, code);
+
+    // Manifesto hpproj.json no estilo Visual Studio / Cargo / Modern IDE
+    string manifest = "{\r\n";
+    manifest = manifest + "  \"name\": \"" + projName + "\",\r\n";
+    manifest = manifest + "  \"version\": \"1.0.0\",\r\n";
+    manifest = manifest + "  \"entry\": \"" + (tmpl == 5 ? "lib.hphl" : "main.hphl") + "\",\r\n";
+    manifest = manifest + "  \"backend\": \"llvm\",\r\n";
+    manifest = manifest + "  \"opt\": 2,\r\n";
+    manifest = manifest + "  \"packages\": [\r\n";
+    if (tmpl == 1) {
+      manifest = manifest + "    \"window\",\r\n    \"imgui\"\r\n";
+    } else if (tmpl == 2) {
+      manifest = manifest + "    \"window\",\r\n    \"skia\"\r\n";
+    }
+    manifest = manifest + "  ]\r\n";
+    manifest = manifest + "}\r\n";
+    write_file(projDir + "\\hpproj.json", manifest);
+  }
+}

@@ -1,0 +1,7 @@
+module ide.services.Platform;
+
+extern int system(string cmd);
+
+public int SystemRun(string cmd) {
+  return system(cmd);
+}

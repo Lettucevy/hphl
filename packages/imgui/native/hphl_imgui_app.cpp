@@ -533,6 +533,64 @@ __declspec(dllexport) void Hphl_ImGui_Present(int vsync) {
     }
 }
 
+__declspec(dllexport) void Hphl_ImGui_SetTheme(int themeId) {
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImVec4* colors = style.Colors;
+    if (themeId == 0) {
+        // OLED Pure Black
+        ImGui::StyleColorsDark();
+        colors[ImGuiCol_WindowBg]             = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
+        colors[ImGuiCol_ChildBg]              = ImVec4(0.02f, 0.02f, 0.03f, 1.00f);
+        colors[ImGuiCol_PopupBg]              = ImVec4(0.05f, 0.05f, 0.06f, 0.98f);
+        colors[ImGuiCol_Border]               = ImVec4(0.18f, 0.18f, 0.22f, 0.90f);
+        colors[ImGuiCol_FrameBg]              = ImVec4(0.07f, 0.07f, 0.09f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.15f, 0.18f, 0.24f, 1.00f);
+        colors[ImGuiCol_TitleBg]              = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
+        colors[ImGuiCol_TitleBgActive]        = ImVec4(0.06f, 0.07f, 0.09f, 1.00f);
+        colors[ImGuiCol_MenuBarBg]            = ImVec4(0.03f, 0.03f, 0.04f, 1.00f);
+        colors[ImGuiCol_Button]               = ImVec4(0.09f, 0.10f, 0.13f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]        = ImVec4(0.14f, 0.18f, 0.25f, 1.00f);
+        colors[ImGuiCol_ButtonActive]         = ImVec4(0.00f, 0.45f, 0.85f, 1.00f);
+        colors[ImGuiCol_Header]               = ImVec4(0.08f, 0.10f, 0.14f, 1.00f);
+        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.14f, 0.18f, 0.25f, 1.00f);
+        colors[ImGuiCol_HeaderActive]         = ImVec4(0.00f, 0.40f, 0.75f, 1.00f);
+        colors[ImGuiCol_Tab]                  = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
+        colors[ImGuiCol_TabHovered]           = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
+        colors[ImGuiCol_TabActive]            = ImVec4(0.08f, 0.10f, 0.14f, 1.00f);
+        colors[ImGuiCol_TabUnfocused]         = ImVec4(0.02f, 0.02f, 0.03f, 1.00f);
+        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.05f, 0.06f, 0.08f, 1.00f);
+    } else if (themeId == 1) {
+        // Dark Modern
+        ImGui::StyleColorsDark();
+        colors[ImGuiCol_WindowBg]             = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
+        colors[ImGuiCol_ChildBg]              = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
+        colors[ImGuiCol_PopupBg]              = ImVec4(0.14f, 0.14f, 0.17f, 0.98f);
+        colors[ImGuiCol_Border]               = ImVec4(0.24f, 0.24f, 0.28f, 0.75f);
+        colors[ImGuiCol_FrameBg]              = ImVec4(0.18f, 0.18f, 0.22f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.24f, 0.24f, 0.28f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.28f, 0.28f, 0.33f, 1.00f);
+        colors[ImGuiCol_TitleBg]              = ImVec4(0.11f, 0.11f, 0.13f, 1.00f);
+        colors[ImGuiCol_TitleBgActive]        = ImVec4(0.15f, 0.15f, 0.18f, 1.00f);
+        colors[ImGuiCol_MenuBarBg]            = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+        colors[ImGuiCol_Button]               = ImVec4(0.20f, 0.22f, 0.26f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]        = ImVec4(0.26f, 0.30f, 0.38f, 1.00f);
+        colors[ImGuiCol_ButtonActive]         = ImVec4(0.16f, 0.45f, 0.78f, 1.00f);
+        colors[ImGuiCol_Header]               = ImVec4(0.20f, 0.22f, 0.27f, 1.00f);
+        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.26f, 0.28f, 0.34f, 1.00f);
+        colors[ImGuiCol_HeaderActive]         = ImVec4(0.18f, 0.45f, 0.75f, 1.00f);
+        colors[ImGuiCol_Tab]                  = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+        colors[ImGuiCol_TabHovered]           = ImVec4(0.24f, 0.26f, 0.32f, 1.00f);
+        colors[ImGuiCol_TabActive]            = ImVec4(0.18f, 0.20f, 0.24f, 1.00f);
+        colors[ImGuiCol_TabUnfocused]         = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
+        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.15f, 0.16f, 0.18f, 1.00f);
+    } else if (themeId == 2) {
+        ImGui::StyleColorsLight();
+    } else if (themeId == 3) {
+        ImGui::StyleColorsClassic();
+    }
+}
+
 __declspec(dllexport) void Hphl_ImGui_Shutdown() {
     if (g_hWnd && g_pOriginalWndProc) {
         SetWindowLongPtrA(g_hWnd, GWLP_WNDPROC, (LONG_PTR)g_pOriginalWndProc);

@@ -1,0 +1,19 @@
+module ide.models.Preferences;
+
+public class Preferences {
+  public int theme;            // 0=OLED Pure Black, 1=Dark Modern, 2=Light, 3=Classic
+  public string language;      // "pt-BR", "en-US", "es-ES"
+  public int fontSize;
+  public int tabSize;
+  public bool autoSaveOnBuild;
+  public bool showLineNumbers;
+
+  public Preferences() {
+    this.theme = 0; // OLED Pure Black por padrão
+    this.language = "pt-BR";
+    this.fontSize = 16;
+    this.tabSize = 2;
+    this.autoSaveOnBuild = true;
+    this.showLineNumbers = true;
+  }
+}

@@ -1,0 +1,66 @@
+module ide.services.BuildService;
+
+import ide.models.Diagnostic;
+
+public class BuildService {
+  public BuildService() {}
+
+  public string GetCompilerPath() {
+    if (file_exists("compiler\\bin\\hphlc.exe")) return "compiler\\bin\\hphlc.exe";
+    if (file_exists("..\\compiler\\bin\\hphlc.exe")) return "..\\compiler\\bin\\hphlc.exe";
+    if (file_exists("C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe")) return "C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe";
+    return "hphlc.exe";
+  }
+
+  public string GetIncludeFlags() {
+    if (file_exists("packages")) {
+      return " -I packages -I .";
+    }
+    if (file_exists("..\\packages")) {
+      return " -I ..\\packages -I ..";
+    }
+    return " -I C:\\Projetos\\HPHL\\packages -I C:\\Projetos\\HPHL";
+  }
+
+  public list<Diagnostic> ParseDiagnostics(list<string> logLines) {
+    list<Diagnostic> diags;
+    for (int i = 0; i < logLines.Length; i++) {
+      string ll = logLines[i];
+      if (str_len(ll) == 0) continue;
+
+      int c1 = index_of(ll, ".hphl:");
+      if (c1 >= 0) {
+        string file = sub_str(ll, 0, c1 + 5);
+        int startNum = c1 + 6;
+        string numStr = "";
+        for (int j = startNum; j < str_len(ll); j++) {
+          string ch = char_at(ll, j);
+          int chCode = ord(ch, 0);
+          if (chCode >= 48 && chCode <= 57) {
+            numStr = numStr + ch;
+          } else {
+            break;
+          }
+        }
+        int lineNum = 1;
+        if (str_len(numStr) > 0) lineNum = parse_int(numStr);
+
+        bool isErr = contains(ll, "error:") || contains(ll, "Error:") || contains(ll, "[Erro]");
+        string msg = ll;
+        int errIdx = index_of(ll, "error:");
+        if (errIdx >= 0) {
+          msg = sub_str(ll, errIdx, str_len(ll) - errIdx);
+        } else {
+          int warnIdx = index_of(ll, "warning:");
+          if (warnIdx >= 0) {
+            msg = sub_str(ll, warnIdx, str_len(ll) - warnIdx);
+          }
+        }
+
+        Diagnostic diag = new Diagnostic(file, lineNum, 0, msg, isErr, ll);
+        diags.Add(diag);
+      }
+    }
+    return diags;
+  }
+}

@@ -1,0 +1,67 @@
+module ide.services.GitService;
+
+import ide.models.GitStatus;
+import ide.services.Platform;
+
+public class GitService {
+  public GitService() {}
+
+  public string GetCurrentBranch(string rootDir) {
+    string headPath = rootDir == "." ? ".git/HEAD" : (rootDir + "/.git/HEAD");
+    if (!file_exists(headPath)) {
+      if (file_exists(".git/HEAD")) headPath = ".git/HEAD";
+      else if (file_exists("../.git/HEAD")) headPath = "../.git/HEAD";
+    }
+
+    if (file_exists(headPath)) {
+      string content = read_file(headPath);
+      int r = index_of(content, "refs/heads/");
+      if (r >= 0) {
+        string b = sub_str(content, r + 11, str_len(content) - (r + 11));
+        string cleanB = "";
+        for (int i = 0; i < str_len(b); i++) {
+          string ch = char_at(b, i);
+          int code = ord(ch, 0);
+          if (code > 32) cleanB = cleanB + ch;
+        }
+        if (str_len(cleanB) > 0) return cleanB;
+      }
+    }
+    return "dev-v2";
+  }
+
+  public GitStatus RefreshStatus(string rootDir) {
+    GitStatus status = new GitStatus();
+    status.branch = this.GetCurrentBranch(rootDir);
+
+    if (file_exists("_ide_git.log")) remove_file("_ide_git.log");
+    SystemRun("git status --porcelain > _ide_git.log 2>&1");
+
+    if (file_exists("_ide_git.log")) {
+      list<string> lines = read_lines("_ide_git.log");
+      for (int i = 0; i < lines.Length; i++) {
+        string l = lines[i];
+        if (str_len(l) > 3) {
+          string code = sub_str(l, 0, 2);
+          string file = sub_str(l, 3, str_len(l) - 3);
+          if (starts_with(code, "??")) {
+            status.untrackedFiles.Add(file);
+          } else if (starts_with(code, " M") || starts_with(code, "M ")) {
+            status.modifiedFiles.Add(file);
+          } else {
+            status.stagedFiles.Add(file);
+          }
+        }
+      }
+    }
+
+    return status;
+  }
+
+  public int Commit(string message) {
+    if (str_len(message) == 0) return -1;
+    string bat = "@echo off\r\ngit add -A\r\ngit commit -m \"" + message + "\" > _ide_git_commit.log 2>&1\r\n";
+    write_file("_ide_commit.bat", bat);
+    return SystemRun("call _ide_commit.bat");
+  }
+}
