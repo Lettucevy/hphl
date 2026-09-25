@@ -19,6 +19,8 @@ public class IdeApp {
   public int selectedOpt;         // 0, 1, 2, 3
   public bool enableLto;
   public list<string> searchResults;
+  public bool paletteFocusNeeded;
+  public bool searchFocusNeeded;
 
   public IdeApp() {
     this.activeTab = 0;
@@ -26,6 +28,8 @@ public class IdeApp {
     this.autoScrollTerminal = false;
     this.showCommandPalette = false;
     this.showGlobalSearch = false;
+    this.paletteFocusNeeded = false;
+    this.searchFocusNeeded = false;
     this.selectedBackend = "llvm";
     this.selectedOpt = 2;
     this.enableLto = false;
@@ -216,14 +220,15 @@ public class IdeApp {
       this.searchResults = res;
       return;
     }
+    string lQuery = down_case(query);
     for (int i = 0; i < this.projectFiles.Length; i++) {
       string f = this.projectFiles[i];
-      if (ends_with(f, ".hphl") || ends_with(f, ".md")) {
+      if (ends_with(f, ".hphl") || ends_with(f, ".md") || ends_with(f, ".s") || ends_with(f, ".ll") || ends_with(f, ".hpkg")) {
         if (file_exists(f)) {
           list<string> flines = read_lines(f);
           for (int j = 0; j < flines.Length; j++) {
             string l = flines[j];
-            if (index_of(l, query) >= 0) {
+            if (contains(down_case(l), lQuery)) {
               string matchEntry = f + ":" + toString(j + 1) + ": " + l;
               res.Add(matchEntry);
               if (res.Length >= 250) break;
@@ -231,6 +236,7 @@ public class IdeApp {
           }
         }
       }
+      if (res.Length >= 250) break;
     }
     this.searchResults = res;
     this.statusMessage = "Busca concluída: " + toString(res.Length) + " ocorrências.";
@@ -459,85 +465,99 @@ public class IdeApp {
     }
   }
 
-  public void RenderCommandPalette() {
+  public void RenderCommandPalette(Window win) {
     if (this.showCommandPalette) {
+      ImGuiSetBoolSlot(0, true);
       ImGuiOpenPopup("Paleta de Comandos");
       ImGuiSetInputText(0, "");
+      this.paletteFocusNeeded = true;
       this.showCommandPalette = false;
     }
 
-    if (ImGuiBeginPopupModal("Paleta de Comandos")) {
+    if (ImGuiBeginPopupModalClosable("Paleta de Comandos", 0)) {
+      bool closePalette = false;
+
+      // Atalho ESC ou clique no [X] fecha o modal
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(0)) {
+        closePalette = true;
+      }
+
       ImGuiText("PALETA DE COMANDOS (HP-HL STUDIO)");
       ImGuiSeparator();
 
-      ImGuiSetKeyboardFocusHere();
+      // Foco inicial automático apenas no primeiro frame de abertura
+      if (this.paletteFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        this.paletteFocusNeeded = false;
+      }
+
       ImGuiInputTextWithHint("##CmdFilter", "Digite um comando ou atalho...", 0);
-      string q = ImGuiGetInputText(0);
+      string q = down_case(ImGuiGetInputText(0));
 
       ImGuiSeparator();
 
       if (ImGuiBeginChild("CmdList", 520.0, 280.0, true)) {
-        if (str_len(q) == 0 || index_of(q, "exec") >= 0 || index_of(q, "rod") >= 0) {
+        if (str_len(q) == 0 || contains(q, "exec") || contains(q, "rod") || contains(q, "f5")) {
           if (ImGuiButton("> Executar Projeto (Terminal Integrado)  [F5]", -1.0, 24.0)) {
             this.RunProject();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
           if (ImGuiButton("> Executar em Console Externo  [Ctrl+F5]", -1.0, 24.0)) {
             this.RunExternal();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "comp") >= 0 || index_of(q, "build") >= 0) {
+        if (str_len(q) == 0 || contains(q, "comp") || contains(q, "build") || contains(q, "f7")) {
           if (ImGuiButton("> Compilar Projeto  [F7]", -1.0, 24.0)) {
             this.BuildProject();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "asm") >= 0 || index_of(q, "disasm") >= 0) {
+        if (str_len(q) == 0 || contains(q, "asm") || contains(q, "disasm") || contains(q, "ctrl+d")) {
           if (ImGuiButton("> Desassembly: Ver Código Assembly x64  [Ctrl+D]", -1.0, 24.0)) {
             this.ViewDisassembly();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "ir") >= 0 || index_of(q, "llvm") >= 0) {
+        if (str_len(q) == 0 || contains(q, "ir") || contains(q, "llvm")) {
           if (ImGuiButton("> LLVM IR: Ver Código Intermediário (.ll)", -1.0, 24.0)) {
             this.ViewLlvmIr();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "busc") >= 0 || index_of(q, "find") >= 0 || index_of(q, "search") >= 0) {
+        if (str_len(q) == 0 || contains(q, "busc") || contains(q, "find") || contains(q, "search")) {
           if (ImGuiButton("> Busca Global em Arquivos  [Ctrl+Shift+F]", -1.0, 24.0)) {
             this.showGlobalSearch = true;
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "nov") >= 0 || index_of(q, "new") >= 0) {
+        if (str_len(q) == 0 || contains(q, "nov") || contains(q, "new") || contains(q, "ctrl+n")) {
           if (ImGuiButton("> Novo Arquivo  [Ctrl+N]", -1.0, 24.0)) {
             this.NewFile();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "salv") >= 0 || index_of(q, "save") >= 0) {
+        if (str_len(q) == 0 || contains(q, "salv") || contains(q, "save") || contains(q, "ctrl+s")) {
           if (ImGuiButton("> Salvar Arquivo Ativo  [Ctrl+S]", -1.0, 24.0)) {
             this.SaveActiveTab();
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "limp") >= 0 || index_of(q, "clear") >= 0) {
+        if (str_len(q) == 0 || contains(q, "limp") || contains(q, "clear")) {
           if (ImGuiButton("> Limpar Terminal", -1.0, 24.0)) {
             list<string> ec;
             this.consoleOutput = ec;
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "opt") >= 0 || index_of(q, "otim") >= 0) {
+        if (str_len(q) == 0 || contains(q, "opt") || contains(q, "otim")) {
           if (ImGuiButton("> Ciclar Nível de Otimização (-O0 / -O1 / -O2 / -O3)", -1.0, 24.0)) {
             this.selectedOpt = (this.selectedOpt + 1) % 4;
             this.statusMessage = "Otimização alterada para: -O" + toString(this.selectedOpt);
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "back") >= 0 || index_of(q, "x64") >= 0) {
+        if (str_len(q) == 0 || contains(q, "back") || contains(q, "x64")) {
           if (ImGuiButton("> Alternar Backend (Atual: " + this.selectedBackend + ")", -1.0, 24.0)) {
             if (this.selectedBackend == "llvm") {
               this.selectedBackend = "x64";
@@ -545,13 +565,13 @@ public class IdeApp {
               this.selectedBackend = "llvm";
             }
             this.statusMessage = "Backend alterado para: " + this.selectedBackend;
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
-        if (str_len(q) == 0 || index_of(q, "skia") >= 0 || index_of(q, "exemp") >= 0) {
+        if (str_len(q) == 0 || contains(q, "skia") || contains(q, "exemp")) {
           if (ImGuiButton("> Abrir Exemplo: Skia 2D Interactive Showcase", -1.0, 24.0)) {
             this.OpenFile("examples/showcase/SkiaInteractiveDemo/skia_interactive.hphl");
-            ImGuiCloseCurrentPopup();
+            closePalette = true;
           }
         }
       }
@@ -559,32 +579,54 @@ public class IdeApp {
 
       ImGuiSeparator();
       if (ImGuiButton("Fechar", 100.0, 24.0)) {
+        closePalette = true;
+      }
+
+      if (closePalette) {
         ImGuiCloseCurrentPopup();
       }
       ImGuiEndPopup();
     }
   }
 
-  public void RenderGlobalSearch() {
+  public void RenderGlobalSearch(Window win) {
     if (this.showGlobalSearch) {
+      ImGuiSetBoolSlot(1, true);
       ImGuiOpenPopup("Busca Global em Arquivos");
+      this.searchFocusNeeded = true;
       this.showGlobalSearch = false;
     }
 
-    if (ImGuiBeginPopupModal("Busca Global em Arquivos")) {
+    if (ImGuiBeginPopupModalClosable("Busca Global em Arquivos", 1)) {
+      bool closeSearch = false;
+
+      // Atalho ESC ou clique no [X] fecha o modal
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(1)) {
+        closeSearch = true;
+      }
+
       ImGuiText("BUSCA GLOBAL NO PROJETO");
       ImGuiSeparator();
 
-      ImGuiSetKeyboardFocusHere();
-      ImGuiInputTextWithHint("##GlobalSearchInput", "Termo para buscar no projeto...", 1);
+      // Foco inicial automático apenas no primeiro frame de abertura
+      if (this.searchFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        this.searchFocusNeeded = false;
+      }
+
+      // Enter aciona a busca imediatamente (flag 32: EnterReturnsTrue)
+      bool enterPressed = ImGuiInputTextWithHintFlags("##GlobalSearchInput", "Termo para buscar no projeto... (Enter para buscar)", 1, 32);
       ImGuiSameLine();
-      if (ImGuiButton("Buscar", 80.0, 24.0)) {
+      bool searchClicked = ImGuiButton("Buscar", 80.0, 24.0);
+
+      if (enterPressed || searchClicked) {
         string q = ImGuiGetInputText(1);
         this.PerformGlobalSearch(q);
       }
+
       ImGuiSameLine();
       if (ImGuiButton("Fechar", 80.0, 24.0)) {
-        ImGuiCloseCurrentPopup();
+        closeSearch = true;
       }
 
       ImGuiTextDisabled("Resultados encontrados: " + toString(this.searchResults.Length));
@@ -595,15 +637,18 @@ public class IdeApp {
           string entryLine = this.searchResults[i];
           if (ImGuiButton(entryLine, -1.0, 22.0)) {
             this.NavigateToError(entryLine);
-            ImGuiCloseCurrentPopup();
+            closeSearch = true;
           }
         }
         if (this.searchResults.Length == 0) {
-          ImGuiTextDisabled("Digite um termo e clique em 'Buscar'.");
+          ImGuiTextDisabled("Digite um termo e pressione Enter ou clique em 'Buscar'.");
         }
       }
       ImGuiEndChild();
 
+      if (closeSearch) {
+        ImGuiCloseCurrentPopup();
+      }
       ImGuiEndPopup();
     }
   }
@@ -615,8 +660,8 @@ public class IdeApp {
     ImGuiDockSpaceOverViewport();
 
     // Renderizar Modais (Paleta de Comandos e Busca Global)
-    this.RenderCommandPalette();
-    this.RenderGlobalSearch();
+    this.RenderCommandPalette(win);
+    this.RenderGlobalSearch(win);
 
     // Menu Superior Principal
     if (ImGuiBeginMainMenuBar()) {

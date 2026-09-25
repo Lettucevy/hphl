@@ -72,10 +72,12 @@ extern "cimgui" bool Hphl_igGetBoolSlot(int slot);
 extern "cimgui" void Hphl_igSetBoolSlot(int slot, bool val);
 extern "cimgui" void Hphl_igOpenPopup(string str_id, int flags);
 extern "cimgui" bool Hphl_igBeginPopupModal(string name, int flags);
+extern "cimgui" bool Hphl_igBeginPopupModalClosable(string name, int slot, int flags);
 extern "cimgui" void Hphl_igEndPopup();
 extern "cimgui" void Hphl_igCloseCurrentPopup();
 extern "cimgui" void Hphl_igSetKeyboardFocusHere(int offset);
 extern "cimgui" bool Hphl_igIsItemClicked(int mouse_button);
+extern "cimgui" bool Hphl_igIsKeyPressed(int key, bool repeat);
 
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
@@ -276,6 +278,10 @@ public bool ImGuiInputTextWithHint(string label, string hint, int buf_id) {
   return Hphl_igInputTextWithHint(label, hint, buf_id, 0);
 }
 
+public bool ImGuiInputTextWithHintFlags(string label, string hint, int buf_id, int flags) {
+  return Hphl_igInputTextWithHint(label, hint, buf_id, flags);
+}
+
 public string ImGuiGetInputText(int buf_id) {
   return Hphl_igGetInputText(buf_id);
 }
@@ -304,6 +310,10 @@ public bool ImGuiBeginPopupModal(string name) {
   return Hphl_igBeginPopupModal(name, 0);
 }
 
+public bool ImGuiBeginPopupModalClosable(string name, int slot) {
+  return Hphl_igBeginPopupModalClosable(name, slot, 0);
+}
+
 public void ImGuiEndPopup() {
   Hphl_igEndPopup();
 }
@@ -318,6 +328,10 @@ public void ImGuiSetKeyboardFocusHere() {
 
 public bool ImGuiIsItemClicked() {
   return Hphl_igIsItemClicked(0);
+}
+
+public bool ImGuiIsKeyPressed(int key, bool repeat) {
+  return Hphl_igIsKeyPressed(key, repeat);
 }
 
 public bool ImGuiTreeNode(string label) {

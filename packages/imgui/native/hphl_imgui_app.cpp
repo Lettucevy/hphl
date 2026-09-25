@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "cimgui/imgui/imgui.h"
+#include "cimgui/imgui/imgui_internal.h"
 #include "cimgui/imgui/backends/imgui_impl_win32.h"
 #include "cimgui/imgui/backends/imgui_impl_dx11.h"
 #include "cimgui/imgui/backends/imgui_impl_vulkan.h"
@@ -735,12 +736,22 @@ __declspec(dllexport) bool Hphl_igBeginPopupModal(const char* name, int flags) {
     return ImGui::BeginPopupModal(name, NULL, flags);
 }
 
+__declspec(dllexport) bool Hphl_igBeginPopupModalClosable(const char* name, int slot, int flags) {
+    if (slot < 0 || slot >= 16) return ImGui::BeginPopupModal(name, NULL, flags);
+    return ImGui::BeginPopupModal(name, &g_BoolStates[slot], flags);
+}
+
 __declspec(dllexport) void Hphl_igEndPopup() {
     ImGui::EndPopup();
 }
 
 __declspec(dllexport) void Hphl_igCloseCurrentPopup() {
-    ImGui::CloseCurrentPopup();
+    ImGuiContext& g = *GImGui;
+    if (g.OpenPopupStack.Size > 0) {
+        ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true);
+    } else {
+        ImGui::CloseCurrentPopup();
+    }
 }
 
 __declspec(dllexport) void Hphl_igSetKeyboardFocusHere(int offset) {
@@ -749,6 +760,10 @@ __declspec(dllexport) void Hphl_igSetKeyboardFocusHere(int offset) {
 
 __declspec(dllexport) bool Hphl_igIsItemClicked(int mouse_button) {
     return ImGui::IsItemClicked(mouse_button);
+}
+
+__declspec(dllexport) bool Hphl_igIsKeyPressed(int key, bool repeat) {
+    return ImGui::IsKeyPressed((ImGuiKey)key, repeat);
 }
 
 #ifdef __cplusplus
