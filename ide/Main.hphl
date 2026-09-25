@@ -23,7 +23,7 @@ void Main() {
     if (curW > 0 && curH > 0 && (curW != renderer.width || curH != renderer.height)) {
       renderer.Resize(curW, curH);
     }
-    ui.BeginFrame(win.input.mouseX, win.input.mouseY, win.input.mouseLeft);
+    ui.BeginFrame(win.input.mouseX, win.input.mouseY, win.input.mouseLeft, win.input.scrollDelta);
 
     app.Render(win, ui);
 

@@ -12,6 +12,10 @@ public class DrawList {
   public int maxVertices;
   public int maxIndices;
 
+  public bool hasClip;
+  public Vec2 clipMin;
+  public Vec2 clipMax;
+
   public DrawList() {
     this.maxVertices = 262144;
     this.maxIndices = 786432;
@@ -19,11 +23,25 @@ public class DrawList {
     this.idxBuffer = mem_alloc(this.maxIndices * 4);   // 4 bytes por índice
     this.vtxCount = 0;
     this.idxCount = 0;
+    this.hasClip = false;
+    this.clipMin = new Vec2(0.0, 0.0);
+    this.clipMax = new Vec2(0.0, 0.0);
   }
 
   public void Clear() {
     this.vtxCount = 0;
     this.idxCount = 0;
+    this.hasClip = false;
+  }
+
+  public void PushClipRect(Vec2 min, Vec2 max) {
+    this.hasClip = true;
+    this.clipMin = min;
+    this.clipMax = max;
+  }
+
+  public void PopClipRect() {
+    this.hasClip = false;
   }
 
   public void EnsureCapacity(int neededVtx, int neededIdx) {
@@ -63,13 +81,26 @@ public class DrawList {
   }
 
   public void AddRectFilled(Vec2 min, Vec2 max, Color col) {
+    double rx0 = min.x;
+    double ry0 = min.y;
+    double rx1 = max.x;
+    double ry1 = max.y;
+
+    if (this.hasClip) {
+      if (rx0 < this.clipMin.x) rx0 = this.clipMin.x;
+      if (ry0 < this.clipMin.y) ry0 = this.clipMin.y;
+      if (rx1 > this.clipMax.x) rx1 = this.clipMax.x;
+      if (ry1 > this.clipMax.y) ry1 = this.clipMax.y;
+      if (rx0 >= rx1 || ry0 >= ry1) return;
+    }
+
     this.EnsureCapacity(4, 6);
     if (this.vtxCount + 4 > this.maxVertices || this.idxCount + 6 > this.maxIndices) return;
     int c = col.PackABGR();
-    int i0 = this.AddVertex(min.x, min.y, 0.0, 0.0, c);
-    int i1 = this.AddVertex(max.x, min.y, 1.0, 0.0, c);
-    int i2 = this.AddVertex(max.x, max.y, 1.0, 1.0, c);
-    int i3 = this.AddVertex(min.x, max.y, 0.0, 1.0, c);
+    int i0 = this.AddVertex(rx0, ry0, 0.0, 0.0, c);
+    int i1 = this.AddVertex(rx1, ry0, 1.0, 0.0, c);
+    int i2 = this.AddVertex(rx1, ry1, 1.0, 1.0, c);
+    int i3 = this.AddVertex(rx0, ry1, 0.0, 1.0, c);
 
     this.AddIndex(i0);
     this.AddIndex(i1);

@@ -105,6 +105,16 @@ public class IdeApp {
     return "hphlc.exe";
   }
 
+  public string GetIncludeFlags() {
+    string flags = "";
+    if (file_exists("packages")) flags = flags + " -I packages";
+    if (file_exists("..\\packages")) flags = flags + " -I ..\\packages";
+    if (file_exists("C:\\Projetos\\HPHL\\packages")) flags = flags + " -I C:\\Projetos\\HPHL\\packages";
+    if (file_exists("..")) flags = flags + " -I ..";
+    if (file_exists("C:\\Projetos\\HPHL")) flags = flags + " -I C:\\Projetos\\HPHL";
+    return flags;
+  }
+
   public bool BuildProject() {
     string targetFile = "main.hphl";
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
@@ -122,11 +132,25 @@ public class IdeApp {
     }
 
     string comp = this.GetCompilerPath();
+    string incFlags = this.GetIncludeFlags();
     string outExe = "output_run.exe";
-    string cmd = comp + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\"";
-    this.consoleOutput.Add("> " + cmd);
+    string logFile = "ide_build.log";
+    string cmd = comp + incFlags + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\" > \"" + logFile + "\" 2>&1";
+
+    this.consoleOutput.Add("> " + comp + incFlags + " --backend llvm -O2 " + targetFile + " -o " + outExe);
     this.statusMessage = "Compilando " + targetFile + "...";
     int rc = system(cmd);
+
+    if (file_exists(logFile)) {
+      list<string> logLines = read_lines(logFile);
+      for (int i = 0; i < logLines.Length; i++) {
+        string ll = logLines[i];
+        if (str_len(ll) > 0) {
+          this.consoleOutput.Add(ll);
+        }
+      }
+    }
+
     if (rc == 0) {
       this.consoleOutput.Add("[Sucesso] Compilado sem erros (exit code 0). Gerado: " + outExe);
       this.statusMessage = "Build concluído com sucesso!";
@@ -151,7 +175,21 @@ public class IdeApp {
     }
     this.consoleOutput.Add("> Executando " + exePath + "...");
     this.statusMessage = "Executando " + exePath + "...";
-    int rc = system(exePath);
+
+    string runLog = "ide_run.log";
+    string runCmd = "\"" + exePath + "\" > \"" + runLog + "\" 2>&1";
+    int rc = system(runCmd);
+
+    if (file_exists(runLog)) {
+      list<string> runLines = read_lines(runLog);
+      for (int i = 0; i < runLines.Length; i++) {
+        string rl = runLines[i];
+        if (str_len(rl) > 0) {
+          this.consoleOutput.Add(rl);
+        }
+      }
+    }
+
     this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + "]");
     this.statusMessage = "Execução finalizada.";
   }
@@ -286,6 +324,11 @@ public class IdeApp {
     }
     if (MenuItem(ui, "Executar (F5)")) {
       this.RunProject();
+    }
+    if (MenuItem(ui, "Limpar Console")) {
+      list<string> clr;
+      this.consoleOutput = clr;
+      this.statusMessage = "Console limpo.";
     }
     EndMenuBar(ui);
 

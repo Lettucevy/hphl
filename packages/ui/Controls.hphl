@@ -117,6 +117,13 @@ public double SliderFloat(UIContext ctx, string label, double val, double minVal
     ctx.activeId = id;
   }
 
+  if (hovered && ctx.scrollDelta != 0.0) {
+    double step = (maxVal - minVal) * 0.02 * ctx.scrollDelta;
+    newVal += step;
+    if (newVal < minVal) newVal = minVal;
+    if (newVal > maxVal) newVal = maxVal;
+  }
+
   if (ctx.activeId == id) {
     if (ctx.mouseDown) {
       double frac = (ctx.mouseX - min.x) / w;

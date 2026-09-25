@@ -6,6 +6,13 @@ import ui.Font;
 import ui.Context;
 
 public bool BeginWindow(UIContext ctx, string title, double x, double y, double w, double h) {
+  int id = ctx.NextId();
+  ctx.currentPanelId = id;
+  ctx.panelX = x;
+  ctx.panelY = y;
+  ctx.panelW = w;
+  ctx.panelH = h;
+
   Vec2 min = new Vec2(x, y);
   Vec2 max = new Vec2(x + w, y + h);
 
@@ -24,11 +31,26 @@ public bool BeginWindow(UIContext ctx, string title, double x, double y, double 
   Vec2 tpos = new Vec2(headMin.x + 8.0, headMin.y + 6.0);
   ctx.drawList.AddText(tpos, title, ctx.style.text, 1.0);
 
+  // Scroll com a roda do mouse quando o ponteiro estiver sobre a janela
+  double currentScroll = ctx.GetScroll(id);
+  double maxScroll = ctx.GetScrollMax(id);
+
+  if (ctx.IsHovered(min, max) && ctx.scrollDelta != 0.0) {
+    currentScroll -= ctx.scrollDelta * 24.0;
+  }
+  if (currentScroll < 0.0) currentScroll = 0.0;
+  if (maxScroll > 0.0 && currentScroll > maxScroll) currentScroll = maxScroll;
+  ctx.SetScroll(id, currentScroll);
+  ctx.panelScrollY = currentScroll;
+
+  // Clip rect para o conteúdo interno da janela
+  ctx.drawList.PushClipRect(new Vec2(x + 1.0, y + headerH + 1.0), new Vec2(x + w - 1.0, y + h - 1.0));
+
   // Configura cursor para o conteúdo
   ctx.startX = x + ctx.style.windowPadding.x;
   ctx.startY = y + headerH + ctx.style.windowPadding.y;
   ctx.cursor.x = ctx.startX;
-  ctx.cursor.y = ctx.startY;
+  ctx.cursor.y = ctx.startY - currentScroll;
   ctx.windowWidth = w - ctx.style.windowPadding.x * 2.0;
   ctx.windowHeight = h - headerH - ctx.style.windowPadding.y * 2.0;
 
@@ -36,25 +58,139 @@ public bool BeginWindow(UIContext ctx, string title, double x, double y, double 
 }
 
 public void EndWindow(UIContext ctx) {
-  // Conclui layout da janela atual
+  int id = ctx.currentPanelId;
+  double currentScroll = ctx.panelScrollY;
+  double contentBottom = ctx.cursor.y + currentScroll;
+  double totalContentH = contentBottom - ctx.startY;
+  double visibleH = ctx.panelH - 22.0 - ctx.style.windowPadding.y * 2.0;
+
+  double maxScroll = totalContentH - visibleH;
+  if (maxScroll < 0.0) maxScroll = 0.0;
+  ctx.SetScrollMax(id, maxScroll);
+
+  ctx.drawList.PopClipRect();
+
+  // Scrollbar vertical embutida por default
+  if (maxScroll > 0.0) {
+    double sbW = 8.0;
+    double sbX = ctx.panelX + ctx.panelW - sbW - 2.0;
+    double trackY = ctx.panelY + 24.0;
+    double trackH = ctx.panelH - 26.0;
+
+    ctx.drawList.AddRectFilled(new Vec2(sbX, trackY), new Vec2(sbX + sbW, trackY + trackH), new Color(0.12, 0.12, 0.14, 0.8));
+
+    double ratio = visibleH / totalContentH;
+    if (ratio > 1.0) ratio = 1.0;
+    double thumbH = trackH * ratio;
+    if (thumbH < 16.0) thumbH = 16.0;
+
+    double progress = currentScroll / maxScroll;
+    if (progress < 0.0) progress = 0.0;
+    if (progress > 1.0) progress = 1.0;
+
+    double thumbY = trackY + progress * (trackH - thumbH);
+    Vec2 tbMin = new Vec2(sbX + 1.0, thumbY);
+    Vec2 tbMax = new Vec2(sbX + sbW - 1.0, thumbY + thumbH);
+
+    bool isHover = ctx.IsHovered(tbMin, tbMax);
+    ctx.drawList.AddRectFilled(tbMin, tbMax, isHover ? ctx.style.buttonHovered : ctx.style.buttonBg);
+
+    if (ctx.mouseDown && ctx.IsHovered(new Vec2(sbX - 4.0, trackY), new Vec2(sbX + sbW + 4.0, trackY + trackH))) {
+      double clickRel = (ctx.mouseY - trackY - thumbH * 0.5) / (trackH - thumbH);
+      if (clickRel < 0.0) clickRel = 0.0;
+      if (clickRel > 1.0) clickRel = 1.0;
+      ctx.SetScroll(id, clickRel * maxScroll);
+    }
+  }
 }
 
 public void BeginPanel(UIContext ctx, double x, double y, double w, double h) {
+  int id = ctx.NextId();
+  ctx.currentPanelId = id;
+  ctx.panelX = x;
+  ctx.panelY = y;
+  ctx.panelW = w;
+  ctx.panelH = h;
+
   Vec2 min = new Vec2(x, y);
   Vec2 max = new Vec2(x + w, y + h);
 
+  // Fundo e borda do painel
   ctx.drawList.AddRectFilled(min, max, ctx.style.panelBg);
   ctx.drawList.AddRect(min, max, ctx.style.border, 1.0);
+
+  // Scroll com a roda do mouse quando o ponteiro estiver sobre o painel
+  double currentScroll = ctx.GetScroll(id);
+  double maxScroll = ctx.GetScrollMax(id);
+
+  if (ctx.IsHovered(min, max) && ctx.scrollDelta != 0.0) {
+    currentScroll -= ctx.scrollDelta * 24.0;
+  }
+  if (currentScroll < 0.0) currentScroll = 0.0;
+  if (maxScroll > 0.0 && currentScroll > maxScroll) currentScroll = maxScroll;
+  ctx.SetScroll(id, currentScroll);
+  ctx.panelScrollY = currentScroll;
+
+  // Clip rect para o conteúdo interno do painel (não vazar para fora)
+  ctx.drawList.PushClipRect(new Vec2(x + 1.0, y + 1.0), new Vec2(x + w - 1.0, y + h - 1.0));
 
   ctx.startX = x + ctx.style.windowPadding.x;
   ctx.startY = y + ctx.style.windowPadding.y;
   ctx.cursor.x = ctx.startX;
-  ctx.cursor.y = ctx.startY;
+  ctx.cursor.y = ctx.startY - currentScroll;
   ctx.windowWidth = w - ctx.style.windowPadding.x * 2.0;
   ctx.windowHeight = h - ctx.style.windowPadding.y * 2.0;
 }
 
 public void EndPanel(UIContext ctx) {
+  int id = ctx.currentPanelId;
+  double currentScroll = ctx.panelScrollY;
+  double contentBottom = ctx.cursor.y + currentScroll;
+  double totalContentH = contentBottom - ctx.startY;
+  double visibleH = ctx.panelH - ctx.style.windowPadding.y * 2.0;
+
+  double maxScroll = totalContentH - visibleH;
+  if (maxScroll < 0.0) maxScroll = 0.0;
+  ctx.SetScrollMax(id, maxScroll);
+
+  // Remove o clip para desenhar a scrollbar na borda direita
+  ctx.drawList.PopClipRect();
+
+  // Scrollbar vertical embutida por default
+  if (maxScroll > 0.0) {
+    double sbW = 8.0;
+    double sbX = ctx.panelX + ctx.panelW - sbW - 2.0;
+    double trackY = ctx.panelY + 2.0;
+    double trackH = ctx.panelH - 4.0;
+
+    // Track
+    ctx.drawList.AddRectFilled(new Vec2(sbX, trackY), new Vec2(sbX + sbW, trackY + trackH), new Color(0.12, 0.12, 0.14, 0.8));
+
+    // Thumb proporcional
+    double ratio = visibleH / totalContentH;
+    if (ratio > 1.0) ratio = 1.0;
+    double thumbH = trackH * ratio;
+    if (thumbH < 16.0) thumbH = 16.0;
+
+    double progress = currentScroll / maxScroll;
+    if (progress < 0.0) progress = 0.0;
+    if (progress > 1.0) progress = 1.0;
+
+    double thumbY = trackY + progress * (trackH - thumbH);
+    Vec2 tbMin = new Vec2(sbX + 1.0, thumbY);
+    Vec2 tbMax = new Vec2(sbX + sbW - 1.0, thumbY + thumbH);
+
+    bool isHover = ctx.IsHovered(tbMin, tbMax);
+    ctx.drawList.AddRectFilled(tbMin, tbMax, isHover ? ctx.style.buttonHovered : ctx.style.buttonBg);
+
+    // Arrastar barra com clique do mouse
+    if (ctx.mouseDown && ctx.IsHovered(new Vec2(sbX - 4.0, trackY), new Vec2(sbX + sbW + 4.0, trackY + trackH))) {
+      double clickRel = (ctx.mouseY - trackY - thumbH * 0.5) / (trackH - thumbH);
+      if (clickRel < 0.0) clickRel = 0.0;
+      if (clickRel > 1.0) clickRel = 1.0;
+      ctx.SetScroll(id, clickRel * maxScroll);
+    }
+  }
 }
 
 public void BeginMenuBar(UIContext ctx, double width) {
