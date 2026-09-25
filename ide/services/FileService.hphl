@@ -3,30 +3,45 @@ module ide.services.FileService;
 public class FileService {
   public FileService() {}
 
+  public bool IsSupportedFile(string name) {
+    return ends_with(name, ".hphl") || ends_with(name, ".hpkg") || ends_with(name, ".json") ||
+           ends_with(name, ".toml") || ends_with(name, ".s") || ends_with(name, ".ll") ||
+           ends_with(name, ".md") || ends_with(name, ".txt") || ends_with(name, ".c") ||
+           ends_with(name, ".cpp") || ends_with(name, ".h") || ends_with(name, ".bat") ||
+           ends_with(name, ".ps1");
+  }
+
   public list<string> ScanDirectory(string rootDir) {
     list<string> files;
-    if (!file_exists(rootDir)) {
-      files.Add("main.hphl");
-      return files;
-    }
-
     list<string> entries = list_dir(rootDir);
     for (int i = 0; i < entries.Length; i++) {
       string entry = entries[i];
-      if (entry == "." || entry == ".." || entry == ".git" || entry == ".vs") {
+      if (entry == "." || entry == ".." || entry == ".git" || entry == ".vs" || entry == "bin" || entry == "obj" || entry == ".vscode") {
         continue;
       }
-      string fullPath = rootDir == "." ? entry : (rootDir + "/" + entry);
-      if (ends_with(entry, ".hphl") || ends_with(entry, ".hpkg") || ends_with(entry, ".json") || ends_with(entry, ".toml") || ends_with(entry, ".s") || ends_with(entry, ".ll") || ends_with(entry, ".md")) {
+      string fullPath = rootDir == "." ? entry : (rootDir + "\\" + entry);
+      if (this.IsSupportedFile(entry)) {
         files.Add(fullPath);
       } else {
-        // Se for subdiretório conhecido ou se existir conteúdo interno
-        if (!contains(entry, ".") && file_exists(fullPath)) {
-          list<string> subEntries = list_dir(fullPath);
-          for (int s = 0; s < subEntries.Length; s++) {
-            string se = subEntries[s];
-            if (ends_with(se, ".hphl") || ends_with(se, ".hpkg") || ends_with(se, ".json") || ends_with(se, ".toml") || ends_with(se, ".s") || ends_with(se, ".ll") || ends_with(se, ".md")) {
-              files.Add(fullPath + "/" + se);
+        // Tentar listar como subdiretório (nível 1)
+        list<string> subEntries = list_dir(fullPath);
+        for (int s = 0; s < subEntries.Length; s++) {
+          string se = subEntries[s];
+          if (se != "." && se != ".." && se != ".git" && se != ".vs" && se != "bin" && se != "obj") {
+            string subPath = fullPath + "\\" + se;
+            if (this.IsSupportedFile(se)) {
+              files.Add(subPath);
+            } else {
+              // Tentar listar como subdiretório (nível 2)
+              list<string> sub2 = list_dir(subPath);
+              for (int k = 0; k < sub2.Length; k++) {
+                string se2 = sub2[k];
+                if (se2 != "." && se2 != ".." && se2 != ".git") {
+                  if (this.IsSupportedFile(se2)) {
+                    files.Add(subPath + "\\" + se2);
+                  }
+                }
+              }
             }
           }
         }
@@ -34,7 +49,10 @@ public class FileService {
     }
 
     if (files.Length == 0) {
-      files.Add(rootDir == "." ? "main.hphl" : (rootDir + "/main.hphl"));
+      string defMain = rootDir == "." ? "main.hphl" : (rootDir + "\\main.hphl");
+      if (file_exists(defMain)) {
+        files.Add(defMain);
+      }
     }
     return files;
   }

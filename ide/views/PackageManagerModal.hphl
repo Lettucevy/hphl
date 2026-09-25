@@ -10,18 +10,18 @@ public class PackageManagerModal {
   public void Render(IdeViewModel vm, Window win) {
     if (vm.showPackageManager) {
       ImGuiSetBoolSlot(6, true);
-      ImGuiOpenPopup("Gerenciador de Pacotes HP-HL");
+      ImGuiOpenPopup(vm.i18n.T("pkg_title"));
       vm.showPackageManager = false;
     }
 
-    if (ImGuiBeginPopupModalClosable("Gerenciador de Pacotes HP-HL", 6)) {
+    if (ImGuiBeginPopupModalClosable(vm.i18n.T("pkg_title"), 6)) {
       bool closePkg = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(6)) {
         closePkg = true;
       }
 
-      ImGuiText("GERENCIADOR DE PACOTES & BIBLIOTECAS HP-HL");
-      ImGuiTextDisabled("Pacotes nativos disponíveis e instalados em packages/:");
+      ImGuiText(vm.i18n.T("pkg_title"));
+      ImGuiTextDisabled(vm.i18n.T("pkg_desc"));
       ImGuiSeparator();
 
       if (ImGuiBeginChild("InstalledPkgList", 540.0, 180.0, true)) {
@@ -40,13 +40,13 @@ public class PackageManagerModal {
       ImGuiEndChild();
 
       ImGuiSeparator();
-      if (ImGuiButton("Sincronizar Pacotes", 160.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_sync_pkgs"), 160.0, 28.0)) {
         vm.statusMessage = "Sincronizando dependências do ecossistema HP-HL...";
         vm.consoleOutput.Add("> hphlc install: pacotes em packages/ verificados com sucesso.");
         vm.autoScrollTerminal = true;
       }
       ImGuiSameLine();
-      if (ImGuiButton("Fechar", 100.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_close"), 100.0, 28.0)) {
         closePkg = true;
       }
 

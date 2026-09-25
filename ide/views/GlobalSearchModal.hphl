@@ -10,19 +10,19 @@ public class GlobalSearchModal {
   public void Render(IdeViewModel vm, Window win) {
     if (vm.showGlobalSearch) {
       ImGuiSetBoolSlot(1, true);
-      ImGuiOpenPopup("Busca Global em Arquivos");
+      ImGuiOpenPopup(vm.i18n.T("act_global_find"));
       ImGuiSetInputText(1, "");
       vm.searchFocusNeeded = true;
       vm.showGlobalSearch = false;
     }
 
-    if (ImGuiBeginPopupModalClosable("Busca Global em Arquivos", 1)) {
+    if (ImGuiBeginPopupModalClosable(vm.i18n.T("act_global_find"), 1)) {
       bool closeSearch = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(1)) {
         closeSearch = true;
       }
 
-      ImGuiText("BUSCA GLOBAL NO PROJETO ATUAL");
+      ImGuiText(vm.i18n.T("act_global_find"));
       ImGuiSeparator();
 
       if (vm.searchFocusNeeded) {

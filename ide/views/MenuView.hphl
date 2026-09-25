@@ -52,37 +52,37 @@ public class MenuView {
           if (ImGuiMenuItemShortcut(vm.i18n.T("act_undo"), "Ctrl+Z")) curTab.editor.Undo();
           if (ImGuiMenuItemShortcut(vm.i18n.T("act_redo"), "Ctrl+Y")) curTab.editor.Redo();
           ImGuiSeparator();
-          if (ImGuiMenuItemShortcut("Recortar", "Ctrl+X")) curTab.editor.Cut();
-          if (ImGuiMenuItemShortcut("Copiar", "Ctrl+C")) curTab.editor.Copy();
-          if (ImGuiMenuItemShortcut("Colar", "Ctrl+V")) curTab.editor.Paste();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_cut"), "Ctrl+X")) curTab.editor.Cut();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_copy"), "Ctrl+C")) curTab.editor.Copy();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_paste"), "Ctrl+V")) curTab.editor.Paste();
           ImGuiSeparator();
-          if (ImGuiMenuItemShortcut("Selecionar Tudo", "Ctrl+A")) curTab.editor.SelectAll();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_select_all"), "Ctrl+A")) curTab.editor.SelectAll();
         }
         ImGuiEndMenu();
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_run"))) {
-        if (ImGuiMenuItemShortcut("Compilar", "F7")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_compile"), "F7")) {
           vm.BuildProject();
         }
-        if (ImGuiMenuItemShortcut("Executar (Integrado)", "F5")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_run"), "F5")) {
           vm.RunProject();
         }
-        if (ImGuiMenuItemShortcut("Executar (Console Externo)", "Ctrl+F5")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_run_ext"), "Ctrl+F5")) {
           vm.RunExternal();
         }
-        if (ImGuiMenuItemShortcut("Alternar Breakpoint", "F9")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_toggle_bp"), "F9")) {
           vm.ToggleActiveBreakpoint();
         }
         ImGuiSeparator();
-        if (ImGuiMenuItemShortcut("Desassembly x64", "Ctrl+D")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_disasm"), "Ctrl+D")) {
           vm.ViewDisassembly();
         }
-        if (ImGuiMenuItem("LLVM IR (.ll)")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_llvm_ir"))) {
           vm.ViewLlvmIr();
         }
         ImGuiSeparator();
-        if (ImGuiMenuItem("Limpar Terminal")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_clean_term"))) {
           list<string> emptyCo;
           vm.consoleOutput = emptyCo;
         }
@@ -90,33 +90,33 @@ public class MenuView {
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_options"))) {
-        if (ImGuiMenuItemShortcut("Preferências...", "Ctrl+,")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_prefs"), "Ctrl+,")) {
           vm.showPreferences = true;
         }
-        if (ImGuiMenuItem("Gerenciador de Pacotes...")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_package_mgr"))) {
           vm.showPackageManager = true;
         }
         ImGuiSeparator();
-        string b1 = "Backend: LLVM AOT" + (vm.project.backend == "llvm" ? " [Ativo]" : "");
+        string b1 = "Backend: LLVM AOT" + (vm.project.backend == "llvm" ? " [OK]" : "");
         if (ImGuiMenuItem(b1)) vm.project.backend = "llvm";
-        string b2 = "Backend: x64 Nativo" + (vm.project.backend == "x64" ? " [Ativo]" : "");
+        string b2 = "Backend: x64 Nativo" + (vm.project.backend == "x64" ? " [OK]" : "");
         if (ImGuiMenuItem(b2)) vm.project.backend = "x64";
         ImGuiSeparator();
-        string o0 = "Otimização: -O0" + (vm.project.optimization == 0 ? " [Ativo]" : "");
+        string o0 = "Otimização: -O0" + (vm.project.optimization == 0 ? " [OK]" : "");
         if (ImGuiMenuItem(o0)) vm.project.optimization = 0;
-        string o1 = "Otimização: -O1" + (vm.project.optimization == 1 ? " [Ativo]" : "");
+        string o1 = "Otimização: -O1" + (vm.project.optimization == 1 ? " [OK]" : "");
         if (ImGuiMenuItem(o1)) vm.project.optimization = 1;
-        string o2 = "Otimização: -O2" + (vm.project.optimization == 2 ? " [Ativo]" : "");
+        string o2 = "Otimização: -O2" + (vm.project.optimization == 2 ? " [OK]" : "");
         if (ImGuiMenuItem(o2)) vm.project.optimization = 2;
-        string o3 = "Otimização: -O3" + (vm.project.optimization == 3 ? " [Ativo]" : "");
+        string o3 = "Otimização: -O3" + (vm.project.optimization == 3 ? " [OK]" : "");
         if (ImGuiMenuItem(o3)) vm.project.optimization = 3;
         ImGuiEndMenu();
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_window"))) {
-        if (ImGuiMenuItem("Restaurar Layout Padrão")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_restore_layout"))) {
           ImGuiResetDockLayout();
-          vm.statusMessage = "Layout padrão restaurado.";
+          vm.statusMessage = "Layout restaurado.";
         }
         ImGuiSeparator();
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_cmd_palette"), "Ctrl+Shift+P")) {
@@ -129,7 +129,7 @@ public class MenuView {
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_help"))) {
-        if (ImGuiMenuItem("Sobre o HP-HL Studio")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_about"))) {
           vm.consoleOutput.Add("[HP-HL] High Performance Hardware Language v2.0 / Studio v3.0");
           vm.consoleOutput.Add("[HP-HL] Vulkan 1.3 + Dear ImGui + LLVM AOT / x64 Backend.");
           vm.autoScrollTerminal = true;

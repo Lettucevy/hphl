@@ -8,27 +8,28 @@ public class BottomPanelView {
   public BottomPanelView() {}
 
   public void Render(IdeViewModel vm) {
-    if (ImGuiBegin("Terminal")) {
+    if (ImGuiBegin(vm.i18n.T("pnl_terminal"))) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
-        string termTitle = ICON_TERMINAL() + " Terminal";
+        string termTitle = ICON_TERMINAL() + " " + vm.i18n.T("pnl_terminal");
         if (Hphl_igBeginTabItem(termTitle, null, 0)) {
           vm.bottomTab = 0;
           Hphl_igEndTabItem();
         }
 
-        string probTitle = ICON_ERROR() + " Problemas (" + toString(vm.diagnostics.Length) + ")";
+        string probTitle = ICON_ERROR() + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")";
         if (Hphl_igBeginTabItem(probTitle, null, 0)) {
           vm.bottomTab = 1;
           Hphl_igEndTabItem();
         }
 
-        string debugTitle = ICON_BUG() + " Depurador (" + toString(vm.debug.breakpoints.Length) + ")";
+        string debugTitle = ICON_BUG() + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")";
         if (Hphl_igBeginTabItem(debugTitle, null, 0)) {
           vm.bottomTab = 2;
           Hphl_igEndTabItem();
         }
 
-        string gitTitle = ICON_GIT() + " Git (" + toString(vm.git.modifiedFiles.Length + vm.git.untrackedFiles.Length) + ")";
+        int gitCount = vm.git.modifiedFiles.Length + vm.git.untrackedFiles.Length + vm.git.stagedFiles.Length;
+        string gitTitle = ICON_GIT() + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")";
         if (Hphl_igBeginTabItem(gitTitle, null, 0)) {
           vm.bottomTab = 3;
           Hphl_igEndTabItem();
@@ -39,16 +40,16 @@ public class BottomPanelView {
 
       if (vm.bottomTab == 0) {
         // Tab 0: Terminal Integrado
-        if (ImGuiSmallButton("Limpar Terminal")) {
+        if (ImGuiSmallButton(vm.i18n.T("act_clean_term"))) {
           list<string> emptyCo;
           vm.consoleOutput = emptyCo;
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Console Externo")) {
+        if (ImGuiSmallButton(vm.i18n.T("act_run_ext"))) {
           vm.RunExternal();
         }
         ImGuiSameLine();
-        ImGuiTextDisabled("Linhas: " + toString(vm.consoleOutput.Length));
+        ImGuiTextDisabled(vm.i18n.T("lbl_lines") + ": " + toString(vm.consoleOutput.Length));
         ImGuiSeparator();
 
         if (ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false)) {
@@ -85,10 +86,10 @@ public class BottomPanelView {
         // Tab 1: Problemas e Diagnósticos
         if (vm.diagnostics.Length == 0) {
           ImGuiSpacing();
-          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Nenhum erro ou aviso detectado.");
-          ImGuiTextDisabled("O código compilou limpo. Pressione F7 para verificar o projeto.");
+          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("lbl_no_problems"));
+          ImGuiTextDisabled(vm.i18n.T("lbl_clean_build"));
         } else {
-          ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + toString(vm.diagnostics.Length) + " diagnósticos encontrados:");
+          ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_found"));
           ImGuiSeparator();
           if (ImGuiBeginChild("ProblemsScrollArea", 0.0, 0.0, false)) {
             for (int p = 0; p < vm.diagnostics.Length; p++) {
@@ -108,34 +109,27 @@ public class BottomPanelView {
         }
       } else if (vm.bottomTab == 2) {
         // Tab 2: Ferramentas de Depuração
-        ImGuiTextColored(0.95, 0.6, 0.2, 1.0, ICON_BUG() + " PAINEL DE DEPURAÇÃO HP-HL");
+        ImGuiTextColored(0.95, 0.6, 0.2, 1.0, ICON_BUG() + " " + vm.i18n.T("lbl_debug_panel"));
         ImGuiSeparator();
 
-        if (ImGuiSmallButton("Alternar Breakpoint no Cursor [F9]")) {
+        if (ImGuiSmallButton(vm.i18n.T("btn_toggle_bp"))) {
           vm.ToggleActiveBreakpoint();
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Limpar Todos os Breakpoints")) {
+        if (ImGuiSmallButton(vm.i18n.T("btn_clear_bps"))) {
           list<string> emptyBp;
           vm.debug.breakpoints = emptyBp;
-          for (int t = 0; t < vm.tabs.Length; t++) {
-            // Limpar marcadores
-          }
           vm.statusMessage = "Breakpoints limpos.";
         }
 
         ImGuiSeparator();
-        ImGuiText("Breakpoints Ativos (" + toString(vm.debug.breakpoints.Length) + "):");
+        ImGuiText(vm.i18n.T("lbl_active_bps") + " (" + toString(vm.debug.breakpoints.Length) + "):");
         if (vm.debug.breakpoints.Length == 0) {
-          ImGuiTextDisabled("Nenhum breakpoint registrado. Use F9 no editor ou clique no botão acima.");
+          ImGuiTextDisabled(vm.i18n.T("lbl_no_bps"));
         } else {
           if (ImGuiBeginChild("BreakpointsList", 0.0, 100.0, true)) {
             for (int b = 0; b < vm.debug.breakpoints.Length; b++) {
               string bp = vm.debug.breakpoints[b];
-              if (ImGuiSmallButton("Remover##" + toString(b))) {
-                // Remover
-              }
-              ImGuiSameLine();
               if (ImGuiSelectable(bp, false)) {
                 vm.NavigateToLine(bp);
               }
@@ -145,55 +139,64 @@ public class BottomPanelView {
         }
 
         ImGuiSeparator();
-        ImGuiText("Inspeção de Variáveis & Estado de Execução:");
-        ImGuiTextDisabled("Status: Pronto para depuração nativa (x64 / LLVM AOT).");
+        ImGuiText(vm.i18n.T("lbl_var_inspect"));
+        ImGuiTextDisabled(vm.i18n.T("lbl_dbg_ready"));
       } else if (vm.bottomTab == 3) {
         // Tab 3: Version Control (Git)
-        ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
-        ImGuiText(ICON_GIT() + " CONTROLE DE VERSÃO (GIT) — Branch: " + vm.git.branch);
-        ImGuiPopTextColor();
-        ImGuiSameLine();
-        if (ImGuiSmallButton("Atualizar Status")) {
-          vm.git = vm.gitService.RefreshStatus(vm.project.rootPath);
-          vm.statusMessage = "Status do Git atualizado.";
-        }
-        ImGuiSeparator();
-
-        ImGuiText("Arquivos Modificados (" + toString(vm.git.modifiedFiles.Length) + "):");
-        for (int m = 0; m < vm.git.modifiedFiles.Length; m++) {
-          string mf = vm.git.modifiedFiles[m];
-          ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
-          if (ImGuiSelectable("  [M] " + mf, false)) {
-            vm.OpenFile(mf);
-          }
+        if (!vm.git.isRepo) {
+          ImGuiSpacing();
+          ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
+          ImGuiText(ICON_GIT() + " " + vm.i18n.T("lbl_git_panel"));
           ImGuiPopTextColor();
-        }
-
-        ImGuiText("Arquivos Não Rastreados (" + toString(vm.git.untrackedFiles.Length) + "):");
-        for (int u = 0; u < vm.git.untrackedFiles.Length; u++) {
-          string uf = vm.git.untrackedFiles[u];
-          ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-          if (ImGuiSelectable("  [?] " + uf, false)) {
-            vm.OpenFile(uf);
+          ImGuiSeparator();
+          ImGuiSpacing();
+          ImGuiTextDisabled(vm.i18n.T("lbl_git_not_init"));
+          ImGuiSpacing();
+          if (ImGuiButton(ICON_GIT() + " " + vm.i18n.T("btn_git_init"), 240.0, 30.0)) {
+            vm.InitGitRepo();
           }
+        } else {
+          ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
+          ImGuiText(ICON_GIT() + " " + vm.i18n.T("lbl_git_panel") + " — " + vm.i18n.T("lbl_git_branch") + " " + vm.git.branch);
           ImGuiPopTextColor();
-        }
+          ImGuiSameLine();
+          if (ImGuiSmallButton(ICON_REFRESH() + " " + vm.i18n.T("btn_refresh_status"))) {
+            vm.RefreshProjectFiles();
+            vm.statusMessage = "Status do Git atualizado.";
+          }
+          ImGuiSeparator();
 
-        ImGuiSeparator();
-        ImGuiText("Mensagem de Commit:");
-        ImGuiInputTextWithHint("##GitCommitMsg", "Descreva suas alterações...", 8);
-        ImGuiSameLine();
-        if (ImGuiButton("Commit [Ctrl+Enter]", 140.0, 26.0)) {
-          string msg = ImGuiGetInputText(8);
-          if (str_len(msg) > 0) {
-            int rc = vm.gitService.Commit(msg);
-            if (rc == 0) {
-              vm.statusMessage = "Commit realizado com sucesso!";
-              vm.consoleOutput.Add("> [Git] Commit efetuado: " + msg);
+          ImGuiText(vm.i18n.T("lbl_modified_files") + " (" + toString(vm.git.modifiedFiles.Length) + "):");
+          for (int m = 0; m < vm.git.modifiedFiles.Length; m++) {
+            string mf = vm.git.modifiedFiles[m];
+            ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
+            if (ImGuiSelectable("  [M] " + mf, false)) {
+              string openPath = vm.project.rootPath == "." ? mf : (vm.project.rootPath + "\\" + mf);
+              vm.OpenFile(openPath);
+            }
+            ImGuiPopTextColor();
+          }
+
+          ImGuiText(vm.i18n.T("lbl_untracked_files") + " (" + toString(vm.git.untrackedFiles.Length) + "):");
+          for (int u = 0; u < vm.git.untrackedFiles.Length; u++) {
+            string uf = vm.git.untrackedFiles[u];
+            ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+            if (ImGuiSelectable("  [?] " + uf, false)) {
+              string openPath = vm.project.rootPath == "." ? uf : (vm.project.rootPath + "\\" + uf);
+              vm.OpenFile(openPath);
+            }
+            ImGuiPopTextColor();
+          }
+
+          ImGuiSeparator();
+          ImGuiText(vm.i18n.T("lbl_commit_msg"));
+          ImGuiInputTextWithHint("##GitCommitMsg", vm.i18n.T("lbl_commit_hint"), 8);
+          ImGuiSameLine();
+          if (ImGuiButton(vm.i18n.T("btn_commit") + " [Ctrl+Enter]", 160.0, 26.0)) {
+            string msg = ImGuiGetInputText(8);
+            if (str_len(msg) > 0) {
+              vm.CommitGit(msg);
               ImGuiSetInputText(8, "");
-              vm.git = vm.gitService.RefreshStatus(vm.project.rootPath);
-            } else {
-              vm.statusMessage = "Falha ao realizar commit.";
             }
           }
         }

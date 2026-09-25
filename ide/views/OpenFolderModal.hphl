@@ -10,28 +10,28 @@ public class OpenFolderModal {
   public void Render(IdeViewModel vm, Window win) {
     if (vm.showOpenFolderModal) {
       ImGuiSetBoolSlot(10, true);
-      ImGuiOpenPopup("Abrir Pasta de Projeto");
+      ImGuiOpenPopup(vm.i18n.T("modal_open_folder"));
       ImGuiSetInputText(5, vm.project.rootPath);
       vm.showOpenFolderModal = false;
     }
 
-    if (ImGuiBeginPopupModalClosable("Abrir Pasta de Projeto", 10)) {
+    if (ImGuiBeginPopupModalClosable(vm.i18n.T("modal_open_folder"), 10)) {
       bool closeFolder = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(10)) {
         closeFolder = true;
       }
 
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(ICON_FOLDER() + " ABRIR PASTA DE PROJETO NO EXPLORADOR");
+      ImGuiText(ICON_FOLDER() + " " + vm.i18n.T("modal_open_folder"));
       ImGuiPopTextColor();
-      ImGuiTextDisabled("Digite o caminho absoluto ou relativo para carregar no Explorador de Arquivos.");
+      ImGuiTextDisabled(vm.i18n.T("lbl_open_folder_desc"));
       ImGuiSeparator();
 
-      ImGuiText("Caminho da Pasta:");
+      ImGuiText(vm.i18n.T("lbl_folder_path"));
       ImGuiInputText("##FolderPathInput", 5);
 
       ImGuiSeparator();
-      ImGuiText("Pastas Rápidas / Exemplos:");
+      ImGuiText(vm.i18n.T("lbl_quick_folders"));
       if (ImGuiSmallButton("Raiz Atual (.)")) {
         ImGuiSetInputText(5, ".");
       }
@@ -45,7 +45,7 @@ public class OpenFolderModal {
       }
 
       ImGuiSeparator();
-      if (ImGuiButton("Abrir Pasta", 130.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_open"), 130.0, 28.0)) {
         string path = ImGuiGetInputText(5);
         if (str_len(path) > 0) {
           vm.SetProjectRoot(path);
@@ -53,7 +53,7 @@ public class OpenFolderModal {
         }
       }
       ImGuiSameLine();
-      if (ImGuiButton("Cancelar", 100.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_cancel"), 100.0, 28.0)) {
         closeFolder = true;
       }
 

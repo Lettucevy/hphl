@@ -111,29 +111,42 @@ public class IdeViewModel {
 
   public void RefreshProjectFiles() {
     this.project.files = this.fileService.ScanDirectory(this.project.rootPath);
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
   }
 
   public void SetProjectRoot(string folder) {
     if (str_len(folder) == 0) return;
-    this.project.rootPath = folder;
-    this.project.name = folder;
-    int slash = last_index_of(folder, "\\");
-    if (slash < 0) slash = last_index_of(folder, "/");
-    if (slash >= 0 && slash + 1 < str_len(folder)) {
-      this.project.name = sub_str(folder, slash + 1, str_len(folder) - (slash + 1));
+    string clean = "";
+    for (int i = 0; i < str_len(folder); i++) {
+      string ch = char_at(folder, i);
+      if (ch == "/") clean = clean + "\\";
+      else clean = clean + ch;
+    }
+    while (str_len(clean) > 1 && ends_with(clean, "\\")) {
+      clean = sub_str(clean, 0, str_len(clean) - 1);
+    }
+    this.project.rootPath = clean;
+    this.project.name = clean;
+    int slash = last_index_of(clean, "\\");
+    if (slash >= 0 && slash + 1 < str_len(clean)) {
+      this.project.name = sub_str(clean, slash + 1, str_len(clean) - (slash + 1));
     }
     this.RefreshProjectFiles();
-    this.statusMessage = "Pasta aberta no explorador: " + folder;
-    this.consoleOutput.Add("> Workspace alternado para: " + folder);
+    this.statusMessage = "Pasta aberta no explorador: " + clean;
+    this.consoleOutput.Add("> Workspace alternado para: " + clean);
     this.autoScrollTerminal = true;
 
     // Se houver arquivo main.hphl ou lib.hphl na pasta, abrir automaticamente
-    string mFile = folder + "\\main.hphl";
+    string mFile = clean == "." ? "main.hphl" : (clean + "\\main.hphl");
     if (file_exists(mFile)) {
       this.OpenFile(mFile);
     } else {
-      string lFile = folder + "\\lib.hphl";
-      if (file_exists(lFile)) this.OpenFile(lFile);
+      string lFile = clean == "." ? "lib.hphl" : (clean + "\\lib.hphl");
+      if (file_exists(lFile)) {
+        this.OpenFile(lFile);
+      } else if (this.project.files.Length > 0) {
+        this.OpenFile(this.project.files[0]);
+      }
     }
   }
 
@@ -181,6 +194,7 @@ public class IdeViewModel {
 
   public void CloseTab(int idx) {
     if (idx >= 0 && idx < this.tabs.Length) {
+      this.tabs[idx].Close();
       list<EditorTab> newTabs;
       for (int i = 0; i < this.tabs.Length; i++) {
         if (i != idx) newTabs.Add(this.tabs[i]);
@@ -191,6 +205,32 @@ public class IdeViewModel {
       }
       this.statusMessage = "Aba fechada.";
     }
+  }
+
+  public void InitGitRepo() {
+    int rc = this.gitService.InitRepo(this.project.rootPath);
+    if (rc == 0) {
+      this.statusMessage = "Repositório Git inicializado em: " + this.project.rootPath;
+      this.consoleOutput.Add("> [Git] Repositório inicializado com sucesso em " + this.project.rootPath);
+    } else {
+      this.statusMessage = "Falha ao inicializar Git.";
+    }
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.autoScrollTerminal = true;
+  }
+
+  public void CommitGit(string msg) {
+    if (str_len(msg) == 0) return;
+    int rc = this.gitService.Commit(this.project.rootPath, msg);
+    if (rc == 0) {
+      this.statusMessage = "Commit realizado com sucesso!";
+      this.consoleOutput.Add("> [Git] Commit efetuado: " + msg);
+    } else {
+      this.statusMessage = "Falha ao realizar commit.";
+      this.consoleOutput.Add("> [Git] Falha na operação de commit.");
+    }
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.autoScrollTerminal = true;
   }
 
   public void SetTheme(int themeId) {

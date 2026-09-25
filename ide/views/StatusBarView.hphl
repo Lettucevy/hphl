@@ -36,9 +36,9 @@ public class StatusBarView {
         int curLine = curTab.GetCursorLine() + 1;
         int curCol = curTab.GetCursorColumn() + 1;
         int totLines = curTab.GetTotalLines();
-        ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " linhas)");
+        ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " " + vm.i18n.T("lbl_lines") + ")");
       } else {
-        ImGuiText(ICON_FILE() + " Nenhum arquivo ativo");
+        ImGuiText(ICON_FILE() + " " + vm.i18n.T("lbl_no_active_file"));
       }
 
       ImGuiSameLine();
@@ -47,9 +47,9 @@ public class StatusBarView {
       // Diagnósticos responsivos
       ImGuiSameLine();
       if (vm.diagnostics.Length > 0) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + toString(vm.diagnostics.Length) + " problema(s)");
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_count"));
       } else {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " 0 problemas");
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " " + vm.i18n.T("lbl_zero_problems"));
       }
 
       ImGuiSameLine();

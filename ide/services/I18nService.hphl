@@ -38,21 +38,85 @@ public class I18nService {
     if (key == "act_global_find") return isEn ? "Global Search" : (isEs ? "Búsqueda Global" : "Busca Global em Arquivos");
     if (key == "act_undo")        return isEn ? "Undo" : (isEs ? "Deshacer" : "Desfazer");
     if (key == "act_redo")        return isEn ? "Redo" : (isEs ? "Rehacer" : "Refazer");
+    if (key == "act_cut")         return isEn ? "Cut" : (isEs ? "Cortar" : "Recortar");
+    if (key == "act_copy")        return isEn ? "Copy" : (isEs ? "Copiar" : "Copiar");
+    if (key == "act_paste")       return isEn ? "Paste" : (isEs ? "Pegar" : "Colar");
+    if (key == "act_select_all")  return isEn ? "Select All" : (isEs ? "Seleccionar Todo" : "Selecionar Tudo");
 
     // Execução e Compilação
-    if (key == "act_compile")     return isEn ? "Compile Project [F7]" : (isEs ? "Compilar Proyecto [F7]" : "Compilar Projeto [F7]");
-    if (key == "act_run")         return isEn ? "Run [F5]" : (isEs ? "Ejecutar [F5]" : "Executar [F5]");
-    if (key == "act_run_ext")     return isEn ? "External Console [Ctrl+F5]" : (isEs ? "Consola Externa [Ctrl+F5]" : "Console Externo [Ctrl+F5]");
-    if (key == "act_disasm")      return isEn ? "x64 Disassembly [Ctrl+D]" : (isEs ? "Desensamblado x64 [Ctrl+D]" : "Desassembly x64 [Ctrl+D]");
+    if (key == "act_compile")     return isEn ? "Compile Project" : (isEs ? "Compilar Proyecto" : "Compilar Projeto");
+    if (key == "act_run")         return isEn ? "Run (Integrated)" : (isEs ? "Ejecutar (Integrado)" : "Executar (Integrado)");
+    if (key == "act_run_ext")     return isEn ? "Run (External Console)" : (isEs ? "Ejecutar (Consola Externa)" : "Executar (Console Externo)");
+    if (key == "act_toggle_bp")   return isEn ? "Toggle Breakpoint" : (isEs ? "Alternar Punto de Interrupción" : "Alternar Breakpoint");
+    if (key == "act_disasm")      return isEn ? "x64 Disassembly" : (isEs ? "Desensamblado x64" : "Desassembly x64");
     if (key == "act_llvm_ir")     return isEn ? "LLVM IR (.ll)" : (isEs ? "LLVM IR (.ll)" : "LLVM IR (.ll)");
+    if (key == "act_clean_term")  return isEn ? "Clear Terminal" : (isEs ? "Limpiar Terminal" : "Limpar Terminal");
+    if (key == "act_prefs")       return isEn ? "Preferences..." : (isEs ? "Preferencias..." : "Preferências...");
+    if (key == "act_package_mgr") return isEn ? "Package Manager..." : (isEs ? "Gestor de Paquetes..." : "Gerenciador de Pacotes...");
+    if (key == "act_restore_layout") return isEn ? "Restore Default Layout" : (isEs ? "Restaurar Diseño Predeterminado" : "Restaurar Layout Padrão");
+    if (key == "act_about")       return isEn ? "About HP-HL Studio" : (isEs ? "Acerca de HP-HL Studio" : "Sobre o HP-HL Studio");
 
     // Painéis
-    if (key == "pnl_explorer")    return isEn ? "EXPLORER" : (isEs ? "EXPLORADOR" : "EXPLORADOR");
+    if (key == "pnl_explorer")    return isEn ? "Files" : (isEs ? "Archivos" : "Arquivos");
     if (key == "pnl_editor")      return isEn ? "Code Editor" : (isEs ? "Editor de Código" : "Editor de Código");
     if (key == "pnl_terminal")    return isEn ? "Terminal" : (isEs ? "Terminal" : "Terminal");
     if (key == "pnl_problems")    return isEn ? "Problems" : (isEs ? "Problemas" : "Problemas");
     if (key == "pnl_debugger")    return isEn ? "Debugger" : (isEs ? "Depurador" : "Depurador");
     if (key == "pnl_git")         return isEn ? "Source Control" : (isEs ? "Control de Versiones" : "Controle de Versão");
+
+    // Barra de Ferramentas (Toolbar)
+    if (key == "tb_run")          return isEn ? "Run [F5]" : (isEs ? "Ejecutar [F5]" : "Executar [F5]");
+    if (key == "tb_compile")      return isEn ? "Compile [F7]" : (isEs ? "Compilar [F7]" : "Compilar [F7]");
+    if (key == "tb_breakpoint")   return isEn ? "Toggle Breakpoint [F9]" : (isEs ? "Punto de Interrupción [F9]" : "Alternar Breakpoint [F9]");
+    if (key == "tb_packages")     return isEn ? "Packages" : (isEs ? "Paquetes" : "Pacotes");
+    if (key == "tb_reload")       return isEn ? "Reload" : (isEs ? "Recargar" : "Recarregar");
+
+    // Explorador de Arquivos
+    if (key == "btn_folder")      return isEn ? "Folder" : (isEs ? "Carpeta" : "Pasta");
+    if (key == "btn_file")        return isEn ? "File" : (isEs ? "Archivo" : "Arquivo");
+    if (key == "btn_refresh")     return isEn ? "Refresh" : (isEs ? "Actualizar" : "Atualizar");
+    if (key == "ctx_open_in_editor") return isEn ? "Open in Editor" : (isEs ? "Abrir en Editor" : "Abrir no Editor");
+    if (key == "ctx_delete_file") return isEn ? "Delete File" : (isEs ? "Eliminar Archivo" : "Excluir Arquivo");
+    if (key == "lbl_no_files_found") return isEn ? "No files found in project folder." : (isEs ? "No se encontraron archivos en la carpeta del proyecto." : "Nenhum arquivo encontrado nesta pasta.");
+
+    // Editor de Código
+    if (key == "lbl_find")        return isEn ? "Find:" : (isEs ? "Buscar:" : "Localizar:");
+    if (key == "lbl_find_hint")   return isEn ? "Search in file..." : (isEs ? "Buscar en archivo..." : "Buscar no arquivo...");
+    if (key == "lbl_next")        return isEn ? "Next" : (isEs ? "Siguiente" : "Próximo");
+    if (key == "lbl_prev")        return isEn ? "Previous" : (isEs ? "Anterior" : "Anterior");
+    if (key == "lbl_no_open_files") return isEn ? "No open files. Press Ctrl+N to create a new file or click a file in Explorer." : (isEs ? "No hay archivos abiertos. Presione Ctrl+N para crear o elija del Explorador." : "Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
+
+    // Aba de Problemas
+    if (key == "lbl_no_problems") return isEn ? "● No errors or warnings detected." : (isEs ? "● No se detectaron errores ni advertencias." : "● Nenhum erro ou aviso detectado.");
+    if (key == "lbl_clean_build") return isEn ? "Code compiled cleanly. Press F7 to verify the project." : (isEs ? "El código compila limpio. Presione F7 para verificar el proyecto." : "O código compilou limpo. Pressione F7 para verificar o projeto.");
+    if (key == "lbl_problems_found") return isEn ? "diagnostics found:" : (isEs ? "diagnósticos encontrados:" : "diagnósticos encontrados:");
+
+    // Aba de Depuração
+    if (key == "lbl_debug_panel") return isEn ? "HP-HL DEBUGGING PANEL" : (isEs ? "PANEL DE DEPURACIÓN HP-HL" : "PAINEL DE DEPURAÇÃO HP-HL");
+    if (key == "btn_toggle_bp")   return isEn ? "Toggle Breakpoint at Cursor [F9]" : (isEs ? "Alternar Punto de Interrupción en Cursor [F9]" : "Alternar Breakpoint no Cursor [F9]");
+    if (key == "btn_clear_bps")   return isEn ? "Clear All Breakpoints" : (isEs ? "Limpiar Todos los Puntos" : "Limpar Todos os Breakpoints");
+    if (key == "lbl_active_bps")  return isEn ? "Active Breakpoints" : (isEs ? "Puntos Activos" : "Breakpoints Ativos");
+    if (key == "lbl_no_bps")      return isEn ? "No breakpoints set. Press F9 in the editor or click the button above." : (isEs ? "Sin puntos de interrupción. Use F9 en el editor o pulse el botón superior." : "Nenhum breakpoint registrado. Use F9 no editor ou clique no botão acima.");
+    if (key == "lbl_var_inspect") return isEn ? "Variable Inspection & Execution State:" : (isEs ? "Inspección de Variables y Estado:" : "Inspeção de Variáveis & Estado de Execução:");
+    if (key == "lbl_dbg_ready")   return isEn ? "Status: Ready for native debugging (x64 / LLVM AOT)." : (isEs ? "Estado: Listo para depuración nativa (x64 / LLVM AOT)." : "Status: Pronto para depuração nativa (x64 / LLVM AOT).");
+
+    // Aba de Git
+    if (key == "lbl_git_panel")   return isEn ? "VERSION CONTROL (GIT)" : (isEs ? "CONTROL DE VERSIONES (GIT)" : "CONTROLE DE VERSÃO (GIT)");
+    if (key == "lbl_git_branch")  return isEn ? "Branch:" : (isEs ? "Rama:" : "Branch:");
+    if (key == "btn_refresh_status") return isEn ? "Refresh Status" : (isEs ? "Actualizar Estado" : "Atualizar Status");
+    if (key == "lbl_modified_files") return isEn ? "Modified Files" : (isEs ? "Archivos Modificados" : "Arquivos Modificados");
+    if (key == "lbl_untracked_files") return isEn ? "Untracked Files" : (isEs ? "Archivos No Rastreados" : "Arquivos Não Rastreados");
+    if (key == "lbl_commit_msg")  return isEn ? "Commit Message:" : (isEs ? "Mensaje de Commit:" : "Mensagem de Commit:");
+    if (key == "lbl_commit_hint") return isEn ? "Describe your changes..." : (isEs ? "Describa sus cambios..." : "Descreva suas alterações...");
+    if (key == "btn_commit")      return isEn ? "Commit Changes" : (isEs ? "Confirmar Cambios" : "Efetuar Commit");
+    if (key == "lbl_git_not_init") return isEn ? "This project does not have an initialized Git repository." : (isEs ? "Este proyecto no tiene un repositorio Git inicializado." : "Este projeto não possui um repositório Git inicializado.");
+    if (key == "btn_git_init")    return isEn ? "Initialize Git Repository (git init)" : (isEs ? "Inicializar Repositorio Git (git init)" : "Inicializar Repositório Git (git init)");
+
+    // Barra de Status
+    if (key == "lbl_lines")       return isEn ? "lines" : (isEs ? "líneas" : "linhas");
+    if (key == "lbl_no_active_file") return isEn ? "No active file" : (isEs ? "Sin archivo activo" : "Nenhum arquivo ativo");
+    if (key == "lbl_problems_count") return isEn ? "problem(s)" : (isEs ? "problema(s)" : "problema(s)");
+    if (key == "lbl_zero_problems") return isEn ? "0 problems" : (isEs ? "0 problemas" : "0 problemas");
 
     // Configurações e Preferências
     if (key == "pref_title")      return isEn ? "IDE Preferences & Settings" : (isEs ? "Preferencias y Ajustes de la IDE" : "Preferências & Configurações da IDE");
@@ -62,15 +126,37 @@ public class I18nService {
     if (key == "theme_dark")      return isEn ? "Modern Dark (Graphite / VS Code)" : (isEs ? "Modern Dark (Grafito / VS Code)" : "Modern Dark (Grafite / VS Code)");
     if (key == "theme_light")     return isEn ? "Light Minimal" : (isEs ? "Claro Minimalista" : "Light Minimalista");
     if (key == "theme_classic")   return isEn ? "Classic ImGui" : (isEs ? "ImGui Clásico" : "ImGui Clássico");
+    if (key == "lbl_compiler_build") return isEn ? "Compiler & Build:" : (isEs ? "Compilador y Compilación:" : "Compilador & Build:");
+    if (key == "lbl_default_backend") return isEn ? "Default Backend:" : (isEs ? "Backend Predeterminado:" : "Backend Padrão:");
+    if (key == "lbl_opt_level")   return isEn ? "Optimization Level:" : (isEs ? "Nivel de Optimización:" : "Nível de Otimização:");
 
-    // Templates
-    if (key == "wiz_title")       return isEn ? "CREATE NEW HP-HL PROJECT" : (isEs ? "CREAR NUEVO PROYECTO HP-HL" : "CRIAR NOVO PROJETO HP-HL");
-    if (key == "tmpl_console")    return isEn ? "Console Application (Standard CLI)" : (isEs ? "Aplicación de Consola (CLI Estándar)" : "Aplicação de Console (CLI Padrão)");
-    if (key == "tmpl_gui")        return isEn ? "GUI App (Vulkan 1.3 + ImGui Package)" : (isEs ? "App GUI (Vulkan 1.3 + Paquete ImGui)" : "Interface Gráfica (Vulkan 1.3 + Pacote ImGui)");
-    if (key == "tmpl_skia")       return isEn ? "2D Graphics App (Skia Canvas Package)" : (isEs ? "Gráficos 2D (Paquete Skia Canvas)" : "Gráficos 2D Acelerados (Pacote Skia Canvas)");
-    if (key == "tmpl_http")       return isEn ? "HTTP Web Server (Native Sockets)" : (isEs ? "Servidor Web HTTP (Sockets Nativos)" : "Servidor Web HTTP (Sockets Nativos)");
-    if (key == "tmpl_raytracer")  return isEn ? "3D Raytracer (Vector Math & Multi-threading)" : (isEs ? "Raytracer 3D (Matemática Vectorial)" : "Raytracer 3D (Matemática Vetorial & Concorrência)");
-    if (key == "tmpl_lib")        return isEn ? "Reusable Package / Library (lib.hphl)" : (isEs ? "Biblioteca / Paquete Reutilizable" : "Biblioteca / Pacote Reutilizável (lib.hphl)");
+    // Modais e Diálogos
+    if (key == "modal_open_folder") return isEn ? "Open Project Folder" : (isEs ? "Abrir Carpeta de Proyecto" : "Abrir Pasta de Projeto");
+    if (key == "lbl_open_folder_desc") return isEn ? "Enter absolute or relative path to open in Explorer." : (isEs ? "Ingrese la ruta absoluta o relativa para abrir en el Explorador." : "Digite o caminho absoluto ou relativo para carregar no Explorador.");
+    if (key == "lbl_folder_path") return isEn ? "Folder Path:" : (isEs ? "Ruta de la Carpeta:" : "Caminho da Pasta:");
+    if (key == "lbl_quick_folders") return isEn ? "Quick Folders / Examples:" : (isEs ? "Carpetas Rápidas / Ejemplos:" : "Pastas Rápidas / Exemplos:");
+    if (key == "btn_open")        return isEn ? "Open Folder" : (isEs ? "Abrir Carpeta" : "Abrir Pasta");
+    if (key == "btn_cancel")      return isEn ? "Cancel" : (isEs ? "Cancelar" : "Cancelar");
+    if (key == "btn_close")       return isEn ? "Close" : (isEs ? "Cerrar" : "Fechar");
+
+    // Templates & Novo Projeto
+    if (key == "wiz_title")       return isEn ? "New Project Wizard" : (isEs ? "Asistente de Nuevo Proyecto" : "Assistente de Novo Projeto");
+    if (key == "lbl_wiz_desc")    return isEn ? "Select an architectural template with native packages to start your application." : (isEs ? "Seleccione una plantilla arquitectónica con paquetes nativos para iniciar." : "Selecione um modelo arquitetural com pacotes nativos para iniciar sua aplicação.");
+    if (key == "lbl_available_tmpls") return isEn ? "Available Project Templates:" : (isEs ? "Plantillas de Proyecto Disponibles:" : "Modelos de Projeto Disponíveis:");
+    if (key == "tmpl_console")    return isEn ? "Console Application (Standard CLI)" : (isEs ? "Aplicación de Consola (CLI Estándar)" : "Aplicação de Console (CLI Simples Padrão)");
+    if (key == "tmpl_gui")        return isEn ? "Native GUI (window + imgui packages - Vulkan 1.3)" : (isEs ? "Interfaz Gráfica Nativa (paquetes window + imgui - Vulkan 1.3)" : "Interface Gráfica Nativa (Pacotes window + imgui - Vulkan 1.3)");
+    if (key == "tmpl_skia")       return isEn ? "Accelerated 2D Rendering (window + skia Canvas)" : (isEs ? "Renderizado 2D Acelerado (window + skia Canvas)" : "Renderização 2D Acelerada (Pacotes window + skia Canvas)");
+    if (key == "tmpl_http")       return isEn ? "Async HTTP Web Server (Native Sockets)" : (isEs ? "Servidor Web HTTP Asíncrono (Sockets Nativos)" : "Servidor Web HTTP Assíncrono (Sockets Nativos)");
+    if (key == "tmpl_raytracer")  return isEn ? "3D Raytracer (Linear Algebra & Concurrency)" : (isEs ? "Raytracer 3D (Álgebra Lineal y Concurrencia)" : "Raytracer 3D (Álgebra Linear & Concorrência)");
+    if (key == "tmpl_lib")        return isEn ? "Reusable Package / Library (lib.hphl + package.hpkg)" : (isEs ? "Paquete / Biblioteca Reutilizable (lib.hphl + package.hpkg)" : "Biblioteca / Pacote Reutilizável (lib.hphl + package.hpkg)");
+    if (key == "lbl_proj_name")   return isEn ? "Project Name:" : (isEs ? "Nombre del Proyecto:" : "Nome do Projeto:");
+    if (key == "lbl_dest_folder") return isEn ? "Destination Folder:" : (isEs ? "Carpeta de Destino:" : "Pasta de Destino:");
+    if (key == "btn_create_project") return isEn ? "Create & Open Project" : (isEs ? "Crear y Abrir Proyecto" : "Criar & Abrir Projeto");
+
+    // Gerenciador de Pacotes
+    if (key == "pkg_title")       return isEn ? "HP-HL Package Manager" : (isEs ? "Gestor de Paquetes HP-HL" : "Gerenciador de Pacotes HP-HL");
+    if (key == "pkg_desc")        return isEn ? "Native packages available and installed in packages/:" : (isEs ? "Paquetes nativos disponibles e instalados en packages/:" : "Pacotes nativos disponíveis e instalados em packages/:");
+    if (key == "btn_sync_pkgs")   return isEn ? "Sync Packages" : (isEs ? "Sincronizar Paquetes" : "Sincronizar Pacotes");
 
     return key;
   }

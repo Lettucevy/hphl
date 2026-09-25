@@ -11,7 +11,7 @@ public class ToolbarView {
     if (ImGuiBeginFlags("Barra de Ferramentas", 2048 | 32)) {
       // Grupo 1: Execução, Compilação e Depuração
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton(ICON_PLAY() + " Executar [F5]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_PLAY() + " " + vm.i18n.T("tb_run"), 0.0, 26.0)) {
         vm.RunProject();
       }
       ImGuiPopTextColor();
@@ -19,7 +19,7 @@ public class ToolbarView {
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      if (ImGuiButton(ICON_HAMMER() + " Compilar [F7]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_HAMMER() + " " + vm.i18n.T("tb_compile"), 0.0, 26.0)) {
         vm.BuildProject();
       }
       ImGuiPopTextColor();
@@ -27,7 +27,7 @@ public class ToolbarView {
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.95, 0.6, 0.2, 1.0);
-      if (ImGuiButton(ICON_BUG() + " Alternar Breakpoint [F9]", 0.0, 26.0)) {
+      if (ImGuiButton(ICON_BUG() + " " + vm.i18n.T("tb_breakpoint"), 0.0, 26.0)) {
         vm.ToggleActiveBreakpoint();
       }
       ImGuiPopTextColor();
@@ -36,52 +36,7 @@ public class ToolbarView {
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Grupo 2: Busca e Ferramentas Globais
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_SEARCH() + " Localizar [Ctrl+F]", 0.0, 26.0)) {
-        vm.OpenFindBar();
-      }
-      ImGuiSetTooltip("Localizar no Arquivo Atual (Ctrl+F)");
-
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_PALETTE() + " Comandos [Ctrl+Shift+P]", 0.0, 26.0)) {
-        vm.showCommandPalette = true;
-      }
-      ImGuiSetTooltip("Abrir Paleta de Comandos Rápidos");
-
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_SETTINGS() + " Preferências [Ctrl+,]", 0.0, 26.0)) {
-        vm.showPreferences = true;
-      }
-      ImGuiSetTooltip("Configurações da IDE, Temas e Idiomas");
-
-      ImGuiSameLine();
-      ImGuiTextDisabled("|");
-
-      // Grupo 3: Workspace & Pastas do Projeto
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_FOLDER() + " Abrir Pasta...", 0.0, 26.0)) {
-        vm.showOpenFolderModal = true;
-      }
-      ImGuiSetTooltip("Abrir Pasta de Projeto no Explorador");
-
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_PACKAGE() + " Pacotes", 0.0, 26.0)) {
-        vm.showPackageManager = true;
-      }
-      ImGuiSetTooltip("Gerenciador de Dependências e Pacotes HP-HL");
-
-      ImGuiSameLine();
-      if (ImGuiButton(ICON_REFRESH() + "##RefreshFiles", 0.0, 26.0)) {
-        vm.RefreshProjectFiles();
-        vm.statusMessage = "Arquivos recarregados.";
-      }
-      ImGuiSetTooltip("Recarregar Arquivos do Projeto");
-
-      ImGuiSameLine();
-      ImGuiTextDisabled("|");
-
-      // Grupo 4: Target Backend & Desassembly
+      // Grupo 2: Backend & Desassembly
       ImGuiSameLine();
       string bText = ICON_CPU() + " Backend: " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
       if (ImGuiButton(bText, 0.0, 26.0)) {
@@ -102,6 +57,23 @@ public class ToolbarView {
         vm.ViewLlvmIr();
       }
       ImGuiSetTooltip("Gerar e Visualizar Código Intermediário LLVM (.ll)");
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Grupo 3: Pacotes e Sincronização
+      ImGuiSameLine();
+      if (ImGuiButton(ICON_PACKAGE() + " " + vm.i18n.T("tb_packages"), 0.0, 26.0)) {
+        vm.showPackageManager = true;
+      }
+      ImGuiSetTooltip("Gerenciador de Dependências e Pacotes HP-HL");
+
+      ImGuiSameLine();
+      if (ImGuiButton(ICON_REFRESH() + "##RefreshFiles", 0.0, 26.0)) {
+        vm.RefreshProjectFiles();
+        vm.statusMessage = "Arquivos recarregados.";
+      }
+      ImGuiSetTooltip("Recarregar Arquivos do Projeto");
     }
     ImGuiEnd();
   }

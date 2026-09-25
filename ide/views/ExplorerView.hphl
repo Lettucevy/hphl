@@ -7,68 +7,79 @@ public class ExplorerView {
   public ExplorerView() {}
 
   public void Render(IdeViewModel vm) {
-    if (ImGuiBegin("Arquivos")) {
+    if (ImGuiBegin(vm.i18n.T("pnl_explorer"))) {
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
       ImGuiText(ICON_FOLDER() + " " + vm.project.name);
       ImGuiPopTextColor();
       ImGuiTextDisabled(vm.project.rootPath);
       ImGuiSeparator();
 
-      if (ImGuiSmallButton(ICON_FOLDER_ADD() + " Pasta")) {
+      if (ImGuiSmallButton(ICON_FOLDER_ADD() + " " + vm.i18n.T("btn_folder"))) {
         vm.showOpenFolderModal = true;
       }
       ImGuiSameLine();
-      if (ImGuiSmallButton(ICON_FILE_ADD() + " Arquivo")) {
+      if (ImGuiSmallButton(ICON_FILE_ADD() + " " + vm.i18n.T("btn_file"))) {
         vm.NewFile();
       }
       ImGuiSameLine();
-      if (ImGuiSmallButton(ICON_REFRESH() + " Atualizar")) {
+      if (ImGuiSmallButton(ICON_REFRESH() + " " + vm.i18n.T("btn_refresh"))) {
         vm.RefreshProjectFiles();
       }
       ImGuiSeparator();
 
       if (ImGuiBeginChild("FileList", 0.0, 0.0, false)) {
-        for (int i = 0; i < vm.project.files.Length; i++) {
-          string f = vm.project.files[i];
-          string icon = ICON_FILE();
-          if (ends_with(f, ".hphl")) {
-            icon = ICON_FILE_CODE();
-          } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
-            icon = ICON_CPU();
-          } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
-            icon = ICON_PACKAGE();
+        if (vm.project.files.Length == 0) {
+          ImGuiSpacing();
+          ImGuiTextDisabled(vm.i18n.T("lbl_no_files_found"));
+          ImGuiSpacing();
+          if (ImGuiButton(ICON_FILE_ADD() + " " + vm.i18n.T("act_new_file"), 160.0, 26.0)) {
+            vm.NewFile();
           }
-
-          // Exibir apenas o nome relativo para ficar limpo
-          string displayName = f;
-          if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
-            int pLen = str_len(vm.project.rootPath) + 1;
-            displayName = sub_str(f, pLen, str_len(f) - pLen);
-          }
-
-          bool isSelected = false;
-          if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
-            if (vm.tabs[vm.activeTab].filePath == f) {
-              isSelected = true;
+        } else {
+          for (int i = 0; i < vm.project.files.Length; i++) {
+            string f = vm.project.files[i];
+            string icon = ICON_FILE();
+            if (ends_with(f, ".hphl")) {
+              icon = ICON_FILE_CODE();
+            } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
+              icon = ICON_CPU();
+            } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
+              icon = ICON_PACKAGE();
             }
-          }
 
-          if (ImGuiSelectable(icon + " " + displayName + "##" + toString(i), isSelected)) {
-            vm.OpenFile(f);
-          }
+            // Exibir apenas o nome relativo para ficar limpo
+            string displayName = f;
+            if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
+              int pLen = str_len(vm.project.rootPath) + 1;
+              displayName = sub_str(f, pLen, str_len(f) - pLen);
+            } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+              displayName = sub_str(f, 2, str_len(f) - 2);
+            }
 
-          // Menu de Contexto
-          if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(i))) {
-            if (ImGuiMenuItem("Abrir no Editor")) {
+            bool isSelected = false;
+            if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+              if (vm.tabs[vm.activeTab].filePath == f) {
+                isSelected = true;
+              }
+            }
+
+            if (ImGuiSelectable(icon + " " + displayName + "##" + toString(i), isSelected)) {
               vm.OpenFile(f);
             }
-            ImGuiSeparator();
-            if (ImGuiMenuItem("Excluir Arquivo")) {
-              vm.fileService.Delete(f);
-              vm.RefreshProjectFiles();
-              vm.statusMessage = "Arquivo excluído: " + f;
+
+            // Menu de Contexto
+            if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(i))) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
+                vm.OpenFile(f);
+              }
+              ImGuiSeparator();
+              if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
+                vm.fileService.Delete(f);
+                vm.RefreshProjectFiles();
+                vm.statusMessage = "Arquivo excluído: " + f;
+              }
+              ImGuiEndPopup();
             }
-            ImGuiEndPopup();
           }
         }
       }

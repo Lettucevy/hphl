@@ -7,12 +7,15 @@ public class EditorTab {
   public string title;
   public CodeEditor editor;
   public bool dirty;
+  public ptr openFlag;
 
   public EditorTab(string path, string title) {
     this.filePath = path;
     this.title = title;
     this.editor = new CodeEditor();
     this.dirty = false;
+    this.openFlag = mem_alloc(4);
+    mem_poke_i32(this.openFlag, 0, 1);
   }
 
   public void LoadFromFile() {
@@ -101,5 +104,9 @@ public class EditorTab {
 
   public void Close() {
     this.editor.Close();
+    if (this.openFlag != null) {
+      mem_free(this.openFlag);
+      this.openFlag = null;
+    }
   }
 }

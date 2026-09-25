@@ -21,9 +21,8 @@ public class PreferencesModal {
       }
 
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText("PREFERÊNCIAS & CONFIGURAÇÕES DA IDE");
+      ImGuiText(vm.i18n.T("pref_title"));
       ImGuiPopTextColor();
-      ImGuiTextDisabled("Personalize temas, idiomas, editor e opções de compilação.");
       ImGuiSeparator();
 
       // Seção 1: Tema da Interface
@@ -60,27 +59,27 @@ public class PreferencesModal {
       ImGuiSeparator();
 
       // Seção 3: Opções do Compilador e Editor
-      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Compilador & Build:");
-      ImGuiText("Backend Padrão:");
-      if (ImGuiRadioButton("LLVM AOT (Alta Performance)", vm.project.backend == "llvm")) {
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("lbl_compiler_build"));
+      ImGuiText(vm.i18n.T("lbl_default_backend"));
+      if (ImGuiRadioButton("LLVM AOT", vm.project.backend == "llvm")) {
         vm.project.backend = "llvm";
       }
       ImGuiSameLine();
-      if (ImGuiRadioButton("x64 Nativo (Compilação Instantânea)", vm.project.backend == "x64")) {
+      if (ImGuiRadioButton("x64 Nativo", vm.project.backend == "x64")) {
         vm.project.backend = "x64";
       }
 
-      ImGuiText("Nível de Otimização:");
+      ImGuiText(vm.i18n.T("lbl_opt_level"));
       if (ImGuiRadioButton("-O0", vm.project.optimization == 0)) vm.project.optimization = 0;
       ImGuiSameLine();
       if (ImGuiRadioButton("-O1", vm.project.optimization == 1)) vm.project.optimization = 1;
       ImGuiSameLine();
-      if (ImGuiRadioButton("-O2 (Padrão)", vm.project.optimization == 2)) vm.project.optimization = 2;
+      if (ImGuiRadioButton("-O2", vm.project.optimization == 2)) vm.project.optimization = 2;
       ImGuiSameLine();
       if (ImGuiRadioButton("-O3", vm.project.optimization == 3)) vm.project.optimization = 3;
 
       ImGuiSeparator();
-      if (ImGuiButton("Salvar & Fechar", 140.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_close"), 140.0, 28.0)) {
         closePref = true;
       }
 

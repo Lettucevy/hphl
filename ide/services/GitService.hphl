@@ -6,14 +6,28 @@ import ide.services.Platform;
 public class GitService {
   public GitService() {}
 
-  public string GetCurrentBranch(string rootDir) {
-    string headPath = rootDir == "." ? ".git/HEAD" : (rootDir + "/.git/HEAD");
-    if (!file_exists(headPath)) {
-      if (file_exists(".git/HEAD")) headPath = ".git/HEAD";
-      else if (file_exists("../.git/HEAD")) headPath = "../.git/HEAD";
-    }
+  public bool IsGitRepo(string rootDir) {
+    string h1 = rootDir == "." ? ".git/HEAD" : (rootDir + "/.git/HEAD");
+    string h2 = rootDir == "." ? ".git\\HEAD" : (rootDir + "\\.git\\HEAD");
+    if (file_exists(h1) || file_exists(h2)) return true;
 
-    if (file_exists(headPath)) {
+    if (file_exists("_ide_git_test.log")) remove_file("_ide_git_test.log");
+    int rc = SystemRun("git -C \"" + rootDir + "\" rev-parse --is-inside-work-tree > _ide_git_test.log 2>&1");
+    if (rc == 0 && file_exists("_ide_git_test.log")) {
+      string content = read_file("_ide_git_test.log");
+      if (starts_with(content, "true")) return true;
+    }
+    return false;
+  }
+
+  public string GetCurrentBranch(string rootDir) {
+    string h1 = rootDir == "." ? ".git/HEAD" : (rootDir + "/.git/HEAD");
+    string h2 = rootDir == "." ? ".git\\HEAD" : (rootDir + "\\.git\\HEAD");
+    string headPath = "";
+    if (file_exists(h1)) headPath = h1;
+    else if (file_exists(h2)) headPath = h2;
+
+    if (str_len(headPath) > 0) {
       string content = read_file(headPath);
       int r = index_of(content, "refs/heads/");
       if (r >= 0) {
@@ -27,15 +41,37 @@ public class GitService {
         if (str_len(cleanB) > 0) return cleanB;
       }
     }
-    return "dev-v2";
+
+    if (file_exists("_ide_git_branch.log")) remove_file("_ide_git_branch.log");
+    int rc = SystemRun("git -C \"" + rootDir + "\" rev-parse --abbrev-ref HEAD > _ide_git_branch.log 2>&1");
+    if (rc == 0 && file_exists("_ide_git_branch.log")) {
+      string bOut = read_file("_ide_git_branch.log");
+      string cleanB2 = "";
+      for (int i = 0; i < str_len(bOut); i++) {
+        string ch2 = char_at(bOut, i);
+        int code2 = ord(ch2, 0);
+        if (code2 > 32) cleanB2 = cleanB2 + ch2;
+      }
+      if (str_len(cleanB2) > 0 && !contains(cleanB2, "fatal")) return cleanB2;
+    }
+
+    return "main";
   }
 
   public GitStatus RefreshStatus(string rootDir) {
     GitStatus status = new GitStatus();
+    bool isRepo = this.IsGitRepo(rootDir);
+    status.isRepo = isRepo;
+
+    if (!isRepo) {
+      status.branch = "-";
+      return status;
+    }
+
     status.branch = this.GetCurrentBranch(rootDir);
 
     if (file_exists("_ide_git.log")) remove_file("_ide_git.log");
-    SystemRun("git status --porcelain > _ide_git.log 2>&1");
+    SystemRun("git -C \"" + rootDir + "\" status --porcelain . > _ide_git.log 2>&1");
 
     if (file_exists("_ide_git.log")) {
       list<string> lines = read_lines("_ide_git.log");
@@ -58,9 +94,15 @@ public class GitService {
     return status;
   }
 
-  public int Commit(string message) {
+  public int InitRepo(string rootDir) {
+    if (file_exists("_ide_git_init.log")) remove_file("_ide_git_init.log");
+    string cmd = "git -C \"" + rootDir + "\" init > _ide_git_init.log 2>&1";
+    return SystemRun(cmd);
+  }
+
+  public int Commit(string rootDir, string message) {
     if (str_len(message) == 0) return -1;
-    string bat = "@echo off\r\ngit add -A\r\ngit commit -m \"" + message + "\" > _ide_git_commit.log 2>&1\r\n";
+    string bat = "@echo off\r\ngit -C \"" + rootDir + "\" add -A\r\ngit -C \"" + rootDir + "\" commit -m \"" + message + "\" > _ide_git_commit.log 2>&1\r\n";
     write_file("_ide_commit.bat", bat);
     return SystemRun("call _ide_commit.bat");
   }

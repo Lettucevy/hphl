@@ -9,18 +9,27 @@ public class EditorView {
   public EditorView() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    if (ImGuiBegin("Editor de Codigo")) {
+    if (ImGuiBegin(vm.i18n.T("pnl_editor"))) {
       if (vm.tabs.Length > 0) {
+        int tabToClose = -1;
         if (Hphl_igBeginTabBar("EditorTabs", 0)) {
           for (int i = 0; i < vm.tabs.Length; i++) {
             EditorTab tab = vm.tabs[i];
-            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "");
-            if (Hphl_igBeginTabItem(tabName, null, 0)) {
+            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + toString(i);
+            mem_poke_i32(tab.openFlag, 0, 1);
+            if (Hphl_igBeginTabItem(tabName, tab.openFlag, 0)) {
               vm.activeTab = i;
               Hphl_igEndTabItem();
             }
+            if (mem_peek_i32(tab.openFlag, 0) == 0) {
+              tabToClose = i;
+            }
           }
           Hphl_igEndTabBar();
+        }
+
+        if (tabToClose >= 0) {
+          vm.CloseTab(tabToClose);
         }
 
         if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
@@ -29,7 +38,7 @@ public class EditorView {
           // Barra de Busca Inline (Ctrl+F)
           if (vm.showFindBar) {
             ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-            ImGuiText(ICON_SEARCH() + " Localizar:");
+            ImGuiText(ICON_SEARCH() + " " + vm.i18n.T("lbl_find"));
             ImGuiPopTextColor();
             ImGuiSameLine();
 
@@ -38,18 +47,18 @@ public class EditorView {
               vm.findFocusNeeded = false;
             }
 
-            ImGuiInputTextWithHint("##EditorFindInput", "Buscar no arquivo...", 7);
+            ImGuiInputTextWithHint("##EditorFindInput", vm.i18n.T("lbl_find_hint"), 7);
             bool enterPressed = ImGuiIsKeyPressed(525, false);
             bool shiftDown = win.input.IsKeyDown(KEY_SHIFT());
 
             ImGuiSameLine();
-            if (ImGuiSmallButton("Próximo") || (enterPressed && !shiftDown)) {
+            if (ImGuiSmallButton(vm.i18n.T("lbl_next")) || (enterPressed && !shiftDown)) {
               vm.FindInActiveEditor(false);
             }
             ImGuiSetTooltip("Localizar Próxima Ocorrência (Enter)");
 
             ImGuiSameLine();
-            if (ImGuiSmallButton("Anterior") || (enterPressed && shiftDown)) {
+            if (ImGuiSmallButton(vm.i18n.T("lbl_prev")) || (enterPressed && shiftDown)) {
               vm.FindInActiveEditor(true);
             }
             ImGuiSetTooltip("Localizar Ocorrência Anterior (Shift+Enter)");
@@ -75,7 +84,7 @@ public class EditorView {
         }
       } else {
         ImGuiSpacing();
-        ImGuiTextDisabled("Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
+        ImGuiTextDisabled(vm.i18n.T("lbl_no_open_files"));
       }
     }
     ImGuiEnd();

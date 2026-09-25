@@ -10,19 +10,19 @@ public class CommandPaletteModal {
   public void Render(IdeViewModel vm, Window win) {
     if (vm.showCommandPalette) {
       ImGuiSetBoolSlot(0, true);
-      ImGuiOpenPopup("Paleta de Comandos");
+      ImGuiOpenPopup(vm.i18n.T("act_cmd_palette"));
       ImGuiSetInputText(0, "");
       vm.paletteFocusNeeded = true;
       vm.showCommandPalette = false;
     }
 
-    if (ImGuiBeginPopupModalClosable("Paleta de Comandos", 0)) {
+    if (ImGuiBeginPopupModalClosable(vm.i18n.T("act_cmd_palette"), 0)) {
       bool closePalette = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(0)) {
         closePalette = true;
       }
 
-      ImGuiText("PALETA DE COMANDOS (HP-HL STUDIO)");
+      ImGuiText(vm.i18n.T("act_cmd_palette"));
       ImGuiSeparator();
 
       if (vm.paletteFocusNeeded) {
