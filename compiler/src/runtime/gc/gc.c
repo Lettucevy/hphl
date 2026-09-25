@@ -202,6 +202,14 @@ static ClassDescEntry* get_class_desc(int id) {
 }
 /* Forward declaration for hphl_hdr_class_id (defined later, used in GC scan) */
 static int hphl_hdr_class_id(unsigned long long* hdr);
+static uintptr_t gc_heap_min = (uintptr_t)-1;
+static uintptr_t gc_heap_max = 0;
+
+static inline void gc_track_heap_range(uintptr_t start, uintptr_t end) {
+    if (start < gc_heap_min) gc_heap_min = start;
+    if (end > gc_heap_max) gc_heap_max = end;
+}
+
 static void* gc_old_arena_alloc(size_t n) {
     n = (n + 7) & ~(size_t)7;
     HphlArenaBlock* b = gc_old_arena;
@@ -209,6 +217,7 @@ static void* gc_old_arena_alloc(size_t n) {
         size_t cap = n > 16384 ? n : 16384;
         b = (HphlArenaBlock*)malloc(sizeof(HphlArenaBlock)+cap);
         if (!b) { hphl_panic("old_arena: sem memoria"); return 0; }
+        gc_track_heap_range((uintptr_t)b, (uintptr_t)b + sizeof(HphlArenaBlock) + cap);
         b->used = 0; b->cap = cap; b->next = gc_old_arena; gc_old_arena = b;
     }
     void* p = (char*)(b+1) + b->used;
@@ -240,7 +249,14 @@ static void* gc_old_arena_alloc(size_t n) {
 
 static inline int isPlausibleGC(void* p) {
     uintptr_t v = (uintptr_t)p;
-    return v != 0 && (v & 7) == 0 && v >= 0x10000;
+    if (v < 0x10000 || v > 0x00007FFFFFFFFFFFULL) return 0;
+    if ((v & 7) != 0) return 0;
+    if (gc_heap_min <= gc_heap_max) {
+        if (v < gc_heap_min || v > gc_heap_max) return 0;
+    } else {
+        return 0;
+    }
+    return 1;
 }
 /* Validação segura de ponteiro GC: além de plausibilidade (alinhamento +
  * limite mínimo), exige que o bit MAGIC em hdr[1] esteja setado. Isso só
@@ -251,7 +267,8 @@ static inline int hasGCHdr(void* p) {
     unsigned long long* hdr = (unsigned long long*)p - 2;
     unsigned long long w = hdr[1];
     if ((w & HPHL_HDR_MAGIC_BIT) == 0) return 0;
-    if ((w & HPHL_HDR_SIZE_MASK) == 0) return 0;
+    unsigned long long sz = w & HPHL_HDR_SIZE_MASK;
+    if (sz == 0 || sz > 0x40000000ULL) return 0;
     return 1;
 }
 static void fwd_patch_all(void);
@@ -473,6 +490,7 @@ static void tc_refill_bin(int b) {
     size_t batch = 2048;
     char* slab = (char*)malloc(total_sz * batch);
     if (!slab) return;
+    gc_track_heap_range((uintptr_t)slab, (uintptr_t)slab + total_sz * batch);
     for (size_t i = 0; i < batch && tc_len[b] < HPHL_TC_CAP_PER_BIN; i++) {
         char* blk = slab + i * total_sz;
         unsigned long long* hdr = (unsigned long long*)blk;
@@ -885,6 +903,7 @@ static inline void gc_maybe_collect_on_alloc(void) {
 
 void hphl_gc_register(void* p) {
   if (!p) return;
+  gc_track_heap_range((uintptr_t)p - 16, (uintptr_t)p + 8);
   if (!gc_registered_young) hphl_gc_init();
   /* M30: coleta ANTES de registrar o novo objeto — evita sweep do bloco
    * que acabou de ser malloc'd mas ainda não tem ctor/roots. */
@@ -910,6 +929,7 @@ void hphl_gc_register(void* p) {
  * função só é chamada a partir de M18.5. */
 void hphl_gc_register_old(void* p) {
   if (!p) return;
+  gc_track_heap_range((uintptr_t)p - 16, (uintptr_t)p + 8);
   if (!gc_registered_old) hphl_gc_init();
   if (gc_count_old >= gc_cap_old) {
     size_t new_cap = gc_cap_old * 2;
@@ -1574,6 +1594,7 @@ void* hphl_shared_alloc(size_t n) {
     }
     unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
+    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + n + 16);
     hphl_fast_zero((void*)(hdr + 2), n); /* objetos nascem zerados */
     hdr[0] = 1; /* refcount inicial */
     /* M18.1: size | gen=0 (young) | mark=0 | forward=0 | pinned=0 | card=0 | magic */
@@ -1617,6 +1638,7 @@ void* hphl_shared_alloc_typed(size_t n, int classId) {
     }
     unsigned long long* hdr = (unsigned long long*)malloc(n + 16);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
+    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + n + 16);
     hphl_fast_zero((void*)(hdr + 2), n);
     hdr[0] = 1;
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
