@@ -53,3 +53,4 @@ ide/
 ├── build_ide.ps1      # Script de compilação automatizada via hphlc
 └── package.hpkg       # Manifesto de pacote padrão do HP-HL
 ```
+

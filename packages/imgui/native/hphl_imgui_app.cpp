@@ -1,16 +1,42 @@
 #include <windows.h>
 #include <d3d11.h>
+#include <vulkan/vulkan.h>
+#include <stdio.h>
+
 #include "cimgui/imgui/imgui.h"
 #include "cimgui/imgui/backends/imgui_impl_win32.h"
 #include "cimgui/imgui/backends/imgui_impl_dx11.h"
+#include "cimgui/imgui/backends/imgui_impl_vulkan.h"
 
+enum HphlBackend {
+    BACKEND_NONE = 0,
+    BACKEND_DX11 = 1,
+    BACKEND_VULKAN = 2
+};
+
+static HphlBackend              g_Backend = BACKEND_NONE;
+static HWND                     g_hWnd = NULL;
+static WNDPROC                  g_pOriginalWndProc = NULL;
+static bool                     g_bShouldClose = false;
+
+// ---- DirectX 11 Globals ----
 static ID3D11Device*            g_pd3dDevice = NULL;
 static ID3D11DeviceContext*     g_pd3dDeviceContext = NULL;
 static IDXGISwapChain*          g_pSwapChain = NULL;
 static ID3D11RenderTargetView*  g_mainRenderTargetView = NULL;
-static HWND                     g_hWnd = NULL;
-static WNDPROC                  g_pOriginalWndProc = NULL;
-static bool                     g_bShouldClose = false;
+
+// ---- Vulkan Globals ----
+static VkAllocationCallbacks*   g_VkAllocator = NULL;
+static VkInstance               g_VkInstance = VK_NULL_HANDLE;
+static VkPhysicalDevice         g_VkPhysicalDevice = VK_NULL_HANDLE;
+static VkDevice                 g_VkDevice = VK_NULL_HANDLE;
+static uint32_t                 g_VkQueueFamily = (uint32_t)-1;
+static VkQueue                  g_VkQueue = VK_NULL_HANDLE;
+static VkPipelineCache          g_VkPipelineCache = VK_NULL_HANDLE;
+static VkDescriptorPool         g_VkDescriptorPool = VK_NULL_HANDLE;
+static ImGui_ImplVulkanH_Window g_VkMainWindowData;
+static uint32_t                 g_VkMinImageCount = 2;
+static bool                     g_VkSwapChainRebuild = false;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -22,12 +48,14 @@ static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPAR
 
     switch (msg) {
     case WM_SIZE:
-        if (g_pd3dDevice != NULL && wParam != SIZE_MINIMIZED) {
-            Hphl_ImGui_Resize((int)LOWORD(lParam), (int)HIWORD(lParam));
+        if (wParam != SIZE_MINIMIZED) {
+            int w = (int)LOWORD(lParam);
+            int h = (int)HIWORD(lParam);
+            Hphl_ImGui_Resize(w, h);
         }
         return 0;
     case WM_SYSCOMMAND:
-        if ((wParam & 0xfff0) == SC_KEYMENU) // Disable ALT application menu
+        if ((wParam & 0xfff0) == SC_KEYMENU)
             return 0;
         break;
     case WM_CLOSE:
@@ -40,9 +68,115 @@ static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPAR
     return CallWindowProc(g_pOriginalWndProc, hWnd, msg, wParam, lParam);
 }
 
+static void SetupFontsAndStyle() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+    ImFontConfig font_cfg;
+    font_cfg.OversampleH = 2;
+    font_cfg.OversampleV = 2;
+    if (GetFileAttributesA("C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES) {
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 16.0f, &font_cfg);
+    } else if (GetFileAttributesA("C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES) {
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, &font_cfg);
+    } else {
+        io.Fonts->AddFontDefault();
+    }
+
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 4.0f;
+    style.FrameRounding = 3.0f;
+    style.PopupRounding = 3.0f;
+    style.ScrollbarRounding = 4.0f;
+    style.GrabRounding = 3.0f;
+    style.TabRounding = 3.0f;
+    style.ItemSpacing = ImVec2(8.0f, 6.0f);
+    style.FramePadding = ImVec2(6.0f, 4.0f);
+}
+
+// ==== Vulkan Internal Routines ====
+static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
+    if (!wd || wd->Swapchain == VK_NULL_HANDLE || wd->Frames.Size == 0) return;
+    VkSemaphore image_acquired_semaphore  = wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
+    VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
+    VkResult err = vkAcquireNextImageKHR(g_VkDevice, wd->Swapchain, UINT64_MAX, image_acquired_semaphore, VK_NULL_HANDLE, &wd->FrameIndex);
+    if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {
+        g_VkSwapChainRebuild = true;
+    }
+    if (err == VK_ERROR_OUT_OF_DATE_KHR)
+        return;
+
+    ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
+    vkWaitForFences(g_VkDevice, 1, &fd->Fence, VK_TRUE, UINT64_MAX);
+    vkResetFences(g_VkDevice, 1, &fd->Fence);
+
+    vkResetCommandPool(g_VkDevice, fd->CommandPool, 0);
+    VkCommandBufferBeginInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    info.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(fd->CommandBuffer, &info);
+
+    VkRenderPassBeginInfo rp_info = {};
+    rp_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rp_info.renderPass = wd->RenderPass;
+    rp_info.framebuffer = fd->Framebuffer;
+    rp_info.renderArea.extent.width = wd->Width;
+    rp_info.renderArea.extent.height = wd->Height;
+    rp_info.clearValueCount = 1;
+    rp_info.pClearValues = &wd->ClearValue;
+    vkCmdBeginRenderPass(fd->CommandBuffer, &rp_info, VK_SUBPASS_CONTENTS_INLINE);
+
+    ImGui_ImplVulkan_RenderDrawData(draw_data, fd->CommandBuffer);
+
+    vkCmdEndRenderPass(fd->CommandBuffer);
+
+    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSubmitInfo submit_info = {};
+    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit_info.waitSemaphoreCount = 1;
+    submit_info.pWaitSemaphores = &image_acquired_semaphore;
+    submit_info.pWaitDstStageMask = &wait_stage;
+    submit_info.commandBufferCount = 1;
+    submit_info.pCommandBuffers = &fd->CommandBuffer;
+    submit_info.signalSemaphoreCount = 1;
+    submit_info.pSignalSemaphores = &render_complete_semaphore;
+
+    vkEndCommandBuffer(fd->CommandBuffer);
+    vkQueueSubmit(g_VkQueue, 1, &submit_info, fd->Fence);
+}
+
+static void VkFramePresent(ImGui_ImplVulkanH_Window* wd) {
+    if (g_VkSwapChainRebuild || !wd || wd->Swapchain == VK_NULL_HANDLE)
+        return;
+    VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
+    VkPresentInfoKHR info = {};
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &render_complete_semaphore;
+    info.swapchainCount = 1;
+    info.pSwapchains = &wd->Swapchain;
+    info.pImageIndices = &wd->FrameIndex;
+    VkResult err = vkQueuePresentKHR(g_VkQueue, &info);
+    if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR)
+        g_VkSwapChainRebuild = true;
+    wd->SemaphoreIndex = (wd->SemaphoreIndex + 1) % wd->SemaphoreCount;
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+__declspec(dllexport) const char* Hphl_ImGui_GetBackendName() {
+    if (g_Backend == BACKEND_VULKAN) return "Vulkan 1.3 (Nativo Multiplataforma)";
+    if (g_Backend == BACKEND_DX11) return "DirectX 11 (Nativo Windows)";
+    return "Nenhum";
+}
+
+__declspec(dllexport) int Hphl_ImGui_GetBackendType() {
+    return (int)g_Backend;
+}
 
 __declspec(dllexport) int Hphl_ImGui_WndProcHandler(void* hwnd, unsigned int msg, unsigned __int64 wp, __int64 lp) {
     return (int)ImGui_ImplWin32_WndProcHandler((HWND)hwnd, (UINT)msg, (WPARAM)wp, (LPARAM)lp);
@@ -56,12 +190,166 @@ __declspec(dllexport) void Hphl_ImGui_SetShouldClose(bool close) {
     g_bShouldClose = close;
 }
 
-__declspec(dllexport) bool Hphl_ImGui_Init(void* hwnd) {
+static int ImGui_ImplWin32_CreateVkSurface(ImGuiViewport* viewport, ImU64 vk_instance, const void* vk_allocator, ImU64* out_vk_surface) {
+    VkWin32SurfaceCreateInfoKHR createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+    createInfo.hwnd = (HWND)viewport->PlatformHandleRaw;
+    createInfo.hinstance = ::GetModuleHandle(nullptr);
+    return (int)vkCreateWin32SurfaceKHR((VkInstance)vk_instance, &createInfo, (VkAllocationCallbacks*)vk_allocator, (VkSurfaceKHR*)out_vk_surface);
+}
+
+__declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     g_hWnd = (HWND)hwnd;
     if (!g_hWnd) return false;
     g_bShouldClose = false;
 
-    // Setup swap chain
+    // 1. Instance
+    VkApplicationInfo appInfo = {};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "HP-HL Vulkan ImGui";
+    appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.pEngineName = "HP-HL";
+    appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.apiVersion = VK_API_VERSION_1_2;
+
+    const char* instance_extensions[] = {
+        "VK_KHR_surface",
+        "VK_KHR_win32_surface"
+    };
+    VkInstanceCreateInfo create_info = {};
+    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create_info.pApplicationInfo = &appInfo;
+    create_info.enabledExtensionCount = 2;
+    create_info.ppEnabledExtensionNames = instance_extensions;
+
+    VkResult err = vkCreateInstance(&create_info, g_VkAllocator, &g_VkInstance);
+    if (err != VK_SUCCESS) {
+        printf("[HP-HL Vulkan] Falha ao criar VkInstance (código %d)\n", err);
+        return false;
+    }
+
+    // 2. Win32 Surface
+    VkWin32SurfaceCreateInfoKHR sci = {};
+    sci.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+    sci.hwnd = g_hWnd;
+    sci.hinstance = GetModuleHandle(NULL);
+    err = vkCreateWin32SurfaceKHR(g_VkInstance, &sci, g_VkAllocator, &g_VkMainWindowData.Surface);
+    if (err != VK_SUCCESS) {
+        printf("[HP-HL Vulkan] Falha ao criar Win32 Surface (código %d)\n", err);
+        return false;
+    }
+
+    // 3. Physical Device & Queue Family
+    g_VkPhysicalDevice = ImGui_ImplVulkanH_SelectPhysicalDevice(g_VkInstance);
+    if (g_VkPhysicalDevice == VK_NULL_HANDLE) {
+        printf("[HP-HL Vulkan] Nenhuma GPU compatível com Vulkan encontrada.\n");
+        return false;
+    }
+
+    g_VkQueueFamily = ImGui_ImplVulkanH_SelectQueueFamilyIndex(g_VkPhysicalDevice);
+    if (g_VkQueueFamily == (uint32_t)-1) {
+        printf("[HP-HL Vulkan] Nenhuma Graphics Queue compatível encontrada.\n");
+        return false;
+    }
+
+    VkBool32 wsiSupport = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(g_VkPhysicalDevice, g_VkQueueFamily, g_VkMainWindowData.Surface, &wsiSupport);
+    if (wsiSupport != VK_TRUE) {
+        printf("[HP-HL Vulkan] Sem suporte a WSI na GPU selecionada.\n");
+        return false;
+    }
+
+    // 4. Logical Device
+    const char* device_extensions[] = { "VK_KHR_swapchain" };
+    float queue_priority[] = { 1.0f };
+    VkDeviceQueueCreateInfo queue_info = {};
+    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queue_info.queueFamilyIndex = g_VkQueueFamily;
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = queue_priority;
+
+    VkDeviceCreateInfo dev_info = {};
+    dev_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    dev_info.queueCreateInfoCount = 1;
+    dev_info.pQueueCreateInfos = &queue_info;
+    dev_info.enabledExtensionCount = 1;
+    dev_info.ppEnabledExtensionNames = device_extensions;
+
+    err = vkCreateDevice(g_VkPhysicalDevice, &dev_info, g_VkAllocator, &g_VkDevice);
+    if (err != VK_SUCCESS) {
+        printf("[HP-HL Vulkan] Falha ao criar Logical Device (código %d)\n", err);
+        return false;
+    }
+    vkGetDeviceQueue(g_VkDevice, g_VkQueueFamily, 0, &g_VkQueue);
+
+    // 5. Descriptor Pool
+    VkDescriptorPoolSize pool_sizes[] = {
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16 },
+        { VK_DESCRIPTOR_TYPE_SAMPLER, 16 },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16 }
+    };
+    VkDescriptorPoolCreateInfo pool_info = {};
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    pool_info.maxSets = 64;
+    pool_info.poolSizeCount = (uint32_t)(sizeof(pool_sizes) / sizeof(pool_sizes[0]));
+    pool_info.pPoolSizes = pool_sizes;
+    err = vkCreateDescriptorPool(g_VkDevice, &pool_info, g_VkAllocator, &g_VkDescriptorPool);
+    if (err != VK_SUCCESS) {
+        printf("[HP-HL Vulkan] Falha ao criar Descriptor Pool (código %d)\n", err);
+        return false;
+    }
+
+    // 6. Swapchain Window
+    RECT rect;
+    GetClientRect(g_hWnd, &rect);
+    int width = rect.right - rect.left;
+    int height = rect.bottom - rect.top;
+    if (width <= 0) width = 1280;
+    if (height <= 0) height = 800;
+
+    const VkFormat requestFormats[] = { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM };
+    g_VkMainWindowData.SurfaceFormat = ImGui_ImplVulkanH_SelectSurfaceFormat(g_VkPhysicalDevice, g_VkMainWindowData.Surface, requestFormats, 2, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+    VkPresentModeKHR present_modes[] = { VK_PRESENT_MODE_FIFO_KHR };
+    g_VkMainWindowData.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(g_VkPhysicalDevice, g_VkMainWindowData.Surface, present_modes, 1);
+
+    ImGui_ImplVulkanH_CreateOrResizeWindow(g_VkInstance, g_VkPhysicalDevice, g_VkDevice, &g_VkMainWindowData, g_VkQueueFamily, g_VkAllocator, width, height, g_VkMinImageCount, 0);
+
+    // 7. Context & Style
+    ImGui::CreateContext();
+    SetupFontsAndStyle();
+
+    // 8. Backends
+    ImGui_ImplWin32_Init(g_hWnd);
+    ImGui::GetPlatformIO().Platform_CreateVkSurface = ImGui_ImplWin32_CreateVkSurface;
+    ImGui_ImplVulkan_InitInfo init_info = {};
+    init_info.Instance = g_VkInstance;
+    init_info.PhysicalDevice = g_VkPhysicalDevice;
+    init_info.Device = g_VkDevice;
+    init_info.QueueFamily = g_VkQueueFamily;
+    init_info.Queue = g_VkQueue;
+    init_info.PipelineCache = g_VkPipelineCache;
+    init_info.DescriptorPool = g_VkDescriptorPool;
+    init_info.PipelineInfoMain.RenderPass = g_VkMainWindowData.RenderPass;
+    init_info.PipelineInfoMain.Subpass = 0;
+    init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    init_info.MinImageCount = g_VkMinImageCount;
+    init_info.ImageCount = g_VkMainWindowData.ImageCount;
+    init_info.Allocator = g_VkAllocator;
+    ImGui_ImplVulkan_Init(&init_info);
+
+    g_pOriginalWndProc = (WNDPROC)SetWindowLongPtrA(g_hWnd, GWLP_WNDPROC, (LONG_PTR)SubclassWndProc);
+    g_Backend = BACKEND_VULKAN;
+    printf("[HP-HL ImGui] Backend inicializado com sucesso: Vulkan 1.3 (Nativo Multiplataforma)!\n");
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_ImGui_InitDX11(void* hwnd) {
+    g_hWnd = (HWND)hwnd;
+    if (!g_hWnd) return false;
+    g_bShouldClose = false;
+
     DXGI_SWAP_CHAIN_DESC sd;
     ZeroMemory(&sd, sizeof(sd));
     sd.BufferCount = 2;
@@ -84,87 +372,102 @@ __declspec(dllexport) bool Hphl_ImGui_Init(void* hwnd) {
     HRESULT res = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, createDeviceFlags, featureLevelArray, 2, D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
     if (res != S_OK) return false;
 
-    // Create render target
     ID3D11Texture2D* pBackBuffer = NULL;
     if (g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer)) == S_OK) {
         g_pd3dDevice->CreateRenderTargetView(pBackBuffer, NULL, &g_mainRenderTargetView);
         pBackBuffer->Release();
     }
 
-    // Setup Dear ImGui context
     ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    SetupFontsAndStyle();
 
-    // Load Consolas font for crisp editor and UI text
-    ImFontConfig font_cfg;
-    font_cfg.OversampleH = 2;
-    font_cfg.OversampleV = 2;
-    if (GetFileAttributesA("C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES) {
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 16.0f, &font_cfg);
-    } else if (GetFileAttributesA("C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES) {
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, &font_cfg);
-    } else {
-        io.Fonts->AddFontDefault();
-    }
-
-    // Dark style with modern accents
-    ImGui::StyleColorsDark();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 4.0f;
-    style.FrameRounding = 3.0f;
-    style.PopupRounding = 3.0f;
-    style.ScrollbarRounding = 4.0f;
-    style.GrabRounding = 3.0f;
-    style.TabRounding = 3.0f;
-    style.ItemSpacing = ImVec2(8.0f, 6.0f);
-    style.FramePadding = ImVec2(6.0f, 4.0f);
-
-    // Init backends
     ImGui_ImplWin32_Init(g_hWnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
-    // Subclass WndProc to receive all Win32 messages natively
     g_pOriginalWndProc = (WNDPROC)SetWindowLongPtrA(g_hWnd, GWLP_WNDPROC, (LONG_PTR)SubclassWndProc);
-
+    g_Backend = BACKEND_DX11;
+    printf("[HP-HL ImGui] Backend inicializado com sucesso: DirectX 11 (Fallback Windows)!\n");
     return true;
 }
 
+__declspec(dllexport) bool Hphl_ImGui_Init(void* hwnd) {
+    // Tenta Vulkan primeiro (Cross-platform); se falhar, faz fallback transparente para DX11
+    if (Hphl_ImGui_InitVulkan(hwnd)) {
+        return true;
+    }
+    printf("[HP-HL ImGui] Tentando fallback para DirectX 11...\n");
+    return Hphl_ImGui_InitDX11(hwnd);
+}
+
 __declspec(dllexport) void Hphl_ImGui_Resize(int width, int height) {
-    if (g_pSwapChain && width > 0 && height > 0) {
-        if (g_mainRenderTargetView) { 
-            g_mainRenderTargetView->Release(); 
-            g_mainRenderTargetView = NULL; 
-        }
-        g_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-        ID3D11Texture2D* pBackBuffer = NULL;
-        if (g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer)) == S_OK) {
-            g_pd3dDevice->CreateRenderTargetView(pBackBuffer, NULL, &g_mainRenderTargetView);
-            pBackBuffer->Release();
+    if (width <= 0 || height <= 0) return;
+
+    if (g_Backend == BACKEND_VULKAN) {
+        g_VkSwapChainRebuild = true;
+    } else if (g_Backend == BACKEND_DX11) {
+        if (g_pSwapChain) {
+            if (g_mainRenderTargetView) { 
+                g_mainRenderTargetView->Release(); 
+                g_mainRenderTargetView = NULL; 
+            }
+            g_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+            ID3D11Texture2D* pBackBuffer = NULL;
+            if (g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer)) == S_OK) {
+                g_pd3dDevice->CreateRenderTargetView(pBackBuffer, NULL, &g_mainRenderTargetView);
+                pBackBuffer->Release();
+            }
         }
     }
 }
 
 __declspec(dllexport) void Hphl_ImGui_NewFrame() {
-    ImGui_ImplDX11_NewFrame();
-    ImGui_ImplWin32_NewFrame();
-    ImGui::NewFrame();
+    if (g_Backend == BACKEND_VULKAN) {
+        if (g_VkSwapChainRebuild) {
+            RECT rect;
+            GetClientRect(g_hWnd, &rect);
+            int w = rect.right - rect.left;
+            int h = rect.bottom - rect.top;
+            if (w > 0 && h > 0) {
+                ImGui_ImplVulkanH_CreateOrResizeWindow(g_VkInstance, g_VkPhysicalDevice, g_VkDevice, &g_VkMainWindowData, g_VkQueueFamily, g_VkAllocator, w, h, g_VkMinImageCount, 0);
+                g_VkMainWindowData.FrameIndex = 0;
+                g_VkSwapChainRebuild = false;
+            }
+        }
+        ImGui_ImplVulkan_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+    } else if (g_Backend == BACKEND_DX11) {
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+    }
 }
 
 __declspec(dllexport) void Hphl_ImGui_Render(double r, double g, double b, double a) {
     ImGui::Render();
-    const float clear_color[4] = { (float)r, (float)g, (float)b, (float)a };
-    if (g_pd3dDeviceContext && g_mainRenderTargetView) {
-        g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, NULL);
-        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color);
-        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    if (g_Backend == BACKEND_VULKAN) {
+        g_VkMainWindowData.ClearValue.color.float32[0] = (float)r;
+        g_VkMainWindowData.ClearValue.color.float32[1] = (float)g;
+        g_VkMainWindowData.ClearValue.color.float32[2] = (float)b;
+        g_VkMainWindowData.ClearValue.color.float32[3] = (float)a;
+        VkFrameRender(&g_VkMainWindowData, ImGui::GetDrawData());
+    } else if (g_Backend == BACKEND_DX11) {
+        const float clear_color[4] = { (float)r, (float)g, (float)b, (float)a };
+        if (g_pd3dDeviceContext && g_mainRenderTargetView) {
+            g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, NULL);
+            g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color);
+            ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        }
     }
 }
 
 __declspec(dllexport) void Hphl_ImGui_Present(int vsync) {
-    if (g_pSwapChain) {
-        g_pSwapChain->Present(vsync ? 1 : 0, 0);
+    if (g_Backend == BACKEND_VULKAN) {
+        VkFramePresent(&g_VkMainWindowData);
+    } else if (g_Backend == BACKEND_DX11) {
+        if (g_pSwapChain) {
+            g_pSwapChain->Present(vsync ? 1 : 0, 0);
+        }
     }
 }
 
@@ -173,17 +476,34 @@ __declspec(dllexport) void Hphl_ImGui_Shutdown() {
         SetWindowLongPtrA(g_hWnd, GWLP_WNDPROC, (LONG_PTR)g_pOriginalWndProc);
         g_pOriginalWndProc = NULL;
     }
-    ImGui_ImplDX11_Shutdown();
-    ImGui_ImplWin32_Shutdown();
-    ImGui::DestroyContext();
 
-    if (g_mainRenderTargetView) { g_mainRenderTargetView->Release(); g_mainRenderTargetView = NULL; }
-    if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = NULL; }
-    if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = NULL; }
-    if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = NULL; }
+    if (g_Backend == BACKEND_VULKAN) {
+        if (g_VkDevice != VK_NULL_HANDLE) {
+            vkDeviceWaitIdle(g_VkDevice);
+            ImGui_ImplVulkan_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext();
+            ImGui_ImplVulkanH_DestroyWindow(g_VkInstance, g_VkDevice, &g_VkMainWindowData, g_VkAllocator);
+            vkDestroyDescriptorPool(g_VkDevice, g_VkDescriptorPool, g_VkAllocator);
+            vkDestroyDevice(g_VkDevice, g_VkAllocator);
+            vkDestroyInstance(g_VkInstance, g_VkAllocator);
+            g_VkDevice = VK_NULL_HANDLE;
+            g_VkInstance = VK_NULL_HANDLE;
+        }
+    } else if (g_Backend == BACKEND_DX11) {
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+
+        if (g_mainRenderTargetView) { g_mainRenderTargetView->Release(); g_mainRenderTargetView = NULL; }
+        if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = NULL; }
+        if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = NULL; }
+        if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = NULL; }
+    }
+    g_Backend = BACKEND_NONE;
 }
 
-// ==== HP-HL ImGui API Wrappers (double ABI for HP-HL compatibility) ====
+// ==== HP-HL ImGui API Wrappers ====
 
 __declspec(dllexport) bool Hphl_igBegin(const char* name, int flags) {
     return ImGui::Begin(name, NULL, flags);
@@ -366,7 +686,6 @@ __declspec(dllexport) void Hphl_igPushStyleColor(int idx, double r, double g, do
 __declspec(dllexport) void Hphl_igPopStyleColor(int count) {
     ImGui::PopStyleColor(count);
 }
-
 
 #ifdef __cplusplus
 }

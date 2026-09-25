@@ -3,6 +3,10 @@ module imgui.ImGui;
 // ==== Backend DirectX 11 + Win32 ====
 extern "cimgui" int  Hphl_ImGui_WndProcHandler(ptr hwnd, int msg, int wp, int lp);
 extern "cimgui" bool Hphl_ImGui_Init(ptr hwnd);
+extern "cimgui" bool Hphl_ImGui_InitVulkan(ptr hwnd);
+extern "cimgui" bool Hphl_ImGui_InitDX11(ptr hwnd);
+extern "cimgui" string Hphl_ImGui_GetBackendName();
+extern "cimgui" int  Hphl_ImGui_GetBackendType();
 extern "cimgui" void Hphl_ImGui_Resize(int width, int height);
 extern "cimgui" void Hphl_ImGui_NewFrame();
 extern "cimgui" void Hphl_ImGui_Render(double r, double g, double b, double a);
@@ -83,6 +87,18 @@ extern "cimgui" void TextEditor_SetReadOnly(ptr handle, bool readOnly);
 
 public bool ImGuiInit(ptr hwnd) {
   return Hphl_ImGui_Init(hwnd);
+}
+
+public bool ImGuiInitVulkan(ptr hwnd) {
+  return Hphl_ImGui_InitVulkan(hwnd);
+}
+
+public bool ImGuiInitDX11(ptr hwnd) {
+  return Hphl_ImGui_InitDX11(hwnd);
+}
+
+public string ImGuiGetBackendName() {
+  return Hphl_ImGui_GetBackendName();
 }
 
 public void ImGuiResize(int w, int h) {

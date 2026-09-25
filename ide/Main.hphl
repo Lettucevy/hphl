@@ -6,18 +6,21 @@ import ide.EditorTab;
 import ide.IdeApp;
 
 void Main() {
-  Window win = OpenWindow("HP-HL IDE v3.0 (DirectX 11 + Dear ImGui)", 1280, 800);
-  print("[HP-HL IDE] Inicializando Dear ImGui com DirectX 11...\n");
+  Window win = OpenWindow("HP-HL IDE v3.0 (Vulkan 1.3 + Dear ImGui)", 1280, 800);
+  print("[HP-HL IDE] Inicializando backend gráfico (Vulkan 1.3 com fallback DirectX 11)...\n");
 
   bool ok = ImGuiInit(win.GetNativeHandle());
   if (!ok) {
-    print("[Erro] Falha ao inicializar backend DirectX 11 / ImGui!\n");
+    print("[Erro] Falha ao inicializar backend gráfico / ImGui!\n");
     win.Close();
     return;
   }
 
+  string backendName = ImGuiGetBackendName();
+  win.SetTitle("HP-HL IDE v3.0 [" + backendName + " + Dear ImGui]");
+  print("[HP-HL IDE] " + backendName + " carregado a 60 FPS com aceleração por hardware.\n");
+
   IdeApp app = new IdeApp();
-  print("[HP-HL IDE] Ambiente carregado a 60 FPS com aceleracao por hardware.\n");
 
   while (!win.ShouldClose() && !ImGuiShouldClose()) {
     win.PollEvents();
@@ -33,3 +36,4 @@ void Main() {
   win.Close();
   print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
+
