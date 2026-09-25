@@ -1,201 +1,45 @@
 module ide.EditorTab;
 
+import imgui;
+
 public class EditorTab {
   public string filePath;
   public string title;
-  public list<string> lines;
-  public int cursorLine;
-  public int cursorCol;
-  public int scrollLine;
+  public CodeEditor editor;
   public bool dirty;
 
   public EditorTab(string path, string title) {
     this.filePath = path;
     this.title = title;
-    this.cursorLine = 0;
-    this.cursorCol = 0;
-    this.scrollLine = 0;
+    this.editor = new CodeEditor();
     this.dirty = false;
-    list<string> ln;
-    this.lines = ln;
   }
 
   public void LoadFromFile() {
     if (file_exists(this.filePath)) {
-      this.lines = read_lines(this.filePath);
+      string content = read_file(this.filePath);
+      this.editor.SetText(content);
     } else {
-      list<string> l;
-      l.Add("// Novo modulo HP-HL v2.0");
-      l.Add("module main;");
-      l.Add("");
-      l.Add("void Main() {");
-      l.Add("  print(\"Hello from HP-HL IDE!\\n\");");
-      l.Add("}");
-      this.lines = l;
+      string initial = "// Novo modulo HP-HL\nmodule main;\n\nvoid Main() {\n  print(\"Hello from HP-HL IDE!\\n\");\n}\n";
+      this.editor.SetText(initial);
     }
-    if (this.lines.Length == 0) {
-      this.lines.Add("");
-    }
-    this.cursorLine = 0;
-    this.cursorCol = 0;
     this.dirty = false;
   }
 
   public void SaveToFile() {
-    write_lines(this.filePath, this.lines);
+    string content = this.editor.GetText();
+    write_file(this.filePath, content);
     this.dirty = false;
   }
 
-  public void InsertChar(int charCode) {
-    if (this.cursorLine < 0 || this.cursorLine >= this.lines.Length) {
-      return;
-    }
-    string line = this.lines[this.cursorLine];
-    int len = str_len(line);
-    if (this.cursorCol < 0) this.cursorCol = 0;
-    if (this.cursorCol > len) this.cursorCol = len;
-
-    string left = sub_str(line, 0, this.cursorCol);
-    string right = sub_str(line, this.cursorCol, len - this.cursorCol);
-    string ch = chr(charCode);
-
-    this.lines[this.cursorLine] = left + ch + right;
-    this.cursorCol++;
-    this.dirty = true;
-  }
-
-  public void InsertNewline() {
-    if (this.cursorLine < 0 || this.cursorLine >= this.lines.Length) {
-      return;
-    }
-    string line = this.lines[this.cursorLine];
-    int len = str_len(line);
-    if (this.cursorCol < 0) this.cursorCol = 0;
-    if (this.cursorCol > len) this.cursorCol = len;
-
-    string left = sub_str(line, 0, this.cursorCol);
-    string right = sub_str(line, this.cursorCol, len - this.cursorCol);
-
-    this.lines[this.cursorLine] = left;
-
-    // Cria nova lista inserindo a nova linha na posição cursorLine + 1
-    list<string> newLines;
-    for (int i = 0; i <= this.cursorLine; i++) {
-      newLines.Add(this.lines[i]);
-    }
-    newLines.Add(right);
-    for (int i = this.cursorLine + 1; i < this.lines.Length; i++) {
-      newLines.Add(this.lines[i]);
-    }
-    this.lines = newLines;
-
-    this.cursorLine++;
-    this.cursorCol = 0;
-    this.dirty = true;
-  }
-
-  public void Backspace() {
-    if (this.cursorLine < 0 || this.cursorLine >= this.lines.Length) {
-      return;
-    }
-    string line = this.lines[this.cursorLine];
-    int len = str_len(line);
-
-    if (this.cursorCol > 0) {
-      if (this.cursorCol > len) this.cursorCol = len;
-      string left = sub_str(line, 0, this.cursorCol - 1);
-      string right = sub_str(line, this.cursorCol, len - this.cursorCol);
-      this.lines[this.cursorLine] = left + right;
-      this.cursorCol--;
-      this.dirty = true;
-    } else if (this.cursorLine > 0) {
-      // Mescla com a linha anterior
-      string prevLine = this.lines[this.cursorLine - 1];
-      int prevLen = str_len(prevLine);
-      this.lines[this.cursorLine - 1] = prevLine + line;
-
-      // Remove a linha atual
-      list<string> newLines;
-      for (int i = 0; i < this.lines.Length; i++) {
-        if (i != this.cursorLine) {
-          newLines.Add(this.lines[i]);
-        }
-      }
-      this.lines = newLines;
-      this.cursorLine--;
-      this.cursorCol = prevLen;
+  public void Render(double w, double h) {
+    this.editor.Render(this.title, w, h);
+    if (this.editor.IsModified()) {
       this.dirty = true;
     }
   }
 
-  public void Delete() {
-    if (this.cursorLine < 0 || this.cursorLine >= this.lines.Length) {
-      return;
-    }
-    string line = this.lines[this.cursorLine];
-    int len = str_len(line);
-
-    if (this.cursorCol < len) {
-      string left = sub_str(line, 0, this.cursorCol);
-      string right = sub_str(line, this.cursorCol + 1, len - (this.cursorCol + 1));
-      this.lines[this.cursorLine] = left + right;
-      this.dirty = true;
-    } else if (this.cursorLine < this.lines.Length - 1) {
-      // Mescla a próxima linha na atual
-      string nextLine = this.lines[this.cursorLine + 1];
-      this.lines[this.cursorLine] = line + nextLine;
-
-      list<string> newLines;
-      for (int i = 0; i < this.lines.Length; i++) {
-        if (i != this.cursorLine + 1) {
-          newLines.Add(this.lines[i]);
-        }
-      }
-      this.lines = newLines;
-      this.dirty = true;
-    }
-  }
-
-  public void MoveLeft() {
-    if (this.cursorCol > 0) {
-      this.cursorCol--;
-    } else if (this.cursorLine > 0) {
-      this.cursorLine--;
-      this.cursorCol = str_len(this.lines[this.cursorLine]);
-    }
-  }
-
-  public void MoveRight() {
-    int len = str_len(this.lines[this.cursorLine]);
-    if (this.cursorCol < len) {
-      this.cursorCol++;
-    } else if (this.cursorLine < this.lines.Length - 1) {
-      this.cursorLine++;
-      this.cursorCol = 0;
-    }
-  }
-
-  public void MoveUp() {
-    if (this.cursorLine > 0) {
-      this.cursorLine--;
-      int len = str_len(this.lines[this.cursorLine]);
-      if (this.cursorCol > len) this.cursorCol = len;
-    }
-  }
-
-  public void MoveDown() {
-    if (this.cursorLine < this.lines.Length - 1) {
-      this.cursorLine++;
-      int len = str_len(this.lines[this.cursorLine]);
-      if (this.cursorCol > len) this.cursorCol = len;
-    }
-  }
-
-  public void MoveHome() {
-    this.cursorCol = 0;
-  }
-
-  public void MoveEnd() {
-    this.cursorCol = str_len(this.lines[this.cursorLine]);
+  public void Close() {
+    this.editor.Close();
   }
 }

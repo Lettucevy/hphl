@@ -1,0 +1,38 @@
+module main;
+
+import window;
+import imgui;
+
+void Main() {
+  Window win = OpenWindow("HP-HL + Dear ImGui Test", 800, 600);
+  print("[Test] Janela criada.\n");
+
+  bool ok = ImGuiInit(win.GetNativeHandle());
+  print("[Test] ImGuiInit: " + toString(ok ? 1 : 0) + "\n");
+
+  CodeEditor editor = new CodeEditor();
+  editor.SetText("module main;\n\nvoid Main() {\n  print(\"Hello Dear ImGui!\");\n}\n");
+
+  int frame = 0;
+  while (!win.ShouldClose() && frame < 30) {
+    win.PollEvents();
+    ImGuiNewFrame();
+
+    if (ImGuiBegin("Ola ImGui")) {
+      ImGuiText("HP-HL + Dear ImGui + DirectX 11 funcionando perfeitamente!");
+      if (ImGuiButton("Clique aqui", 120.0, 30.0)) {
+        print("Botao clicado no ImGui!\n");
+      }
+      editor.Render("Editor", 700.0, 400.0);
+      ImGuiEnd();
+    }
+
+    ImGuiRender(0.1, 0.1, 0.12, 1.0);
+    ImGuiPresent(1);
+    frame++;
+  }
+
+  ImGuiShutdown();
+  win.Close();
+  print("[Test] Sucesso total!\n");
+}

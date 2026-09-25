@@ -1,0 +1,326 @@
+module imgui.ImGui;
+
+// ==== Backend DirectX 11 + Win32 ====
+extern "cimgui" int  Hphl_ImGui_WndProcHandler(ptr hwnd, int msg, int wp, int lp);
+extern "cimgui" bool Hphl_ImGui_Init(ptr hwnd);
+extern "cimgui" void Hphl_ImGui_Resize(int width, int height);
+extern "cimgui" void Hphl_ImGui_NewFrame();
+extern "cimgui" void Hphl_ImGui_Render(double r, double g, double b, double a);
+extern "cimgui" void Hphl_ImGui_Present(int vsync);
+extern "cimgui" void Hphl_ImGui_Shutdown();
+
+// ==== ImGui Core Widgets ====
+extern "cimgui" bool Hphl_igBegin(string name, int flags);
+extern "cimgui" bool Hphl_igBeginClosable(string name, ptr p_open, int flags);
+extern "cimgui" void Hphl_igEnd();
+extern "cimgui" bool Hphl_igBeginChild(string id, double sizeX, double sizeY, bool border, int flags);
+extern "cimgui" void Hphl_igEndChild();
+extern "cimgui" bool Hphl_igButton(string label, double sizeX, double sizeY);
+extern "cimgui" bool Hphl_igSmallButton(string label);
+extern "cimgui" void Hphl_igText(string text);
+extern "cimgui" void Hphl_igTextColored(double r, double g, double b, double a, string text);
+extern "cimgui" void Hphl_igTextDisabled(string text);
+extern "cimgui" bool Hphl_igBeginMainMenuBar();
+extern "cimgui" void Hphl_igEndMainMenuBar();
+extern "cimgui" bool Hphl_igBeginMenuBar();
+extern "cimgui" void Hphl_igEndMenuBar();
+extern "cimgui" bool Hphl_igBeginMenu(string label, bool enabled);
+extern "cimgui" void Hphl_igEndMenu();
+extern "cimgui" bool Hphl_igMenuItem(string label, string shortcut, bool selected, bool enabled);
+extern "cimgui" void Hphl_igSeparator();
+extern "cimgui" void Hphl_igSameLine(double offset, double spacing);
+extern "cimgui" void Hphl_igSpacing();
+extern "cimgui" void Hphl_igIndent(double w);
+extern "cimgui" void Hphl_igUnindent(double w);
+extern "cimgui" bool Hphl_igSelectable(string label, bool selected);
+extern "cimgui" bool Hphl_igCollapsingHeader(string label, int flags);
+extern "cimgui" void Hphl_igSetNextWindowPos(double posX, double posY, int cond);
+extern "cimgui" void Hphl_igSetNextWindowSize(double sizeX, double sizeY, int cond);
+extern "cimgui" void Hphl_igDockSpaceOverViewport();
+extern "cimgui" void Hphl_igShowDemoWindow(ptr p_open);
+extern "cimgui" void Hphl_igSetScrollHereY(double center_y_ratio);
+extern "cimgui" double Hphl_igGetScrollY();
+extern "cimgui" double Hphl_igGetScrollMaxY();
+extern "cimgui" bool Hphl_ImGui_ShouldClose();
+extern "cimgui" void Hphl_ImGui_SetShouldClose(bool close);
+extern "cimgui" double Hphl_igGetWindowWidth();
+extern "cimgui" double Hphl_igGetWindowHeight();
+extern "cimgui" double Hphl_igGetContentRegionAvailX();
+extern "cimgui" double Hphl_igGetContentRegionAvailY();
+extern "cimgui" void Hphl_igColumns(int count, string id, bool border);
+extern "cimgui" void Hphl_igNextColumn();
+extern "cimgui" bool Hphl_igTreeNode(string label);
+extern "cimgui" void Hphl_igTreePop();
+extern "cimgui" void Hphl_igPushStyleColor(int idx, double r, double g, double b, double a);
+extern "cimgui" void Hphl_igPopStyleColor(int count);
+extern "cimgui" bool Hphl_igBeginTabBar(string str_id, int flags);
+extern "cimgui" void Hphl_igEndTabBar();
+extern "cimgui" bool Hphl_igBeginTabItem(string label, ptr p_open, int flags);
+extern "cimgui" void Hphl_igEndTabItem();
+
+// ==== ImGuiColorTextEdit ====
+extern "cimgui" ptr  TextEditor_Create();
+extern "cimgui" void TextEditor_Destroy(ptr handle);
+extern "cimgui" void TextEditor_SetLanguage(ptr handle, int lang);
+extern "cimgui" void TextEditor_SetText(ptr handle, string text);
+extern "cimgui" string TextEditor_GetText(ptr handle);
+extern "cimgui" void TextEditor_Render(ptr handle, string title, double w, double h, bool border);
+extern "cimgui" int  TextEditor_GetTotalLines(ptr handle);
+extern "cimgui" void TextEditor_SetCursorPosition(ptr handle, int line, int col);
+extern "cimgui" bool TextEditor_IsTextChanged(ptr handle);
+extern "cimgui" bool TextEditor_CanUndo(ptr handle);
+extern "cimgui" bool TextEditor_CanRedo(ptr handle);
+extern "cimgui" void TextEditor_Undo(ptr handle);
+extern "cimgui" void TextEditor_Redo(ptr handle);
+extern "cimgui" void TextEditor_Copy(ptr handle);
+extern "cimgui" void TextEditor_Cut(ptr handle);
+extern "cimgui" void TextEditor_Paste(ptr handle);
+extern "cimgui" void TextEditor_SelectAll(ptr handle);
+extern "cimgui" bool TextEditor_HasSelection(ptr handle);
+extern "cimgui" void TextEditor_SetReadOnly(ptr handle, bool readOnly);
+
+// ==== Wrappers de Alto Nivel em HP-HL ====
+
+public bool ImGuiInit(ptr hwnd) {
+  return Hphl_ImGui_Init(hwnd);
+}
+
+public void ImGuiResize(int w, int h) {
+  Hphl_ImGui_Resize(w, h);
+}
+
+public void ImGuiNewFrame() {
+  Hphl_ImGui_NewFrame();
+}
+
+public void ImGuiRender(double r, double g, double b, double a) {
+  Hphl_ImGui_Render(r, g, b, a);
+}
+
+public void ImGuiPresent(int vsync) {
+  Hphl_ImGui_Present(vsync);
+}
+
+public void ImGuiShutdown() {
+  Hphl_ImGui_Shutdown();
+}
+
+public bool ImGuiBegin(string name) {
+  return Hphl_igBegin(name, 0);
+}
+
+public bool ImGuiBeginFlags(string name, int flags) {
+  return Hphl_igBegin(name, flags);
+}
+
+public void ImGuiEnd() {
+  Hphl_igEnd();
+}
+
+public bool ImGuiBeginChild(string id, double w, double h, bool border) {
+  return Hphl_igBeginChild(id, w, h, border, 0);
+}
+
+public void ImGuiEndChild() {
+  Hphl_igEndChild();
+}
+
+public bool ImGuiButton(string label, double w, double h) {
+  return Hphl_igButton(label, w, h);
+}
+
+public bool ImGuiSmallButton(string label) {
+  return Hphl_igSmallButton(label);
+}
+
+public void ImGuiText(string text) {
+  Hphl_igText(text);
+}
+
+public void ImGuiTextColored(double r, double g, double b, double a, string text) {
+  Hphl_igTextColored(r, g, b, a, text);
+}
+
+public void ImGuiTextDisabled(string text) {
+  Hphl_igTextDisabled(text);
+}
+
+public bool ImGuiBeginMainMenuBar() {
+  return Hphl_igBeginMainMenuBar();
+}
+
+public void ImGuiEndMainMenuBar() {
+  Hphl_igEndMainMenuBar();
+}
+
+public bool ImGuiBeginMenuBar() {
+  return Hphl_igBeginMenuBar();
+}
+
+public void ImGuiEndMenuBar() {
+  Hphl_igEndMenuBar();
+}
+
+public bool ImGuiBeginMenu(string label) {
+  return Hphl_igBeginMenu(label, true);
+}
+
+public void ImGuiEndMenu() {
+  Hphl_igEndMenu();
+}
+
+public bool ImGuiMenuItem(string label) {
+  return Hphl_igMenuItem(label, "", false, true);
+}
+
+public bool ImGuiMenuItemShortcut(string label, string shortcut) {
+  return Hphl_igMenuItem(label, shortcut, false, true);
+}
+
+public void ImGuiSeparator() {
+  Hphl_igSeparator();
+}
+
+public void ImGuiSameLine() {
+  Hphl_igSameLine(0.0, -1.0);
+}
+
+public void ImGuiSpacing() {
+  Hphl_igSpacing();
+}
+
+public bool ImGuiSelectable(string label, bool selected) {
+  return Hphl_igSelectable(label, selected);
+}
+
+public bool ImGuiCollapsingHeader(string label) {
+  return Hphl_igCollapsingHeader(label, 0);
+}
+
+public void ImGuiDockSpaceOverViewport() {
+  Hphl_igDockSpaceOverViewport();
+}
+
+public void ImGuiShowDemoWindow() {
+  Hphl_igShowDemoWindow(null);
+}
+
+public bool ImGuiShouldClose() {
+  return Hphl_ImGui_ShouldClose();
+}
+
+public void ImGuiSetShouldClose(bool close) {
+  Hphl_ImGui_SetShouldClose(close);
+}
+
+public double ImGuiGetWindowWidth() {
+  return Hphl_igGetWindowWidth();
+}
+
+public double ImGuiGetWindowHeight() {
+  return Hphl_igGetWindowHeight();
+}
+
+public double ImGuiGetContentRegionAvailX() {
+  return Hphl_igGetContentRegionAvailX();
+}
+
+public double ImGuiGetContentRegionAvailY() {
+  return Hphl_igGetContentRegionAvailY();
+}
+
+public void ImGuiColumns(int count, string id, bool border) {
+  Hphl_igColumns(count, id, border);
+}
+
+public void ImGuiNextColumn() {
+  Hphl_igNextColumn();
+}
+
+public bool ImGuiTreeNode(string label) {
+  return Hphl_igTreeNode(label);
+}
+
+public void ImGuiTreePop() {
+  Hphl_igTreePop();
+}
+
+public void ImGuiPushTextColor(double r, double g, double b, double a) {
+  Hphl_igPushStyleColor(0, r, g, b, a); // 0 = ImGuiCol_Text
+}
+
+public void ImGuiPopTextColor() {
+  Hphl_igPopStyleColor(1);
+}
+
+public void ImGuiScrollToBottom() {
+  Hphl_igSetScrollHereY(1.0);
+}
+
+public class CodeEditor {
+  public ptr handle;
+
+  public CodeEditor() {
+    this.handle = TextEditor_Create();
+  }
+
+  public void SetText(string text) {
+    if (this.handle != null) {
+      TextEditor_SetText(this.handle, text);
+    }
+  }
+
+  public string GetText() {
+    if (this.handle != null) {
+      return TextEditor_GetText(this.handle);
+    }
+    return "";
+  }
+
+  public void Render(string title, double w, double h) {
+    if (this.handle != null) {
+      TextEditor_Render(this.handle, title, w, h, true);
+    }
+  }
+
+  public void Undo() {
+    if (this.handle != null) TextEditor_Undo(this.handle);
+  }
+
+  public void Redo() {
+    if (this.handle != null) TextEditor_Redo(this.handle);
+  }
+
+  public void Copy() {
+    if (this.handle != null) TextEditor_Copy(this.handle);
+  }
+
+  public void Cut() {
+    if (this.handle != null) TextEditor_Cut(this.handle);
+  }
+
+  public void Paste() {
+    if (this.handle != null) TextEditor_Paste(this.handle);
+  }
+
+  public void SelectAll() {
+    if (this.handle != null) TextEditor_SelectAll(this.handle);
+  }
+
+  public bool IsModified() {
+    if (this.handle != null) return TextEditor_IsTextChanged(this.handle);
+    return false;
+  }
+
+  public int GetTotalLines() {
+    if (this.handle != null) return TextEditor_GetTotalLines(this.handle);
+    return 0;
+  }
+
+  public void Close() {
+    if (this.handle != null) {
+      TextEditor_Destroy(this.handle);
+      this.handle = null;
+    }
+  }
+}

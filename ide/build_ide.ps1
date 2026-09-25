@@ -8,7 +8,8 @@ $Hphlc = "C:\Projetos\HPHL\compiler\bin\hphlc.exe"
 $Root = "C:\Projetos\HPHL"
 $PkgDir = "C:\Projetos\HPHL\packages"
 
-Write-Host "==> Compilando HP-HL IDE v2 (100% HP-HL)..." -ForegroundColor Cyan
+$env:HPHL_LIBDIR = "$PkgDir\imgui"
+Write-Host "==> Compilando HP-HL IDE v3 (Dear ImGui + DirectX 11 + HP-HL)..." -ForegroundColor Cyan
 $compileArgs = @(
   "--backend", $Backend,
   "-O$Opt",

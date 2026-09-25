@@ -1,9 +1,7 @@
 module ide.IdeApp;
 
 import window;
-import ui;
-import math3d.Vec2;
-import math3d.Color;
+import imgui;
 import ide.EditorTab;
 
 extern int system(string cmd);
@@ -37,10 +35,10 @@ public class IdeApp {
     }
     this.tabs.Add(initialTab);
 
-    this.consoleOutput.Add("[HP-HL IDE v2.0 - 100% Nativo HP-HL]");
+    this.consoleOutput.Add("[HP-HL IDE v3.0 - Dear ImGui + DirectX 11 + HP-HL AOT]");
     this.consoleOutput.Add("Workspace carregado com sucesso.");
-    this.consoleOutput.Add("Compilador: hphlc (Backend LLVM 22 AOT Nativo)");
-    this.consoleOutput.Add("Edicao habilitada: digite no codigo, navegue com setas, F7 compila, F5 executa.");
+    this.consoleOutput.Add("Compilador: hphlc (Backend LLVM Nativo)");
+    this.consoleOutput.Add("Atalhos: F5 = Executar, F7 = Compilar, Ctrl+S = Salvar");
   }
 
   public void RefreshProjectFiles() {
@@ -85,6 +83,7 @@ public class IdeApp {
     for (int i = 0; i < this.tabs.Length; i++) {
       if (this.tabs[i].filePath == path) {
         this.activeTab = i;
+        this.statusMessage = "Arquivo ativo: " + path;
         return;
       }
     }
@@ -99,6 +98,24 @@ public class IdeApp {
     this.tabs.Add(tab);
     this.activeTab = this.tabs.Length - 1;
     this.statusMessage = "Arquivo aberto: " + path;
+  }
+
+  public void NewFile() {
+    string fileName = "untitled_" + toString(this.tabs.Length + 1) + ".hphl";
+    EditorTab tab = new EditorTab(fileName, fileName);
+    tab.LoadFromFile();
+    this.tabs.Add(tab);
+    this.activeTab = this.tabs.Length - 1;
+    this.statusMessage = "Novo arquivo criado: " + fileName;
+  }
+
+  public void SaveActiveTab() {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      curTab.SaveToFile();
+      this.statusMessage = "Arquivo salvo: " + curTab.filePath;
+      this.RefreshProjectFiles();
+    }
   }
 
   public string GetCompilerPath() {
@@ -122,11 +139,7 @@ public class IdeApp {
     string targetFile = "main.hphl";
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
-      if (curTab.dirty || !file_exists(curTab.filePath)) {
-        curTab.SaveToFile();
-        this.statusMessage = "Arquivo salvo: " + curTab.filePath;
-        this.RefreshProjectFiles();
-      }
+      curTab.SaveToFile();
       targetFile = curTab.filePath;
     }
     if (!file_exists(targetFile)) {
@@ -140,8 +153,9 @@ public class IdeApp {
     string comp = this.GetCompilerPath();
     string incFlags = this.GetIncludeFlags();
     string outExe = "output_run.exe";
+    string libFlag = "set HPHL_LIBDIR=C:\\Projetos\\HPHL\\packages\\imgui&& ";
     string logFile = "ide_build.log";
-    string cmd = comp + incFlags + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\" > \"" + logFile + "\" 2>&1";
+    string cmd = libFlag + comp + incFlags + " --backend llvm -O2 \"" + targetFile + "\" -o \"" + outExe + "\" > \"" + logFile + "\" 2>&1";
 
     this.consoleOutput.Add("> " + comp + incFlags + " --backend llvm -O2 " + targetFile + " -o " + outExe);
     this.statusMessage = "Compilando " + targetFile + "...";
@@ -185,7 +199,8 @@ public class IdeApp {
     if (file_exists("ide_run.log")) remove_file("ide_run.log");
 
     string runLog = "ide_run.log";
-    string runCmd = ".\\output_run.exe > \"" + runLog + "\" 2>&1";
+    string pathEnv = "set PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL;%PATH%&& ";
+    string runCmd = pathEnv + ".\\output_run.exe > \"" + runLog + "\" 2>&1";
     int rc = system(runCmd);
 
     if (file_exists(runLog)) {
@@ -202,312 +217,181 @@ public class IdeApp {
     this.statusMessage = "Execução finalizada.";
   }
 
-  public void HandleInput(Window win, UIContext ui, double editorX, double codeAreaY, double codeAreaW, double codeAreaH, double gutterW, double lineH) {
-    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
-    EditorTab curTab = this.tabs[this.activeTab];
-
-    // Clique do mouse para posicionar o cursor no código
-    if (ui.mouseClicked) {
-      if (ui.mouseX >= editorX + gutterW && ui.mouseX <= editorX + codeAreaW &&
-          ui.mouseY >= codeAreaY && ui.mouseY <= codeAreaY + codeAreaH) {
-        int lineIdx = (int)((ui.mouseY - codeAreaY) / lineH) + curTab.scrollLine;
-        if (lineIdx >= 0 && lineIdx < curTab.lines.Length) {
-          curTab.cursorLine = lineIdx;
-          double textRelX = ui.mouseX - (editorX + gutterW + 8.0);
-          int colIdx = 0;
-          if (textRelX > 0.0) {
-            colIdx = (int)((textRelX + 3.0) / 6.0);
-          }
-          int lineLen = str_len(curTab.lines[lineIdx]);
-          if (colIdx > lineLen) colIdx = lineLen;
-          curTab.cursorCol = colIdx;
-        }
-      }
-    }
-
-    // Processa caracteres digitados (WM_CHAR)
-    for (int i = 0; i < win.input.typedChars.Length; i++) {
-      int code = win.input.typedChars[i];
-      if (code >= 32 && code <= 126) {
-        curTab.InsertChar(code);
-      } else if (code == 9) { // Tab -> 2 espaços
-        curTab.InsertChar(32);
-        curTab.InsertChar(32);
-      }
-    }
-
-    // Processa teclas de controle (WM_KEYDOWN)
-    bool isCtrl = win.input.IsKeyDown(KEY_CONTROL());
+  public void HandleShortcuts(Window win) {
+    bool ctrl = win.input.IsKeyDown(KEY_CONTROL());
     for (int i = 0; i < win.input.pressedKeys.Length; i++) {
       int vk = win.input.pressedKeys[i];
-      if (vk == KEY_BACKSPACE()) {
-        curTab.Backspace();
-      } else if (vk == KEY_RETURN()) {
-        curTab.InsertNewline();
-      } else if (vk == KEY_DELETE()) {
-        curTab.Delete();
-      } else if (vk == KEY_LEFT()) {
-        curTab.MoveLeft();
-      } else if (vk == KEY_RIGHT()) {
-        curTab.MoveRight();
-      } else if (vk == KEY_UP()) {
-        curTab.MoveUp();
-      } else if (vk == KEY_DOWN()) {
-        curTab.MoveDown();
-      } else if (vk == KEY_HOME()) {
-        curTab.MoveHome();
-      } else if (vk == KEY_END()) {
-        curTab.MoveEnd();
-      } else if (vk == KEY_F5()) {
+      if (vk == KEY_F5()) {
         this.RunProject();
       } else if (vk == KEY_F7()) {
         this.BuildProject();
-      } else if (vk == 33) { // Page Up
-        curTab.scrollLine -= (int)(codeAreaH / lineH);
-        if (curTab.scrollLine < 0) curTab.scrollLine = 0;
-        curTab.cursorLine -= (int)(codeAreaH / lineH);
-        if (curTab.cursorLine < 0) curTab.cursorLine = 0;
-      } else if (vk == 34) { // Page Down
-        curTab.scrollLine += (int)(codeAreaH / lineH);
-        int maxScroll = curTab.lines.Length - 1;
-        if (maxScroll < 0) maxScroll = 0;
-        if (curTab.scrollLine > maxScroll) curTab.scrollLine = maxScroll;
-        curTab.cursorLine += (int)(codeAreaH / lineH);
-        if (curTab.cursorLine >= curTab.lines.Length) curTab.cursorLine = curTab.lines.Length - 1;
-      } else if (isCtrl && (vk == KEY_S() || vk == 83)) {
-        curTab.SaveToFile();
-        this.statusMessage = "Salvo: " + curTab.filePath;
+      } else if (ctrl && vk == KEY_S()) {
+        this.SaveActiveTab();
       }
-    }
-
-    // Scroll com a roda do mouse (WM_MOUSEWHEEL)
-    if (win.input.scrollDelta != 0.0) {
-      if (ui.mouseX >= editorX && ui.mouseX <= editorX + codeAreaW &&
-          ui.mouseY >= codeAreaY && ui.mouseY <= codeAreaY + codeAreaH) {
-        if (win.input.scrollDelta > 0.0) {
-          curTab.scrollLine -= 3;
-          if (curTab.scrollLine < 0) curTab.scrollLine = 0;
-        } else {
-          curTab.scrollLine += 3;
-          int maxScroll = curTab.lines.Length - 1;
-          if (maxScroll < 0) maxScroll = 0;
-          if (curTab.scrollLine > maxScroll) curTab.scrollLine = maxScroll;
-        }
-      }
-    }
-
-    // Garante que a linha atual do cursor fique visível (auto-scroll)
-    int maxVisible = (int)(codeAreaH / lineH);
-    if (curTab.cursorLine < curTab.scrollLine) {
-      curTab.scrollLine = curTab.cursorLine;
-    } else if (curTab.cursorLine >= curTab.scrollLine + maxVisible) {
-      curTab.scrollLine = curTab.cursorLine - maxVisible + 1;
     }
   }
 
-  public void Render(Window win, UIContext ui) {
-    double screenW = (double)win.GetWidth();
-    double screenH = (double)win.GetHeight();
+  public void Render(Window win) {
+    this.HandleShortcuts(win);
 
-    // 1. Menu Superior
-    BeginMenuBar(ui, screenW);
-    if (MenuItem(ui, "Novo Arquivo")) {
-      string newPath = "untitled.hphl";
-      int fileNum = 1;
-      while (file_exists(newPath)) {
-        fileNum++;
-        newPath = "untitled_" + toString(fileNum) + ".hphl";
-      }
-      EditorTab tab = new EditorTab(newPath, newPath);
-      tab.LoadFromFile();
-      tab.SaveToFile();
-      this.tabs.Add(tab);
-      this.activeTab = this.tabs.Length - 1;
-      this.RefreshProjectFiles();
-      this.statusMessage = "Novo arquivo criado: " + newPath;
-    }
-    if (MenuItem(ui, "Salvar (Ctrl+S)")) {
-      if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
-        this.tabs[this.activeTab].SaveToFile();
-        this.statusMessage = "Salvo: " + this.tabs[this.activeTab].filePath;
-      }
-    }
-    if (MenuItem(ui, "Atualizar Arquivos")) {
-      this.RefreshProjectFiles();
-      this.statusMessage = "Lista de arquivos atualizada.";
-    }
-    if (MenuItem(ui, "Compilar (F7)")) {
-      this.BuildProject();
-    }
-    if (MenuItem(ui, "Executar (F5)")) {
-      this.RunProject();
-    }
-    if (MenuItem(ui, "Limpar Console")) {
-      list<string> clr;
-      this.consoleOutput = clr;
-      this.statusMessage = "Console limpo.";
-    }
-    EndMenuBar(ui);
+    // Root dockspace sobre todo o viewport da janela
+    ImGuiDockSpaceOverViewport();
 
-    double topY = 26.0;
-    double bottomH = 24.0;
-    double consoleH = 140.0;
-    double centerH = screenH - topY - bottomH - consoleH;
-
-    // 2. Painel Esquerdo: Explorador de Projeto (230px)
-    double leftW = 230.0;
-    BeginPanel(ui, 0.0, topY, leftW, centerH);
-    Label(ui, "EXPLORADOR DE ARQUIVOS");
-    Separator(ui);
-
-    for (int i = 0; i < this.projectFiles.Length; i++) {
-      string file = this.projectFiles[i];
-      if (Button(ui, " " + file, leftW - 16.0, 18.0)) {
-        this.OpenFile(file);
-      }
-    }
-    EndPanel(ui);
-
-    // 3. Painel Central: Abas e Editor de Código
-    double editorX = leftW;
-    double editorW = screenW - leftW;
-
-    // Barra de Abas
-    ui.drawList.AddRectFilled(new Vec2(editorX, topY), new Vec2(screenW, topY + 24.0), new Color(0.14, 0.14, 0.16, 1.0));
-    ui.drawList.AddLine(new Vec2(editorX, topY + 24.0), new Vec2(screenW, topY + 24.0), ui.style.border, 1.0);
-
-    double tabCursorX = editorX + 4.0;
-    for (int i = 0; i < this.tabs.Length; i++) {
-      EditorTab t = this.tabs[i];
-      string titleDisplay = t.title + (t.dirty ? " *" : "");
-      double tw = GetTextWidth(titleDisplay, 1.0) + 16.0;
-      Vec2 tmin = new Vec2(tabCursorX, topY + 2.0);
-      Vec2 tmax = new Vec2(tabCursorX + tw, topY + 22.0);
-
-      bool isSel = (this.activeTab == i);
-      ui.drawList.AddRectFilled(tmin, tmax, isSel ? ui.style.panelBg : ui.style.buttonBg);
-      ui.drawList.AddRect(tmin, tmax, ui.style.border, 1.0);
-      ui.drawList.AddText(new Vec2(tmin.x + 8.0, tmin.y + 4.0), titleDisplay, isSel ? ui.style.text : ui.style.textDisabled, 1.0);
-
-      if (ui.mouseClicked && ui.IsHovered(tmin, tmax)) {
-        this.activeTab = i;
-      }
-      tabCursorX += tw + 4.0;
-    }
-
-    // Área do Editor
-    double codeAreaY = topY + 24.0;
-    double codeAreaH = centerH - 24.0;
-    ui.drawList.AddRectFilled(new Vec2(editorX, codeAreaY), new Vec2(screenW, codeAreaY + codeAreaH), new Color(0.10, 0.10, 0.12, 1.0));
-
-    // Gutter de Números de Linha (38px)
-    double gutterW = 38.0;
-    ui.drawList.AddRectFilled(new Vec2(editorX, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), new Color(0.12, 0.12, 0.14, 1.0));
-    ui.drawList.AddLine(new Vec2(editorX + gutterW, codeAreaY), new Vec2(editorX + gutterW, codeAreaY + codeAreaH), ui.style.border, 1.0);
-
-    double lineH = 14.0;
-
-    // Processa a entrada de teclado e mouse do editor
-    this.HandleInput(win, ui, editorX, codeAreaY, editorW, codeAreaH, gutterW, lineH);
-
-    // Linhas de Código e Cursor
-    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
-      EditorTab curTab = this.tabs[this.activeTab];
-      int maxVisibleLines = (int)(codeAreaH / lineH);
-
-      int nowMs = now_ms();
-      bool cursorBlink = ((nowMs / 500) % 2 == 0);
-
-      for (int i = 0; i < maxVisibleLines; i++) {
-        int lineIdx = curTab.scrollLine + i;
-        if (lineIdx >= curTab.lines.Length) break;
-
-        double lineY = codeAreaY + 4.0 + (double)i * lineH;
-        int lineNum = lineIdx + 1;
-
-        // Gutter
-        string lnumStr = toString(lineNum);
-        ui.drawList.AddText(new Vec2(editorX + 6.0, lineY), lnumStr, ui.style.textDisabled, 1.0);
-
-        // Código com Syntax Highlighting
-        string codeLine = curTab.lines[lineIdx];
-        Color lineCol = ui.style.text;
-        if (str_len(codeLine) > 0 && codeLine[0] == '/') {
-          lineCol = new Color(0.40, 0.75, 0.40, 1.0); // Comentário
-        } else if (starts_with(codeLine, "module ") || starts_with(codeLine, "import ") || starts_with(codeLine, "class ") || starts_with(codeLine, "struct ") || starts_with(codeLine, "public ") || starts_with(codeLine, "void ")) {
-          lineCol = new Color(0.35, 0.65, 0.95, 1.0); // Palavra-chave
-        } else if (starts_with(codeLine, "  public ") || starts_with(codeLine, "  void ") || starts_with(codeLine, "  return ") || starts_with(codeLine, "  if ") || starts_with(codeLine, "  for ")) {
-          lineCol = new Color(0.45, 0.70, 0.95, 1.0);
+    // Menu Superior Principal
+    if (ImGuiBeginMainMenuBar()) {
+      if (ImGuiBeginMenu("Arquivo")) {
+        if (ImGuiMenuItemShortcut("Novo Arquivo", "Ctrl+N")) {
+          this.NewFile();
         }
-        ui.drawList.AddText(new Vec2(editorX + gutterW + 8.0, lineY), codeLine, lineCol, 1.0);
+        if (ImGuiMenuItemShortcut("Salvar", "Ctrl+S")) {
+          this.SaveActiveTab();
+        }
+        if (ImGuiMenuItem("Recarregar Arquivos")) {
+          this.RefreshProjectFiles();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Sair")) {
+          ImGuiSetShouldClose(true);
+        }
+        ImGuiEndMenu();
+      }
 
-        // Cursor do Editor
-        if (lineIdx == curTab.cursorLine && cursorBlink) {
-          double curPixelX = editorX + gutterW + 8.0 + (double)curTab.cursorCol * 6.0;
-          ui.drawList.AddRectFilled(new Vec2(curPixelX, lineY), new Vec2(curPixelX + 2.0, lineY + 12.0), new Color(0.95, 0.95, 0.95, 1.0));
+      if (ImGuiBeginMenu("Editar")) {
+        if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+          EditorTab curTab = this.tabs[this.activeTab];
+          if (ImGuiMenuItemShortcut("Desfazer", "Ctrl+Z")) curTab.editor.Undo();
+          if (ImGuiMenuItemShortcut("Refazer", "Ctrl+Y")) curTab.editor.Redo();
+          ImGuiSeparator();
+          if (ImGuiMenuItemShortcut("Recortar", "Ctrl+X")) curTab.editor.Cut();
+          if (ImGuiMenuItemShortcut("Copiar", "Ctrl+C")) curTab.editor.Copy();
+          if (ImGuiMenuItemShortcut("Colar", "Ctrl+V")) curTab.editor.Paste();
+          ImGuiSeparator();
+          if (ImGuiMenuItemShortcut("Selecionar Tudo", "Ctrl+A")) curTab.editor.SelectAll();
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu("Executar")) {
+        if (ImGuiMenuItemShortcut("Compilar", "F7")) {
+          this.BuildProject();
+        }
+        if (ImGuiMenuItemShortcut("Executar", "F5")) {
+          this.RunProject();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Limpar Console")) {
+          list<string> emptyCo;
+          this.consoleOutput = emptyCo;
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu("Ajuda")) {
+        if (ImGuiMenuItem("Sobre o HP-HL")) {
+          this.consoleOutput.Add("[HP-HL] High Performance Hardware Language v2.0 / IDE v3.0");
+          this.consoleOutput.Add("[HP-HL] Compilador nativo LLVM AOT + Dear ImGui DirectX 11.");
+        }
+        ImGuiEndMenu();
+      }
+
+      ImGuiEndMainMenuBar();
+    }
+
+    // Painel Barra de Ferramentas / Status
+    if (ImGuiBegin("Ferramentas")) {
+      if (ImGuiButton("> Executar (F5)", 130.0, 26.0)) {
+        this.RunProject();
+      }
+      ImGuiSameLine();
+      if (ImGuiButton("Compilar (F7)", 110.0, 26.0)) {
+        this.BuildProject();
+      }
+      ImGuiSameLine();
+      if (ImGuiButton("Salvar (Ctrl+S)", 110.0, 26.0)) {
+        this.SaveActiveTab();
+      }
+      ImGuiSameLine();
+      if (ImGuiButton("+ Novo", 75.0, 26.0)) {
+        this.NewFile();
+      }
+      ImGuiSameLine();
+      if (ImGuiButton("Recarregar", 90.0, 26.0)) {
+        this.RefreshProjectFiles();
+      }
+      ImGuiSameLine();
+      ImGuiText(" |  Status: " + this.statusMessage);
+      ImGuiEnd();
+    }
+
+    // Painel Explorador de Arquivos
+    if (ImGuiBegin("Explorador de Arquivos")) {
+      ImGuiText("PROJETO");
+      ImGuiSeparator();
+
+      for (int i = 0; i < this.projectFiles.Length; i++) {
+        string f = this.projectFiles[i];
+        if (ImGuiButton(f, -1.0, 22.0)) {
+          this.OpenFile(f);
         }
       }
+      ImGuiEnd();
+    }
 
-      // Scrollbar Vertical do Editor
-      int totalLines = curTab.lines.Length;
-      if (totalLines > maxVisibleLines) {
-        double sbW = 10.0;
-        double sbX = screenW - sbW - 2.0;
-        double trackH = codeAreaH - 4.0;
-        double trackY = codeAreaY + 2.0;
-        ui.drawList.AddRectFilled(new Vec2(sbX, trackY), new Vec2(sbX + sbW, trackY + trackH), new Color(0.12, 0.12, 0.14, 0.8));
-
-        double thumbRatio = (double)maxVisibleLines / (double)totalLines;
-        if (thumbRatio > 1.0) thumbRatio = 1.0;
-        double thumbH = trackH * thumbRatio;
-        if (thumbH < 20.0) thumbH = 20.0;
-
-        double scrollProgress = (double)curTab.scrollLine / (double)(totalLines - maxVisibleLines);
-        if (scrollProgress < 0.0) scrollProgress = 0.0;
-        if (scrollProgress > 1.0) scrollProgress = 1.0;
-
-        double thumbY = trackY + scrollProgress * (trackH - thumbH);
-        Vec2 tbMin = new Vec2(sbX + 1.0, thumbY);
-        Vec2 tbMax = new Vec2(sbX + sbW - 1.0, thumbY + thumbH);
-
-        bool isHover = ui.IsHovered(tbMin, tbMax);
-        ui.drawList.AddRectFilled(tbMin, tbMax, isHover ? ui.style.buttonHovered : ui.style.buttonBg);
-
-        // Arrastar barra de rolagem ao clicar/manter pressionado
-        if (ui.mouseDown && ui.IsHovered(new Vec2(sbX - 4.0, trackY), new Vec2(sbX + sbW + 4.0, trackY + trackH))) {
-          double clickRel = (ui.mouseY - trackY - thumbH * 0.5) / (trackH - thumbH);
-          if (clickRel < 0.0) clickRel = 0.0;
-          if (clickRel > 1.0) clickRel = 1.0;
-          curTab.scrollLine = (int)(clickRel * (double)(totalLines - maxVisibleLines));
+    // Painel Editor de Código
+    if (ImGuiBegin("Editor de Codigo")) {
+      if (this.tabs.Length > 0) {
+        if (Hphl_igBeginTabBar("EditorTabs", 0)) {
+          for (int i = 0; i < this.tabs.Length; i++) {
+            EditorTab tab = this.tabs[i];
+            string tabName = tab.title + (tab.dirty ? " *" : "");
+            if (Hphl_igBeginTabItem(tabName, null, 0)) {
+              this.activeTab = i;
+              Hphl_igEndTabItem();
+            }
+          }
+          Hphl_igEndTabBar();
         }
+
+        if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+          EditorTab curTab = this.tabs[this.activeTab];
+          double availW = ImGuiGetContentRegionAvailX();
+          double availH = ImGuiGetContentRegionAvailY();
+          curTab.Render(availW, availH);
+        }
+      } else {
+        ImGuiText("Nenhum arquivo aberto.");
       }
+      ImGuiEnd();
     }
 
-    // 4. Painel Inferior: Terminal & Console de Build
-    double consoleY = topY + centerH;
-    BeginPanel(ui, 0.0, consoleY, screenW, consoleH);
-    Label(ui, "CONSOLE DE SAIDA DO COMPILADOR & TERMINAL");
-    Separator(ui);
+    // Painel Terminal / Console
+    if (ImGuiBegin("Terminal")) {
+      if (ImGuiSmallButton("Limpar Terminal")) {
+        list<string> emptyCo;
+        this.consoleOutput = emptyCo;
+      }
+      ImGuiSameLine();
+      ImGuiTextDisabled("Linhas: " + toString(this.consoleOutput.Length));
+      ImGuiSeparator();
 
-    for (int i = 0; i < this.consoleOutput.Length; i++) {
-      Label(ui, this.consoleOutput[i]);
+      if (ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false)) {
+        for (int i = 0; i < this.consoleOutput.Length; i++) {
+          string line = this.consoleOutput[i];
+          if (starts_with(line, "[Erro]") || index_of(line, "error:") >= 0) {
+            ImGuiTextColored(1.0, 0.35, 0.35, 1.0, line);
+          } else if (starts_with(line, "[Sucesso]")) {
+            ImGuiTextColored(0.3, 0.9, 0.4, 1.0, line);
+          } else if (starts_with(line, "[Aviso]") || index_of(line, "warning:") >= 0) {
+            ImGuiTextColored(0.95, 0.85, 0.25, 1.0, line);
+          } else if (starts_with(line, ">")) {
+            ImGuiTextColored(0.4, 0.8, 1.0, 1.0, line);
+          } else {
+            ImGuiText(line);
+          }
+        }
+        ImGuiEndChild();
+      }
+      ImGuiEnd();
     }
-    EndPanel(ui);
-
-    // 5. Barra de Status Inferior
-    double statusY = screenH - bottomH;
-    ui.drawList.AddRectFilled(new Vec2(0.0, statusY), new Vec2(screenW, screenH), ui.style.menuBarBg);
-    ui.drawList.AddLine(new Vec2(0.0, statusY), new Vec2(screenW, statusY), ui.style.border, 1.0);
-
-    string curPosInfo = "";
-    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
-      EditorTab curTab = this.tabs[this.activeTab];
-      curPosInfo = " | Lin " + toString(curTab.cursorLine + 1) + ", Col " + toString(curTab.cursorCol + 1);
-    }
-    ui.drawList.AddText(new Vec2(8.0, statusY + 6.0), this.statusMessage + curPosInfo, ui.style.text, 1.0);
-
-    string meta = "HP-HL IDE 2.0 | UTF-8 | LLVM 22 AOT";
-    double metaW = GetTextWidth(meta, 1.0);
-    ui.drawList.AddText(new Vec2(screenW - metaW - 12.0, statusY + 6.0), meta, ui.style.textDisabled, 1.0);
   }
 }

@@ -1,38 +1,35 @@
 module main;
 
 import window;
-import ui;
-import math3d.Vec2;
-import math3d.Color;
+import imgui;
 import ide.EditorTab;
 import ide.IdeApp;
 
 void Main() {
-  Window win = OpenWindow("HP-HL IDE v2.0 (100% HP-HL Nativo)", 1200, 780);
-  UIContext ui = CreateUIContext();
-  UIRenderer renderer = CreateUIRenderer(1200, 780);
-  IdeApp app = new IdeApp();
+  Window win = OpenWindow("HP-HL IDE v3.0 (DirectX 11 + Dear ImGui)", 1280, 800);
+  print("[HP-HL IDE] Inicializando Dear ImGui com DirectX 11...\n");
 
-  print("[HP-HL IDE] Inicializando IDE oficial da linguagem HP-HL...\n");
-  print("[HP-HL IDE] Renderizacao ativa via hphl.ui e hphl.window a 60 FPS.\n");
-
-  while (!win.ShouldClose()) {
-    win.PollEvents();
-    int curW = win.GetWidth();
-    int curH = win.GetHeight();
-    if (curW > 0 && curH > 0 && (curW != renderer.width || curH != renderer.height)) {
-      renderer.Resize(curW, curH);
-    }
-    ui.BeginFrame(win.input.mouseX, win.input.mouseY, win.input.mouseLeft, win.input.scrollDelta);
-
-    app.Render(win, ui);
-
-    ui.EndFrame();
-    renderer.Clear(ui.style.windowBg);
-    renderer.RenderDrawList(ui.drawList);
-    renderer.PresentToWindow(win.GetNativeHandle());
+  bool ok = ImGuiInit(win.GetNativeHandle());
+  if (!ok) {
+    print("[Erro] Falha ao inicializar backend DirectX 11 / ImGui!\n");
+    win.Close();
+    return;
   }
 
+  IdeApp app = new IdeApp();
+  print("[HP-HL IDE] Ambiente carregado a 60 FPS com aceleracao por hardware.\n");
+
+  while (!win.ShouldClose() && !ImGuiShouldClose()) {
+    win.PollEvents();
+    ImGuiNewFrame();
+
+    app.Render(win);
+
+    ImGuiRender(0.10, 0.11, 0.13, 1.0);
+    ImGuiPresent(1);
+  }
+
+  ImGuiShutdown();
   win.Close();
   print("[HP-HL IDE] Encerrado com sucesso.\n");
 }

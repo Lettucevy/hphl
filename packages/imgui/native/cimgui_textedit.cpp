@@ -1,0 +1,170 @@
+#include "textedit/TextEditor.h"
+#include <string>
+
+static const TextEditor::LanguageDefinition& HPHL_LanguageDefinition() {
+    static bool inited = false;
+    static TextEditor::LanguageDefinition langDef;
+    if (!inited) {
+        static const char* const keywords[] = {
+            "module", "import", "class", "struct", "fn", "void", "int", "float", "double", "bool", "string", "ptr", "char",
+            "return", "if", "else", "while", "for", "in", "switch", "case", "default", "break", "continue",
+            "new", "null", "true", "false", "extern", "public", "private", "static", "this", "super", "const", "let"
+        };
+        for (auto& k : keywords)
+            langDef.mKeywords.insert(k);
+
+        static const char* const identifiers[] = {
+            "print", "toString", "mem_alloc", "mem_free", "mem_copy", "mem_zero",
+            "mem_peek_u8", "mem_poke_u8", "mem_peek_i32", "mem_poke_i32", "mem_peek_u32", "mem_poke_u32",
+            "mem_peek_ptr", "mem_poke_ptr", "file_exists", "read_file", "write_file", "remove_file",
+            "list_dir", "read_lines", "str_len", "sub_str", "index_of", "last_index_of", "starts_with", "ends_with"
+        };
+        for (auto& k : identifiers) {
+            TextEditor::Identifier id;
+            id.mDeclaration = "Builtin HP-HL function";
+            langDef.mIdentifiers.insert(std::make_pair(std::string(k), id));
+        }
+
+        langDef.mTokenRegexStrings.push_back(std::make_pair("[ \\t]*#[ \\t]*[a-zA-Z_]+", TextEditor::PaletteIndex::Preprocessor));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("L?\\\"(\\\\.|[^\\\"])*\\\"", TextEditor::PaletteIndex::String));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("\\'\\\\?[^\\']\\'", TextEditor::PaletteIndex::CharLiteral));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?[fF]?", TextEditor::PaletteIndex::Number));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("[+-]?[0-9]+[Uu]?[lL]?[lL]?", TextEditor::PaletteIndex::Number));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("0[xX][0-9a-fA-F]+[uU]?[lL]?[lL]?", TextEditor::PaletteIndex::Number));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("[a-zA-Z_][a-zA-Z0-9_]*", TextEditor::PaletteIndex::Identifier));
+        langDef.mTokenRegexStrings.push_back(std::make_pair("[\\[\\]\\{\\}\\!\\%\\^\\&\\*\\(\\)\\-\\+\\=\\~\\|\\<\\>\\?\\/\\;\\,\\.]", TextEditor::PaletteIndex::Punctuation));
+
+        langDef.mCommentStart = "/*";
+        langDef.mCommentEnd = "*/";
+        langDef.mSingleLineComment = "//";
+        langDef.mCaseSensitive = true;
+        langDef.mAutoIndentation = true;
+        langDef.mName = "HP-HL";
+        inited = true;
+    }
+    return langDef;
+}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+__declspec(dllexport) void* TextEditor_Create() {
+    TextEditor* te = new TextEditor();
+    te->SetLanguageDefinition(HPHL_LanguageDefinition());
+    return te;
+}
+
+__declspec(dllexport) void TextEditor_Destroy(void* handle) {
+    if (handle) {
+        delete static_cast<TextEditor*>(handle);
+    }
+}
+
+__declspec(dllexport) void TextEditor_SetLanguage(void* handle, int lang) {
+    if (!handle) return;
+    TextEditor* te = static_cast<TextEditor*>(handle);
+    switch (lang) {
+        case 1: te->SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus()); break;
+        case 2: te->SetLanguageDefinition(TextEditor::LanguageDefinition::C()); break;
+        case 3: te->SetLanguageDefinition(TextEditor::LanguageDefinition::GLSL()); break;
+        case 4: te->SetLanguageDefinition(TextEditor::LanguageDefinition::HLSL()); break;
+        case 5: te->SetLanguageDefinition(TextEditor::LanguageDefinition::SQL()); break;
+        case 6: te->SetLanguageDefinition(TextEditor::LanguageDefinition::Lua()); break;
+        default: te->SetLanguageDefinition(TextEditor::LanguageDefinition::CPlusPlus()); break;
+    }
+}
+
+__declspec(dllexport) void TextEditor_SetText(void* handle, const char* text) {
+    if (!handle || !text) return;
+    static_cast<TextEditor*>(handle)->SetText(text);
+}
+
+static std::string g_textBuffer;
+
+__declspec(dllexport) const char* TextEditor_GetText(void* handle) {
+    if (!handle) return "";
+    g_textBuffer = static_cast<TextEditor*>(handle)->GetText();
+    return g_textBuffer.c_str();
+}
+
+__declspec(dllexport) void TextEditor_Render(void* handle, const char* title, double w, double h, bool border) {
+    if (!handle || !title) return;
+    static_cast<TextEditor*>(handle)->Render(title, ImVec2((float)w, (float)h), border);
+}
+
+__declspec(dllexport) int TextEditor_GetTotalLines(void* handle) {
+    if (!handle) return 0;
+    return static_cast<TextEditor*>(handle)->GetTotalLines();
+}
+
+__declspec(dllexport) void TextEditor_GetCursorPosition(void* handle, int* out_line, int* out_col) {
+    if (!handle) return;
+    auto coord = static_cast<TextEditor*>(handle)->GetCursorPosition();
+    if (out_line) *out_line = coord.mLine;
+    if (out_col) *out_col = coord.mColumn;
+}
+
+__declspec(dllexport) void TextEditor_SetCursorPosition(void* handle, int line, int col) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SetCursorPosition(TextEditor::Coordinates(line, col));
+}
+
+__declspec(dllexport) bool TextEditor_IsTextChanged(void* handle) {
+    if (!handle) return false;
+    return static_cast<TextEditor*>(handle)->IsTextChanged();
+}
+
+__declspec(dllexport) bool TextEditor_CanUndo(void* handle) {
+    if (!handle) return false;
+    return static_cast<TextEditor*>(handle)->CanUndo();
+}
+
+__declspec(dllexport) bool TextEditor_CanRedo(void* handle) {
+    if (!handle) return false;
+    return static_cast<TextEditor*>(handle)->CanRedo();
+}
+
+__declspec(dllexport) void TextEditor_Undo(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->Undo();
+}
+
+__declspec(dllexport) void TextEditor_Redo(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->Redo();
+}
+
+__declspec(dllexport) void TextEditor_Copy(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->Copy();
+}
+
+__declspec(dllexport) void TextEditor_Cut(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->Cut();
+}
+
+__declspec(dllexport) void TextEditor_Paste(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->Paste();
+}
+
+__declspec(dllexport) void TextEditor_SelectAll(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SelectAll();
+}
+
+__declspec(dllexport) bool TextEditor_HasSelection(void* handle) {
+    if (!handle) return false;
+    return static_cast<TextEditor*>(handle)->HasSelection();
+}
+
+__declspec(dllexport) void TextEditor_SetReadOnly(void* handle, bool readOnly) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SetReadOnly(readOnly);
+}
+
+#ifdef __cplusplus
+}
+#endif

@@ -21,6 +21,10 @@ compiler/build/
 
 # Bitcode do runtime p/ --lto (cache como o runtime.o)
 *.bc
+imgui.ini
+*.log
+ide/*.log
+ide/untitled*.hphl
 
 # Saída da suite de testes
 tests/_out/
