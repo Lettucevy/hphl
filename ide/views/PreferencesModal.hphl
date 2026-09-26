@@ -32,12 +32,15 @@ public class PreferencesModal {
       if (ImGuiRadioButton(vm.i18n.T("theme_oled"), vm.preferences.theme == 0)) {
         vm.SetTheme(0);
       }
+      ImGuiSameLine();
       if (ImGuiRadioButton(vm.i18n.T("theme_dark"), vm.preferences.theme == 1)) {
         vm.SetTheme(1);
       }
+      ImGuiSameLine();
       if (ImGuiRadioButton(vm.i18n.T("theme_light"), vm.preferences.theme == 2)) {
         vm.SetTheme(2);
       }
+      ImGuiSameLine();
       if (ImGuiRadioButton(vm.i18n.T("theme_classic"), vm.preferences.theme == 3)) {
         vm.SetTheme(3);
       }
@@ -60,7 +63,48 @@ public class PreferencesModal {
 
       ImGuiSeparator();
 
-      // Seção 3: Opções do Compilador e Editor
+      // Seção 3: Editor de Código & Fontes
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Editor & Tipografia:");
+      ImGuiText("Tamanho da Tabulação (Tab Size):");
+      if (ImGuiRadioButton("2 Espaços", vm.preferences.tabSize == 2)) {
+        vm.preferences.tabSize = 2;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("4 Espaços", vm.preferences.tabSize == 4)) {
+        vm.preferences.tabSize = 4;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("8 Espaços", vm.preferences.tabSize == 8)) {
+        vm.preferences.tabSize = 8;
+        vm.SavePreferences();
+      }
+
+      ImGuiText("Tamanho da Fonte (Font Size):");
+      if (ImGuiRadioButton("14px", vm.preferences.fontSize == 14)) {
+        vm.preferences.fontSize = 14;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("16px", vm.preferences.fontSize == 16)) {
+        vm.preferences.fontSize = 16;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("18px", vm.preferences.fontSize == 18)) {
+        vm.preferences.fontSize = 18;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("20px", vm.preferences.fontSize == 20)) {
+        vm.preferences.fontSize = 20;
+        vm.SavePreferences();
+      }
+
+      ImGuiSeparator();
+
+      // Seção 4: Opções do Compilador e Build
       ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("lbl_compiler_build"));
       ImGuiText(vm.i18n.T("lbl_default_backend"));
       if (ImGuiRadioButton("LLVM AOT", vm.project.backend == "llvm")) {
@@ -81,7 +125,22 @@ public class PreferencesModal {
       if (ImGuiRadioButton("-O3", vm.project.optimization == 3)) vm.project.optimization = 3;
 
       ImGuiSeparator();
-      if (ImGuiButton(vm.i18n.T("btn_close"), 140.0, 28.0)) {
+
+      // Seção 5: Atalhos de Teclado Ativos (Hotkeys)
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Atalhos de Teclado (Hotkeys Ativas):");
+      ImGuiTextDisabled("  F5: Executar Projeto        | F7: Compilar Projeto (AOT)");
+      ImGuiTextDisabled("  Ctrl+F5: Console Externo    | F9: Alternar Breakpoint");
+      ImGuiTextDisabled("  Ctrl+S: Salvar Arquivo      | Ctrl+F: Localizar no Arquivo");
+      ImGuiTextDisabled("  Ctrl+H: Localizar/Substituir| Ctrl+\\: Dividir Editor");
+      ImGuiTextDisabled("  Ctrl+Shift+P: Comandos      | Ctrl+Shift+F: Busca Global");
+
+      ImGuiSeparator();
+      if (ImGuiButton("Salvar Preferências", 160.0, 28.0)) {
+        vm.SavePreferences();
+        closePref = true;
+      }
+      ImGuiSameLine();
+      if (ImGuiButton(vm.i18n.T("btn_close"), 120.0, 28.0)) {
         closePref = true;
       }
 

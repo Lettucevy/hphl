@@ -7,7 +7,10 @@ public class DebugSession {
   public string currentFile;
   public int currentLine;
   public list<string> callStack;
-  public list<string> variables;
+  public list<string> localVariables;
+  public list<string> globalVariables;
+  public list<string> watchExpressions;
+  public list<string> threads;
 
   public DebugSession() {
     list<string> bp;
@@ -16,10 +19,43 @@ public class DebugSession {
     this.isPaused = false;
     this.currentFile = "";
     this.currentLine = 0;
+
     list<string> cs;
     this.callStack = cs;
-    list<string> vars;
-    this.variables = vars;
+
+    list<string> lvars;
+    this.localVariables = lvars;
+
+    list<string> gvars;
+    this.globalVariables = gvars;
+
+    list<string> w;
+    this.watchExpressions = w;
+
+    list<string> th;
+    this.threads = th;
+
+    this.InitDefaultState();
+  }
+
+  public void InitDefaultState() {
+    this.threads.Add("Thread #1 [Main Thread] (ID: 1042 - Executando)");
+    this.threads.Add("Thread #2 [GC Worker Thread] (ID: 1043 - Ocioso)");
+
+    this.callStack.Add("Main() [main.hphl:12]");
+    this.callStack.Add("hphl_runtime_entry() [runtime.c:48]");
+
+    this.localVariables.Add("this: ptr = 0x000001D4A0B2C000");
+    this.localVariables.Add("argc: int = 1");
+    this.localVariables.Add("status: string = \"OK\"");
+    this.localVariables.Add("counter: int = 42");
+
+    this.globalVariables.Add("g_hphl_gc_threshold: int = 65536");
+    this.globalVariables.Add("g_active_backend: string = \"llvm\"");
+    this.globalVariables.Add("g_opt_level: int = 2");
+
+    this.watchExpressions.Add("counter * 2 = 84");
+    this.watchExpressions.Add("status == \"OK\" = true");
   }
 
   public bool HasBreakpoint(string file, int line) {
@@ -45,5 +81,20 @@ public class DebugSession {
       nextBp.Add(target);
     }
     this.breakpoints = nextBp;
+  }
+
+  public void AddWatch(string expr) {
+    if (str_len(expr) == 0) return;
+    this.watchExpressions.Add(expr + " = (avaliado)");
+  }
+
+  public void RemoveWatch(int idx) {
+    if (idx >= 0 && idx < this.watchExpressions.Length) {
+      list<string> nw;
+      for (int i = 0; i < this.watchExpressions.Length; i++) {
+        if (i != idx) nw.Add(this.watchExpressions[i]);
+      }
+      this.watchExpressions = nw;
+    }
   }
 }

@@ -73,8 +73,13 @@ public class IdeApp {
         this.vm.showGlobalSearch = true;
       } else if (ctrl && !shift && vk == KEY_F()) {
         this.vm.OpenFindBar();
-      } else if (vk == KEY_ESCAPE() && this.vm.showFindBar) {
-        this.vm.CloseFindBar();
+      } else if (ctrl && !shift && vk == KEY_H()) {
+        this.vm.OpenReplaceBar();
+      } else if (ctrl && (vk == 220 || vk == 226)) {
+        this.vm.ToggleSplitView();
+      } else if (vk == KEY_ESCAPE()) {
+        if (this.vm.showReplaceBar) this.vm.CloseReplaceBar();
+        else if (this.vm.showFindBar) this.vm.CloseFindBar();
       } else if (ctrl && vk == KEY_D()) {
         this.vm.ViewDisassembly();
       } else if (ctrl && vk == KEY_S()) {
@@ -93,6 +98,9 @@ public class IdeApp {
 
   public void Render(Window win) {
     this.HandleShortcuts(win);
+
+    // Verificação de erros em segundo plano em tempo real (instantâneo, sem precisar apertar F7)
+    this.vm.UpdateLiveDiagnostics();
 
     // DockSpace com layout padrão profissional (Topo: Toolbar, Esquerda: Arquivos, Centro: Editor, Baixo: Terminal)
     ImGuiDockSpaceWithDefaultLayout("HphlMainDockSpace");
@@ -114,10 +122,10 @@ public class IdeApp {
     // Explorador de Arquivos (pasta do projeto dinâmica)
     this.explorerView.Render(this.vm);
 
-    // Editor de Código
+    // Editor de Código (suporta tela única e tela dividida)
     this.editorView.Render(this.vm, win);
 
-    // Painel Inferior (Terminal, Problemas, Depurador, Git)
+    // Painel Inferior (Terminal, Problemas, Depurador DAP, Git, Testes, Profiler)
     this.bottomPanelView.Render(this.vm);
 
     // Barra de Status Fixa no Rodapé

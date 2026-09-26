@@ -6,7 +6,7 @@ import ide.viewmodels.IdeViewModel;
 public class ExplorerView {
   public ExplorerView() {}
 
-  public void RenderFileItem(IdeViewModel vm, string fullPath, string displayName, int idx, string activePath) {
+  public void RenderFileItem(IdeViewModel vm, string fullPath, string displayName, int idx, string activePath, list<string> folders) {
     string icon = ICON_FILE();
     if (ends_with(fullPath, ".hphl")) {
       icon = ICON_FILE_CODE();
@@ -25,6 +25,23 @@ public class ExplorerView {
     if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(idx))) {
       if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
         vm.OpenFile(fullPath);
+      }
+      if (ImGuiMenuItem("Revelar no Explorador de Arquivos")) {
+        vm.RevealFile(fullPath);
+      }
+      ImGuiSeparator();
+      if (ImGuiBeginMenu("Mover Arquivo para...")) {
+        if (ImGuiMenuItem("Raiz do Projeto (.)")) {
+          vm.MoveFileToFolder(fullPath, vm.project.rootPath);
+        }
+        for (int k = 0; k < folders.Length; k++) {
+          string fld = folders[k];
+          if (ImGuiMenuItem(ICON_FOLDER() + " " + fld)) {
+            string targetDir = vm.project.rootPath == "." ? fld : (vm.project.rootPath + "\\" + fld);
+            vm.MoveFileToFolder(fullPath, targetDir);
+          }
+        }
+        ImGuiEndMenu();
       }
       ImGuiSeparator();
       if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
@@ -140,7 +157,7 @@ public class ExplorerView {
                   string curFld = sub_str(rel, 0, lastSlash);
                   if (curFld == fldName) {
                     string fileName = sub_str(rel, lastSlash + 1, str_len(rel) - (lastSlash + 1));
-                    this.RenderFileItem(vm, f, fileName, i, activePath);
+                    this.RenderFileItem(vm, f, fileName, i, activePath, folders);
                   }
                 }
               }
@@ -159,7 +176,7 @@ public class ExplorerView {
             } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
               rel = sub_str(f, 2, str_len(f) - 2);
             }
-            this.RenderFileItem(vm, f, rel, i, activePath);
+            this.RenderFileItem(vm, f, rel, i, activePath, folders);
           }
         }
       }

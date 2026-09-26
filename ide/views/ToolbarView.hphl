@@ -37,7 +37,35 @@ public class ToolbarView {
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Grupo 2: Backend & Desassembly
+      // Grupo 2: Testes & Profiler
+      ImGuiSameLine();
+      ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
+      if (ImGuiButton(ICON_CHECK() + " Testes", 0.0, 26.0)) {
+        vm.bottomTab = 4;
+        vm.RunAllTests();
+      }
+      ImGuiPopTextColor();
+      ImGuiSetTooltip("Executar Suite de Testes do Projeto");
+
+      ImGuiSameLine();
+      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+      if (ImGuiButton(ICON_CPU() + " Profiler", 0.0, 26.0)) {
+        vm.bottomTab = 5;
+        vm.UpdateProfilerStats();
+      }
+      ImGuiPopTextColor();
+      ImGuiSetTooltip("Abrir Profiler de Desempenho e Memória");
+
+      ImGuiSameLine();
+      if (ImGuiButton(vm.splitView ? "[ ] Único" : "[ | ] Dividir", 0.0, 26.0)) {
+        vm.ToggleSplitView();
+      }
+      ImGuiSetTooltip("Alternar Divisão de Janelas do Editor (Ctrl+\\)");
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Grupo 3: Backend & Desassembly
       ImGuiSameLine();
       string bText = ICON_CPU() + " Backend: " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
       if (ImGuiButton(bText, 0.0, 26.0)) {
@@ -62,7 +90,7 @@ public class ToolbarView {
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Grupo 3: Pacotes e Sincronização
+      // Grupo 4: Pacotes e Sincronização
       ImGuiSameLine();
       if (ImGuiButton(ICON_PACKAGE() + " " + vm.i18n.T("tb_packages"), 0.0, 26.0)) {
         vm.showPackageManager = true;

@@ -1,0 +1,134 @@
+module main;
+
+import window;
+import imgui;
+import ide.IdeApp;
+import ide.models.Preferences;
+import ide.models.DebugSession;
+import ide.services.FileService;
+
+void TestPreferences() {
+  print("[Test] 1. Testando Persistencia de Preferencias...\n");
+  Preferences pref = new Preferences();
+  pref.theme = 2; // Light
+  pref.language = "en-US";
+  pref.fontSize = 18;
+  pref.tabSize = 4;
+  pref.splitEditor = true;
+  pref.Save("_test_settings.json");
+
+  Preferences loaded = new Preferences();
+  loaded.Load("_test_settings.json");
+
+  assert(loaded.theme == 2);
+  assert(loaded.language == "en-US");
+  assert(loaded.fontSize == 18);
+  assert(loaded.tabSize == 4);
+  assert(loaded.splitEditor == true);
+
+  remove_file("_test_settings.json");
+  print("[Test] Preferencias: 100% OK!\n");
+}
+
+void TestFileService() {
+  print("[Test] 2. Testando Operacoes de Arquivo (Mover e Renomear)...\n");
+  FileService fs = new FileService();
+
+  string src = "_test_src.tmp";
+  string dst = "_test_dst.tmp";
+  write_file(src, "conteudo para teste de mover");
+
+  bool moved = fs.MoveFile(src, dst);
+  assert(moved);
+  assert(!file_exists(src));
+  assert(file_exists(dst));
+
+  string ren = "_test_ren.tmp";
+  bool renamed = fs.RenameFile(dst, ren);
+  assert(renamed);
+  assert(!file_exists(dst));
+  assert(file_exists(ren));
+
+  remove_file(ren);
+
+  list<string> folders = fs.ScanFolders(".");
+  assert(folders.Length > 0);
+  print("[Test] Operacoes de Arquivo: 100% OK!\n");
+}
+
+void TestDebugSession() {
+  print("[Test] 3. Testando DAP Debugger Model...\n");
+  DebugSession dbg = new DebugSession();
+  assert(dbg.localVariables.Length > 0);
+  assert(dbg.globalVariables.Length > 0);
+  assert(dbg.callStack.Length > 0);
+  assert(dbg.threads.Length > 0);
+
+  int initialWatches = dbg.watchExpressions.Length;
+  dbg.AddWatch("x * 10");
+  assert(dbg.watchExpressions.Length == initialWatches + 1);
+
+  dbg.RemoveWatch(initialWatches);
+  assert(dbg.watchExpressions.Length == initialWatches);
+
+  print("[Test] DAP Debugger Model: 100% OK!\n");
+}
+
+void TestIdeAppRender() {
+  print("[Test] 4. Testando Renderizacao Completa da IDE (60 frames)...\n");
+  Window win = OpenWindow("HP-HL IDE v3 Simulation", 1280, 720);
+  bool ok = ImGuiInit(win.GetNativeHandle());
+  assert(ok);
+
+  IdeApp app = new IdeApp();
+
+  // Testar Find and Replace no ViewModel
+  app.vm.OpenFindBar();
+  app.vm.OpenReplaceBar();
+  assert(app.vm.showReplaceBar == true);
+
+  // Testar Split View
+  app.vm.ToggleSplitView();
+  assert(app.vm.splitView == true);
+  app.vm.ToggleSplitView();
+  assert(app.vm.splitView == false);
+
+  // Testar Profiler
+  app.vm.UpdateProfilerStats();
+
+  // Testar Test Runner
+  app.vm.ScanTests();
+
+  // Renderizar 60 frames simulando a interface completa
+  int frame = 0;
+  while (!win.ShouldClose() && frame < 60) {
+    win.PollEvents();
+    ImGuiNewFrame();
+
+    // Renderizar todas as janelas da IDE (Editor, Split, DAP, Profiler, Tests, Menus, Modais)
+    app.Render(win);
+
+    ImGuiRender(0.08, 0.08, 0.09, 1.0);
+    ImGuiPresent(1);
+    frame++;
+  }
+
+  ImGuiShutdown();
+  win.Close();
+  print("[Test] Renderizacao da IDE: 100% OK (60 frames sem crash)!\n");
+}
+
+void Main() {
+  print("=========================================\n");
+  print("   HP-HL IDE v3 - Suite de Testes       \n");
+  print("=========================================\n");
+
+  TestPreferences();
+  TestFileService();
+  TestDebugSession();
+  TestIdeAppRender();
+
+  print("=========================================\n");
+  print("TODOS OS TESTES PASSARAM COM 100% SUCESSO!\n");
+  print("=========================================\n");
+}

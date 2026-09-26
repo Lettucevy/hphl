@@ -40,15 +40,40 @@ public class IdeViewModel {
   public bool showPackageManager;
   public bool showOpenFolderModal;
   public bool showFindBar;
+  public bool showReplaceBar;
   public string findQuery;
-  public int bottomTab; // 0=Terminal, 1=Problemas, 2=Depurador, 3=Git
+  public string replaceQuery;
+  public int bottomTab; // 0=Terminal, 1=Problemas, 2=Depurador, 3=Git, 4=Testes, 5=Profiler
   public list<string> searchResults;
   public int newProjectTemplate;
   public bool paletteFocusNeeded;
   public bool searchFocusNeeded;
   public bool findFocusNeeded;
+  public bool replaceFocusNeeded;
   public int findTotalMatches;
   public int findCurrentIndex;
+
+  // Split View
+  public bool splitView;
+  public int splitTab;
+
+  // Real-time diagnostics debouncing
+  public int diagDebounce;
+
+  // Test Runner
+  public list<string> testFiles;
+  public list<string> testResults;
+  public int testPassCount;
+  public int testFailCount;
+  public bool isTestingRunning;
+
+  // Profiler
+  public int profilerFps;
+  public double profilerFrameTimeMs;
+  public int profilerGcCollections;
+  public int profilerGcFreedKb;
+  public int profilerGcMaxPauseUs;
+  public int profilerGcPressure;
 
   public IdeViewModel() {
     this.project = new Project(".");
@@ -71,14 +96,36 @@ public class IdeViewModel {
     this.showPackageManager = false;
     this.showOpenFolderModal = false;
     this.showFindBar = false;
+    this.showReplaceBar = false;
     this.findQuery = "";
+    this.replaceQuery = "";
     this.bottomTab = 0;
     this.newProjectTemplate = 0;
     this.paletteFocusNeeded = false;
     this.searchFocusNeeded = false;
     this.findFocusNeeded = false;
+    this.replaceFocusNeeded = false;
     this.findTotalMatches = 0;
     this.findCurrentIndex = 0;
+
+    this.splitView = false;
+    this.splitTab = 0;
+    this.diagDebounce = 0;
+
+    list<string> tf;
+    this.testFiles = tf;
+    list<string> tr;
+    this.testResults = tr;
+    this.testPassCount = 0;
+    this.testFailCount = 0;
+    this.isTestingRunning = false;
+
+    this.profilerFps = 60;
+    this.profilerFrameTimeMs = 16.6;
+    this.profilerGcCollections = 0;
+    this.profilerGcFreedKb = 0;
+    this.profilerGcMaxPauseUs = 0;
+    this.profilerGcPressure = 0;
 
     list<EditorTab> tb;
     this.tabs = tb;
@@ -89,7 +136,18 @@ public class IdeViewModel {
     list<string> sr;
     this.searchResults = sr;
 
+    // Carregar preferências salvas do usuário
+    this.preferences.Load("ide_settings.json");
+    if (this.preferences.theme != 0) {
+      ImGuiSetTheme(this.preferences.theme);
+    }
+    if (this.preferences.language != "pt-BR") {
+      this.i18n.SetLanguage(this.preferences.language);
+    }
+    this.splitView = this.preferences.splitEditor;
+
     this.RefreshProjectFiles();
+    this.ScanTests();
 
     // Carregar arquivo inicial padrão
     string defaultFile = "main.hphl";
@@ -109,9 +167,15 @@ public class IdeViewModel {
     this.consoleOutput.Add("Pressione F5 para executar ou F7 para compilar.");
   }
 
+  public void SavePreferences() {
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = "Preferências salvas com sucesso em ide_settings.json";
+  }
+
   public void RefreshProjectFiles() {
     this.project.files = this.fileService.ScanDirectory(this.project.rootPath);
     this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.ScanTests();
   }
 
   public void SetProjectRoot(string folder) {
@@ -203,8 +267,75 @@ public class IdeViewModel {
       if (this.activeTab >= this.tabs.Length) {
         this.activeTab = this.tabs.Length - 1;
       }
+      if (this.splitTab >= this.tabs.Length) {
+        this.splitTab = this.tabs.Length - 1;
+      }
       this.statusMessage = "Aba fechada.";
     }
+  }
+
+  public void RevealFile(string path) {
+    this.fileService.RevealInExplorer(path);
+    this.statusMessage = "Revelando no Explorador: " + path;
+  }
+
+  public void MoveFileToFolder(string src, string destFolder) {
+    int lastSlash = last_index_of(src, "\\");
+    if (lastSlash < 0) lastSlash = last_index_of(src, "/");
+    string fileName = src;
+    if (lastSlash >= 0 && lastSlash + 1 < str_len(src)) {
+      fileName = sub_str(src, lastSlash + 1, str_len(src) - (lastSlash + 1));
+    }
+
+    string dest = destFolder == "." ? fileName : (destFolder + "\\" + fileName);
+    bool ok = this.fileService.MoveFile(src, dest);
+    if (ok) {
+      // Atualizar abas abertas se apontavam para o arquivo antigo
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (this.tabs[i].filePath == src) {
+          this.tabs[i].filePath = dest;
+          this.tabs[i].title = fileName;
+        }
+      }
+      this.RefreshProjectFiles();
+      this.statusMessage = "Arquivo movido para: " + dest;
+      this.consoleOutput.Add("> Arquivo movido: " + src + " -> " + dest);
+    } else {
+      this.statusMessage = "Falha ao mover arquivo.";
+    }
+  }
+
+  public void RenameFile(string oldPath, string newName) {
+    int lastSlash = last_index_of(oldPath, "\\");
+    if (lastSlash < 0) lastSlash = last_index_of(oldPath, "/");
+    string folder = ".";
+    if (lastSlash >= 0) {
+      folder = sub_str(oldPath, 0, lastSlash);
+    }
+    string newPath = folder == "." ? newName : (folder + "\\" + newName);
+    bool ok = this.fileService.RenameFile(oldPath, newPath);
+    if (ok) {
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (this.tabs[i].filePath == oldPath) {
+          this.tabs[i].filePath = newPath;
+          this.tabs[i].title = newName;
+        }
+      }
+      this.RefreshProjectFiles();
+      this.statusMessage = "Arquivo renomeado para: " + newPath;
+    }
+  }
+
+  public void ToggleSplitView() {
+    this.splitView = !this.splitView;
+    if (this.splitView && this.tabs.Length > 1) {
+      this.splitTab = (this.activeTab + 1) % this.tabs.Length;
+    } else {
+      this.splitTab = this.activeTab;
+    }
+    this.preferences.splitEditor = this.splitView;
+    this.SavePreferences();
+    this.statusMessage = this.splitView ? "Modo de tela dividida ativado." : "Modo de tela única ativado.";
   }
 
   public void InitGitRepo() {
@@ -236,12 +367,14 @@ public class IdeViewModel {
   public void SetTheme(int themeId) {
     this.preferences.theme = themeId;
     ImGuiSetTheme(themeId);
+    this.SavePreferences();
     this.statusMessage = "Tema alterado com sucesso.";
   }
 
   public void SetLanguage(string lang) {
     this.preferences.language = lang;
     this.i18n.SetLanguage(lang);
+    this.SavePreferences();
     this.statusMessage = "Idioma alterado: " + lang;
   }
 
@@ -260,6 +393,17 @@ public class IdeViewModel {
 
   public void CloseFindBar() {
     this.showFindBar = false;
+    this.showReplaceBar = false;
+  }
+
+  public void OpenReplaceBar() {
+    this.OpenFindBar();
+    this.showReplaceBar = true;
+    this.replaceFocusNeeded = true;
+  }
+
+  public void CloseReplaceBar() {
+    this.showReplaceBar = false;
   }
 
   public void FindInActiveEditor(bool backward) {
@@ -343,6 +487,51 @@ public class IdeViewModel {
     this.statusMessage = "Localizado " + toString(this.findCurrentIndex) + " de " + toString(this.findTotalMatches);
   }
 
+  public void ReplaceNextInActiveEditor() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    this.replaceQuery = ImGuiGetInputText(11);
+    if (str_len(this.findQuery) == 0) return;
+
+    EditorTab curTab = this.tabs[this.activeTab];
+    string sel = curTab.GetSelectedText();
+    if (sel == this.findQuery) {
+      string content = curTab.editor.GetText();
+      int curLine = curTab.GetCursorLine();
+      int curCol = curTab.GetCursorColumn();
+      // Substituir a seleção atual
+      string newContent = replace(content, this.findQuery, this.replaceQuery);
+      curTab.editor.SetText(newContent);
+      curTab.dirty = true;
+      this.FindInActiveEditor(false);
+      this.statusMessage = "Ocorrência substituída por '" + this.replaceQuery + "'.";
+    } else {
+      this.FindInActiveEditor(false);
+    }
+  }
+
+  public void ReplaceAllInActiveEditor() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    this.replaceQuery = ImGuiGetInputText(11);
+    if (str_len(this.findQuery) == 0) return;
+
+    EditorTab curTab = this.tabs[this.activeTab];
+    string content = curTab.editor.GetText();
+    if (str_len(content) == 0) return;
+
+    string newContent = replace(content, this.findQuery, this.replaceQuery);
+    if (newContent != content) {
+      curTab.editor.SetText(newContent);
+      curTab.dirty = true;
+      this.statusMessage = "Substituídas ocorrências no arquivo ativo.";
+      this.findTotalMatches = 0;
+      this.findCurrentIndex = 0;
+    } else {
+      this.statusMessage = "Nenhuma ocorrência encontrada para substituir.";
+    }
+  }
+
   public void ToggleActiveBreakpoint() {
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
@@ -352,6 +541,64 @@ public class IdeViewModel {
       this.statusMessage = "Breakpoint alternado na linha " + toString(line);
       this.consoleOutput.Add("> Breakpoint " + (this.debug.HasBreakpoint(curTab.filePath, line) ? "ativado" : "removido") + ": " + curTab.filePath + ":" + toString(line));
       this.autoScrollTerminal = true;
+    }
+  }
+
+  // ==== Real-time Live Error Reporting (No F7 required) ====
+  public void UpdateLiveDiagnostics() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    if (curTab.editor.IsModified()) {
+      curTab.dirty = true;
+      this.diagDebounce = 35; // ~600ms após parar de digitar
+    }
+
+    if (this.diagDebounce > 0) {
+      this.diagDebounce = this.diagDebounce - 1;
+      if (this.diagDebounce == 0) {
+        this.CheckActiveTabErrors();
+      }
+    }
+  }
+
+  public void CheckActiveTabErrors() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    string targetFile = curTab.filePath;
+    if (!ends_with(targetFile, ".hphl")) return;
+
+    // Salvar arquivo para que o compilador analise o conteúdo em tempo real
+    curTab.SaveToFile();
+
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.buildService.GetIncludeFlags();
+    string cmd = comp + incFlags + " --no-link -o _ide_chk.tmp.o " + targetFile + " > _ide_chk.log 2>&1";
+    string bat = "@echo off\r\n" + cmd + "\r\n";
+    write_file("_ide_chk.bat", bat);
+
+    SystemRun("call _ide_chk.bat");
+
+    list<string> logLines;
+    if (file_exists("_ide_chk.log")) {
+      logLines = read_lines("_ide_chk.log");
+    }
+
+    curTab.ClearErrorMarkers();
+    list<Diagnostic> newDiags = this.buildService.ParseDiagnostics(logLines);
+    this.diagnostics = newDiags;
+
+    for (int d = 0; d < newDiags.Length; d++) {
+      Diagnostic diag = newDiags[d];
+      if (ends_with(curTab.filePath, diag.file) || ends_with(diag.file, curTab.filePath) || ends_with(curTab.title, diag.file)) {
+        curTab.AddErrorMarker(diag.line, diag.message);
+      }
+    }
+
+    if (newDiags.Length > 0) {
+      this.statusMessage = "Diagnósticos em tempo real: " + toString(newDiags.Length) + " problema(s) detectado(s).";
+    } else {
+      this.statusMessage = "Nenhum erro de sintaxe detectado.";
     }
   }
 
@@ -600,5 +847,92 @@ public class IdeViewModel {
         }
       }
     }
+  }
+
+  // ==== Test Runner ====
+  public void ScanTests() {
+    list<string> tf;
+    for (int i = 0; i < this.project.files.Length; i++) {
+      string f = this.project.files[i];
+      if (ends_with(f, "_test.hphl") || starts_with(f, "tests\\") || starts_with(f, "tests/")) {
+        tf.Add(f);
+      }
+    }
+    this.testFiles = tf;
+  }
+
+  public void RunAllTests() {
+    if (this.testFiles.Length == 0) {
+      this.statusMessage = "Nenhum arquivo de teste encontrado no projeto.";
+      return;
+    }
+
+    this.isTestingRunning = true;
+    this.testPassCount = 0;
+    this.testFailCount = 0;
+    list<string> results;
+
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.buildService.GetIncludeFlags();
+
+    this.consoleOutput.Add("=== EXECUTANDO TESTES DO PROJETO ===");
+    this.autoScrollTerminal = true;
+
+    for (int i = 0; i < this.testFiles.Length; i++) {
+      string tf = this.testFiles[i];
+      int t0 = now_ms();
+
+      string outExe = "_test_exec.exe";
+      string bat = "@echo off\r\n" + comp + incFlags + " --run " + tf + " > _test_run.log 2>&1\r\n";
+      write_file("_test_runner.bat", bat);
+
+      int rc = SystemRun("call _test_runner.bat");
+      int dt = now_ms() - t0;
+      if (dt < 1) dt = 1;
+
+      if (rc == 0) {
+        this.testPassCount = this.testPassCount + 1;
+        results.Add("[PASS] " + tf + " (" + toString(dt) + " ms)");
+        this.consoleOutput.Add("  [PASS] " + tf + " (" + toString(dt) + " ms)");
+      } else {
+        this.testFailCount = this.testFailCount + 1;
+        results.Add("[FAIL] " + tf + " (" + toString(dt) + " ms) - Código " + toString(rc));
+        this.consoleOutput.Add("  [FAIL] " + tf + " (" + toString(dt) + " ms)");
+        if (file_exists("_test_run.log")) {
+          list<string> errLines = read_lines("_test_run.log");
+          for (int e = 0; e < errLines.Length; e++) {
+            if (e < 3) this.consoleOutput.Add("    " + errLines[e]);
+          }
+        }
+      }
+    }
+
+    this.testResults = results;
+    this.isTestingRunning = false;
+    this.statusMessage = "Testes concluídos: " + toString(this.testPassCount) + " passaram, " + toString(this.testFailCount) + " falharam.";
+    this.consoleOutput.Add("=====================================");
+    this.consoleOutput.Add("Resultado: " + toString(this.testPassCount) + " passaram, " + toString(this.testFailCount) + " falharam.");
+    this.autoScrollTerminal = true;
+  }
+
+  public void CreateNewTest(string testName) {
+    if (str_len(testName) == 0) testName = "suite_test";
+    if (!ends_with(testName, ".hphl")) testName = testName + ".hphl";
+    string targetPath = "tests\\" + testName;
+    if (this.project.rootPath != ".") targetPath = this.project.rootPath + "\\" + targetPath;
+
+    string tpl = "// Teste Unitário HP-HL\nmodule test;\n\nvoid Main() {\n  print(\"Iniciando testes...\\n\");\n  assert(1 + 1 == 2, \"Verificacao basica\");\n  print(\"Todos os testes passaram com sucesso!\\n\");\n}\n";
+    write_file(targetPath, tpl);
+    this.RefreshProjectFiles();
+    this.OpenFile(targetPath);
+    this.statusMessage = "Novo teste unitário criado: " + targetPath;
+  }
+
+  // ==== Profiler ====
+  public void UpdateProfilerStats() {
+    this.profilerGcCollections = gc_collections();
+    this.profilerGcFreedKb = gc_freed() / 1024;
+    this.profilerGcMaxPauseUs = gc_max_pause_ns() / 1000;
+    this.profilerGcPressure = gc_pressure();
   }
 }

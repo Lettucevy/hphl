@@ -22,6 +22,7 @@ compiler/build/
 # Bitcode do runtime p/ --lto (cache como o runtime.o)
 *.bc
 imgui.ini
+ide_settings.json
 *.log
 ide/*.log
 ide/untitled*.hphl

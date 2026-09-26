@@ -43,8 +43,15 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_find"), "Ctrl+F")) {
           vm.OpenFindBar();
         }
+        if (ImGuiMenuItemShortcut("Substituir no Arquivo...", "Ctrl+H")) {
+          vm.OpenReplaceBar();
+        }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_global_find"), "Ctrl+Shift+F")) {
           vm.showGlobalSearch = true;
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut("Dividir Editor (Lado a Lado)", "Ctrl+\\")) {
+          vm.ToggleSplitView();
         }
         ImGuiSeparator();
         if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
@@ -75,6 +82,15 @@ public class MenuView {
           vm.ToggleActiveBreakpoint();
         }
         ImGuiSeparator();
+        if (ImGuiMenuItem("Executar Testes do Projeto")) {
+          vm.bottomTab = 4;
+          vm.RunAllTests();
+        }
+        if (ImGuiMenuItem("Profiler de Desempenho")) {
+          vm.bottomTab = 5;
+          vm.UpdateProfilerStats();
+        }
+        ImGuiSeparator();
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_disasm"), "Ctrl+D")) {
           vm.ViewDisassembly();
         }
@@ -98,41 +114,36 @@ public class MenuView {
         }
         ImGuiSeparator();
         string b1 = "Backend: LLVM AOT" + (vm.project.backend == "llvm" ? " [OK]" : "");
-        if (ImGuiMenuItem(b1)) vm.project.backend = "llvm";
+        if (ImGuiMenuItem(b1)) {
+          vm.project.backend = "llvm";
+          vm.statusMessage = "Backend selecionado: LLVM AOT";
+        }
         string b2 = "Backend: x64 Nativo" + (vm.project.backend == "x64" ? " [OK]" : "");
-        if (ImGuiMenuItem(b2)) vm.project.backend = "x64";
-        ImGuiSeparator();
-        string o0 = "Otimização: -O0" + (vm.project.optimization == 0 ? " [OK]" : "");
-        if (ImGuiMenuItem(o0)) vm.project.optimization = 0;
-        string o1 = "Otimização: -O1" + (vm.project.optimization == 1 ? " [OK]" : "");
-        if (ImGuiMenuItem(o1)) vm.project.optimization = 1;
-        string o2 = "Otimização: -O2" + (vm.project.optimization == 2 ? " [OK]" : "");
-        if (ImGuiMenuItem(o2)) vm.project.optimization = 2;
-        string o3 = "Otimização: -O3" + (vm.project.optimization == 3 ? " [OK]" : "");
-        if (ImGuiMenuItem(o3)) vm.project.optimization = 3;
+        if (ImGuiMenuItem(b2)) {
+          vm.project.backend = "x64";
+          vm.statusMessage = "Backend selecionado: x64 Nativo";
+        }
         ImGuiEndMenu();
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_window"))) {
         if (ImGuiMenuItem(vm.i18n.T("act_restore_layout"))) {
-          ImGuiResetDockLayout();
-          vm.statusMessage = "Layout restaurado.";
+          Hphl_igResetDockLayout();
+          vm.statusMessage = "Layout restaurado ao padrão de fábrica.";
         }
         ImGuiSeparator();
-        if (ImGuiMenuItemShortcut(vm.i18n.T("act_cmd_palette"), "Ctrl+Shift+P")) {
-          vm.showCommandPalette = true;
-        }
-        if (ImGuiMenuItemShortcut(vm.i18n.T("act_global_find"), "Ctrl+Shift+F")) {
-          vm.showGlobalSearch = true;
-        }
+        if (ImGuiMenuItem("Terminal")) vm.bottomTab = 0;
+        if (ImGuiMenuItem("Problemas")) vm.bottomTab = 1;
+        if (ImGuiMenuItem("Depurador (DAP)")) vm.bottomTab = 2;
+        if (ImGuiMenuItem("Controle de Versão (Git)")) vm.bottomTab = 3;
+        if (ImGuiMenuItem("Testes")) vm.bottomTab = 4;
+        if (ImGuiMenuItem("Profiler")) vm.bottomTab = 5;
         ImGuiEndMenu();
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_help"))) {
         if (ImGuiMenuItem(vm.i18n.T("act_about"))) {
-          vm.consoleOutput.Add("[HP-HL] High Performance Hardware Language v2.0 / Studio v3.0");
-          vm.consoleOutput.Add("[HP-HL] Vulkan 1.3 + Dear ImGui + LLVM AOT / x64 Backend.");
-          vm.autoScrollTerminal = true;
+          vm.statusMessage = "HP-HL Studio v3.0 - Compilador e IDE 100% Nativos.";
         }
         ImGuiEndMenu();
       }
