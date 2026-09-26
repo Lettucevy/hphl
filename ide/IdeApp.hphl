@@ -114,6 +114,9 @@ public class IdeApp {
   public void Render(Window win) {
     this.HandleShortcuts(win);
 
+    // Atualização de processos em segundo plano (Profiler e terminal assíncronos)
+    this.vm.Update();
+
     // Verificação de erros em segundo plano em tempo real (instantâneo, sem precisar apertar F7)
     this.vm.UpdateLiveDiagnostics();
 

@@ -120,6 +120,18 @@ extern "cimgui" void TextEditor_AddErrorMarker(ptr handle, int line, string msg)
 extern "cimgui" void TextEditor_ToggleBreakpoint(ptr handle, int line);
 extern "cimgui" void TextEditor_SetSelection(ptr handle, int startLine, int startCol, int endLine, int endCol);
 extern "cimgui" string TextEditor_GetSelectedText(ptr handle);
+extern "cimgui" void TextEditor_SetFontScale(ptr handle, double scale);
+
+// ==== Process Control & Profiling ====
+extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
+extern "cimgui" bool   Hphl_ProcessIsRunning(ptr handle);
+extern "cimgui" int    Hphl_ProcessGetExitCode(ptr handle);
+extern "cimgui" int    Hphl_ProcessGetPid(ptr handle);
+extern "cimgui" double Hphl_ProcessGetCpuMs(ptr handle);
+extern "cimgui" double Hphl_ProcessGetMemKb(ptr handle);
+extern "cimgui" double Hphl_ProcessGetElapsedMs(ptr handle);
+extern "cimgui" void   Hphl_ProcessTerminate(ptr handle);
+extern "cimgui" void   Hphl_ProcessClose(ptr handle);
 
 // ==== Wrappers de Alto Nivel em HP-HL ====
 
@@ -486,6 +498,12 @@ public class CodeEditor {
   public void Render(string title, double w, double h) {
     if (this.handle != null) {
       TextEditor_Render(this.handle, title, w, h, true);
+    }
+  }
+
+  public void SetFontScale(double scale) {
+    if (this.handle != null) {
+      TextEditor_SetFontScale(this.handle, scale);
     }
   }
 

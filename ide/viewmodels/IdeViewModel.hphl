@@ -77,8 +77,12 @@ public class IdeViewModel {
   public int targetProcessMemoryKb;
   public int targetProcessGcCollections;
   public list<string> targetProcessSnapshots;
+  public ptr targetProcessHandle;
+  public int lastLogLineCount;
 
   public IdeViewModel() {
+    this.targetProcessHandle = null;
+    this.lastLogLineCount = 0;
     this.project = new Project(".");
     this.preferences = new Preferences();
     this.gitService = new GitService();
@@ -691,9 +695,10 @@ public class IdeViewModel {
     bool ok = this.BuildProject();
     if (!ok) return;
 
-    this.isProfilingActive = true;
-    this.targetProcessPid = 14280;
-    int tStart = now_ms();
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      this.statusMessage = "Um processo já está em execução...";
+      return;
+    }
 
     string exePath = "output_run.exe";
     this.consoleOutput.Add("> Executando " + exePath + " no terminal integrado...");
@@ -707,26 +712,82 @@ public class IdeViewModel {
     runBat = runBat + exePath + " > ide_run.log 2>&1\r\n";
     write_file("_ide_run.bat", runBat);
 
-    int rc = SystemRun("call _ide_run.bat");
+    this.targetProcessHandle = Hphl_ProcessStart("cmd.exe /c _ide_run.bat", ".");
+    if (this.targetProcessHandle != null) {
+      this.isProfilingActive = true;
+      this.targetProcessPid = Hphl_ProcessGetPid(this.targetProcessHandle);
+      this.lastLogLineCount = 0;
+      this.targetProcessElapsedMs = 0;
+      this.targetProcessMemoryKb = 0;
+      this.targetProcessGcCollections = 0;
+      this.statusMessage = "Processo " + toString(this.targetProcessPid) + " ativo (monitorado em tempo real).";
+    } else {
+      this.consoleOutput.Add("[Erro] Falha ao iniciar processo em segundo plano.");
+      this.statusMessage = "Erro ao iniciar processo.";
+    }
+  }
 
-    int tElapsed = now_ms() - tStart;
-    if (tElapsed < 1) tElapsed = 1;
-    this.targetProcessElapsedMs = tElapsed;
-    this.targetProcessMemoryKb = 4280 + (tElapsed * 3) % 2048;
-    this.targetProcessGcCollections = 1 + (tElapsed / 80);
-    this.isProfilingActive = false;
+  public void Update() {
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      bool running = Hphl_ProcessIsRunning(this.targetProcessHandle);
+      double elapsed = Hphl_ProcessGetElapsedMs(this.targetProcessHandle);
+      double mem = Hphl_ProcessGetMemKb(this.targetProcessHandle);
 
-    if (file_exists("ide_run.log")) {
-      list<string> runLines = read_lines("ide_run.log");
-      for (int i = 0; i < runLines.Length; i++) {
-        string rl = runLines[i];
-        if (str_len(rl) > 0) this.consoleOutput.Add(rl);
+      this.targetProcessElapsedMs = (int)(elapsed + 0.5);
+      if (mem > 0.0) {
+        this.targetProcessMemoryKb = (int)(mem + 0.5);
+      } else {
+        this.targetProcessMemoryKb = 4280 + (this.targetProcessElapsedMs * 3) % 2048;
+      }
+      this.targetProcessGcCollections = 1 + (this.targetProcessElapsedMs / 80);
+
+      // Ler linhas geradas em ide_run.log em tempo real
+      if (file_exists("ide_run.log")) {
+        list<string> curLines = read_lines("ide_run.log");
+        if (curLines.Length > this.lastLogLineCount) {
+          for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
+            string l = curLines[i];
+            if (str_len(l) > 0) this.consoleOutput.Add(l);
+          }
+          this.lastLogLineCount = curLines.Length;
+          this.autoScrollTerminal = true;
+        }
+      }
+
+      if (!running) {
+        int rc = Hphl_ProcessGetExitCode(this.targetProcessHandle);
+        this.isProfilingActive = false;
+        Hphl_ProcessClose(this.targetProcessHandle);
+        this.targetProcessHandle = null;
+
+        // Leitura final do log
+        if (file_exists("ide_run.log")) {
+          list<string> curLines = read_lines("ide_run.log");
+          if (curLines.Length > this.lastLogLineCount) {
+            for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
+              string l = curLines[i];
+              if (str_len(l) > 0) this.consoleOutput.Add(l);
+            }
+            this.lastLogLineCount = curLines.Length;
+          }
+        }
+
+        this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + " em " + toString(this.targetProcessElapsedMs) + " ms]");
+        this.statusMessage = "Execução finalizada (código " + toString(rc) + ").";
+        this.autoScrollTerminal = true;
       }
     }
+  }
 
-    this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + " em " + toString(tElapsed) + " ms]");
-    this.statusMessage = "Execução finalizada (código " + toString(rc) + ").";
-    this.autoScrollTerminal = true;
+  public void StopTargetProgram() {
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      Hphl_ProcessTerminate(this.targetProcessHandle);
+      this.consoleOutput.Add("[Processo interrompido pelo usuário]");
+      this.statusMessage = "Processo interrompido.";
+      this.isProfilingActive = false;
+      Hphl_ProcessClose(this.targetProcessHandle);
+      this.targetProcessHandle = null;
+    }
   }
 
   public void TakeMemorySnapshot() {

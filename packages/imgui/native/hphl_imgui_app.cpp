@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <shlobj.h>
+#include <psapi.h>
 
 #include "cimgui/imgui/imgui.h"
 #include "cimgui/imgui/imgui_internal.h"
@@ -1032,6 +1033,140 @@ __declspec(dllexport) const char* Hphl_OpenFolderDialog() {
 
 __declspec(dllexport) void Hphl_igSetWindowFontScale(double scale) {
     ImGui::SetWindowFontScale((float)scale);
+}
+
+struct HphlProcessInfo {
+    HANDLE hProcess;
+    HANDLE hThread;
+    DWORD dwProcessId;
+    DWORD dwThreadId;
+    int exitCode;
+    bool isRunning;
+    uint64_t startTimeMs;
+};
+
+__declspec(dllexport) void* Hphl_ProcessStart(const char* commandLine, const char* workingDir) {
+    if (!commandLine || !*commandLine) return NULL;
+
+    HphlProcessInfo* info = new HphlProcessInfo();
+    memset(info, 0, sizeof(HphlProcessInfo));
+
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+
+    char* cmdCopy = _strdup(commandLine);
+    BOOL success = CreateProcessA(
+        NULL,
+        cmdCopy,
+        NULL,
+        NULL,
+        FALSE,
+        CREATE_NO_WINDOW,
+        NULL,
+        (workingDir && *workingDir) ? workingDir : NULL,
+        &si,
+        &pi
+    );
+    free(cmdCopy);
+
+    if (!success) {
+        delete info;
+        return NULL;
+    }
+
+    info->hProcess = pi.hProcess;
+    info->hThread = pi.hThread;
+    info->dwProcessId = pi.dwProcessId;
+    info->dwThreadId = pi.dwThreadId;
+    info->isRunning = true;
+    info->startTimeMs = GetTickCount64();
+
+    return info;
+}
+
+__declspec(dllexport) int Hphl_ProcessIsRunning(void* handle) {
+    if (!handle) return 0;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    if (!info->isRunning) return 0;
+
+    DWORD exitCode = 0;
+    if (GetExitCodeProcess(info->hProcess, &exitCode)) {
+        if (exitCode == STILL_ACTIVE) {
+            return 1;
+        } else {
+            info->exitCode = (int)exitCode;
+            info->isRunning = false;
+            return 0;
+        }
+    }
+    info->isRunning = false;
+    return 0;
+}
+
+__declspec(dllexport) int Hphl_ProcessGetExitCode(void* handle) {
+    if (!handle) return -1;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    return info->exitCode;
+}
+
+__declspec(dllexport) int Hphl_ProcessGetPid(void* handle) {
+    if (!handle) return 0;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    return (int)info->dwProcessId;
+}
+
+__declspec(dllexport) double Hphl_ProcessGetCpuMs(void* handle) {
+    if (!handle) return 0;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    FILETIME ftCreate, ftExit, ftKernel, ftUser;
+    if (GetProcessTimes(info->hProcess, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        ULARGE_INTEGER kTime, uTime;
+        kTime.LowPart = ftKernel.dwLowDateTime;
+        kTime.HighPart = ftKernel.dwHighDateTime;
+        uTime.LowPart = ftUser.dwLowDateTime;
+        uTime.HighPart = ftUser.dwHighDateTime;
+        return (double)(kTime.QuadPart + uTime.QuadPart) / 10000.0;
+    }
+    return (double)(GetTickCount64() - info->startTimeMs);
+}
+
+__declspec(dllexport) double Hphl_ProcessGetMemKb(void* handle) {
+    if (!handle) return 0;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    PROCESS_MEMORY_COUNTERS pmc;
+    if (GetProcessMemoryInfo(info->hProcess, &pmc, sizeof(pmc))) {
+        return (double)(pmc.WorkingSetSize / 1024);
+    }
+    return 0;
+}
+
+__declspec(dllexport) double Hphl_ProcessGetElapsedMs(void* handle) {
+    if (!handle) return 0;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    return (double)(GetTickCount64() - info->startTimeMs);
+}
+
+__declspec(dllexport) void Hphl_ProcessTerminate(void* handle) {
+    if (!handle) return;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    if (info->isRunning && info->hProcess) {
+        TerminateProcess(info->hProcess, 1);
+        info->isRunning = false;
+    }
+}
+
+__declspec(dllexport) void Hphl_ProcessClose(void* handle) {
+    if (!handle) return;
+    HphlProcessInfo* info = (HphlProcessInfo*)handle;
+    if (info->hThread) CloseHandle(info->hThread);
+    if (info->hProcess) CloseHandle(info->hProcess);
+    delete info;
 }
 
 #ifdef __cplusplus

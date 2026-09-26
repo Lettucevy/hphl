@@ -61,6 +61,11 @@ __declspec(dllexport) void TextEditor_SetShowWhitespaces(void* handle, bool show
     static_cast<TextEditor*>(handle)->SetShowWhitespaces(show);
 }
 
+__declspec(dllexport) void TextEditor_SetFontScale(void* handle, double scale) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SetFontScale((float)scale);
+}
+
 __declspec(dllexport) void TextEditor_Destroy(void* handle) {
     if (handle) {
         delete static_cast<TextEditor*>(handle);

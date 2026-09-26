@@ -158,9 +158,8 @@ public class EditorView {
             bool leftChild = ImGuiBeginChild("EditorPaneLeft", halfW, availH, true);
             if (leftChild) {
               ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "[Painel 1] " + curTab.title);
-              ImGuiSetWindowFontScale(vm.editorZoom);
-              curTab.Render((halfW - 8.0) / vm.editorZoom, (availH - 26.0) / vm.editorZoom);
-              ImGuiSetWindowFontScale(1.0);
+              curTab.SetFontScale(vm.editorZoom);
+              curTab.Render(halfW - 8.0, availH - 26.0);
             }
             ImGuiEndChild();
 
@@ -178,16 +177,14 @@ public class EditorView {
               if (ImGuiSmallButton("Próx Aba##SplitNext")) {
                 vm.splitTab = (vm.splitTab + 1) % vm.tabs.Length;
               }
-              ImGuiSetWindowFontScale(vm.editorZoom);
-              rightTab.Render((halfW - 8.0) / vm.editorZoom, (availH - 26.0) / vm.editorZoom);
-              ImGuiSetWindowFontScale(1.0);
+              rightTab.SetFontScale(vm.editorZoom);
+              rightTab.Render(halfW - 8.0, availH - 26.0);
             }
             ImGuiEndChild();
           } else {
             // Modo Normal (Tela Única)
-            ImGuiSetWindowFontScale(vm.editorZoom);
-            curTab.Render(availW / vm.editorZoom, availH / vm.editorZoom);
-            ImGuiSetWindowFontScale(1.0);
+            curTab.SetFontScale(vm.editorZoom);
+            curTab.Render(availW, availH);
           }
         }
       } else {

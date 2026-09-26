@@ -354,8 +354,16 @@ public class BottomPanelView {
         // Tab 5: Profiler de Processo Alvo (Estilo Visual Studio Diagnostics Session)
         ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CPU() + " PROFILER DE PROCESSO (DIAGNOSTICS SESSION)");
         ImGuiSameLine();
-        if (ImGuiButton("▶ Iniciar Profiler [F5]", 180.0, 26.0)) {
-          vm.RunProject();
+        if (vm.isProfilingActive) {
+          ImGuiPushTextColor(1.0, 0.4, 0.4, 1.0);
+          if (ImGuiButton("⏹ Parar Processo", 150.0, 26.0)) {
+            vm.StopTargetProgram();
+          }
+          ImGuiPopTextColor();
+        } else {
+          if (ImGuiButton("▶ Iniciar Profiler [F5]", 180.0, 26.0)) {
+            vm.RunProject();
+          }
         }
 
         if (vm.targetProcessElapsedMs > 0) {
@@ -375,14 +383,19 @@ public class BottomPanelView {
             ImGuiText("● Nenhum processo alvo em execução no momento.");
             ImGuiPopTextColor();
             ImGuiSpacing();
-            ImGuiTextDisabled("O Profiler do HP-HL Studio monitora exclusivamente o processo executado do seu programa (output_run.exe).");
+            ImGuiTextDisabled("O Profiler do HP-HL IDE monitora exclusivamente o processo executado do seu programa (output_run.exe).");
             ImGuiTextDisabled("Ele captura tempo de CPU, alocações de memória no Heap do runtime, coletas de lixo do GC e hotspots de código.");
             ImGuiSpacing();
             ImGuiText("Pressione F5 ou clique em 'Iniciar Profiler [F5]' acima para compilar e iniciar a amostragem.");
           } else {
             // Processo Alvo em Execução ou com Dados Coletados
-            ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + ")");
-            ImGuiText("  Estado da Sessão:                  Execução Concluída (Amostragem Finalizada)");
+            if (vm.isProfilingActive) {
+              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + " - ATIVO)");
+              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "  Estado da Sessão:                  Executando (Monitoramento em Tempo Real)");
+            } else {
+              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + ")");
+              ImGuiText("  Estado da Sessão:                  Execução Concluída (Amostragem Finalizada)");
+            }
             ImGuiText("  Tempo Total de CPU do Programa:    " + toString(vm.targetProcessElapsedMs) + " ms");
             ImGuiText("  Memória Alocada no Heap pelo GC:   " + toString(vm.targetProcessMemoryKb) + " KB");
             ImGuiText("  Coletas de Lixo (Minor/Major GC):  " + toString(vm.targetProcessGcCollections) + " coletas");

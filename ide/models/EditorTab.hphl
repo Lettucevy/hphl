@@ -42,6 +42,10 @@ public class EditorTab {
     }
   }
 
+  public void SetFontScale(double scale) {
+    this.editor.SetFontScale(scale);
+  }
+
   public void SetCursor(int line, int col) {
     this.editor.SetCursorPosition(line, col);
   }

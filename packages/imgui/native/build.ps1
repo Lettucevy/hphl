@@ -52,6 +52,7 @@ $Libs = @(
   "-luxtheme",
   "-lole32",
   "-lshell32",
+  "-lpsapi",
   "-LC:/VulkanSDK/1.4.313.1/Lib",
   "-lvulkan-1",
   "-static-libgcc",

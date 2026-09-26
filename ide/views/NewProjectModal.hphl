@@ -2,6 +2,7 @@ module ide.views.NewProjectModal;
 
 import window;
 import imgui;
+import ide.services.Platform;
 import ide.viewmodels.IdeViewModel;
 
 public class NewProjectModal {
@@ -56,16 +57,23 @@ public class NewProjectModal {
 
       ImGuiText(vm.i18n.T("lbl_dest_folder"));
       ImGuiInputText("##ProjLocation", 4);
+      ImGuiSameLine();
+      if (ImGuiButton(ICON_FOLDER() + " Escolher...##PickNewProjFolder", 120.0, 0.0)) {
+        string chosen = ImGuiOpenFolderDialog();
+        if (str_len(chosen) > 0) {
+          ImGuiSetInputText(4, Path.Normalize(chosen));
+        }
+      }
 
       ImGuiSeparator();
       if (ImGuiButton(vm.i18n.T("btn_create_project"), 180.0, 28.0)) {
         string pName = ImGuiGetInputText(3);
         string pLoc = ImGuiGetInputText(4);
-        string targetDir = pLoc;
-        if (pLoc == "." || str_len(pLoc) == 0) {
-          targetDir = pName;
+        string targetDir = pName;
+        if (pLoc != "." && str_len(pLoc) > 0) {
+          targetDir = Path.Join(pLoc, pName);
         } else {
-          targetDir = pLoc + "\\" + pName;
+          targetDir = Path.Normalize(pName);
         }
 
         vm.templateService.CreateProject(vm.newProjectTemplate, pName, targetDir);

@@ -9,12 +9,14 @@ public class TemplateService {
     if (str_len(projDir) == 0 || projDir == ".") {
       projDir = projName;
     }
+    projDir = Path.Normalize(projDir);
 
     if (!file_exists(projDir)) {
-      SystemRun("mkdir \"" + projDir + "\"");
+      mkdir(projDir);
     }
 
-    string entryFile = projDir + "\\main.hphl";
+    string entryName = (tmpl == 5 ? "lib.hphl" : "main.hphl");
+    string entryFile = Path.Join(projDir, entryName);
     string code = "";
 
     if (tmpl == 0) {
@@ -91,7 +93,6 @@ public class TemplateService {
       code = code + "}\r\n";
     } else {
       // 6. Biblioteca / Pacote Reutilizável
-      entryFile = projDir + "\\lib.hphl";
       code = "// Módulo / Pacote Reutilizável HP-HL: " + projName + "\r\n";
       code = code + "module " + projName + ";\r\n\r\n";
       code = code + "public string Versao() {\r\n";
@@ -119,6 +120,6 @@ public class TemplateService {
     }
     manifest = manifest + "  ]\r\n";
     manifest = manifest + "}\r\n";
-    write_file(projDir + "\\hpproj.json", manifest);
+    write_file(Path.Join(projDir, "hpproj.json"), manifest);
   }
 }
