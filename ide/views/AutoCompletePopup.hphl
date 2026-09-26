@@ -1,0 +1,73 @@
+module ide.views.AutoCompletePopup;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class AutoCompletePopup {
+  public AutoCompletePopup() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (!vm.showAutoComplete) return;
+
+    if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false)) {
+      vm.CloseAutoComplete();
+      return;
+    }
+
+    // Modal / Popup de Auto-complete compacto e ágil
+    string title = "Sugestões de Código (IntelliSense)###AutoCompletePopup";
+    ImGuiSetBoolSlot(7, true);
+    ImGuiOpenPopup(title);
+
+    if (ImGuiBeginPopupModalClosable(title, 7)) {
+      ImGuiText("Prefixo: '" + vm.autoPrefix + "'  (" + toString(vm.matchingKeywords.Length) + " sugestões)");
+      ImGuiSeparator();
+
+      // Navegação por teclado (Enter ou Tab insere)
+      if (ImGuiIsKeyPressed(525, false) || ImGuiIsKeyPressed(512, false)) { // Enter or Tab
+        if (vm.selectedCompletionIndex >= 0 && vm.selectedCompletionIndex < vm.matchingKeywords.Length) {
+          vm.AcceptAutoComplete(vm.selectedCompletionIndex);
+          ImGuiCloseCurrentPopup();
+          ImGuiEndPopup();
+          return;
+        }
+      }
+
+      bool listOpen = ImGuiBeginChild("AutoList", 360.0, 220.0, true);
+      if (listOpen) {
+        for (int i = 0; i < vm.matchingKeywords.Length; i++) {
+          string word = vm.matchingKeywords[i];
+          string badge = "[fn]";
+          if (word == "module" || word == "import" || word == "class" || word == "public" || word == "private" || word == "return" || word == "if" || word == "else" || word == "while" || word == "for" || word == "new" || word == "this" || word == "assert") {
+            badge = "[kw]";
+          } else if (word == "int" || word == "double" || word == "string" || word == "bool" || word == "void" || word == "list" || word == "map") {
+            badge = "[type]";
+          } else if (word == "true" || word == "false" || word == "null") {
+            badge = "[const]";
+          }
+
+          bool sel = (i == vm.selectedCompletionIndex);
+          string label = badge + " " + word + "##AC_" + toString(i);
+          if (ImGuiSelectable(label, sel)) {
+            vm.AcceptAutoComplete(i);
+            ImGuiCloseCurrentPopup();
+            ImGuiEndChild();
+            ImGuiEndPopup();
+            return;
+          }
+        }
+        ImGuiEndChild();
+      }
+
+      ImGuiSeparator();
+      if (ImGuiButton("Fechar [Esc]", -1.0, 24.0)) {
+        vm.CloseAutoComplete();
+        ImGuiCloseCurrentPopup();
+      }
+
+      ImGuiEndPopup();
+    }
+  }
+}

@@ -82,6 +82,18 @@ public class IdeViewModel {
   public ptr targetProcessHandle;
   public int lastLogLineCount;
 
+  // Go to Line Modal
+  public bool showGoToLineModal;
+  public bool goToLineFocusNeeded;
+  public int targetGoToLine;
+
+  // Auto-complete / IntelliSense
+  public bool showAutoComplete;
+  public string autoPrefix;
+  public list<string> autoKeywords;
+  public list<string> matchingKeywords;
+  public int selectedCompletionIndex;
+
   public IdeViewModel() {
     this.targetProcessHandle = null;
     this.lastLogLineCount = 0;
@@ -122,6 +134,17 @@ public class IdeViewModel {
     this.splitTab = 0;
     this.editorZoom = 1.0;
     this.diagDebounce = 0;
+
+    this.showGoToLineModal = false;
+    this.goToLineFocusNeeded = false;
+    this.targetGoToLine = 1;
+
+    this.showAutoComplete = false;
+    this.autoPrefix = "";
+    this.selectedCompletionIndex = 0;
+    list<string> mk;
+    this.matchingKeywords = mk;
+    this.InitAutoKeywords();
 
     list<string> tf;
     this.testFiles = tf;
@@ -208,6 +231,18 @@ public class IdeViewModel {
     this.statusMessage = "Pasta aberta: " + clean;
     this.consoleOutput.Add("> Workspace alternado para: " + clean);
     this.autoScrollTerminal = true;
+
+    // Atualizar Lista de Projetos Recentes
+    list<string> newRecents;
+    newRecents.Add(clean);
+    for (int r = 0; r < this.preferences.recentProjects.Length; r++) {
+      string ex = this.preferences.recentProjects[r];
+      if (ex != clean && newRecents.Length < 8) {
+        newRecents.Add(ex);
+      }
+    }
+    this.preferences.recentProjects = newRecents;
+    this.preferences.Save("ide_settings.json");
 
     // Se houver arquivo main.hphl ou lib.hphl na pasta, abrir automaticamente
     string mFile = clean == "." ? "main.hphl" : Path.Join(clean, "main.hphl");
@@ -301,6 +336,60 @@ public class IdeViewModel {
       }
       this.statusMessage = "Aba fechada.";
     }
+  }
+
+  public void SaveTab(int idx) {
+    if (idx >= 0 && idx < this.tabs.Length) {
+      this.tabs[idx].SaveToFile();
+      this.statusMessage = "Arquivo salvo: " + this.tabs[idx].title;
+      this.RefreshProjectFiles();
+    }
+  }
+
+  public void CloseOtherTabs(int keepIdx) {
+    if (keepIdx < 0 || keepIdx >= this.tabs.Length) return;
+    list<EditorTab> newTabs;
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (i == keepIdx) {
+        newTabs.Add(this.tabs[i]);
+      } else {
+        this.tabs[i].Close();
+      }
+    }
+    this.tabs = newTabs;
+    this.activeTab = 0;
+    this.splitTab = 0;
+    this.statusMessage = "Outras abas fechadas.";
+  }
+
+  public void CloseTabsToRight(int idx) {
+    if (idx < 0 || idx >= this.tabs.Length) return;
+    list<EditorTab> newTabs;
+    for (int i = 0; i <= idx; i++) {
+      newTabs.Add(this.tabs[i]);
+    }
+    for (int i = idx + 1; i < this.tabs.Length; i++) {
+      this.tabs[i].Close();
+    }
+    this.tabs = newTabs;
+    if (this.activeTab >= this.tabs.Length) {
+      this.activeTab = this.tabs.Length - 1;
+    }
+    if (this.splitTab >= this.tabs.Length) {
+      this.splitTab = this.tabs.Length - 1;
+    }
+    this.statusMessage = "Abas à direita fechadas.";
+  }
+
+  public void OpenRecentProject(string folder) {
+    this.SetProjectRoot(folder);
+  }
+
+  public void ClearRecentProjects() {
+    list<string> emptyList;
+    this.preferences.recentProjects = emptyList;
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = "Histórico de projetos recentes limpo.";
   }
 
   public void RevealFile(string path) {
@@ -534,13 +623,11 @@ public class IdeViewModel {
 
     EditorTab curTab = this.tabs[this.activeTab];
     string sel = curTab.GetSelectedText();
-    if (sel == this.findQuery) {
-      string content = curTab.editor.GetText();
-      string newContent = replace(content, this.findQuery, this.replaceQuery);
-      curTab.editor.SetText(newContent);
+    if (down_case(sel) == down_case(this.findQuery)) {
+      curTab.InsertText(this.replaceQuery);
       curTab.dirty = true;
       this.FindInActiveEditor(false);
-      this.statusMessage = "Ocorrência substituída por '" + this.replaceQuery + "'.";
+      this.statusMessage = "Ocorrência substituída por '" + this.replaceQuery + "'. Pressione Ctrl+Z para desfazer.";
     } else {
       this.FindInActiveEditor(false);
     }
@@ -556,16 +643,55 @@ public class IdeViewModel {
     string content = curTab.editor.GetText();
     if (str_len(content) == 0) return;
 
-    string newContent = replace(content, this.findQuery, this.replaceQuery);
-    if (newContent != content) {
-      curTab.editor.SetText(newContent);
-      curTab.dirty = true;
-      this.statusMessage = "Substituídas ocorrências no arquivo ativo.";
-      this.findTotalMatches = 0;
-      this.findCurrentIndex = 0;
-    } else {
-      this.statusMessage = "Nenhuma ocorrência encontrada para substituir.";
+    string lQuery = down_case(this.findQuery);
+    int qLen = str_len(this.findQuery);
+
+    list<string> lines;
+    string curL = "";
+    for (int ci = 0; ci < str_len(content); ci++) {
+      string ch = char_at(content, ci);
+      if (ch == "\n") {
+        lines.Add(curL);
+        curL = "";
+      } else if (ch != "\r") {
+        curL = curL + ch;
+      }
     }
+    lines.Add(curL);
+
+    list<int> matchLines;
+    list<int> matchCols;
+    for (int li = 0; li < lines.Length; li++) {
+      string lineStr = lines[li];
+      string lLine = down_case(lineStr);
+      int startIdx = 0;
+      while (startIdx < str_len(lLine)) {
+        string rem = sub_str(lLine, startIdx, str_len(lLine) - startIdx);
+        int idx = index_of(rem, lQuery);
+        if (idx < 0) break;
+        int col = startIdx + idx;
+        matchLines.Add(li);
+        matchCols.Add(col);
+        startIdx = col + qLen;
+      }
+    }
+
+    if (matchLines.Length == 0) {
+      this.statusMessage = "Nenhuma ocorrência encontrada para substituir.";
+      return;
+    }
+
+    // Substituir de trás para frente para manter coordenadas corretas
+    for (int m = matchLines.Length - 1; m >= 0; m--) {
+      int mLine = matchLines[m];
+      int mCol = matchCols[m];
+      curTab.SetSelection(mLine, mCol, mLine, mCol + qLen);
+      curTab.InsertText(this.replaceQuery);
+    }
+    curTab.dirty = true;
+    this.statusMessage = "Substituídas " + toString(matchLines.Length) + " ocorrência(s). Pressione Ctrl+Z para desfazer.";
+    this.findTotalMatches = 0;
+    this.findCurrentIndex = 0;
   }
 
   public void ToggleActiveBreakpoint() {
@@ -1036,5 +1162,174 @@ public class IdeViewModel {
     this.RefreshProjectFiles();
     this.OpenFile(targetPath);
     this.statusMessage = "Novo teste unitário criado: " + targetPath;
+  }
+
+  // ==== Ir para Linha (Ctrl+G) ====
+  public void OpenGoToLineModal() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine() + 1;
+    this.targetGoToLine = line;
+    ImGuiSetInputText(12, toString(line));
+    this.showGoToLineModal = true;
+    this.goToLineFocusNeeded = true;
+  }
+
+  public void CloseGoToLineModal() {
+    this.showGoToLineModal = false;
+  }
+
+  public void GoToLine(int line) {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      int total = curTab.GetTotalLines();
+      if (line < 1) line = 1;
+      if (line > total) line = total;
+      curTab.SetCursor(line - 1, 0);
+      this.statusMessage = "Linha " + toString(line) + " de " + toString(total) + ".";
+    }
+    this.showGoToLineModal = false;
+  }
+
+  // ==== Auto-complete / Sugestões de Código ====
+  public void InitAutoKeywords() {
+    list<string> kw;
+    // HP-HL Language Keywords
+    kw.Add("module");
+    kw.Add("import");
+    kw.Add("class");
+    kw.Add("public");
+    kw.Add("private");
+    kw.Add("void");
+    kw.Add("int");
+    kw.Add("double");
+    kw.Add("string");
+    kw.Add("bool");
+    kw.Add("list");
+    kw.Add("map");
+    kw.Add("return");
+    kw.Add("if");
+    kw.Add("else");
+    kw.Add("while");
+    kw.Add("for");
+    kw.Add("break");
+    kw.Add("continue");
+    kw.Add("new");
+    kw.Add("this");
+    kw.Add("assert");
+    kw.Add("extern");
+    kw.Add("true");
+    kw.Add("false");
+    kw.Add("null");
+    // Standard Built-in Functions & Utilities
+    kw.Add("print");
+    kw.Add("read_file");
+    kw.Add("write_file");
+    kw.Add("file_exists");
+    kw.Add("read_lines");
+    kw.Add("str_len");
+    kw.Add("sub_str");
+    kw.Add("char_at");
+    kw.Add("index_of");
+    kw.Add("replace");
+    kw.Add("split");
+    kw.Add("trim");
+    kw.Add("up_case");
+    kw.Add("down_case");
+    kw.Add("starts_with");
+    kw.Add("ends_with");
+    kw.Add("parse_int");
+    kw.Add("parse_double");
+    kw.Add("toString");
+    kw.Add("mem_alloc");
+    kw.Add("mem_free");
+    kw.Add("mem_peek_i32");
+    kw.Add("mem_poke_i32");
+    kw.Add("SystemRun");
+    kw.Add("Path.Join");
+    kw.Add("Path.Normalize");
+    kw.Add("Path.FileName");
+    kw.Add("Path.DirectoryName");
+    this.autoKeywords = kw;
+  }
+
+  public void TriggerAutoComplete() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine();
+    int col = curTab.GetCursorColumn();
+
+    // Extrair prefixo antes do cursor
+    string text = curTab.editor.GetText();
+    string lineStr = "";
+    int curLineIdx = 0;
+    for (int ci = 0; ci < str_len(text); ci++) {
+      string ch = char_at(text, ci);
+      if (ch == "\n") {
+        if (curLineIdx == line) break;
+        curLineIdx = curLineIdx + 1;
+        lineStr = "";
+      } else if (ch != "\r") {
+        if (curLineIdx == line) {
+          lineStr = lineStr + ch;
+        }
+      }
+    }
+
+    // Obter caracteres da linha até a coluna do cursor
+    int maxC = col;
+    if (maxC > str_len(lineStr)) maxC = str_len(lineStr);
+    string beforeCursor = sub_str(lineStr, 0, maxC);
+
+    // Pegar o identificador que termina no cursor
+    string prefix = "";
+    for (int bi = str_len(beforeCursor) - 1; bi >= 0; bi--) {
+      int code = ord(beforeCursor, bi);
+      bool isIdent = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code == 95 || code == 46;
+      if (isIdent) {
+        prefix = char_at(beforeCursor, bi) + prefix;
+      } else {
+        break;
+      }
+    }
+
+    this.autoPrefix = prefix;
+    list<string> matches;
+    string lPrefix = down_case(prefix);
+
+    for (int k = 0; k < this.autoKeywords.Length; k++) {
+      string word = this.autoKeywords[k];
+      if (str_len(lPrefix) == 0 || starts_with(down_case(word), lPrefix) || index_of(down_case(word), lPrefix) >= 0) {
+        matches.Add(word);
+      }
+    }
+
+    this.matchingKeywords = matches;
+    this.selectedCompletionIndex = 0;
+    this.showAutoComplete = (matches.Length > 0);
+    if (this.showAutoComplete) {
+      this.statusMessage = "Sugestões de código ativas (" + toString(matches.Length) + " opções).";
+    }
+  }
+
+  public void CloseAutoComplete() {
+    this.showAutoComplete = false;
+  }
+
+  public void AcceptAutoComplete(int index) {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    if (index < 0 || index >= this.matchingKeywords.Length) return;
+    string chosen = this.matchingKeywords[index];
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    int pLen = str_len(this.autoPrefix);
+    string toInsert = chosen;
+    if (pLen > 0 && starts_with(chosen, this.autoPrefix)) {
+      toInsert = sub_str(chosen, pLen, str_len(chosen) - pLen);
+    }
+    curTab.InsertText(toInsert);
+    curTab.dirty = true;
+    this.showAutoComplete = false;
+    this.statusMessage = "Inserido: " + chosen;
   }
 }

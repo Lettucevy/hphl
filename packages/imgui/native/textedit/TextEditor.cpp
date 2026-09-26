@@ -1472,18 +1472,36 @@ void TextEditor::InsertText(const std::string & aValue)
 
 void TextEditor::InsertText(const char * aValue)
 {
-	if (aValue == nullptr)
+	if (aValue == nullptr || mReadOnly)
 		return;
+
+	UndoRecord u;
+	u.mBefore = mState;
+
+	if (HasSelection())
+	{
+		u.mRemoved = GetSelectedText();
+		u.mRemovedStart = mState.mSelectionStart;
+		u.mRemovedEnd = mState.mSelectionEnd;
+		DeleteSelection();
+	}
 
 	auto pos = GetActualCursorCoordinates();
 	auto start = std::min(pos, mState.mSelectionStart);
 	int totalLines = pos.mLine - start.mLine;
+
+	u.mAdded = aValue;
+	u.mAddedStart = pos;
 
 	totalLines += InsertTextAt(pos, aValue);
 
 	SetSelection(pos, pos);
 	SetCursorPosition(pos);
 	Colorize(start.mLine - 1, totalLines + 2);
+
+	u.mAddedEnd = GetActualCursorCoordinates();
+	u.mAfter = mState;
+	AddUndo(u);
 }
 
 void TextEditor::DeleteSelection()

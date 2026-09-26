@@ -27,6 +27,31 @@ public class EditorView {
             if (mem_peek_i32(tab.openFlag, 0) == 0) {
               tabToClose = i;
             }
+
+            // Menu de Contexto da Aba (Botão Direito)
+            if (ImGuiBeginPopupContextItem("TabCtx_" + toString(i))) {
+              if (ImGuiMenuItem("Fechar Aba")) {
+                tabToClose = i;
+              }
+              if (ImGuiMenuItem("Fechar Outras Abas")) {
+                vm.CloseOtherTabs(i);
+              }
+              if (ImGuiMenuItem("Fechar Abas à Direita")) {
+                vm.CloseTabsToRight(i);
+              }
+              ImGuiSeparator();
+              if (ImGuiMenuItem("Salvar Arquivo")) {
+                vm.SaveTab(i);
+              }
+              if (ImGuiMenuItem("Copiar Caminho")) {
+                ImGuiSetClipboardText(tab.filePath);
+                vm.statusMessage = "Caminho copiado: " + tab.filePath;
+              }
+              if (ImGuiMenuItem("Revelar no Explorador")) {
+                vm.RevealFile(tab.filePath);
+              }
+              ImGuiEndPopup();
+            }
           }
           Hphl_igEndTabBar();
         }
@@ -50,6 +75,18 @@ public class EditorView {
             else vm.OpenReplaceBar();
           }
           ImGuiSetTooltip("Localizar e Substituir no Arquivo (Ctrl+H)");
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton("Linha (Ctrl+G)##QuickGo")) {
+            vm.OpenGoToLineModal();
+          }
+          ImGuiSetTooltip("Ir para a Linha (Ctrl + G)");
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton("Sugestões (Ctrl+Espaço)##QuickAC")) {
+            vm.TriggerAutoComplete();
+          }
+          ImGuiSetTooltip("Sugestões de Código e IntelliSense (Ctrl + Espaço)");
 
           // Controles de Zoom do Editor
           ImGuiSameLine();

@@ -86,8 +86,69 @@ void TestFormatter() {
   print("[Test] FormatterService: 100% OK!\n");
 }
 
+void TestClassicIdeFeatures() {
+  print("[Test] 5. Testando Recursos Classicos: Undo no Replace, Go to Line, Recentes, Abas e AutoComplete...\n");
+  IdeApp app = new IdeApp();
+
+  // 1. Testar Undo no Replace via InsertText
+  app.vm.NewFile();
+  EditorTab tab = app.vm.tabs[app.vm.activeTab];
+  tab.editor.SetText("int x = 10;\nint y = 20;\n");
+  tab.SetSelection(0, 4, 0, 5); // seleciona "x"
+  assert(tab.GetSelectedText() == "x");
+  tab.InsertText("alpha");
+  assert(contains(tab.editor.GetText(), "int alpha = 10;"));
+  tab.Undo();
+  assert(contains(tab.editor.GetText(), "int x = 10;"));
+  print("  -> Undo apos InsertText/Replace: 100% OK!\n");
+
+  // 2. Testar Go to Line (Ctrl+G)
+  app.vm.OpenGoToLineModal();
+  assert(app.vm.showGoToLineModal == true);
+  app.vm.GoToLine(2);
+  assert(tab.GetCursorLine() == 1);
+  assert(app.vm.showGoToLineModal == false);
+  print("  -> Ir para Linha (Ctrl+G): 100% OK!\n");
+
+  // 3. Testar Histórico de Projetos Recentes
+  app.vm.SetProjectRoot("C:/TestWorkspace/Alpha");
+  app.vm.SetProjectRoot("C:/TestWorkspace/Beta");
+  assert(app.vm.preferences.recentProjects.Length >= 2);
+  assert(app.vm.preferences.recentProjects[0] == Path.Normalize("C:/TestWorkspace/Beta"));
+  assert(app.vm.preferences.recentProjects[1] == Path.Normalize("C:/TestWorkspace/Alpha"));
+  app.vm.ClearRecentProjects();
+  assert(app.vm.preferences.recentProjects.Length == 0);
+  print("  -> Histórico de Projetos Recentes: 100% OK!\n");
+
+  // 4. Testar Operações de Menu de Contexto nas Abas
+  int countBefore = app.vm.tabs.Length;
+  app.vm.NewFile();
+  app.vm.NewFile();
+  assert(app.vm.tabs.Length == countBefore + 2);
+  app.vm.CloseTabsToRight(0);
+  assert(app.vm.tabs.Length == 1);
+
+  app.vm.NewFile();
+  app.vm.NewFile();
+  assert(app.vm.tabs.Length == 3);
+  app.vm.CloseOtherTabs(1);
+  assert(app.vm.tabs.Length == 1);
+  print("  -> Operações de Contexto de Abas: 100% OK!\n");
+
+  // 5. Testar Auto-complete / IntelliSense
+  app.vm.TriggerAutoComplete();
+  assert(app.vm.autoKeywords.Length > 20);
+  assert(app.vm.showAutoComplete == true);
+  assert(app.vm.matchingKeywords.Length > 0);
+  app.vm.AcceptAutoComplete(0);
+  assert(app.vm.showAutoComplete == false);
+  print("  -> Auto-complete / IntelliSense: 100% OK!\n");
+
+  print("[Test] Recursos Classicos: 100% OK!\n");
+}
+
 void TestIdeAppRender() {
-  print("[Test] 5. Testando Renderizacao Completa da IDE com Zoom, Profiler, Split e Formatacao...\n");
+  print("[Test] 6. Testando Renderizacao Completa da IDE com Zoom, Profiler, Split e Formatacao...\n");
   Window win = OpenWindow("HP-HL IDE v3 Simulation", 1280, 720);
   bool ok = ImGuiInit(win.GetNativeHandle());
   assert(ok);
@@ -151,6 +212,7 @@ void Main() {
   TestFileService();
   TestDebugSession();
   TestFormatter();
+  TestClassicIdeFeatures();
   TestIdeAppRender();
 
   print("=========================================\n");

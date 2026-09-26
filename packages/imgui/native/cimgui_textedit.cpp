@@ -1,5 +1,6 @@
 #include "textedit/TextEditor.h"
 #include <string>
+#include <cstdint>
 
 static const TextEditor::LanguageDefinition& HPHL_LanguageDefinition() {
     static bool inited = false;
@@ -66,6 +67,11 @@ __declspec(dllexport) void TextEditor_SetFontScale(void* handle, double scale) {
     static_cast<TextEditor*>(handle)->SetFontScale((float)scale);
 }
 
+__declspec(dllexport) void TextEditor_InsertText(void* handle, const char* text) {
+    if (!handle || !text) return;
+    static_cast<TextEditor*>(handle)->InsertText(text);
+}
+
 __declspec(dllexport) void TextEditor_Destroy(void* handle) {
     if (handle) {
         delete static_cast<TextEditor*>(handle);
@@ -104,7 +110,7 @@ __declspec(dllexport) void TextEditor_Render(void* handle, const char* title, do
     static_cast<TextEditor*>(handle)->Render(title, ImVec2((float)w, (float)h), border);
 }
 
-__declspec(dllexport) int TextEditor_GetTotalLines(void* handle) {
+__declspec(dllexport) int64_t TextEditor_GetTotalLines(void* handle) {
     if (!handle) return 0;
     return static_cast<TextEditor*>(handle)->GetTotalLines();
 }
@@ -176,12 +182,12 @@ __declspec(dllexport) void TextEditor_SetReadOnly(void* handle, bool readOnly) {
     static_cast<TextEditor*>(handle)->SetReadOnly(readOnly);
 }
 
-__declspec(dllexport) int TextEditor_GetCursorLine(void* handle) {
+__declspec(dllexport) int64_t TextEditor_GetCursorLine(void* handle) {
     if (!handle) return 0;
     return static_cast<TextEditor*>(handle)->GetCursorPosition().mLine;
 }
 
-__declspec(dllexport) int TextEditor_GetCursorColumn(void* handle) {
+__declspec(dllexport) int64_t TextEditor_GetCursorColumn(void* handle) {
     if (!handle) return 0;
     return static_cast<TextEditor*>(handle)->GetCursorPosition().mColumn;
 }

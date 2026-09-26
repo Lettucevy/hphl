@@ -39,6 +39,23 @@ public class StatusBarView {
         int curCol = curTab.GetCursorColumn() + 1;
         int totLines = curTab.GetTotalLines();
         ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " " + vm.i18n.T("lbl_lines") + ")");
+        if (ImGuiIsItemClicked()) {
+          vm.OpenGoToLineModal();
+        }
+        ImGuiSetTooltip("Clique para Ir para a Linha (Ctrl+G)");
+
+        // Indicador de Régua Visual (Limites de 80 e 120 Colunas)
+        ImGuiSameLine();
+        if (curCol > 120) {
+          ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "[Col: " + toString(curCol) + "/120!]");
+          ImGuiSetTooltip("Aviso: Cursor ultrapassou o limite recomendado de 120 colunas");
+        } else if (curCol > 80) {
+          ImGuiTextColored(1.0, 0.8, 0.25, 1.0, "[Col: " + toString(curCol) + "/80-120]");
+          ImGuiSetTooltip("Aviso: Linha além do padrão de 80 colunas");
+        } else {
+          ImGuiTextDisabled("[Col: " + toString(curCol) + "/80]");
+          ImGuiSetTooltip("Régua de Colunas: Dentro do padrão de 80 colunas");
+        }
       } else {
         ImGuiText(ICON_FILE() + " " + vm.i18n.T("lbl_no_active_file"));
       }

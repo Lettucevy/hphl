@@ -16,6 +16,23 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+O")) {
           vm.BrowseAndOpenFolder();
         }
+        if (ImGuiBeginMenu("Abrir Recente")) {
+          if (vm.preferences.recentProjects.Length == 0) {
+            ImGuiMenuItemDisabled("Nenhum projeto recente");
+          } else {
+            for (int r = 0; r < vm.preferences.recentProjects.Length; r++) {
+              string rp = vm.preferences.recentProjects[r];
+              if (ImGuiMenuItem(rp)) {
+                vm.OpenRecentProject(rp);
+              }
+            }
+            ImGuiSeparator();
+            if (ImGuiMenuItem("Limpar Histórico Recente")) {
+              vm.ClearRecentProjects();
+            }
+          }
+          ImGuiEndMenu();
+        }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_new_file"), "Ctrl+N")) {
           vm.NewFile();
         }
@@ -42,6 +59,12 @@ public class MenuView {
       if (ImGuiBeginMenu(vm.i18n.T("menu_edit"))) {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_cmd_palette"), "Ctrl+Shift+P")) {
           vm.showCommandPalette = true;
+        }
+        if (ImGuiMenuItemShortcut("Ir para a Linha...", "Ctrl+G")) {
+          vm.OpenGoToLineModal();
+        }
+        if (ImGuiMenuItemShortcut("Sugestões de Código (IntelliSense)", "Ctrl+Espaço")) {
+          vm.TriggerAutoComplete();
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_find"), "Ctrl+F")) {
           vm.OpenFindBar();

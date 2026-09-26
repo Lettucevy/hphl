@@ -78,6 +78,18 @@ public class CommandPaletteModal {
             closePalette = true;
           }
         }
+        if (str_len(q) == 0 || contains(q, "linha") || contains(q, "line") || contains(q, "goto") || contains(q, "ctrl+g")) {
+          if (ImGuiButton("> Ir para a Linha...  [Ctrl+G]", -1.0, 24.0)) {
+            vm.OpenGoToLineModal();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "sugest") || contains(q, "auto") || contains(q, "intel") || contains(q, "complet")) {
+          if (ImGuiButton("> Sugestões de Código / IntelliSense  [Ctrl+Espaço]", -1.0, 24.0)) {
+            vm.TriggerAutoComplete();
+            closePalette = true;
+          }
+        }
         if (str_len(q) == 0 || contains(q, "pref") || contains(q, "tema") || contains(q, "idioma") || contains(q, "config")) {
           if (ImGuiButton("> Preferências: Temas e Idiomas  [Ctrl+,]", -1.0, 24.0)) {
             vm.showPreferences = true;

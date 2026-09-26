@@ -92,6 +92,8 @@ extern "cimgui" void Hphl_igDummy(double width, double height);
 extern "cimgui" string Hphl_RiIcon(string name);
 extern "cimgui" string Hphl_OpenFolderDialog();
 extern "cimgui" void   Hphl_igSetWindowFontScale(double scale);
+extern "cimgui" void   igSetClipboardText(string text);
+extern "cimgui" string igGetClipboardText();
 
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
@@ -121,6 +123,7 @@ extern "cimgui" void TextEditor_ToggleBreakpoint(ptr handle, int line);
 extern "cimgui" void TextEditor_SetSelection(ptr handle, int startLine, int startCol, int endLine, int endCol);
 extern "cimgui" string TextEditor_GetSelectedText(ptr handle);
 extern "cimgui" void TextEditor_SetFontScale(ptr handle, double scale);
+extern "cimgui" void TextEditor_InsertText(ptr handle, string text);
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
@@ -243,8 +246,20 @@ public bool ImGuiMenuItem(string label) {
   return Hphl_igMenuItem(label, "", false, true);
 }
 
+public bool ImGuiMenuItemDisabled(string label) {
+  return Hphl_igMenuItem(label, "", false, false);
+}
+
 public bool ImGuiMenuItemShortcut(string label, string shortcut) {
   return Hphl_igMenuItem(label, shortcut, false, true);
+}
+
+public void ImGuiSetClipboardText(string text) {
+  igSetClipboardText(text);
+}
+
+public string ImGuiGetClipboardText() {
+  return igGetClipboardText();
 }
 
 public void ImGuiSeparator() {
@@ -504,6 +519,12 @@ public class CodeEditor {
   public void SetFontScale(double scale) {
     if (this.handle != null) {
       TextEditor_SetFontScale(this.handle, scale);
+    }
+  }
+
+  public void InsertText(string text) {
+    if (this.handle != null) {
+      TextEditor_InsertText(this.handle, text);
     }
   }
 
