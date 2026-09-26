@@ -8,7 +8,7 @@ public class PreferencesModal {
   public PreferencesModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("pref_title") + "###PreferencesModal";
+    string modalId = "PreferencesModal";
 
     if (vm.showPreferences) {
       ImGuiSetBoolSlot(9, true);

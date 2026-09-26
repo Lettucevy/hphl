@@ -3269,7 +3269,8 @@ void Codegen::genHirNew(HirNew* n) {
     emitText("movq $" + std::to_string(cid) + ", %rdx\n");
     emitRuntimeCall("hphl_shared_alloc_typed");
   } else {
-    genCallCalloc(classSize(n->className));
+    emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
+    emitRuntimeCall("hphl_shared_alloc");
   }
   {
     auto cit = sem_.classes().find(n->className);

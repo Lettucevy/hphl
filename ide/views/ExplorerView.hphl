@@ -6,6 +6,36 @@ import ide.viewmodels.IdeViewModel;
 public class ExplorerView {
   public ExplorerView() {}
 
+  public void RenderFileItem(IdeViewModel vm, string fullPath, string displayName, int idx, string activePath) {
+    string icon = ICON_FILE();
+    if (ends_with(fullPath, ".hphl")) {
+      icon = ICON_FILE_CODE();
+    } else if (ends_with(fullPath, ".s") || ends_with(fullPath, ".ll")) {
+      icon = ICON_CPU();
+    } else if (ends_with(fullPath, ".hpkg") || ends_with(fullPath, ".json") || ends_with(fullPath, ".toml")) {
+      icon = ICON_PACKAGE();
+    }
+
+    bool isSelected = (activePath == fullPath);
+    if (ImGuiSelectable(icon + " " + displayName + "##File_" + toString(idx), isSelected)) {
+      vm.OpenFile(fullPath);
+    }
+
+    // Menu de Contexto
+    if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(idx))) {
+      if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
+        vm.OpenFile(fullPath);
+      }
+      ImGuiSeparator();
+      if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
+        vm.fileService.Delete(fullPath);
+        vm.RefreshProjectFiles();
+        vm.statusMessage = "Arquivo excluído: " + fullPath;
+      }
+      ImGuiEndPopup();
+    }
+  }
+
   public void Render(IdeViewModel vm) {
     bool expOpen = ImGuiBegin(vm.i18n.T("pnl_explorer") + "###HphlExplorerWindow");
     if (expOpen) {
@@ -38,54 +68,98 @@ public class ExplorerView {
             vm.NewFile();
           }
         } else {
-          string icCode = ICON_FILE_CODE();
-          string icCpu = ICON_CPU();
-          string icPkg = ICON_PACKAGE();
-          string icFile = ICON_FILE();
           string activePath = "";
           if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
             activePath = vm.tabs[vm.activeTab].filePath;
           }
 
+          // Agrupar arquivos por diretório
+          list<string> folders;
+          list<int> rootFiles;
+
           for (int i = 0; i < vm.project.files.Length; i++) {
             string f = vm.project.files[i];
-            string icon = icFile;
-            if (ends_with(f, ".hphl")) {
-              icon = icCode;
-            } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
-              icon = icCpu;
-            } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
-              icon = icPkg;
-            }
-
-            // Exibir apenas o nome relativo para ficar limpo
-            string displayName = f;
+            string rel = f;
             if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
               int pLen = str_len(vm.project.rootPath) + 1;
-              displayName = sub_str(f, pLen, str_len(f) - pLen);
+              rel = sub_str(f, pLen, str_len(f) - pLen);
             } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
-              displayName = sub_str(f, 2, str_len(f) - 2);
+              rel = sub_str(f, 2, str_len(f) - 2);
             }
 
-            bool isSelected = (activePath == f);
-
-            if (ImGuiSelectable(icon + " " + displayName + "##" + toString(i), isSelected)) {
-              vm.OpenFile(f);
-            }
-
-            // Menu de Contexto
-            if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(i))) {
-              if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
-                vm.OpenFile(f);
+            int lastSlash = -1;
+            for (int j = 0; j < str_len(rel); j++) {
+              string ch = char_at(rel, j);
+              if (ch == "\\" || ch == "/") {
+                lastSlash = j;
               }
-              ImGuiSeparator();
-              if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
-                vm.fileService.Delete(f);
-                vm.RefreshProjectFiles();
-                vm.statusMessage = "Arquivo excluído: " + f;
-              }
-              ImGuiEndPopup();
             }
+
+            if (lastSlash < 0) {
+              rootFiles.Add(i);
+            } else {
+              string fld = sub_str(rel, 0, lastSlash);
+              bool exists = false;
+              for (int k = 0; k < folders.Length; k++) {
+                if (folders[k] == fld) {
+                  exists = true;
+                  break;
+                }
+              }
+              if (!exists) {
+                folders.Add(fld);
+              }
+            }
+          }
+
+          // Renderizar Pastas em nós colapsáveis (Tree-View)
+          for (int fIdx = 0; fIdx < folders.Length; fIdx++) {
+            string fldName = folders[fIdx];
+            // 32 = ImGuiTreeNodeFlags_DefaultOpen
+            bool nodeOpen = ImGuiTreeNodeEx(ICON_FOLDER() + " " + fldName + "##Dir_" + fldName, 32);
+            if (nodeOpen) {
+              for (int i = 0; i < vm.project.files.Length; i++) {
+                string f = vm.project.files[i];
+                string rel = f;
+                if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
+                  int pLen = str_len(vm.project.rootPath) + 1;
+                  rel = sub_str(f, pLen, str_len(f) - pLen);
+                } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+                  rel = sub_str(f, 2, str_len(f) - 2);
+                }
+
+                int lastSlash = -1;
+                for (int j = 0; j < str_len(rel); j++) {
+                  string ch = char_at(rel, j);
+                  if (ch == "\\" || ch == "/") {
+                    lastSlash = j;
+                  }
+                }
+
+                if (lastSlash >= 0) {
+                  string curFld = sub_str(rel, 0, lastSlash);
+                  if (curFld == fldName) {
+                    string fileName = sub_str(rel, lastSlash + 1, str_len(rel) - (lastSlash + 1));
+                    this.RenderFileItem(vm, f, fileName, i, activePath);
+                  }
+                }
+              }
+              ImGuiTreePop();
+            }
+          }
+
+          // Renderizar Arquivos na Raiz
+          for (int r = 0; r < rootFiles.Length; r++) {
+            int i = rootFiles[r];
+            string f = vm.project.files[i];
+            string rel = f;
+            if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
+              int pLen = str_len(vm.project.rootPath) + 1;
+              rel = sub_str(f, pLen, str_len(f) - pLen);
+            } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+              rel = sub_str(f, 2, str_len(f) - 2);
+            }
+            this.RenderFileItem(vm, f, rel, i, activePath);
           }
         }
       }

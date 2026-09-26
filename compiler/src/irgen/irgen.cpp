@@ -1699,7 +1699,7 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
         out_ << "  " << ptr << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
              << ci.size << ", i32 " << idit->second << ")\n";
       } else {
-        out_ << "  " << ptr << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+        out_ << "  " << ptr << " = call noalias ptr @hphl_shared_alloc(i64 " << ci.size << ")\n";
       }
       if (ci.hasVptr && !sem_.vslots().empty())
         out_ << "  store ptr @\"Lvt_" << vd->type.name << "\", ptr " << ptr << ", align 8\n"; // M10: vptr
@@ -5141,7 +5141,7 @@ std::string Irgen::genHirNew(const HirNew* n) {
     out_ << "  " << raw << " = call noalias ptr @hphl_shared_alloc_typed(i64 "
          << ci.size << ", i32 " << idit->second << ")\n";
   } else {
-    out_ << "  " << raw << " = call noalias ptr @calloc(i64 1, i64 " << ci.size << ")\n";
+    out_ << "  " << raw << " = call noalias ptr @hphl_shared_alloc(i64 " << ci.size << ")\n";
   }
   if (ci.hasVptr && !sem_.vslots().empty())
     out_ << "  store ptr @\"Lvt_" << n->className << "\", ptr " << raw << ", align 8\n"; // M10: vptr
@@ -5203,10 +5203,10 @@ void Irgen::ensureClassDescs() {
   int nextId = 1;
   for (auto& [canon, ci] : sem_.classes()) {
     if (ci.isTemplate || ci.decl->isInterface) continue;
-    if (ci.fields.empty() && ci.base.empty()) continue;
-    int sz = ci.size;
+    int sz = ci.size > 0 ? ci.size : 8;
     int slots = (sz + 7) / 8;
     int nbytes = (slots + 7) / 8;
+    if (nbytes <= 0) nbytes = 1;
     std::vector<unsigned char> bm(nbytes, 0);
     std::function<void(const std::string&)> walk = [&](const std::string& c) {
       auto it = sem_.classes().find(c);

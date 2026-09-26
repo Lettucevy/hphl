@@ -57,9 +57,12 @@ extern "cimgui" double Hphl_igGetContentRegionAvailY();
 extern "cimgui" void Hphl_igColumns(int count, string id, bool border);
 extern "cimgui" void Hphl_igNextColumn();
 extern "cimgui" bool Hphl_igTreeNode(string label);
+extern "cimgui" bool Hphl_igTreeNodeEx(string label, int flags);
 extern "cimgui" void Hphl_igTreePop();
 extern "cimgui" void Hphl_igPushStyleColor(int idx, double r, double g, double b, double a);
 extern "cimgui" void Hphl_igPopStyleColor(int count);
+extern "cimgui" void Hphl_igPushStyleVar2f(int idx, double valX, double valY);
+extern "cimgui" void Hphl_igPopStyleVar(int count);
 extern "cimgui" bool Hphl_igBeginTabBar(string str_id, int flags);
 extern "cimgui" void Hphl_igEndTabBar();
 extern "cimgui" bool Hphl_igBeginTabItem(string label, ptr p_open, int flags);
@@ -418,8 +421,24 @@ public bool ImGuiTreeNode(string label) {
   return Hphl_igTreeNode(label);
 }
 
+public bool ImGuiTreeNodeEx(string label, int flags) {
+  return Hphl_igTreeNodeEx(label, flags);
+}
+
 public void ImGuiTreePop() {
   Hphl_igTreePop();
+}
+
+public void ImGuiPushStyleVar2f(int idx, double valX, double valY) {
+  Hphl_igPushStyleVar2f(idx, valX, valY);
+}
+
+public void ImGuiPushWindowPadding(double x, double y) {
+  Hphl_igPushStyleVar2f(2, x, y); // 2 = ImGuiStyleVar_WindowPadding
+}
+
+public void ImGuiPopStyleVar(int count) {
+  Hphl_igPopStyleVar(count);
 }
 
 public void ImGuiPushTextColor(double r, double g, double b, double a) {

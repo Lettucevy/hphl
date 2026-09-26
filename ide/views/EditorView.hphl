@@ -13,10 +13,10 @@ public class EditorView {
     if (edOpen) {
       if (vm.tabs.Length > 0) {
         int tabToClose = -1;
-        if (Hphl_igBeginTabBar("EditorTabs", 0)) {
+        if (Hphl_igBeginTabBar("EditorTabs", 1)) {
           for (int i = 0; i < vm.tabs.Length; i++) {
             EditorTab tab = vm.tabs[i];
-            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + toString(i);
+            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + tab.filePath;
             mem_poke_i32(tab.openFlag, 0, 1);
             if (Hphl_igBeginTabItem(tabName, tab.openFlag, 0)) {
               vm.activeTab = i;

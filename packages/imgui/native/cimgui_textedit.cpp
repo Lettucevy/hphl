@@ -52,7 +52,13 @@ extern "C" {
 __declspec(dllexport) void* TextEditor_Create() {
     TextEditor* te = new TextEditor();
     te->SetLanguageDefinition(HPHL_LanguageDefinition());
+    te->SetShowWhitespaces(false);
     return te;
+}
+
+__declspec(dllexport) void TextEditor_SetShowWhitespaces(void* handle, bool show) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->SetShowWhitespaces(show);
 }
 
 __declspec(dllexport) void TextEditor_Destroy(void* handle) {

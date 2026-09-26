@@ -32,8 +32,10 @@ bool Codegen::isGcPointer(const Type& t) {
 
 void Codegen::emitClassDesc(const std::string& canon, const ClassInfo& ci) {
   int sz = classSize(canon);
+  if (sz < 8) sz = 8;
   int slots = (sz + 7) / 8;
   int nbytes = (slots + 7) / 8;
+  if (nbytes <= 0) nbytes = 1;
   std::vector<unsigned char> bm(nbytes, 0);
   // coleta campos incluindo base
   std::function<void(const std::string&)> walk = [&](const std::string& c) {
@@ -348,7 +350,6 @@ std::string Codegen::generate() {
   // M21.1 1.2: descritores de classe para GC scan preciso (bitmap)
   for (auto& [canon, ci] : sem_.classes()) {
     if (ci.isTemplate || ci.decl->isInterface) continue;
-    if (ci.fields.empty() && ci.base.empty()) continue;
     emitClassDesc(canon, ci);
   }
   generateFunctions();

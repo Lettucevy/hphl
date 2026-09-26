@@ -8,7 +8,7 @@ public class PackageManagerModal {
   public PackageManagerModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("pkg_title") + "###PackageManagerModal";
+    string modalId = "PackageManagerModal";
 
     if (vm.showPackageManager) {
       ImGuiSetBoolSlot(6, true);

@@ -8,7 +8,7 @@ public class OpenFolderModal {
   public OpenFolderModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("modal_open_folder") + "###OpenFolderModal";
+    string modalId = "OpenFolderModal";
 
     if (vm.showOpenFolderModal) {
       ImGuiSetBoolSlot(10, true);

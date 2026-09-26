@@ -8,7 +8,7 @@ public class GlobalSearchModal {
   public GlobalSearchModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("act_global_find") + "###GlobalSearchModal";
+    string modalId = "GlobalSearchModal";
 
     if (vm.showGlobalSearch) {
       ImGuiSetBoolSlot(1, true);

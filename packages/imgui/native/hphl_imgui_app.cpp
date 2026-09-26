@@ -741,13 +741,20 @@ __declspec(dllexport) void Hphl_igDockSpaceWithDefaultLayout(const char* dockspa
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGuiID dockspace_id = ImGui::GetID(dockspace_name ? dockspace_name : "HphlMainDockSpace");
 
+    ImVec2 workPos = viewport->WorkPos;
+    ImVec2 workSize = viewport->WorkSize;
+    const float statusBarHeight = 24.0f;
+    if (workSize.y > statusBarHeight) {
+        workSize.y -= statusBarHeight;
+    }
+
     ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace_id);
-    if (g_ResetDockLayoutNeeded || node == NULL || node->ChildNodes[0] == NULL) {
+    if (g_ResetDockLayoutNeeded || node == NULL) {
         g_ResetDockLayoutNeeded = false;
         ImGui::DockBuilderRemoveNode(dockspace_id);
         ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodePos(dockspace_id, viewport->WorkPos);
-        ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
+        ImGui::DockBuilderSetNodePos(dockspace_id, workPos);
+        ImGui::DockBuilderSetNodeSize(dockspace_id, workSize);
 
         ImGuiID dock_main = dockspace_id;
         ImGuiID dock_toolbar = 0;
@@ -774,7 +781,23 @@ __declspec(dllexport) void Hphl_igDockSpaceWithDefaultLayout(const char* dockspa
         ImGui::DockBuilderFinish(dockspace_id);
     }
 
-    ImGui::DockSpaceOverViewport(dockspace_id, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::SetNextWindowPos(workPos);
+    ImGui::SetNextWindowSize(workSize);
+    ImGui::SetNextWindowViewport(viewport->ID);
+
+    ImGuiWindowFlags host_window_flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                         ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("##HphlDockHost", NULL, host_window_flags);
+    ImGui::PopStyleVar(3);
+
+    ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::End();
 }
 
 __declspec(dllexport) void Hphl_igDockSpaceOverViewport() {
@@ -851,6 +874,18 @@ __declspec(dllexport) void Hphl_igPushStyleColor(int idx, double r, double g, do
 
 __declspec(dllexport) void Hphl_igPopStyleColor(int count) {
     ImGui::PopStyleColor(count);
+}
+
+__declspec(dllexport) bool Hphl_igTreeNodeEx(const char* label, int flags) {
+    return ImGui::TreeNodeEx(label ? label : "", flags);
+}
+
+__declspec(dllexport) void Hphl_igPushStyleVar2f(int idx, double valX, double valY) {
+    ImGui::PushStyleVar((ImGuiStyleVar)idx, ImVec2((float)valX, (float)valY));
+}
+
+__declspec(dllexport) void Hphl_igPopStyleVar(int count) {
+    ImGui::PopStyleVar(count);
 }
 
 // ==== InputText & Modal Helpers ====

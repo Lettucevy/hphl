@@ -8,7 +8,7 @@ public class CommandPaletteModal {
   public CommandPaletteModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("act_cmd_palette") + "###CommandPaletteModal";
+    string modalId = "CommandPaletteModal";
 
     if (vm.showCommandPalette) {
       ImGuiSetBoolSlot(0, true);

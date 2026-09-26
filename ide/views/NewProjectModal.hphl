@@ -8,7 +8,7 @@ public class NewProjectModal {
   public NewProjectModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = vm.i18n.T("wiz_title") + "###NewProjectModal";
+    string modalId = "NewProjectModal";
 
     if (vm.showNewProjectWizard) {
       ImGuiSetBoolSlot(11, true);

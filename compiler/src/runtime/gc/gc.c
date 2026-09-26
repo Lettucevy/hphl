@@ -950,11 +950,16 @@ static inline void gc_maybe_collect_on_alloc(void) {
     if (thr == 0) return;
     if (gc_in_collection) return;
     if (gc_count_young < thr) return;
-    /* M30: adia GC em recursão profunda — muitos frames com roots ativos
-     * aumentam risco de sweep prematuro; coleta quando pilha de roots rasa. */
-    if (gc_root_count > 16) return;
+    /* M30: adia GC em recursão profunda com muitos roots, mas limita a thr*4 */
+    if (gc_root_count > 16 && gc_count_young < thr * 4) return;
     gc_in_collection = 1;
-    hphl_gc_minor();
+    gc_minor_count_since_major++;
+    if (gc_minor_count_since_major >= GC_MINOR_THRESHOLD || gc_count_old > 2 * thr) {
+        hphl_gc_major();
+        gc_minor_count_since_major = 0;
+    } else {
+        hphl_gc_minor();
+    }
     gc_in_collection = 0;
 }
 
@@ -1320,6 +1325,17 @@ long long hphl_gc_minor(void) {
     if (gc_perm_count > 0 && gc_roots_perm) {
         for (size_t r = 0; r < gc_perm_count; r++) {
             gc_seed_root(gc_roots_perm[r]);
+        }
+    }
+    if (gc_conservative_stack_check()) {
+        void* frame = __builtin_frame_address(0);
+        if (frame) {
+            void* hi = (char*)frame + (1 << 20);
+            void* base = hphl_get_stack_base();
+            if (base && hi > base) hi = base;
+            if (hi > frame) {
+                gc_push_stack_words((void**)frame, (void**)hi, visit_grey, NULL);
+            }
         }
     }
     for (size_t i = 0; i < gc_rem_count; i++) {
@@ -1773,6 +1789,17 @@ long long hphl_gc_sweep(void) {
   if (gc_perm_count > 0 && gc_roots_perm) {
     for (size_t r=0;r<gc_perm_count;r++) {
       gc_seed_root(gc_roots_perm[r]);
+    }
+  }
+  if (gc_conservative_stack_check()) {
+    void* frame = __builtin_frame_address(0);
+    if (frame) {
+      void* hi = (char*)frame + (1 << 20);
+      void* base = hphl_get_stack_base();
+      if (base && hi > base) hi = base;
+      if (hi > frame) {
+        gc_push_stack_words((void**)frame, (void**)hi, visit_grey, NULL);
+      }
     }
   }
   /* M30: mark completo (fora do if roots — grey pode ter seeds do remembered set). */
