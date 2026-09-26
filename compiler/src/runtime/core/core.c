@@ -446,6 +446,199 @@ int64_t hphl_now_us(void) {
 #endif
 }
 
+/* OS & Path builtins */
+char* hphl_os_name(void) {
+    const char* name =
+#if defined(_WIN32) || defined(_WIN64)
+        "windows";
+#elif defined(__APPLE__) || defined(__MACH__)
+        "macos";
+#elif defined(__linux__)
+        "linux";
+#else
+        "unknown";
+#endif
+    char* out = (char*)hphl_str_alloc(strlen(name) + 1);
+    strcpy(out, name);
+    return out;
+}
+
+char* hphl_path_sep(void) {
+    const char* sep =
+#if defined(_WIN32) || defined(_WIN64)
+        "\\";
+#else
+        "/";
+#endif
+    char* out = (char*)hphl_str_alloc(strlen(sep) + 1);
+    strcpy(out, sep);
+    return out;
+}
+
+char* hphl_path_normalize(const char* p) {
+    if (!p) {
+        char* empty = (char*)hphl_str_alloc(1);
+        empty[0] = '\0';
+        return empty;
+    }
+    size_t len = strlen(p);
+    char* out = (char*)hphl_str_alloc(len + 1);
+    char sep =
+#if defined(_WIN32) || defined(_WIN64)
+        '\\';
+#else
+        '/';
+#endif
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = p[i];
+        if (c == '/' || c == '\\') {
+            c = sep;
+            if (j > 0 && out[j - 1] == sep && !(j == 1 && (p[0] == '/' || p[0] == '\\'))) {
+                continue;
+            }
+        }
+        out[j++] = c;
+    }
+    if (j > 1 && out[j - 1] == sep) {
+        if (!(j == 3 && out[1] == ':' && sep == '\\') && !(j == 1 && sep == '/')) {
+            j--;
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
+char* hphl_path_join(const char* a, const char* b) {
+    if (!a || !*a) return hphl_path_normalize(b ? b : "");
+    if (!b || !*b) return hphl_path_normalize(a);
+    
+    int b_is_abs = 0;
+    if (b[0] == '/' || b[0] == '\\') {
+        b_is_abs = 1;
+    } else if (strlen(b) >= 2 && b[1] == ':' && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z'))) {
+        b_is_abs = 1;
+    }
+    if (b_is_abs) return hphl_path_normalize(b);
+
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    char sep =
+#if defined(_WIN32) || defined(_WIN64)
+        '\\';
+#else
+        '/';
+#endif
+    char* buf = (char*)malloc(la + lb + 3);
+    if (!buf) {
+        char* empty = (char*)hphl_str_alloc(1);
+        empty[0] = '\0';
+        return empty;
+    }
+    strcpy(buf, a);
+    if (la > 0 && buf[la - 1] != '/' && buf[la - 1] != '\\') {
+        buf[la] = sep;
+        buf[la + 1] = '\0';
+    }
+    strcat(buf, b);
+    char* res = hphl_path_normalize(buf);
+    free(buf);
+    return res;
+}
+
+char* hphl_path_dir(const char* p) {
+    if (!p || !*p) {
+        char* cur = (char*)hphl_str_alloc(2);
+        cur[0] = '.'; cur[1] = '\0';
+        return cur;
+    }
+    char* norm = hphl_path_normalize(p);
+    size_t len = strlen(norm);
+    long long last_sep = -1;
+    for (long long i = (long long)len - 1; i >= 0; i--) {
+        if (norm[i] == '/' || norm[i] == '\\') {
+            last_sep = i;
+            break;
+        }
+    }
+    if (last_sep < 0) {
+        char* cur = (char*)hphl_str_alloc(2);
+        cur[0] = '.'; cur[1] = '\0';
+        return cur;
+    }
+    if (last_sep == 0) {
+        char* root = (char*)hphl_str_alloc(2);
+        root[0] = norm[0]; root[1] = '\0';
+        return root;
+    }
+    if (last_sep == 2 && norm[1] == ':') {
+        char* drive = (char*)hphl_str_alloc(4);
+        drive[0] = norm[0]; drive[1] = ':'; drive[2] = norm[2]; drive[3] = '\0';
+        return drive;
+    }
+    char* dir = (char*)hphl_str_alloc((size_t)last_sep + 1);
+    memcpy(dir, norm, (size_t)last_sep);
+    dir[last_sep] = '\0';
+    return dir;
+}
+
+char* hphl_path_base(const char* p) {
+    if (!p || !*p) {
+        char* empty = (char*)hphl_str_alloc(1);
+        empty[0] = '\0';
+        return empty;
+    }
+    size_t len = strlen(p);
+    long long last_sep = -1;
+    for (long long i = (long long)len - 1; i >= 0; i--) {
+        if (p[i] == '/' || p[i] == '\\') {
+            last_sep = i;
+            break;
+        }
+    }
+    const char* start = (last_sep >= 0) ? (p + last_sep + 1) : p;
+    size_t blen = strlen(start);
+    char* base = (char*)hphl_str_alloc(blen + 1);
+    strcpy(base, start);
+    return base;
+}
+
+char* hphl_path_ext(const char* p) {
+    if (!p || !*p) {
+        char* empty = (char*)hphl_str_alloc(1);
+        empty[0] = '\0';
+        return empty;
+    }
+    char* base = hphl_path_base(p);
+    size_t blen = strlen(base);
+    long long dot = -1;
+    for (long long i = (long long)blen - 1; i >= 0; i--) {
+        if (base[i] == '.') {
+            dot = i;
+            break;
+        }
+    }
+    if (dot <= 0) {
+        char* empty = (char*)hphl_str_alloc(1);
+        empty[0] = '\0';
+        return empty;
+    }
+    size_t elen = blen - (size_t)dot;
+    char* ext = (char*)hphl_str_alloc(elen + 1);
+    strcpy(ext, base + dot);
+    return ext;
+}
+
+int64_t hphl_path_is_abs(const char* p) {
+    if (!p || !*p) return 0;
+    if (p[0] == '/' || p[0] == '\\') return 1;
+    if (strlen(p) >= 2 && p[1] == ':' && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))) {
+        return 1;
+    }
+    return 0;
+}
+
+
 
 /* M12.3 stdlib: string transform + parse - M_RV1 F13: fix under-alloc */
 char* hphl_str_replace(const char* s, const char* from, const char* to) {

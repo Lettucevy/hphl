@@ -75,7 +75,7 @@ void TestDebugSession() {
 }
 
 void TestIdeAppRender() {
-  print("[Test] 4. Testando Renderizacao Completa da IDE (60 frames)...\n");
+  print("[Test] 4. Testando Renderizacao Completa da IDE com Zoom, Profiler e Split...\n");
   Window win = OpenWindow("HP-HL IDE v3 Simulation", 1280, 720);
   bool ok = ImGuiInit(win.GetNativeHandle());
   assert(ok);
@@ -93,8 +93,20 @@ void TestIdeAppRender() {
   app.vm.ToggleSplitView();
   assert(app.vm.splitView == false);
 
-  // Testar Profiler
-  app.vm.UpdateProfilerStats();
+  // Testar Zoom no Editor
+  assert(app.vm.editorZoom == 1.0);
+  app.vm.ZoomIn();
+  assert(app.vm.editorZoom > 1.0);
+  app.vm.ZoomOut();
+  app.vm.ResetZoom();
+  assert(app.vm.editorZoom == 1.0);
+
+  // Testar Profiler de Processo Alvo
+  app.vm.targetProcessPid = 14280;
+  app.vm.targetProcessElapsedMs = 45;
+  app.vm.targetProcessMemoryKb = 4280;
+  app.vm.TakeMemorySnapshot();
+  assert(app.vm.targetProcessSnapshots.Length == 1);
 
   // Testar Test Runner
   app.vm.ScanTests();
@@ -105,7 +117,7 @@ void TestIdeAppRender() {
     win.PollEvents();
     ImGuiNewFrame();
 
-    // Renderizar todas as janelas da IDE (Editor, Split, DAP, Profiler, Tests, Menus, Modais)
+    // Renderizar todas as janelas da IDE (Editor com Zoom, Split, DAP, Profiler, Tests, Menus, Modais)
     app.Render(win);
 
     ImGuiRender(0.08, 0.08, 0.09, 1.0);

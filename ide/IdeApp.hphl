@@ -77,6 +77,12 @@ public class IdeApp {
         this.vm.OpenReplaceBar();
       } else if (ctrl && (vk == 220 || vk == 226)) {
         this.vm.ToggleSplitView();
+      } else if (ctrl && (vk == 187 || vk == 107)) { // Ctrl + Plus / NumPlus
+        this.vm.ZoomIn();
+      } else if (ctrl && (vk == 189 || vk == 109)) { // Ctrl + Minus / NumMinus
+        this.vm.ZoomOut();
+      } else if (ctrl && (vk == 48 || vk == 96)) { // Ctrl + 0 / Num0
+        this.vm.ResetZoom();
       } else if (vk == KEY_ESCAPE()) {
         if (this.vm.showReplaceBar) this.vm.CloseReplaceBar();
         else if (this.vm.showFindBar) this.vm.CloseFindBar();
@@ -89,9 +95,18 @@ public class IdeApp {
       } else if (ctrl && vk == KEY_N()) {
         this.vm.NewFile();
       } else if (ctrl && vk == KEY_O()) {
-        this.vm.showOpenFolderModal = true;
+        this.vm.BrowseAndOpenFolder();
       } else if (ctrl && vk == KEY_W()) {
         this.vm.CloseTab(this.vm.activeTab);
+      }
+    }
+
+    // Ctrl + Roda do Mouse para Zoom no Editor
+    if (ctrl && win.input.scrollDelta != 0.0) {
+      if (win.input.scrollDelta > 0.0) {
+        this.vm.ZoomIn();
+      } else {
+        this.vm.ZoomOut();
       }
     }
   }
@@ -122,10 +137,10 @@ public class IdeApp {
     // Explorador de Arquivos (pasta do projeto dinâmica)
     this.explorerView.Render(this.vm);
 
-    // Editor de Código (suporta tela única e tela dividida)
+    // Editor de Código (suporta tela única, zoom dinâmico e tela dividida)
     this.editorView.Render(this.vm, win);
 
-    // Painel Inferior (Terminal, Problemas, Depurador DAP, Git, Testes, Profiler)
+    // Painel Inferior (Terminal com auto-scroll, Problemas, Depurador DAP, Git, Testes, Profiler de Processo)
     this.bottomPanelView.Render(this.vm);
 
     // Barra de Status Fixa no Rodapé

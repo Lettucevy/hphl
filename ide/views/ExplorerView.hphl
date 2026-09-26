@@ -63,8 +63,12 @@ public class ExplorerView {
       ImGuiSeparator();
 
       if (ImGuiSmallButton(ICON_FOLDER_ADD() + " " + vm.i18n.T("btn_folder"))) {
-        vm.showOpenFolderModal = true;
+        string sel = ImGuiOpenFolderDialog();
+        if (str_len(sel) > 0) {
+          vm.SetProjectRoot(sel);
+        }
       }
+      ImGuiSetTooltip("Escolher Pasta do Projeto no Windows Explorer");
       ImGuiSameLine();
       if (ImGuiSmallButton(ICON_FILE_ADD() + " " + vm.i18n.T("btn_file"))) {
         vm.NewFile();

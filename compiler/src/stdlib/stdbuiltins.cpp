@@ -111,11 +111,19 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"sleep_ms", {SBType::Int}, SBType::Int, "hphl_sleep_ms"},
       {"env_var", {SBType::Str}, SBType::Str, "hphl_env_var"},
       {"exit_prog", {SBType::Int}, SBType::Int, "hphl_exit_prog"},
-      // M27 system:
+      // M27 system & OS / Path:
       {"args", {}, SBType::List, "hphl_args"},
       {"set_env", {SBType::Str, SBType::Str}, SBType::Int, "hphl_set_env"},
       {"abort", {}, SBType::Void, "hphl_abort"},
       {"assert", {SBType::Int, SBType::Str}, SBType::Void, "hphl_assert"},
+      {"os_name", {}, SBType::Str, "hphl_os_name"},
+      {"path_sep", {}, SBType::Str, "hphl_path_sep"},
+      {"path_normalize", {SBType::Str}, SBType::Str, "hphl_path_normalize"},
+      {"path_join", {SBType::Str, SBType::Str}, SBType::Str, "hphl_path_join"},
+      {"path_dir", {SBType::Str}, SBType::Str, "hphl_path_dir"},
+      {"path_base", {SBType::Str}, SBType::Str, "hphl_path_base"},
+      {"path_ext", {SBType::Str}, SBType::Str, "hphl_path_ext"},
+      {"path_is_abs", {SBType::Str}, SBType::Bool, "hphl_path_is_abs"},
       // M27 datetime:
       {"now", {}, SBType::Int, "hphl_now"},
       {"now_ms", {}, SBType::Int, "hphl_now_ms"},

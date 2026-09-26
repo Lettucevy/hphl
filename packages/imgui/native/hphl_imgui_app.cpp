@@ -2,6 +2,7 @@
 #include <d3d11.h>
 #include <vulkan/vulkan.h>
 #include <stdio.h>
+#include <shlobj.h>
 
 #include "cimgui/imgui/imgui.h"
 #include "cimgui/imgui/imgui_internal.h"
@@ -1011,6 +1012,26 @@ __declspec(dllexport) const char* Hphl_RiIcon(const char* name) {
     if (strcmp(name, "bug") == 0) return "\xEE\xAC\x86";           // ri-bug-fill
     if (strcmp(name, "check") == 0) return "\xEE\xAD\xBA";         // ri-check-line
     return "";
+}
+
+static char g_folderDialogResult[1024] = {0};
+
+__declspec(dllexport) const char* Hphl_OpenFolderDialog() {
+    g_folderDialogResult[0] = '\0';
+    BROWSEINFOA bi = {0};
+    bi.hwndOwner = g_hWnd;
+    bi.lpszTitle = "Selecionar Pasta do Projeto - HP-HL IDE";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
+    if (pidl) {
+        SHGetPathFromIDListA(pidl, g_folderDialogResult);
+        CoTaskMemFree(pidl);
+    }
+    return g_folderDialogResult;
+}
+
+__declspec(dllexport) void Hphl_igSetWindowFontScale(double scale) {
+    ImGui::SetWindowFontScale((float)scale);
 }
 
 #ifdef __cplusplus

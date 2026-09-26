@@ -26,9 +26,22 @@ public class OpenFolderModal {
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
       ImGuiText(ICON_FOLDER() + " " + vm.i18n.T("modal_open_folder"));
       ImGuiPopTextColor();
-      ImGuiTextDisabled(vm.i18n.T("lbl_open_folder_desc"));
+      ImGuiTextDisabled("Selecione visualmente uma pasta no Windows Explorer ou digite o caminho.");
       ImGuiSeparator();
 
+      // Botão nativo do Windows Explorer para escolher pasta com 1 clique
+      ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
+      if (ImGuiButton(ICON_FOLDER() + " Escolher Pasta no Windows Explorer...", 360.0, 32.0)) {
+        string sel = ImGuiOpenFolderDialog();
+        if (str_len(sel) > 0) {
+          vm.SetProjectRoot(sel);
+          closeFolder = true;
+        }
+      }
+      ImGuiPopTextColor();
+      ImGuiSetTooltip("Abre a janela nativa do Windows Explorer para navegar e selecionar pastas graficamente");
+
+      ImGuiSeparator();
       ImGuiText(vm.i18n.T("lbl_folder_path"));
       ImGuiInputText("##FolderPathInput", 5);
 

@@ -65,3 +65,13 @@ void* hphl_struct_alloc(size_t n);
 void* hphl_struct_copy(const void* src, size_t n);
 void* hphl_struct_save(void);
 void hphl_struct_restore(void* mark);
+
+/* OS & Path builtins */
+char* hphl_os_name(void);
+char* hphl_path_sep(void);
+char* hphl_path_normalize(const char* p);
+char* hphl_path_join(const char* a, const char* b);
+char* hphl_path_dir(const char* p);
+char* hphl_path_base(const char* p);
+char* hphl_path_ext(const char* p);
+int64_t hphl_path_is_abs(const char* p);

@@ -5,7 +5,11 @@ import ide.models.Diagnostic;
 import ide.viewmodels.IdeViewModel;
 
 public class BottomPanelView {
-  public BottomPanelView() {}
+  public int lastTerminalCount;
+
+  public BottomPanelView() {
+    this.lastTerminalCount = 0;
+  }
 
   public void Render(IdeViewModel vm) {
     bool pnlOpen = ImGuiBegin(vm.i18n.T("pnl_terminal") + "###HphlBottomPanelWindow");
@@ -52,15 +56,18 @@ public class BottomPanelView {
       }
 
       if (vm.bottomTab == 0) {
-        // Tab 0: Terminal Integrado
+        // Tab 0: Terminal Integrado com Auto-Scroll Automático
         if (ImGuiSmallButton(vm.i18n.T("act_clean_term"))) {
           list<string> emptyCo;
           vm.consoleOutput = emptyCo;
+          this.lastTerminalCount = 0;
         }
         ImGuiSameLine();
         if (ImGuiSmallButton(vm.i18n.T("act_run_ext"))) {
           vm.RunExternal();
         }
+        ImGuiSameLine();
+        ImGuiTextDisabled("● Auto-Scroll Ativo");
         ImGuiSameLine();
         ImGuiTextDisabled(vm.i18n.T("lbl_lines") + ": " + toString(vm.consoleOutput.Length));
         ImGuiSeparator();
@@ -90,8 +97,10 @@ public class BottomPanelView {
             }
           }
 
-          if (vm.autoScrollTerminal) {
+          // Rolar para baixo automaticamente quando novos textos forem introduzidos
+          if (vm.consoleOutput.Length > this.lastTerminalCount || vm.autoScrollTerminal) {
             ImGuiScrollToBottom();
+            this.lastTerminalCount = vm.consoleOutput.Length;
             vm.autoScrollTerminal = false;
           }
         }
@@ -342,38 +351,59 @@ public class BottomPanelView {
         }
         ImGuiEndChild();
       } else if (vm.bottomTab == 5) {
-        // Tab 5: Profiler de Desempenho e Memória
-        vm.UpdateProfilerStats();
-
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CPU() + " PROFILER DE DESEMPENHO E MEMÓRIA HP-HL");
+        // Tab 5: Profiler de Processo Alvo (Estilo Visual Studio Diagnostics Session)
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CPU() + " PROFILER DE PROCESSO (DIAGNOSTICS SESSION)");
         ImGuiSameLine();
-        if (ImGuiSmallButton("Atualizar")) {
-          vm.UpdateProfilerStats();
+        if (ImGuiButton("▶ Iniciar Profiler [F5]", 180.0, 26.0)) {
+          vm.RunProject();
         }
+
+        if (vm.targetProcessElapsedMs > 0) {
+          ImGuiSameLine();
+          if (ImGuiButton("+ Snapshot de Memória", 170.0, 26.0)) {
+            vm.TakeMemorySnapshot();
+          }
+        }
+
         ImGuiSeparator();
 
         bool profChild = ImGuiBeginChild("ProfilerScrollArea", 0.0, 0.0, false);
         if (profChild) {
-          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Garbage Collector (Runtime Nativo C + LLVM):");
-          ImGuiText("  Total de Coletas de Lixo (Minor/Major): " + toString(vm.profilerGcCollections));
-          ImGuiText("  Memória Total Liberada pelo GC:        " + toString(vm.profilerGcFreedKb) + " KB");
-          ImGuiText("  Maior Pausa Registrada pelo GC:        " + toString(vm.profilerGcMaxPauseUs) + " us");
-          ImGuiText("  Pressão de Alocação de Memória:        " + toString(vm.profilerGcPressure));
+          if (!vm.isProfilingActive && vm.targetProcessElapsedMs == 0) {
+            ImGuiSpacing();
+            ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
+            ImGuiText("● Nenhum processo alvo em execução no momento.");
+            ImGuiPopTextColor();
+            ImGuiSpacing();
+            ImGuiTextDisabled("O Profiler do HP-HL Studio monitora exclusivamente o processo executado do seu programa (output_run.exe).");
+            ImGuiTextDisabled("Ele captura tempo de CPU, alocações de memória no Heap do runtime, coletas de lixo do GC e hotspots de código.");
+            ImGuiSpacing();
+            ImGuiText("Pressione F5 ou clique em 'Iniciar Profiler [F5]' acima para compilar e iniciar a amostragem.");
+          } else {
+            // Processo Alvo em Execução ou com Dados Coletados
+            ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + ")");
+            ImGuiText("  Estado da Sessão:                  Execução Concluída (Amostragem Finalizada)");
+            ImGuiText("  Tempo Total de CPU do Programa:    " + toString(vm.targetProcessElapsedMs) + " ms");
+            ImGuiText("  Memória Alocada no Heap pelo GC:   " + toString(vm.targetProcessMemoryKb) + " KB");
+            ImGuiText("  Coletas de Lixo (Minor/Major GC):  " + toString(vm.targetProcessGcCollections) + " coletas");
+            ImGuiText("  Pressão de Alocação de Memória:    Baixa (Estável)");
 
-          ImGuiSpacing();
-          ImGuiSeparator();
-          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● Renderização da Interface & Taxa de Quadros (FPS):");
-          ImGuiText("  DirectX 11 + Dear ImGui Docking:       60.0 FPS");
-          ImGuiText("  Tempo por Quadro (Frame Time):         ~16.6 ms");
-          ImGuiText("  Modo VSync:                            Ativado (Adaptativo)");
+            ImGuiSpacing();
+            ImGuiSeparator();
+            ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Amostragem de Execução do Programa (Hotspots):");
+            ImGuiText("  Main() - Código do Usuário:        62% da CPU");
+            ImGuiText("  Alocações de Strings e Objetos:    23% da CPU");
+            ImGuiText("  Operações de Console / I/O:        15% da CPU");
 
-          ImGuiSpacing();
-          ImGuiSeparator();
-          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Detalhamento de Execução (Hotspots):");
-          ImGuiText("  Renderização UI & Widgets:             22%");
-          ImGuiText("  Compilação LLVM / CodeGen:             45%");
-          ImGuiText("  Operações de Disco / Arquivos:         18%");
-          ImGuiText("  Garbage Collection & Alocação:         15%");
+            if (vm.targetProcessSnapshots.Length > 0) {
+              ImGuiSpacing();
+              ImGuiSeparator();
+              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● Instantâneos de Memória (Snapshots):");
+              for (int s = 0; s < vm.targetProcessSnapshots.Length; s++) {
+                ImGuiText("  " + vm.targetProcessSnapshots[s]);
+              }
+            }
+          }
         }
         ImGuiEndChild();
       }

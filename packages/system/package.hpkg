@@ -1,0 +1,11 @@
+{
+  "name": "system",
+  "version": "1.0.0",
+  "description": "Standard cross-platform System and Path library for HP-HL",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "System.hphl"
+  ],
+  "dependencies": []
+}

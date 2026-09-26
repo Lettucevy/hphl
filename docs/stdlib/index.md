@@ -3,7 +3,7 @@
 > **Auto-generated** from `compiler/src/stdlib/stdbuiltins.cpp` by `tools/gen_stdlib_doc.py`.
 > Do not edit by hand; re-run the script after changing the table.
 
-Total: **126** builtins across **7** categories.
+Total: **134** builtins across **7** categories.
 
 ## Table of Contents
 
@@ -85,6 +85,14 @@ Total: **126** builtins across **7** categories.
 | `set_env` | `set_env(Str, Str)` | `int` | [`hphl_set_env`](runtime.md#hphl_set_env) |
 | `abort` | `abort()` | `void` | [`hphl_abort`](runtime.md#hphl_abort) |
 | `assert` | `assert(int, Str)` | `void` | [`hphl_assert`](runtime.md#hphl_assert) |
+| `os_name` | `os_name()` | `Str` | [`hphl_os_name`](runtime.md#hphl_os_name) |
+| `path_sep` | `path_sep()` | `Str` | [`hphl_path_sep`](runtime.md#hphl_path_sep) |
+| `path_normalize` | `path_normalize(Str)` | `Str` | [`hphl_path_normalize`](runtime.md#hphl_path_normalize) |
+| `path_join` | `path_join(Str, Str)` | `Str` | [`hphl_path_join`](runtime.md#hphl_path_join) |
+| `path_dir` | `path_dir(Str)` | `Str` | [`hphl_path_dir`](runtime.md#hphl_path_dir) |
+| `path_base` | `path_base(Str)` | `Str` | [`hphl_path_base`](runtime.md#hphl_path_base) |
+| `path_ext` | `path_ext(Str)` | `Str` | [`hphl_path_ext`](runtime.md#hphl_path_ext) |
+| `path_is_abs` | `path_is_abs(Str)` | `bool` | [`hphl_path_is_abs`](runtime.md#hphl_path_is_abs) |
 | `now_ms` | `now_ms()` | `int` | [`hphl_now_ms`](runtime.md#hphl_now_ms) |
 | `now_us` | `now_us()` | `int` | [`hphl_now_us`](runtime.md#hphl_now_us) |
 | `formatDate` | `formatDate(int, Str)` | `Str` | [`hphl_format_date`](runtime.md#hphl_format_date) |

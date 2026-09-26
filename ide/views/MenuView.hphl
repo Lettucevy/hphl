@@ -14,7 +14,7 @@ public class MenuView {
           vm.showNewProjectWizard = true;
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+O")) {
-          vm.showOpenFolderModal = true;
+          vm.BrowseAndOpenFolder();
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_new_file"), "Ctrl+N")) {
           vm.NewFile();
@@ -86,9 +86,8 @@ public class MenuView {
           vm.bottomTab = 4;
           vm.RunAllTests();
         }
-        if (ImGuiMenuItem("Profiler de Desempenho")) {
+        if (ImGuiMenuItem("Profiler de Processo")) {
           vm.bottomTab = 5;
-          vm.UpdateProfilerStats();
         }
         ImGuiSeparator();
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_disasm"), "Ctrl+D")) {
