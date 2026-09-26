@@ -7,7 +7,8 @@ public class ExplorerView {
   public ExplorerView() {}
 
   public void Render(IdeViewModel vm) {
-    if (ImGuiBegin(vm.i18n.T("pnl_explorer"))) {
+    bool expOpen = ImGuiBegin(vm.i18n.T("pnl_explorer") + "###HphlExplorerWindow");
+    if (expOpen) {
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
       ImGuiText(ICON_FOLDER() + " " + vm.project.name);
       ImGuiPopTextColor();
@@ -27,7 +28,8 @@ public class ExplorerView {
       }
       ImGuiSeparator();
 
-      if (ImGuiBeginChild("FileList", 0.0, 0.0, false)) {
+      bool listOpen = ImGuiBeginChild("FileList", 0.0, 0.0, false);
+      if (listOpen) {
         if (vm.project.files.Length == 0) {
           ImGuiSpacing();
           ImGuiTextDisabled(vm.i18n.T("lbl_no_files_found"));

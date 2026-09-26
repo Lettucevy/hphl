@@ -8,13 +8,15 @@ public class PackageManagerModal {
   public PackageManagerModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("pkg_title") + "###PackageManagerModal";
+
     if (vm.showPackageManager) {
       ImGuiSetBoolSlot(6, true);
-      ImGuiOpenPopup(vm.i18n.T("pkg_title"));
+      ImGuiOpenPopup(modalId);
       vm.showPackageManager = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("pkg_title"), 6)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 6)) {
       bool closePkg = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(6)) {
         closePkg = true;
@@ -24,7 +26,8 @@ public class PackageManagerModal {
       ImGuiTextDisabled(vm.i18n.T("pkg_desc"));
       ImGuiSeparator();
 
-      if (ImGuiBeginChild("InstalledPkgList", 540.0, 180.0, true)) {
+      bool pkgChild = ImGuiBeginChild("InstalledPkgList", 540.0, 180.0, true);
+      if (pkgChild) {
         ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "[NATIVO] imgui  (v1.91.5)");
         ImGuiTextDisabled("  Bindings de alto desempenho para Dear ImGui (Vulkan 1.3 / DirectX 11)");
         ImGuiSeparator();

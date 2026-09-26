@@ -8,15 +8,17 @@ public class NewProjectModal {
   public NewProjectModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("wiz_title") + "###NewProjectModal";
+
     if (vm.showNewProjectWizard) {
       ImGuiSetBoolSlot(11, true);
-      ImGuiOpenPopup(vm.i18n.T("wiz_title"));
+      ImGuiOpenPopup(modalId);
       ImGuiSetInputText(3, "MeuAppHphl");
       ImGuiSetInputText(4, ".");
       vm.showNewProjectWizard = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("wiz_title"), 11)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 11)) {
       bool closeWiz = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(11)) {
         closeWiz = true;

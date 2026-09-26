@@ -8,7 +8,8 @@ public class BottomPanelView {
   public BottomPanelView() {}
 
   public void Render(IdeViewModel vm) {
-    if (ImGuiBegin(vm.i18n.T("pnl_terminal"))) {
+    bool pnlOpen = ImGuiBegin(vm.i18n.T("pnl_terminal") + "###HphlBottomPanelWindow");
+    if (pnlOpen) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
         string termTitle = ICON_TERMINAL() + " " + vm.i18n.T("pnl_terminal") + "###BottomTabTerm";
         if (Hphl_igBeginTabItem(termTitle, null, 0)) {
@@ -52,7 +53,8 @@ public class BottomPanelView {
         ImGuiTextDisabled(vm.i18n.T("lbl_lines") + ": " + toString(vm.consoleOutput.Length));
         ImGuiSeparator();
 
-        if (ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false)) {
+        bool termChild = ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false);
+        if (termChild) {
           for (int i = 0; i < vm.consoleOutput.Length; i++) {
             string line = vm.consoleOutput[i];
             bool hasLoc = (index_of(line, ".hphl:") >= 0) || (index_of(line, ".s:") >= 0) || (index_of(line, ".ll:") >= 0);
@@ -91,7 +93,8 @@ public class BottomPanelView {
         } else {
           ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_found"));
           ImGuiSeparator();
-          if (ImGuiBeginChild("ProblemsScrollArea", 0.0, 0.0, false)) {
+          bool probChild = ImGuiBeginChild("ProblemsScrollArea", 0.0, 0.0, false);
+          if (probChild) {
             for (int p = 0; p < vm.diagnostics.Length; p++) {
               Diagnostic diag = vm.diagnostics[p];
               if (ImGuiSmallButton(">> Ir##diag" + toString(p))) {
@@ -127,10 +130,11 @@ public class BottomPanelView {
         if (vm.debug.breakpoints.Length == 0) {
           ImGuiTextDisabled(vm.i18n.T("lbl_no_bps"));
         } else {
-          if (ImGuiBeginChild("BreakpointsList", 0.0, 100.0, true)) {
+          bool dbgChild = ImGuiBeginChild("BreakpointsList", 0.0, 100.0, true);
+          if (dbgChild) {
             for (int b = 0; b < vm.debug.breakpoints.Length; b++) {
               string bp = vm.debug.breakpoints[b];
-              if (ImGuiSelectable(bp, false)) {
+              if (ImGuiSelectable(bp + "##bp_" + toString(b), false)) {
                 vm.NavigateToLine(bp);
               }
             }
@@ -166,27 +170,32 @@ public class BottomPanelView {
           }
           ImGuiSeparator();
 
-          ImGuiText(vm.i18n.T("lbl_modified_files") + " (" + toString(vm.git.modifiedFiles.Length) + "):");
-          for (int m = 0; m < vm.git.modifiedFiles.Length; m++) {
-            string mf = vm.git.modifiedFiles[m];
-            ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
-            if (ImGuiSelectable("  [M] " + mf, false)) {
-              string openPath = vm.project.rootPath == "." ? mf : (vm.project.rootPath + "\\" + mf);
-              vm.OpenFile(openPath);
+          bool gitChild = ImGuiBeginChild("GitFilesScrollArea", 0.0, -42.0, false);
+          if (gitChild) {
+            ImGuiText(vm.i18n.T("lbl_modified_files") + " (" + toString(vm.git.modifiedFiles.Length) + "):");
+            for (int m = 0; m < vm.git.modifiedFiles.Length; m++) {
+              string mf = vm.git.modifiedFiles[m];
+              ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
+              if (ImGuiSelectable("  [M] " + mf + "##git_m_" + toString(m), false)) {
+                string openPath = vm.project.rootPath == "." ? mf : (vm.project.rootPath + "\\" + mf);
+                vm.OpenFile(openPath);
+              }
+              ImGuiPopTextColor();
             }
-            ImGuiPopTextColor();
-          }
 
-          ImGuiText(vm.i18n.T("lbl_untracked_files") + " (" + toString(vm.git.untrackedFiles.Length) + "):");
-          for (int u = 0; u < vm.git.untrackedFiles.Length; u++) {
-            string uf = vm.git.untrackedFiles[u];
-            ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-            if (ImGuiSelectable("  [?] " + uf, false)) {
-              string openPath = vm.project.rootPath == "." ? uf : (vm.project.rootPath + "\\" + uf);
-              vm.OpenFile(openPath);
+            ImGuiSpacing();
+            ImGuiText(vm.i18n.T("lbl_untracked_files") + " (" + toString(vm.git.untrackedFiles.Length) + "):");
+            for (int u = 0; u < vm.git.untrackedFiles.Length; u++) {
+              string uf = vm.git.untrackedFiles[u];
+              ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+              if (ImGuiSelectable("  [?] " + uf + "##git_u_" + toString(u), false)) {
+                string openPath = vm.project.rootPath == "." ? uf : (vm.project.rootPath + "\\" + uf);
+                vm.OpenFile(openPath);
+              }
+              ImGuiPopTextColor();
             }
-            ImGuiPopTextColor();
           }
+          ImGuiEndChild();
 
           ImGuiSeparator();
           ImGuiText(vm.i18n.T("lbl_commit_msg"));

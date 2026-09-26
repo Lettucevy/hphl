@@ -8,7 +8,8 @@ public class ToolbarView {
 
   public void Render(IdeViewModel vm) {
     // Flags: 2048 (HorizontalScrollbar) | 32 (NoCollapse)
-    if (ImGuiBeginFlags("Barra de Ferramentas", 2048 | 32)) {
+    bool tbOpen = ImGuiBeginFlags("Barra de Ferramentas###HphlToolbarWindow", 2048 | 32);
+    if (tbOpen) {
       // Grupo 1: Execução, Compilação e Depuração
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
       if (ImGuiButton(ICON_PLAY() + " " + vm.i18n.T("tb_run"), 0.0, 26.0)) {

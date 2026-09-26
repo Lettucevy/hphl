@@ -9,7 +9,8 @@ public class EditorView {
   public EditorView() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    if (ImGuiBegin(vm.i18n.T("pnl_editor"))) {
+    bool edOpen = ImGuiBegin(vm.i18n.T("pnl_editor") + "###HphlEditorWindow");
+    if (edOpen) {
       if (vm.tabs.Length > 0) {
         int tabToClose = -1;
         if (Hphl_igBeginTabBar("EditorTabs", 0)) {

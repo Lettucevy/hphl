@@ -8,13 +8,15 @@ public class PreferencesModal {
   public PreferencesModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("pref_title") + "###PreferencesModal";
+
     if (vm.showPreferences) {
       ImGuiSetBoolSlot(9, true);
-      ImGuiOpenPopup(vm.i18n.T("pref_title"));
+      ImGuiOpenPopup(modalId);
       vm.showPreferences = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("pref_title"), 9)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 9)) {
       bool closePref = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(9)) {
         closePref = true;

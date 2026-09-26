@@ -8,15 +8,17 @@ public class GlobalSearchModal {
   public GlobalSearchModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("act_global_find") + "###GlobalSearchModal";
+
     if (vm.showGlobalSearch) {
       ImGuiSetBoolSlot(1, true);
-      ImGuiOpenPopup(vm.i18n.T("act_global_find"));
+      ImGuiOpenPopup(modalId);
       ImGuiSetInputText(1, "");
       vm.searchFocusNeeded = true;
       vm.showGlobalSearch = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("act_global_find"), 1)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 1)) {
       bool closeSearch = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(1)) {
         closeSearch = true;
@@ -41,13 +43,14 @@ public class GlobalSearchModal {
       ImGuiSeparator();
       ImGuiText("Resultados da Busca (" + toString(vm.searchResults.Length) + "):");
 
-      if (ImGuiBeginChild("GlobalResultsList", 540.0, 260.0, true)) {
+      bool resChild = ImGuiBeginChild("GlobalResultsList", 540.0, 260.0, true);
+      if (resChild) {
         if (vm.searchResults.Length == 0) {
           ImGuiTextDisabled("Nenhum resultado encontrado.");
         } else {
           for (int s = 0; s < vm.searchResults.Length; s++) {
             string matchStr = vm.searchResults[s];
-            if (ImGuiSelectable(matchStr, false)) {
+            if (ImGuiSelectable(matchStr + "##gs_" + toString(s), false)) {
               vm.NavigateToLine(matchStr);
               closeSearch = true;
             }

@@ -246,11 +246,14 @@ static void* gc_old_arena_alloc(size_t n) {
  * tupla) — o scan conservador deve varrer TODOS os slots, sem o teto de 64
  * do fallback. Bit 47 livre (abaixo do MAGIC, acima do CLSID). */
 #define HPHL_HDR_SCAN_ALL_BIT  (1ULL << 47)
+/* M34: objeto folha atômico (ex: strings) sem slots de ponteiro — o scan
+ * do GC ignora o payload completamente, evitando falsos positivos e pausando zero tempo. */
+#define HPHL_HDR_NOSCAN_BIT    (1ULL << 48)
 
 static inline int isPlausibleGC(void* p) {
     uintptr_t v = (uintptr_t)p;
     if (v < 0x10000 || v > 0x00007FFFFFFFFFFFULL) return 0;
-    if ((v & 7) != 0) return 0;
+    if ((v & 15) != 0) return 0;
     if (gc_heap_min <= gc_heap_max) {
         if (v < gc_heap_min || v > gc_heap_max) return 0;
     } else {
@@ -274,23 +277,41 @@ static inline int is_address_readable(void* p) {
     last_valid_page = page;
     return 1;
 }
+static inline int is_address_writable(void* p) {
+    static HPHL_THREAD_LOCAL uintptr_t last_valid_write_page = 0;
+    uintptr_t page = (uintptr_t)p & ~(uintptr_t)0xFFF;
+    if (page != 0 && page == last_valid_write_page) return 1;
+
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return 0;
+    if (mbi.State != MEM_COMMIT) return 0;
+    if ((mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)) == 0) return 0;
+    if (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return 0;
+
+    last_valid_write_page = page;
+    return 1;
+}
 #else
 static inline int is_address_readable(void* p) {
+    (void)p;
+    return 1;
+}
+static inline int is_address_writable(void* p) {
     (void)p;
     return 1;
 }
 #endif
 
 /* Validação segura de ponteiro GC: além de plausibilidade (alinhamento +
- * limite mínimo), exige que o bit MAGIC em hdr[1] esteja setado. Isso só
+ * limite mínimo), exige que o bit MAGIC em hdr[1] esteja setado e o header seja gravável. Isso só
  * acontece para blocos emitidos por hphl_shared_alloc*, então inteiros
  * arbitrários ou ponteiros para memória não-GC nunca passam. */
 static inline int hasGCHdr(void* p) {
     if (!isPlausibleGC(p)) return 0;
 #ifdef _WIN32
-    if (!is_address_readable((char*)p - 8)) return 0;
+    if (!is_address_writable((char*)p - 8)) return 0;
     if (((uintptr_t)p & 0xFFF) < 16) {
-        if (!is_address_readable((char*)p - 16)) return 0;
+        if (!is_address_writable((char*)p - 16)) return 0;
     }
 #endif
     unsigned long long* hdr = (unsigned long long*)p - 2;
@@ -326,6 +347,7 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
     if (!p) return 1;
     if (!is_address_readable(p)) return 1;
     unsigned long long* hdr = (unsigned long long*)p - 2;
+    if (hdr[1] & HPHL_HDR_NOSCAN_BIT) return 1;
     size_t sz = (size_t)hphl_hdr_size(hdr);
     if (sz == 0) return 1;
     unsigned long long* fields = (unsigned long long*)p;
@@ -1818,6 +1840,7 @@ long long hphl_gc_sweep(void) {
 void* hphl_str_alloc(size_t n) {
   void* p = hphl_shared_alloc(n);
   if (!p) { hphl_panic("str: sem memoria"); return 0; }
+  ((unsigned long long*)p - 2)[1] |= HPHL_HDR_NOSCAN_BIT;
   return p;
 }
 

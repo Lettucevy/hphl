@@ -766,10 +766,10 @@ __declspec(dllexport) void Hphl_igDockSpaceWithDefaultLayout(const char* dockspa
             toolbar_node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar;
         }
 
-        ImGui::DockBuilderDockWindow("Barra de Ferramentas", dock_toolbar);
-        ImGui::DockBuilderDockWindow("Explorador de Arquivos", dock_left);
-        ImGui::DockBuilderDockWindow("Editor de Codigo", dock_main);
-        ImGui::DockBuilderDockWindow("Terminal", dock_bottom);
+        ImGui::DockBuilderDockWindow("Barra de Ferramentas###HphlToolbarWindow", dock_toolbar);
+        ImGui::DockBuilderDockWindow("Explorador de Arquivos###HphlExplorerWindow", dock_left);
+        ImGui::DockBuilderDockWindow("Editor de Código###HphlEditorWindow", dock_main);
+        ImGui::DockBuilderDockWindow("Terminal Integrado###HphlBottomPanelWindow", dock_bottom);
 
         ImGui::DockBuilderFinish(dockspace_id);
     }

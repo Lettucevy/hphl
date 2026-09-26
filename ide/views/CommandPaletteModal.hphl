@@ -8,15 +8,17 @@ public class CommandPaletteModal {
   public CommandPaletteModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("act_cmd_palette") + "###CommandPaletteModal";
+
     if (vm.showCommandPalette) {
       ImGuiSetBoolSlot(0, true);
-      ImGuiOpenPopup(vm.i18n.T("act_cmd_palette"));
+      ImGuiOpenPopup(modalId);
       ImGuiSetInputText(0, "");
       vm.paletteFocusNeeded = true;
       vm.showCommandPalette = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("act_cmd_palette"), 0)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 0)) {
       bool closePalette = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(0)) {
         closePalette = true;
@@ -34,7 +36,8 @@ public class CommandPaletteModal {
       string q = down_case(ImGuiGetInputText(0));
       ImGuiSeparator();
 
-      if (ImGuiBeginChild("CmdList", 520.0, 280.0, true)) {
+      bool cmdChild = ImGuiBeginChild("CmdList", 520.0, 280.0, true);
+      if (cmdChild) {
         if (str_len(q) == 0 || contains(q, "exec") || contains(q, "rod") || contains(q, "f5")) {
           if (ImGuiButton("> Executar Projeto (Terminal Integrado)  [F5]", -1.0, 24.0)) {
             vm.RunProject();

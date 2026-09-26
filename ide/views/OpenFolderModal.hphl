@@ -8,14 +8,16 @@ public class OpenFolderModal {
   public OpenFolderModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("modal_open_folder") + "###OpenFolderModal";
+
     if (vm.showOpenFolderModal) {
       ImGuiSetBoolSlot(10, true);
-      ImGuiOpenPopup(vm.i18n.T("modal_open_folder"));
+      ImGuiOpenPopup(modalId);
       ImGuiSetInputText(5, vm.project.rootPath);
       vm.showOpenFolderModal = false;
     }
 
-    if (ImGuiBeginPopupModalClosable(vm.i18n.T("modal_open_folder"), 10)) {
+    if (ImGuiBeginPopupModalClosable(modalId, 10)) {
       bool closeFolder = false;
       if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(10)) {
         closeFolder = true;

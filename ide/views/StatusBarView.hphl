@@ -15,7 +15,8 @@ public class StatusBarView {
     ImGuiSetNextWindowSize(winW, 26.0);
 
     int flags = 2 | 4 | 8 | 32 | 1024; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings
-    if (ImGuiBeginFlags("StatusBar", flags)) {
+    bool sbOpen = ImGuiBeginFlags("StatusBar", flags);
+    if (sbOpen) {
       // Indicador de status com cor dinâmica
       if (starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]")) {
         ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + vm.statusMessage);
