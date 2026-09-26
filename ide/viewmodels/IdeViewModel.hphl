@@ -13,9 +13,11 @@ import ide.services.FileService;
 import ide.services.GitService;
 import ide.services.TemplateService;
 import ide.services.I18nService;
+import ide.services.FormatterService;
 import ide.services.Platform;
 
 public class IdeViewModel {
+  public FormatterService formatterService;
   public Project project;
   public Preferences preferences;
   public GitStatus git;
@@ -91,6 +93,7 @@ public class IdeViewModel {
     this.buildService = new BuildService();
     this.fileService = new FileService();
     this.templateService = new TemplateService();
+    this.formatterService = new FormatterService();
     this.i18n = new I18nService("pt-BR");
 
     this.activeTab = 0;
@@ -254,6 +257,31 @@ public class IdeViewModel {
       curTab.SaveToFile();
       this.statusMessage = "Arquivo salvo: " + curTab.filePath;
       this.RefreshProjectFiles();
+    }
+  }
+
+  public void SaveAllTabs() {
+    int saved = 0;
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (this.tabs[i].dirty) {
+        this.tabs[i].SaveToFile();
+        saved = saved + 1;
+      }
+    }
+    this.statusMessage = toString(saved) + " arquivo(s) salvo(s).";
+    this.RefreshProjectFiles();
+  }
+
+  public void FormatActiveDocument() {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      string text = curTab.editor.GetText();
+      if (str_len(text) > 0) {
+        string formatted = this.formatterService.FormatCode(text, this.preferences.tabSize);
+        curTab.editor.SetText(formatted);
+        curTab.dirty = true;
+        this.statusMessage = "Documento formatado com sucesso (" + curTab.title + ").";
+      }
     }
   }
 

@@ -6,6 +6,7 @@ import ide.IdeApp;
 import ide.models.Preferences;
 import ide.models.DebugSession;
 import ide.services.FileService;
+import ide.services.FormatterService;
 
 void TestPreferences() {
   print("[Test] 1. Testando Persistencia de Preferencias...\n");
@@ -74,8 +75,19 @@ void TestDebugSession() {
   print("[Test] DAP Debugger Model: 100% OK!\n");
 }
 
+void TestFormatter() {
+  print("[Test] 4. Testando FormatterService de Codigo...\n");
+  FormatterService fmt = new FormatterService();
+  string unformatted = "class Foo{\nvoid Bar(){\nprint(\"hi\");\n}\n}\n";
+  string formatted = fmt.FormatCode(unformatted, 2);
+  assert(contains(formatted, "  void Bar()"));
+  assert(contains(formatted, "    print(\"hi\");"));
+  assert(contains(formatted, "}\n"));
+  print("[Test] FormatterService: 100% OK!\n");
+}
+
 void TestIdeAppRender() {
-  print("[Test] 4. Testando Renderizacao Completa da IDE com Zoom, Profiler e Split...\n");
+  print("[Test] 5. Testando Renderizacao Completa da IDE com Zoom, Profiler, Split e Formatacao...\n");
   Window win = OpenWindow("HP-HL IDE v3 Simulation", 1280, 720);
   bool ok = ImGuiInit(win.GetNativeHandle());
   assert(ok);
@@ -138,6 +150,7 @@ void Main() {
   TestPreferences();
   TestFileService();
   TestDebugSession();
+  TestFormatter();
   TestIdeAppRender();
 
   print("=========================================\n");

@@ -73,6 +73,12 @@ public class EditorView {
           }
           ImGuiSetTooltip("Aumentar Zoom do Código (Ctrl + + / Ctrl + Roda do Mouse)");
 
+          ImGuiSameLine();
+          if (ImGuiSmallButton("Formatar##QuickFmt")) {
+            vm.FormatActiveDocument();
+          }
+          ImGuiSetTooltip("Formatar Documento (Shift + Alt + F)");
+
           ImGuiSeparator();
 
           // Barra de Busca Inline (Ctrl+F)

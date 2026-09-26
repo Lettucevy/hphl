@@ -72,6 +72,12 @@ public class CommandPaletteModal {
             closePalette = true;
           }
         }
+        if (str_len(q) == 0 || contains(q, "format") || contains(q, "indent") || contains(q, "codigo")) {
+          if (ImGuiButton("> Formatar Documento  [Shift+Alt+F]", -1.0, 24.0)) {
+            vm.FormatActiveDocument();
+            closePalette = true;
+          }
+        }
         if (str_len(q) == 0 || contains(q, "pref") || contains(q, "tema") || contains(q, "idioma") || contains(q, "config")) {
           if (ImGuiButton("> Preferências: Temas e Idiomas  [Ctrl+,]", -1.0, 24.0)) {
             vm.showPreferences = true;

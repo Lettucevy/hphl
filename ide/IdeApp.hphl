@@ -57,6 +57,7 @@ public class IdeApp {
   public void HandleShortcuts(Window win) {
     bool ctrl = win.input.IsKeyDown(KEY_CONTROL());
     bool shift = win.input.IsKeyDown(KEY_SHIFT());
+    bool alt = win.input.IsKeyDown(KEY_ALT());
 
     for (int i = 0; i < win.input.pressedKeys.Length; i++) {
       int vk = win.input.pressedKeys[i];
@@ -88,8 +89,12 @@ public class IdeApp {
         else if (this.vm.showFindBar) this.vm.CloseFindBar();
       } else if (ctrl && vk == KEY_D()) {
         this.vm.ViewDisassembly();
+      } else if (ctrl && shift && vk == KEY_S()) {
+        this.vm.SaveAllTabs();
       } else if (ctrl && vk == KEY_S()) {
         this.vm.SaveActiveTab();
+      } else if (shift && alt && vk == KEY_F()) {
+        this.vm.FormatActiveDocument();
       } else if (ctrl && shift && vk == KEY_N()) {
         this.vm.showNewProjectWizard = true;
       } else if (ctrl && vk == KEY_N()) {

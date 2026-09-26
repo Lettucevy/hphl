@@ -22,6 +22,9 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_save"), "Ctrl+S")) {
           vm.SaveActiveTab();
         }
+        if (ImGuiMenuItemShortcut("Salvar Todos", "Ctrl+Shift+S")) {
+          vm.SaveAllTabs();
+        }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_close"), "Ctrl+W")) {
           vm.CloseTab(vm.activeTab);
         }
@@ -52,6 +55,10 @@ public class MenuView {
         ImGuiSeparator();
         if (ImGuiMenuItemShortcut("Dividir Editor (Lado a Lado)", "Ctrl+\\")) {
           vm.ToggleSplitView();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut("Formatar Documento", "Shift+Alt+F")) {
+          vm.FormatActiveDocument();
         }
         ImGuiSeparator();
         if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
