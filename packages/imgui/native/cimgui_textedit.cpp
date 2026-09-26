@@ -235,6 +235,16 @@ __declspec(dllexport) int64_t TextEditor_GetContextAction(void* handle) {
     return act;
 }
 
+__declspec(dllexport) double TextEditor_GetCursorScreenPosX(void* handle) {
+    if (!handle) return 0.0;
+    return (double)static_cast<TextEditor*>(handle)->GetLastCursorScreenPos().x;
+}
+
+__declspec(dllexport) double TextEditor_GetCursorScreenPosY(void* handle) {
+    if (!handle) return 0.0;
+    return (double)static_cast<TextEditor*>(handle)->GetLastCursorScreenPos().y;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -61,8 +61,11 @@ extern "cimgui" bool Hphl_igTreeNodeEx(string label, int flags);
 extern "cimgui" void Hphl_igTreePop();
 extern "cimgui" void Hphl_igPushStyleColor(int idx, double r, double g, double b, double a);
 extern "cimgui" void Hphl_igPopStyleColor(int count);
+extern "cimgui" void Hphl_igPushStyleVar1f(int idx, double val);
 extern "cimgui" void Hphl_igPushStyleVar2f(int idx, double valX, double valY);
 extern "cimgui" void Hphl_igPopStyleVar(int count);
+extern "cimgui" bool Hphl_igBeginStatusBar();
+extern "cimgui" void Hphl_igEndStatusBar();
 extern "cimgui" bool Hphl_igBeginTabBar(string str_id, int flags);
 extern "cimgui" void Hphl_igEndTabBar();
 extern "cimgui" bool Hphl_igBeginTabItem(string label, ptr p_open, int flags);
@@ -125,6 +128,8 @@ extern "cimgui" string TextEditor_GetSelectedText(ptr handle);
 extern "cimgui" void TextEditor_SetFontScale(ptr handle, double scale);
 extern "cimgui" void TextEditor_InsertText(ptr handle, string text);
 extern "cimgui" int  TextEditor_GetContextAction(ptr handle);
+extern "cimgui" double TextEditor_GetCursorScreenPosX(ptr handle);
+extern "cimgui" double TextEditor_GetCursorScreenPosY(ptr handle);
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
@@ -459,6 +464,10 @@ public void ImGuiTreePop() {
   Hphl_igTreePop();
 }
 
+public void ImGuiPushStyleVar1f(int idx, double val) {
+  Hphl_igPushStyleVar1f(idx, val);
+}
+
 public void ImGuiPushStyleVar2f(int idx, double valX, double valY) {
   Hphl_igPushStyleVar2f(idx, valX, valY);
 }
@@ -467,8 +476,24 @@ public void ImGuiPushWindowPadding(double x, double y) {
   Hphl_igPushStyleVar2f(2, x, y); // 2 = ImGuiStyleVar_WindowPadding
 }
 
+public bool ImGuiBeginStatusBar() {
+  return Hphl_igBeginStatusBar();
+}
+
+public void ImGuiEndStatusBar() {
+  Hphl_igEndStatusBar();
+}
+
 public void ImGuiPopStyleVar(int count) {
   Hphl_igPopStyleVar(count);
+}
+
+public void ImGuiPushStyleColor(int idx, double r, double g, double b, double a) {
+  Hphl_igPushStyleColor(idx, r, g, b, a);
+}
+
+public void ImGuiPopStyleColor(int count) {
+  Hphl_igPopStyleColor(count);
 }
 
 public void ImGuiPushTextColor(double r, double g, double b, double a) {
@@ -556,6 +581,21 @@ public class CodeEditor {
   public bool IsModified() {
     if (this.handle != null) return TextEditor_IsTextChanged(this.handle);
     return false;
+  }
+
+  public bool IsTextChanged() {
+    if (this.handle != null) return TextEditor_IsTextChanged(this.handle);
+    return false;
+  }
+
+  public double GetCursorScreenPosX() {
+    if (this.handle != null) return TextEditor_GetCursorScreenPosX(this.handle);
+    return 0.0;
+  }
+
+  public double GetCursorScreenPosY() {
+    if (this.handle != null) return TextEditor_GetCursorScreenPosY(this.handle);
+    return 0.0;
   }
 
   public int GetTotalLines() {

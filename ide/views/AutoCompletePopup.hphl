@@ -10,64 +10,111 @@ public class AutoCompletePopup {
 
   public void Render(IdeViewModel vm, Window win) {
     if (!vm.showAutoComplete) return;
+    if (vm.matchingKeywords.Length == 0) {
+      vm.showAutoComplete = false;
+      return;
+    }
 
+    // Tecla Escape fecha
     if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false)) {
       vm.CloseAutoComplete();
       return;
     }
 
-    // Modal / Popup de Auto-complete compacto e ágil
-    string title = "Sugestões de Código (IntelliSense)###AutoCompletePopup";
-    ImGuiSetBoolSlot(7, true);
-    ImGuiOpenPopup(title);
+    // Navegação com Teclado: Seta para Cima (513) e Seta para Baixo (514)
+    if (ImGuiIsKeyPressed(514, false)) { // Down Arrow
+      vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
+    } else if (ImGuiIsKeyPressed(513, false)) { // Up Arrow
+      vm.selectedCompletionIndex = (vm.selectedCompletionIndex - 1 + vm.matchingKeywords.Length) % vm.matchingKeywords.Length;
+    }
 
-    if (ImGuiBeginPopupModalClosable(title, 7)) {
-      ImGuiText("Prefixo: '" + vm.autoPrefix + "'  (" + toString(vm.matchingKeywords.Length) + " sugestões)");
+    // Enter (525) ou Tab (512) aceita a sugestão
+    if (ImGuiIsKeyPressed(525, false) || ImGuiIsKeyPressed(512, false)) {
+      if (vm.selectedCompletionIndex >= 0 && vm.selectedCompletionIndex < vm.matchingKeywords.Length) {
+        vm.AcceptAutoComplete(vm.selectedCompletionIndex);
+        return;
+      }
+    }
+
+    // Posiciona logo abaixo do cursor na linha que está sendo editada!
+    double posX = vm.autoCompletePosX;
+    double posY = vm.autoCompletePosY + 2.0;
+
+    // Se a posição ainda não estiver calibrada na tela, fallback para o centro
+    if (posX <= 10.0 || posY <= 10.0) {
+      posX = (double)win.GetWidth() / 2.0 - 140.0;
+      posY = (double)win.GetHeight() / 2.0 - 90.0;
+    }
+
+    // Evita sair dos limites visíveis da janela
+    double maxW = (double)win.GetWidth();
+    double maxH = (double)win.GetHeight();
+    if (posX + 290.0 > maxW) posX = maxW - 300.0;
+    if (posY + 190.0 > maxH) posY = posY - 200.0; // Abre acima da linha se estiver próximo ao rodapé
+
+    Hphl_igSetNextWindowPos(posX, posY, 1); // 1 = ImGuiCond_Always
+    Hphl_igSetNextWindowSize(280.0, 180.0, 1);
+
+    // Flags: Sem título, sem redimensionamento, sem dock, flutuante leve
+    int flags = 2 | 4 | 8 | 1024 | 524288; // NoTitleBar | NoResize | NoMove | NoSavedSettings | NoDocking
+
+    ImGuiPushStyleVar2f(2, 4.0, 4.0); // WindowPadding
+    ImGuiPushStyleVar1f(3, 4.0);      // WindowRounding (3)
+    ImGuiPushStyleColor(2, 0.10, 0.11, 0.14, 0.98); // ImGuiCol_WindowBg (2)
+    ImGuiPushStyleColor(5, 0.28, 0.50, 0.85, 0.85); // ImGuiCol_Border (5)
+
+    bool open = ImGuiBeginFlags("##AutoCompleteFloatWindow", flags);
+    if (open) {
+      // Header com prefixo e contagem
+      ImGuiPushTextColor(0.55, 0.75, 1.0, 1.0);
+      ImGuiText(ICON_FILE_CODE() + " Sugestões: '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
+      ImGuiPopTextColor();
       ImGuiSeparator();
 
-      // Navegação por teclado (Enter ou Tab insere)
-      if (ImGuiIsKeyPressed(525, false) || ImGuiIsKeyPressed(512, false)) { // Enter or Tab
-        if (vm.selectedCompletionIndex >= 0 && vm.selectedCompletionIndex < vm.matchingKeywords.Length) {
-          vm.AcceptAutoComplete(vm.selectedCompletionIndex);
-          ImGuiCloseCurrentPopup();
-          ImGuiEndPopup();
-          return;
-        }
-      }
-
-      bool listOpen = ImGuiBeginChild("AutoList", 360.0, 220.0, true);
+      bool listOpen = ImGuiBeginChild("AutoListChild", 272.0, 140.0, false);
       if (listOpen) {
         for (int i = 0; i < vm.matchingKeywords.Length; i++) {
           string word = vm.matchingKeywords[i];
-          string badge = "[fn]";
-          if (word == "module" || word == "import" || word == "class" || word == "public" || word == "private" || word == "return" || word == "if" || word == "else" || word == "while" || word == "for" || word == "new" || word == "this" || word == "assert") {
-            badge = "[kw]";
-          } else if (word == "int" || word == "double" || word == "string" || word == "bool" || word == "void" || word == "list" || word == "map") {
-            badge = "[type]";
+          string iconStr = ICON_FILE_CODE();
+          string badge = "kw";
+
+          if (word == "int" || word == "double" || word == "string" || word == "bool" || word == "void" || word == "list" || word == "map" || word == "ptr") {
+            iconStr = ICON_CPU();
+            badge = "type";
+          } else if (word == "print" || word == "println" || word == "mem_alloc" || word == "mem_free" || word == "str_len" || word == "sub_str" || word == "char_at" || word == "ord" || word == "chr" || word == "toString" || starts_with(word, "ImGui") || starts_with(word, "Hphl")) {
+            iconStr = ICON_HAMMER();
+            badge = "fn";
           } else if (word == "true" || word == "false" || word == "null") {
-            badge = "[const]";
+            iconStr = ICON_CHECK();
+            badge = "val";
           }
 
-          bool sel = (i == vm.selectedCompletionIndex);
-          string label = badge + " " + word + "##AC_" + toString(i);
-          if (ImGuiSelectable(label, sel)) {
+          bool isSel = (i == vm.selectedCompletionIndex);
+          if (isSel) {
+            ImGuiPushStyleColor(24, 0.20, 0.40, 0.70, 0.95); // ImGuiCol_Header (24)
+          }
+
+          string itemLabel = iconStr + " [" + badge + "]  " + word + "##ACItem_" + toString(i);
+          if (ImGuiSelectable(itemLabel, isSel)) {
             vm.AcceptAutoComplete(i);
-            ImGuiCloseCurrentPopup();
+            if (isSel) ImGuiPopStyleColor(1);
             ImGuiEndChild();
-            ImGuiEndPopup();
+            ImGuiEnd();
+            ImGuiPopStyleColor(2);
+            ImGuiPopStyleVar(2);
             return;
+          }
+
+          if (isSel) {
+            ImGuiPopStyleColor(1);
+            Hphl_igSetScrollHereY(0.5);
           }
         }
         ImGuiEndChild();
       }
-
-      ImGuiSeparator();
-      if (ImGuiButton("Fechar [Esc]", -1.0, 24.0)) {
-        vm.CloseAutoComplete();
-        ImGuiCloseCurrentPopup();
-      }
-
-      ImGuiEndPopup();
     }
+    ImGuiEnd();
+    ImGuiPopStyleColor(2);
+    ImGuiPopStyleVar(2);
   }
 }

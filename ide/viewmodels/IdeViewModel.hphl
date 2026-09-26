@@ -93,6 +93,8 @@ public class IdeViewModel {
   public list<string> autoKeywords;
   public list<string> matchingKeywords;
   public int selectedCompletionIndex;
+  public double autoCompletePosX;
+  public double autoCompletePosY;
   public bool themeApplied;
 
   public IdeViewModel() {
@@ -143,6 +145,8 @@ public class IdeViewModel {
     this.showAutoComplete = false;
     this.autoPrefix = "";
     this.selectedCompletionIndex = 0;
+    this.autoCompletePosX = 0.0;
+    this.autoCompletePosY = 0.0;
     list<string> mk;
     this.matchingKeywords = mk;
     this.InitAutoKeywords();
@@ -1259,13 +1263,7 @@ public class IdeViewModel {
     this.autoKeywords = kw;
   }
 
-  public void TriggerAutoComplete() {
-    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
-    EditorTab curTab = this.tabs[this.activeTab];
-    int line = curTab.GetCursorLine();
-    int col = curTab.GetCursorColumn();
-
-    // Extrair prefixo antes do cursor
+  public string ExtractPrefixAtCursor(EditorTab curTab, int line, int col) {
     string text = curTab.editor.GetText();
     string lineStr = "";
     int curLineIdx = 0;
@@ -1282,12 +1280,10 @@ public class IdeViewModel {
       }
     }
 
-    // Obter caracteres da linha até a coluna do cursor
     int maxC = col;
     if (maxC > str_len(lineStr)) maxC = str_len(lineStr);
     string beforeCursor = sub_str(lineStr, 0, maxC);
 
-    // Pegar o identificador que termina no cursor
     string prefix = "";
     for (int bi = str_len(beforeCursor) - 1; bi >= 0; bi--) {
       int code = ord(beforeCursor, bi);
@@ -1298,24 +1294,61 @@ public class IdeViewModel {
         break;
       }
     }
+    return prefix;
+  }
 
+  public void TriggerAutoCompleteAt(string prefix, double sx, double sy) {
     this.autoPrefix = prefix;
+    this.autoCompletePosX = sx;
+    this.autoCompletePosY = sy;
+
     list<string> matches;
     string lPrefix = down_case(prefix);
 
     for (int k = 0; k < this.autoKeywords.Length; k++) {
       string word = this.autoKeywords[k];
-      if (str_len(lPrefix) == 0 || starts_with(down_case(word), lPrefix) || index_of(down_case(word), lPrefix) >= 0) {
+      if (str_len(lPrefix) == 0 || starts_with(down_case(word), lPrefix)) {
         matches.Add(word);
+      }
+    }
+    if (matches.Length == 0 && str_len(lPrefix) > 1) {
+      for (int k = 0; k < this.autoKeywords.Length; k++) {
+        string word = this.autoKeywords[k];
+        if (index_of(down_case(word), lPrefix) >= 0) {
+          matches.Add(word);
+        }
       }
     }
 
     this.matchingKeywords = matches;
     this.selectedCompletionIndex = 0;
     this.showAutoComplete = (matches.Length > 0);
-    if (this.showAutoComplete) {
-      this.statusMessage = "Sugestões de código ativas (" + toString(matches.Length) + " opções).";
+  }
+
+  public void OnEditorTextChanged() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine();
+    int col = curTab.GetCursorColumn();
+    string prefix = this.ExtractPrefixAtCursor(curTab, line, col);
+    if (str_len(prefix) >= 1) {
+      double sx = curTab.GetCursorScreenPosX();
+      double sy = curTab.GetCursorScreenPosY();
+      this.TriggerAutoCompleteAt(prefix, sx, sy);
+    } else {
+      this.CloseAutoComplete();
     }
+  }
+
+  public void TriggerAutoComplete() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine();
+    int col = curTab.GetCursorColumn();
+    string prefix = this.ExtractPrefixAtCursor(curTab, line, col);
+    double sx = curTab.GetCursorScreenPosX();
+    double sy = curTab.GetCursorScreenPosY();
+    this.TriggerAutoCompleteAt(prefix, sx, sy);
   }
 
   public void CloseAutoComplete() {

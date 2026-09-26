@@ -9,14 +9,7 @@ public class StatusBarView {
   public StatusBarView() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    double winW = (double)win.GetWidth();
-    double winH = (double)win.GetHeight();
-    Hphl_igSetNextWindowPos(0.0, winH - 26.0, 1); // 1 = ImGuiCond_Always
-    Hphl_igSetNextWindowSize(winW, 26.0, 1);      // 1 = ImGuiCond_Always
-
-    ImGuiPushWindowPadding(6.0, 2.0);
-    int flags = 2 | 4 | 8 | 32 | 1024 | 524288; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings | NoDocking
-    bool sbOpen = ImGuiBeginFlags("StatusBar###HphlStatusBarWindow", flags);
+    bool sbOpen = ImGuiBeginStatusBar();
     if (sbOpen) {
       // Indicador de status com cor dinâmica
       if (starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]")) {
@@ -87,7 +80,6 @@ public class StatusBarView {
       ImGuiSameLine();
       ImGuiText(ICON_CPU() + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  Vulkan 1.3  |  " + vm.preferences.language);
     }
-    ImGuiEnd();
-    ImGuiPopStyleVar(1);
+    ImGuiEndStatusBar();
   }
 }

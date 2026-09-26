@@ -230,6 +230,12 @@ public class EditorView {
             curTab.Render(availW, availH);
           }
 
+          // Quando o usuário começa a escrever no editor de código, abre o menu de contexto/sugestões automaticamente
+          if (curTab.editor.IsTextChanged()) {
+            curTab.dirty = true;
+            vm.OnEditorTextChanged();
+          }
+
           // Despachar ações acionadas pelo Menu de Contexto do Editor
           int ctxAct = curTab.GetContextAction();
           if (ctxAct == 1) vm.FormatActiveDocument();

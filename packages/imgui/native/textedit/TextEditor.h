@@ -235,6 +235,7 @@ public:
 
 	inline void SetFontScale(float aScale) { mFontScale = aScale; }
 	inline float GetFontScale() const { return mFontScale; }
+	ImVec2 GetLastCursorScreenPos() const { return mLastCursorScreenPos; }
 
 	void SetTabSize(int aValue);
 	inline int GetTabSize() const { return mTabSize; }
@@ -378,6 +379,7 @@ private:
 	bool mIgnoreImGuiChild;
 	bool mShowWhitespaces;
 	float mFontScale;
+	ImVec2 mLastCursorScreenPos;
 
 	Palette mPaletteBase;
 	Palette mPalette;

@@ -114,6 +114,14 @@ public class EditorTab {
     return this.editor.GetContextAction();
   }
 
+  public double GetCursorScreenPosX() {
+    return this.editor.GetCursorScreenPosX();
+  }
+
+  public double GetCursorScreenPosY() {
+    return this.editor.GetCursorScreenPosY();
+  }
+
   public void Close() {
     this.editor.Close();
     if (this.openFlag != null) {

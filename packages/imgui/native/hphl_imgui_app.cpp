@@ -854,12 +854,49 @@ __declspec(dllexport) bool Hphl_igTreeNodeEx(const char* label, int flags) {
     return ImGui::TreeNodeEx(label ? label : "", flags);
 }
 
+__declspec(dllexport) void Hphl_igPushStyleVar1f(int idx, double val) {
+    ImGui::PushStyleVar((ImGuiStyleVar)idx, (float)val);
+}
+
 __declspec(dllexport) void Hphl_igPushStyleVar2f(int idx, double valX, double valY) {
     ImGui::PushStyleVar((ImGuiStyleVar)idx, ImVec2((float)valX, (float)valY));
 }
 
 __declspec(dllexport) void Hphl_igPopStyleVar(int count) {
     ImGui::PopStyleVar(count);
+}
+
+__declspec(dllexport) bool Hphl_igBeginStatusBar() {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    if (viewport == NULL) return false;
+
+    const float statusBarHeight = 24.0f;
+    float posX = viewport->Pos.x;
+    float posY = viewport->Pos.y + viewport->Size.y - statusBarHeight;
+    float sizeX = viewport->Size.x;
+    float sizeY = statusBarHeight;
+
+    ImGui::SetNextWindowPos(ImVec2(posX, posY), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(sizeX, sizeY), ImGuiCond_Always);
+    ImGui::SetNextWindowViewport(viewport->ID);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 3.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.06f, 0.08f, 1.0f));
+
+    return ImGui::Begin("##HphlMainStatusBar", NULL, flags);
+}
+
+__declspec(dllexport) void Hphl_igEndStatusBar() {
+    ImGui::End();
+    ImGui::PopStyleColor(1);
+    ImGui::PopStyleVar(3);
 }
 
 // ==== InputText & Modal Helpers ====

@@ -49,6 +49,7 @@ TextEditor::TextEditor()
 	, mIgnoreImGuiChild(false)
 	, mShowWhitespaces(true)
 	, mFontScale(1.0f)
+	, mLastCursorScreenPos(0.0f, 0.0f)
 	, mStartTime(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
 {
 	SetPalette(GetDarkPalette());
@@ -986,6 +987,9 @@ void TextEditor::Render()
 				}
 
 				// Render the cursor
+				float cx_pos = TextDistanceToLineStart(mState.mCursorPosition);
+				mLastCursorScreenPos = ImVec2(textScreenPos.x + cx_pos, lineStartScreenPos.y + mCharAdvance.y);
+
 				if (focused)
 				{
 					auto timeEnd = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -994,7 +998,7 @@ void TextEditor::Render()
 					{
 						float width = 1.0f;
 						auto cindex = GetCharacterIndex(mState.mCursorPosition);
-						float cx = TextDistanceToLineStart(mState.mCursorPosition);
+						float cx = cx_pos;
 
 						if (mOverwrite && cindex < (int)line.size())
 						{
