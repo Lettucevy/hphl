@@ -9,6 +9,8 @@
 
 extern "C" const char* Hphl_RiIcon(const char* name);
 int g_TextEditorContextAction = 0;
+bool g_AutoCompleteActive = false;
+int g_AutoCompleteNavAction = 0;
 
 // TODO
 // - multiline comments vs single-line: latter is blocking start of a ML
@@ -705,7 +707,9 @@ void TextEditor::HandleKeyboardInputs()
 	auto ctrl = io.ConfigMacOSXBehaviors ? io.KeySuper : io.KeyCtrl;
 	auto alt = io.ConfigMacOSXBehaviors ? io.KeyCtrl : io.KeyAlt;
 
-	if (ImGui::IsWindowFocused())
+	bool isEditorFocused = ImGui::IsWindowFocused() || g_AutoCompleteActive;
+
+	if (isEditorFocused)
 	{
 		if (ImGui::IsWindowHovered())
 			ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
@@ -714,6 +718,26 @@ void TextEditor::HandleKeyboardInputs()
 		io.WantCaptureKeyboard = true;
 		io.WantTextInput = true;
 
+		if (g_AutoCompleteActive)
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+			{
+				g_AutoCompleteNavAction = 4; // close
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+			{
+				g_AutoCompleteNavAction = 1; // up
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+			{
+				g_AutoCompleteNavAction = 2; // down
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_Tab) || ImGui::IsKeyPressed(ImGuiKey_Enter))
+			{
+				g_AutoCompleteNavAction = 3; // accept
+			}
+		}
+
 		if (!IsReadOnly() && ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Z))
 			Undo();
 		else if (!IsReadOnly() && !ctrl && !shift && alt && ImGui::IsKeyPressed(ImGuiKey_Backspace))
@@ -721,9 +745,15 @@ void TextEditor::HandleKeyboardInputs()
 		else if (!IsReadOnly() && ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Y))
 			Redo();
 		else if (!ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-			MoveUp(1, shift);
+		{
+			if (!g_AutoCompleteActive)
+				MoveUp(1, shift);
+		}
 		else if (!ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-			MoveDown(1, shift);
+		{
+			if (!g_AutoCompleteActive)
+				MoveDown(1, shift);
+		}
 		else if (!alt && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
 			MoveLeft(1, shift, ctrl);
 		else if (!alt && ImGui::IsKeyPressed(ImGuiKey_RightArrow))
@@ -761,9 +791,15 @@ void TextEditor::HandleKeyboardInputs()
 		else if (ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_A))
 			SelectAll();
 		else if (!IsReadOnly() && !ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Enter))
-			EnterCharacter('\n', false);
+		{
+			if (!g_AutoCompleteActive)
+				EnterCharacter('\n', false);
+		}
 		else if (!IsReadOnly() && !ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_Tab))
-			EnterCharacter('\t', shift);
+		{
+			if (!g_AutoCompleteActive)
+				EnterCharacter('\t', shift);
+		}
 
 		if (!IsReadOnly() && !io.InputQueueCharacters.empty())
 		{
@@ -976,7 +1012,7 @@ void TextEditor::Render()
 
 			if (mState.mCursorPosition.mLine == lineNo)
 			{
-				auto focused = ImGui::IsWindowFocused();
+				auto focused = ImGui::IsWindowFocused() || g_AutoCompleteActive;
 
 				// Highlight the current line (where the cursor is)
 				if (!HasSelection())

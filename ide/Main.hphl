@@ -14,7 +14,6 @@ void Main() {
         win.Close();
         return;
     }
-
     string backendName = ImGuiGetBackendName();
     win.SetTitle("HP-HL IDE v3.0 [" + backendName + " + Dear ImGui]");
     print("[HP-HL IDE] " + backendName + " carregado a 60 FPS com aceleração por hardware.\n");
@@ -36,6 +35,8 @@ void Main() {
     win.Close();
     print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
+
+
 
 
 

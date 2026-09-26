@@ -245,6 +245,19 @@ __declspec(dllexport) double TextEditor_GetCursorScreenPosY(void* handle) {
     return (double)static_cast<TextEditor*>(handle)->GetLastCursorScreenPos().y;
 }
 
+extern bool g_AutoCompleteActive;
+extern int g_AutoCompleteNavAction;
+
+__declspec(dllexport) void TextEditor_SetAutoCompleteActive(bool active) {
+    g_AutoCompleteActive = active;
+}
+
+__declspec(dllexport) int64_t TextEditor_GetAutoCompleteNavAction() {
+    int act = g_AutoCompleteNavAction;
+    g_AutoCompleteNavAction = 0;
+    return act;
+}
+
 #ifdef __cplusplus
 }
 #endif

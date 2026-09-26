@@ -9,69 +9,80 @@ public class AutoCompletePopup {
   public AutoCompletePopup() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    if (!vm.showAutoComplete) return;
-    if (vm.matchingKeywords.Length == 0) {
-      vm.showAutoComplete = false;
+    if (!vm.showAutoComplete || vm.matchingKeywords.Length == 0) {
+      TextEditor_SetAutoCompleteActive(false);
       return;
     }
 
-    // Tecla Escape fecha
-    if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false)) {
+    // Sinaliza ao TextEditor nativo que o autocomplete está ativo para rotear navegação e manter o cursor piscando
+    TextEditor_SetAutoCompleteActive(true);
+
+    // Captura ações despachadas diretamente pelo TextEditor ou teclado
+    int navAct = TextEditor_GetAutoCompleteNavAction();
+    if (navAct == 4 || win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false)) {
       vm.CloseAutoComplete();
+      TextEditor_SetAutoCompleteActive(false);
       return;
-    }
-
-    // Navegação com Teclado: Seta para Cima (513) e Seta para Baixo (514)
-    if (ImGuiIsKeyPressed(514, false)) { // Down Arrow
-      vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
-    } else if (ImGuiIsKeyPressed(513, false)) { // Up Arrow
+    } else if (navAct == 1) { // Seta para Cima
       vm.selectedCompletionIndex = (vm.selectedCompletionIndex - 1 + vm.matchingKeywords.Length) % vm.matchingKeywords.Length;
-    }
-
-    // Enter (525) ou Tab (512) aceita a sugestão
-    if (ImGuiIsKeyPressed(525, false) || ImGuiIsKeyPressed(512, false)) {
+    } else if (navAct == 2) { // Seta para Baixo
+      vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
+    } else if (navAct == 3) { // Enter ou Tab aceita
       if (vm.selectedCompletionIndex >= 0 && vm.selectedCompletionIndex < vm.matchingKeywords.Length) {
         vm.AcceptAutoComplete(vm.selectedCompletionIndex);
+        TextEditor_SetAutoCompleteActive(false);
         return;
       }
     }
 
-    // Posiciona logo abaixo do cursor na linha que está sendo editada!
+    // Posiciona logo abaixo do cursor na linha que está sendo editada
     double posX = vm.autoCompletePosX;
-    double posY = vm.autoCompletePosY + 2.0;
+    double posY = vm.autoCompletePosY + 4.0;
 
-    // Se a posição ainda não estiver calibrada na tela, fallback para o centro
-    if (posX <= 10.0 || posY <= 10.0) {
-      posX = (double)win.GetWidth() / 2.0 - 140.0;
-      posY = (double)win.GetHeight() / 2.0 - 90.0;
-    }
-
-    // Evita sair dos limites visíveis da janela
     double maxW = (double)win.GetWidth();
     double maxH = (double)win.GetHeight();
-    if (posX + 290.0 > maxW) posX = maxW - 300.0;
-    if (posY + 190.0 > maxH) posY = posY - 200.0; // Abre acima da linha se estiver próximo ao rodapé
+
+    if (posX <= 10.0 || posY <= 10.0) {
+      posX = maxW / 2.0 - 170.0;
+      posY = maxH / 2.0 - 110.0;
+    }
+
+    // Evita sair dos limites visíveis da tela
+    if (posX + 350.0 > maxW) posX = maxW - 360.0;
+    if (posY + 230.0 > maxH) posY = posY - 240.0; // Abre acima se estiver no rodapé
 
     Hphl_igSetNextWindowPos(posX, posY, 1); // 1 = ImGuiCond_Always
-    Hphl_igSetNextWindowSize(280.0, 180.0, 1);
+    Hphl_igSetNextWindowSize(340.0, 220.0, 1);
 
-    // Flags: Sem título, sem redimensionamento, sem dock, flutuante leve
-    int flags = 2 | 4 | 8 | 1024 | 524288; // NoTitleBar | NoResize | NoMove | NoSavedSettings | NoDocking
+    // Flags:
+    // 1 (NoTitleBar) | 2 (NoResize) | 4 (NoMove) | 32 (NoCollapse) | 256 (NoSavedSettings) |
+    // 4096 (NoFocusOnAppearing) | 65536 (NoNavInputs) | 131072 (NoNavFocus) | 524288 (NoDocking)
+    int flags = 1 | 2 | 4 | 32 | 256 | 4096 | 65536 | 131072 | 524288;
 
-    ImGuiPushStyleVar2f(2, 4.0, 4.0); // WindowPadding
-    ImGuiPushStyleVar1f(3, 4.0);      // WindowRounding (3)
-    ImGuiPushStyleColor(2, 0.10, 0.11, 0.14, 0.98); // ImGuiCol_WindowBg (2)
-    ImGuiPushStyleColor(5, 0.28, 0.50, 0.85, 0.85); // ImGuiCol_Border (5)
+    ImGuiPushStyleVar2f(2, 6.0, 6.0); // WindowPadding
+    ImGuiPushStyleVar1f(3, 4.0);      // WindowRounding
+    ImGuiPushStyleColor(2, 0.11, 0.12, 0.15, 0.98); // ImGuiCol_WindowBg
+    ImGuiPushStyleColor(5, 0.30, 0.52, 0.88, 0.90); // ImGuiCol_Border
 
     bool open = ImGuiBeginFlags("##AutoCompleteFloatWindow", flags);
     if (open) {
-      // Header com prefixo e contagem
-      ImGuiPushTextColor(0.55, 0.75, 1.0, 1.0);
+      // Suporte direto para scroll da rodinha do mouse sobre o menu de contexto
+      if (win.input.scrollDelta < 0.0) {
+        vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
+        win.input.scrollDelta = 0.0;
+      } else if (win.input.scrollDelta > 0.0) {
+        vm.selectedCompletionIndex = (vm.selectedCompletionIndex - 1 + vm.matchingKeywords.Length) % vm.matchingKeywords.Length;
+        win.input.scrollDelta = 0.0;
+      }
+
+      // Cabeçalho elegante
+      ImGuiPushTextColor(0.55, 0.78, 1.0, 1.0);
       ImGuiText(ICON_FILE_CODE() + " Sugestões: '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
       ImGuiPopTextColor();
       ImGuiSeparator();
 
-      bool listOpen = ImGuiBeginChild("AutoListChild", 272.0, 140.0, false);
+      // Child com 0.0, 0.0 ocupa todo o espaço restante dinamicamente sem cortes
+      bool listOpen = ImGuiBeginChild("AutoListChild", 0.0, 0.0, false);
       if (listOpen) {
         for (int i = 0; i < vm.matchingKeywords.Length; i++) {
           string word = vm.matchingKeywords[i];
@@ -91,12 +102,13 @@ public class AutoCompletePopup {
 
           bool isSel = (i == vm.selectedCompletionIndex);
           if (isSel) {
-            ImGuiPushStyleColor(24, 0.20, 0.40, 0.70, 0.95); // ImGuiCol_Header (24)
+            ImGuiPushStyleColor(24, 0.22, 0.44, 0.75, 0.95); // ImGuiCol_Header
           }
 
           string itemLabel = iconStr + " [" + badge + "]  " + word + "##ACItem_" + toString(i);
           if (ImGuiSelectable(itemLabel, isSel)) {
             vm.AcceptAutoComplete(i);
+            TextEditor_SetAutoCompleteActive(false);
             if (isSel) ImGuiPopStyleColor(1);
             ImGuiEndChild();
             ImGuiEnd();

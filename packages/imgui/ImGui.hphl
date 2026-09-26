@@ -130,6 +130,8 @@ extern "cimgui" void TextEditor_InsertText(ptr handle, string text);
 extern "cimgui" int  TextEditor_GetContextAction(ptr handle);
 extern "cimgui" double TextEditor_GetCursorScreenPosX(ptr handle);
 extern "cimgui" double TextEditor_GetCursorScreenPosY(ptr handle);
+extern "cimgui" void TextEditor_SetAutoCompleteActive(bool active);
+extern "cimgui" int  TextEditor_GetAutoCompleteNavAction();
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
