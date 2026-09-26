@@ -229,6 +229,15 @@ public class EditorView {
             curTab.SetFontScale(vm.editorZoom);
             curTab.Render(availW, availH);
           }
+
+          // Despachar ações acionadas pelo Menu de Contexto do Editor
+          int ctxAct = curTab.GetContextAction();
+          if (ctxAct == 1) vm.FormatActiveDocument();
+          else if (ctxAct == 2) vm.OpenGoToLineModal();
+          else if (ctxAct == 3) vm.TriggerAutoComplete();
+          else if (ctxAct == 4) vm.debug.ToggleBreakpoint(curTab.filePath, curTab.GetCursorLine() + 1);
+          else if (ctxAct == 5) vm.OpenFindBar();
+          else if (ctxAct == 6) vm.OpenReplaceBar();
         }
       } else {
         ImGuiSpacing();

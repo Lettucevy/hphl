@@ -124,6 +124,7 @@ extern "cimgui" void TextEditor_SetSelection(ptr handle, int startLine, int star
 extern "cimgui" string TextEditor_GetSelectedText(ptr handle);
 extern "cimgui" void TextEditor_SetFontScale(ptr handle, double scale);
 extern "cimgui" void TextEditor_InsertText(ptr handle, string text);
+extern "cimgui" int  TextEditor_GetContextAction(ptr handle);
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
@@ -597,6 +598,11 @@ public class CodeEditor {
   public string GetSelectedText() {
     if (this.handle != null) return TextEditor_GetSelectedText(this.handle);
     return "";
+  }
+
+  public int GetContextAction() {
+    if (this.handle != null) return TextEditor_GetContextAction(this.handle);
+    return 0;
   }
 
   public void Close() {

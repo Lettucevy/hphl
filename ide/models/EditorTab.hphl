@@ -110,6 +110,10 @@ public class EditorTab {
     return this.editor.GetSelectedText();
   }
 
+  public int GetContextAction() {
+    return this.editor.GetContextAction();
+  }
+
   public void Close() {
     this.editor.Close();
     if (this.openFlag != null) {

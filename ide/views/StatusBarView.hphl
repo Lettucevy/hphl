@@ -11,11 +11,11 @@ public class StatusBarView {
   public void Render(IdeViewModel vm, Window win) {
     double winW = (double)win.GetWidth();
     double winH = (double)win.GetHeight();
-    ImGuiSetNextWindowPos(0.0, winH - 24.0);
-    ImGuiSetNextWindowSize(winW, 24.0);
+    Hphl_igSetNextWindowPos(0.0, winH - 26.0, 1); // 1 = ImGuiCond_Always
+    Hphl_igSetNextWindowSize(winW, 26.0, 1);      // 1 = ImGuiCond_Always
 
     ImGuiPushWindowPadding(6.0, 2.0);
-    int flags = 2 | 4 | 8 | 32 | 1024; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings
+    int flags = 2 | 4 | 8 | 32 | 1024 | 524288; // NoTitleBar | NoResize | NoMove | NoScrollbar | NoSavedSettings | NoDocking
     bool sbOpen = ImGuiBeginFlags("StatusBar###HphlStatusBarWindow", flags);
     if (sbOpen) {
       // Indicador de status com cor dinâmica

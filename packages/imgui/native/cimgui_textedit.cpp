@@ -228,6 +228,13 @@ __declspec(dllexport) void TextEditor_SetSelection(void* handle, int startLine, 
     te->SetCursorPosition(TextEditor::Coordinates(endLine, endCol));
 }
 
+extern int g_TextEditorContextAction;
+__declspec(dllexport) int64_t TextEditor_GetContextAction(void* handle) {
+    int act = g_TextEditorContextAction;
+    g_TextEditorContextAction = 0;
+    return act;
+}
+
 #ifdef __cplusplus
 }
 #endif

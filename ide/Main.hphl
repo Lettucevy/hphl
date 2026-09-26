@@ -24,7 +24,7 @@ void Main() {
     while (!win.ShouldClose() && !ImGuiShouldClose()) {
         win.PollEvents();
         ImGuiNewFrame();
-
+       
         app.Render(win);
 
         ImGuiRender(0.10, 0.11, 0.13, 1.0);
@@ -35,7 +35,4 @@ void Main() {
     win.Close();
     print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
-
-
-
 

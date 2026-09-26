@@ -5,8 +5,10 @@
 #include <cmath>
 
 #include "TextEditor.h"
-
 #include "imgui.h"
+
+extern "C" const char* Hphl_RiIcon(const char* name);
+int g_TextEditorContextAction = 0;
 
 // TODO
 // - multiline comments vs single-line: latter is blocking start of a ML
@@ -847,6 +849,16 @@ void TextEditor::HandleMouseInputs()
 				mState.mCursorPosition = mInteractiveEnd = ScreenPosToCoordinates(ImGui::GetMousePos());
 				SetSelection(mInteractiveStart, mInteractiveEnd, mSelectionMode);
 			}
+			// Mouse right button click: move cursor to clicked line if not already inside selection
+			else if (ImGui::IsMouseClicked(1))
+			{
+				auto clickCoords = ScreenPosToCoordinates(ImGui::GetMousePos());
+				if (!HasSelection() || clickCoords < mState.mSelectionStart || clickCoords > mState.mSelectionEnd)
+				{
+					mState.mCursorPosition = mInteractiveStart = mInteractiveEnd = clickCoords;
+					SetSelection(mInteractiveStart, mInteractiveEnd, SelectionMode::Normal);
+				}
+			}
 		}
 	}
 }
@@ -1144,6 +1156,75 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 
 	ColorizeInternal();
 	Render();
+
+	if (ImGui::BeginPopupContextWindow("TextEditorContextMenu", ImGuiPopupFlags_MouseButtonRight))
+	{
+		int curLine = mState.mCursorPosition.mLine + 1;
+		int curCol = mState.mCursorPosition.mColumn + 1;
+		char header[128];
+		snprintf(header, sizeof(header), "%s  Linha %d, Coluna %d", Hphl_RiIcon("file"), curLine, curCol);
+		ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "%s", header);
+		ImGui::Separator();
+
+		char undoLbl[64]; snprintf(undoLbl, sizeof(undoLbl), "%s  Desfazer\tCtrl+Z", Hphl_RiIcon("refresh"));
+		if (ImGui::MenuItem(undoLbl, NULL, false, CanUndo()))
+			Undo();
+
+		char redoLbl[64]; snprintf(redoLbl, sizeof(redoLbl), "%s  Refazer\tCtrl+Y", Hphl_RiIcon("refresh"));
+		if (ImGui::MenuItem(redoLbl, NULL, false, CanRedo()))
+			Redo();
+
+		ImGui::Separator();
+
+		char cutLbl[64]; snprintf(cutLbl, sizeof(cutLbl), "%s  Recortar\tCtrl+X", Hphl_RiIcon("file"));
+		if (ImGui::MenuItem(cutLbl, NULL, false, HasSelection() && !mReadOnly))
+			Cut();
+
+		char copyLbl[64]; snprintf(copyLbl, sizeof(copyLbl), "%s  Copiar\tCtrl+C", Hphl_RiIcon("file_add"));
+		if (ImGui::MenuItem(copyLbl, NULL, false, HasSelection()))
+			Copy();
+
+		char pasteLbl[64]; snprintf(pasteLbl, sizeof(pasteLbl), "%s  Colar\tCtrl+V", Hphl_RiIcon("check"));
+		if (ImGui::MenuItem(pasteLbl, NULL, false, !mReadOnly))
+			Paste();
+
+		char selAllLbl[64]; snprintf(selAllLbl, sizeof(selAllLbl), "%s  Selecionar Tudo\tCtrl+A", Hphl_RiIcon("check"));
+		if (ImGui::MenuItem(selAllLbl))
+			SelectAll();
+
+		ImGui::Separator();
+
+		char fmtLbl[64]; snprintf(fmtLbl, sizeof(fmtLbl), "%s  Formatar Documento\tShift+Alt+F", Hphl_RiIcon("hammer"));
+		if (ImGui::MenuItem(fmtLbl))
+			g_TextEditorContextAction = 1;
+
+		char gotoLbl[64]; snprintf(gotoLbl, sizeof(gotoLbl), "%s  Ir para a Linha...\tCtrl+G", Hphl_RiIcon("search"));
+		if (ImGui::MenuItem(gotoLbl))
+			g_TextEditorContextAction = 2;
+
+		char acLbl[64]; snprintf(acLbl, sizeof(acLbl), "%s  Sugestões de Código\tCtrl+Espaço", Hphl_RiIcon("settings"));
+		if (ImGui::MenuItem(acLbl))
+			g_TextEditorContextAction = 3;
+
+		ImGui::Separator();
+
+		char bpLbl[64]; snprintf(bpLbl, sizeof(bpLbl), "%s  Alternar Breakpoint\tF9", Hphl_RiIcon("bug"));
+		if (ImGui::MenuItem(bpLbl)) {
+			if (mBreakpoints.count(curLine)) mBreakpoints.erase(curLine);
+			else mBreakpoints.insert(curLine);
+			g_TextEditorContextAction = 4;
+		}
+
+		char findLbl[64]; snprintf(findLbl, sizeof(findLbl), "%s  Localizar\tCtrl+F", Hphl_RiIcon("search"));
+		if (ImGui::MenuItem(findLbl))
+			g_TextEditorContextAction = 5;
+
+		char replLbl[64]; snprintf(replLbl, sizeof(replLbl), "%s  Substituir\tCtrl+H", Hphl_RiIcon("search"));
+		if (ImGui::MenuItem(replLbl))
+			g_TextEditorContextAction = 6;
+
+		ImGui::EndPopup();
+	}
 
 	if (mHandleKeyboardInputs)
 		ImGui::PopItemFlag();

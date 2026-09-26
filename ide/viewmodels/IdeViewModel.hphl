@@ -93,6 +93,7 @@ public class IdeViewModel {
   public list<string> autoKeywords;
   public list<string> matchingKeywords;
   public int selectedCompletionIndex;
+  public bool themeApplied;
 
   public IdeViewModel() {
     this.targetProcessHandle = null;
@@ -173,9 +174,9 @@ public class IdeViewModel {
 
     // Carregar preferências salvas do usuário
     this.preferences.Load("ide_settings.json");
-    if (this.preferences.theme != 0) {
-      ImGuiSetTheme(this.preferences.theme);
-    }
+    ImGuiSetTheme(this.preferences.theme);
+    this.themeApplied = false;
+
     if (this.preferences.language != "pt-BR") {
       this.i18n.SetLanguage(this.preferences.language);
     }
@@ -882,6 +883,11 @@ public class IdeViewModel {
   }
 
   public void Update() {
+    if (!this.themeApplied) {
+      ImGuiSetTheme(this.preferences.theme);
+      this.themeApplied = true;
+    }
+
     if (this.isProfilingActive && this.targetProcessHandle != null) {
       bool running = Hphl_ProcessIsRunning(this.targetProcessHandle);
       double elapsed = Hphl_ProcessGetElapsedMs(this.targetProcessHandle);
