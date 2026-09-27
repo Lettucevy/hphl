@@ -1,25 +1,76 @@
 module ide.services.BuildService;
 
 import ide.models.Diagnostic;
+import ide.services.Platform;
 
 public class BuildService {
   public BuildService() {}
 
+  // file_exists() do runtime só retorna true para ARQUIVOS: passar um
+  // diretório (ex.: "packages") sempre dá false. Por isso os candidatos de
+  // raiz são validados testando um arquivo conhecido dentro deles
+  // (packages/window/Window.hphl), e não o diretório em si.
+  public bool IsToolchainRoot(string root) {
+    if (str_len(root) == 0) {
+      return file_exists("packages\\window\\Window.hphl");
+    }
+    return file_exists(Path.Join(root, "packages\\window\\Window.hphl"));
+  }
+
   public string GetCompilerPath() {
     if (file_exists("compiler\\bin\\hphlc.exe")) return "compiler\\bin\\hphlc.exe";
     if (file_exists("..\\compiler\\bin\\hphlc.exe")) return "..\\compiler\\bin\\hphlc.exe";
-    if (file_exists("C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe")) return "C:\\Projetos\\HPHL\\compiler\\bin\\hphlc.exe";
+    string home = env_var("HPHL_HOME");
+    if (str_len(home) > 0) {
+      string cand = Path.Join(home, "compiler\\bin\\hphlc.exe");
+      if (file_exists(cand)) return cand;
+    }
     return "hphlc.exe";
   }
 
+  // Flags -I para o hphlc resolver `import window;` etc. Cada raiz candidata
+  // é conferida com IsToolchainRoot(); HPHL_HOME só é usado se realmente
+  // tiver packages/ (uma instalação em ~/.hphl normalmente não tem).
   public string GetIncludeFlags() {
-    if (file_exists("packages")) {
-      return " -I packages -I .";
+    if (this.IsToolchainRoot("")) return " -I packages -I .";
+    if (this.IsToolchainRoot("..")) return " -I ..\\packages -I ..";
+    string home = env_var("HPHL_HOME");
+    if (str_len(home) > 0 && this.IsToolchainRoot(home)) {
+      return " -I " + Path.Join(home, "packages") + " -I " + home;
     }
-    if (file_exists("..\\packages")) {
-      return " -I ..\\packages -I ..";
+    return " -I packages -I .";
+  }
+
+  // Raiz do toolchain (pasta que contém packages/ e compiler/): "" = CWD.
+  // Usada para montar HPHL_LIBDIR/PATH sem caminhos absolutos fixos, de modo
+  // que a IDE funcione fora de C:\Projetos\HPHL (ex.: duplo clique em outra
+  // pasta define HPHL_HOME ou usa o compilador encontrado acima).
+  public string GetRepoRoot() {
+    if (this.IsToolchainRoot("")) return "";
+    if (this.IsToolchainRoot("..")) return "..";
+    string comp = this.GetCompilerPath();
+    if (ends_with(comp, "compiler\\bin\\hphlc.exe")) {
+      string root = Path.Directory(Path.Directory(Path.Directory(comp)));
+      if (str_len(root) > 0 && this.IsToolchainRoot(root)) return root;
     }
-    return " -I C:\\Projetos\\HPHL\\packages -I C:\\Projetos\\HPHL";
+    string home = env_var("HPHL_HOME");
+    if (str_len(home) > 0 && this.IsToolchainRoot(home)) return home;
+    return "";
+  }
+
+  public string GetPackagesDir() {
+    string r = this.GetRepoRoot();
+    if (r == "") return "packages";
+    return Path.Join(r, "packages");
+  }
+
+  // Valor para HPHL_LIBDIR e PATH nos .bat de build/run: inclui os pacotes
+  // nativos com UI (imgui/skia/window) mais a raiz para o runtime.
+  public string GetLibDirValue() {
+    string pkg = this.GetPackagesDir();
+    string root = this.GetRepoRoot();
+    if (root == "") root = ".";
+    return Path.Join(pkg, "imgui") + ";" + Path.Join(pkg, "skia") + ";" + Path.Join(pkg, "window") + ";" + root;
   }
 
   public list<Diagnostic> ParseDiagnostics(list<string> logLines) {
@@ -27,6 +78,45 @@ public class BuildService {
     for (int i = 0; i < logLines.Length; i++) {
       string ll = logLines[i];
       if (str_len(ll) == 0) continue;
+
+      // ==== Erros de RUNTIME (o programa compilou, mas quebrou ao executar) ====
+      // Formato: "hphl: <mensagem> (arquivo.hphl:LINHA)"
+      // Ex.: "hphl: panic: NullReferenceError: name (src\main.hphl:42)"
+      // Sem isto, o programador via um 0xC0000005 nao interpretado e precisa
+      // abrir o log à mão para achar onde o programa parou.
+      if (starts_with(ll, "hphl:")) {
+        // A localização é o ÚLTIMO parêntese balanceado da linha: mensagens
+        // como "Indice 7 fora dos limites do array (tamanho 3) (a.hphl:8)"
+        // têm parênteses próprios antes. Varremos de trás para frente
+        // contando o balanço e usamos o par cujo conteúdo tem "algo:algo".
+        int op = -1;
+        int depth = 0;
+        for (int k = str_len(ll) - 1; k >= 0; k--) {
+          string ch = char_at(ll, k);
+          if (ch == ")") { depth = depth + 1; }
+          else if (ch == "(") {
+            depth = depth - 1;
+            if (depth == 0) {
+              string loc = sub_str(ll, k + 1, (str_len(ll) - 1) - (k + 1));
+              if (index_of(loc, ":") > 0) { op = k; }
+              break;
+            }
+          }
+        }
+
+        if (op >= 0) {
+          string loc = sub_str(ll, op + 1, (str_len(ll) - 1) - (op + 1));
+          int colon = index_of(loc, ":");
+          string rfile = sub_str(loc, 0, colon);
+          string lnum = sub_str(loc, colon + 1, str_len(loc) - (colon + 1));
+          // Mensagem = tudo entre "hphl: " e a localização.
+          string rmsg = sub_str(ll, 6, op - 6);
+          if (str_len(rmsg) > 0) {
+            diags.Add(new Diagnostic(rfile, parse_int(lnum), 0, rmsg, true, ll));
+          }
+        }
+        continue;
+      }
 
       int c1 = index_of(ll, ".hphl:");
       if (c1 >= 0) {

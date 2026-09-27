@@ -10,6 +10,7 @@ import ide.models.GitStatus;
 import ide.models.DebugSession;
 import ide.services.BuildService;
 import ide.services.FileService;
+import ide.services.RenameService;
 import ide.services.GitService;
 import ide.services.TemplateService;
 import ide.services.I18nService;
@@ -30,6 +31,7 @@ public class IdeViewModel {
 
   public BuildService buildService;
   public FileService fileService;
+  public RenameService renameService;
   public GitService gitService;
   public TemplateService templateService;
   public I18nService i18n;
@@ -87,32 +89,75 @@ public class IdeViewModel {
   public bool goToLineFocusNeeded;
   public int targetGoToLine;
 
+  // Rename Modal (Ctrl+R)
+  public bool showRenameModal;
+  public bool renameFocusNeeded;
+  public string renameTarget;
+  public string renameNewName;
+  public int renameResultCount;
+
   // Auto-complete / IntelliSense
   public bool showAutoComplete;
   public string autoPrefix;
   public list<string> autoKeywords;
+  public list<string> autoKeywordsLower;
   public list<string> matchingKeywords;
   public int selectedCompletionIndex;
   public double autoCompletePosX;
   public double autoCompletePosY;
   public bool themeApplied;
 
+  // Cache de ícones (evita chamadas extern por frame = alocação contínua)
+  public string iconFile;
+  public string iconFileCode;
+  public string iconCpu;
+  public string iconPackage;
+  public string iconFolder;
+  public string iconTerminal;
+  public string iconError;
+  public string iconBug;
+  public string iconCheck;
+  public string iconGit;
+  public string iconPlay;
+  public string iconHammer;
+  public string iconSearch;
+  public string iconClose;
+  public string iconRefresh;
+
+  // Cache de agrupamento do explorador (evita sub_str/char_at por frame)
+  public list<string> explorerFolders;
+  public list<string> explorerRootFiles;
+  public list<string> explorerRootNames;
+  public list<string> explorerRootLabels;
+  public list<string> explorerRootCtx;
+  public list<string> explorerItemFolder;
+  public list<string> explorerItemName;
+  public list<string> explorerItemLabel;
+  public list<string> explorerItemCtx;
+  public string explorerCacheKey;
+  public int lastLogPollMs;
+
   public IdeViewModel() {
     this.targetProcessHandle = null;
     this.lastLogLineCount = 0;
-    this.project = new Project(".");
+    // ==== Tela inicial: sem projeto e sem abas ====
+    // Como o Visual Studio: a IDE abre vazia e o usuário escolhe criar um
+    // projeto, abrir uma pasta ou abrir um .hphl solto. Nada de compilar ou
+    // varrer o disco no start, para a janela responder de imediato.
+    this.project = new Project("");
     this.preferences = new Preferences();
     this.gitService = new GitService();
-    this.git = this.gitService.RefreshStatus(".");
+    this.git = this.gitService.RefreshStatus("");
     this.debug = new DebugSession();
     this.buildService = new BuildService();
     this.fileService = new FileService();
+    this.renameService = new RenameService();
     this.templateService = new TemplateService();
     this.formatterService = new FormatterService();
     this.i18n = new I18nService("pt-BR");
 
-    this.activeTab = 0;
-    this.statusMessage = "Pronto. HP-HL v2 / Vulkan 1.3 ativo.";
+    this.activeTab = -1; // sem aba até o usuário abrir algo
+    this.statusMessage = this.i18n.T("st_ready");
     this.autoScrollTerminal = false;
     this.showCommandPalette = false;
     this.showGlobalSearch = false;
@@ -142,6 +187,12 @@ public class IdeViewModel {
     this.goToLineFocusNeeded = false;
     this.targetGoToLine = 1;
 
+    this.showRenameModal = false;
+    this.renameFocusNeeded = false;
+    this.renameTarget = "";
+    this.renameNewName = "";
+    this.renameResultCount = 0;
+
     this.showAutoComplete = false;
     this.autoPrefix = "";
     this.selectedCompletionIndex = 0;
@@ -149,7 +200,48 @@ public class IdeViewModel {
     this.autoCompletePosY = 0.0;
     list<string> mk;
     this.matchingKeywords = mk;
+    list<string> mkl;
+    this.autoKeywordsLower = mkl;
     this.InitAutoKeywords();
+
+    // Ícones resolvidos uma única vez (strings estáticas do backend nativo).
+    // Views devem usar vm.icon* em vez de chamar ICON_*() por item/frame.
+    this.iconFile = ICON_FILE();
+    this.iconFileCode = ICON_FILE_CODE();
+    this.iconCpu = ICON_CPU();
+    this.iconPackage = ICON_PACKAGE();
+    this.iconFolder = ICON_FOLDER();
+    this.iconTerminal = ICON_TERMINAL();
+    this.iconError = ICON_ERROR();
+    this.iconBug = ICON_BUG();
+    this.iconCheck = ICON_CHECK();
+    this.iconGit = ICON_GIT();
+    this.iconPlay = ICON_PLAY();
+    this.iconHammer = ICON_HAMMER();
+    this.iconSearch = ICON_SEARCH();
+    this.iconClose = ICON_CLOSE();
+    this.iconRefresh = ICON_REFRESH();
+
+    list<string> ef;
+    this.explorerFolders = ef;
+    list<string> erf;
+    this.explorerRootFiles = erf;
+    list<string> ern;
+    this.explorerRootNames = ern;
+    list<string> eif;
+    this.explorerItemFolder = eif;
+    list<string> ein;
+    this.explorerItemName = ein;
+    list<string> eil;
+    this.explorerItemLabel = eil;
+    list<string> eic;
+    this.explorerItemCtx = eic;
+    list<string> erl;
+    this.explorerRootLabels = erl;
+    list<string> erc;
+    this.explorerRootCtx = erc;
+    this.explorerCacheKey = "";
+    this.lastLogPollMs = 0;
 
     list<string> tf;
     this.testFiles = tf;
@@ -186,36 +278,130 @@ public class IdeViewModel {
     }
     this.splitView = this.preferences.splitEditor;
 
-    this.RefreshProjectFiles();
+    // Nenhum projeto é aberto no start: a tela inicial aparece e o usuário
+    // decide. Também evita varrer o disco e compilar antes da 1a interação.
+    this.activeTab = -1;
+    this.project.files = new list<string>();
     this.ScanTests();
 
-    // Carregar arquivo inicial padrão
-    string defaultFile = "main.hphl";
-    if (!file_exists(defaultFile)) {
-      if (file_exists("ide/main.hphl")) defaultFile = "ide/main.hphl";
-    }
-
-    EditorTab initialTab = new EditorTab(defaultFile, defaultFile);
-    initialTab.LoadFromFile();
-    if (!file_exists(defaultFile)) {
-      initialTab.SaveToFile();
-    }
-    this.tabs.Add(initialTab);
-
-    this.consoleOutput.Add("[HP-HL Studio - Vulkan 1.3 + Dear ImGui + LLVM AOT]");
-    this.consoleOutput.Add("Workspace carregado em: " + this.project.rootPath);
-    this.consoleOutput.Add("Pressione F5 para executar ou F7 para compilar.");
+    this.consoleOutput.Add("[HP-HL IDE v1 - Vulkan 1.3 + Dear ImGui + LLVM AOT]");
+    this.consoleOutput.Add(this.i18n.T("log_start_screen"));
   }
 
   public void SavePreferences() {
     this.preferences.Save("ide_settings.json");
-    this.statusMessage = "Preferências salvas com sucesso em ide_settings.json";
+    this.statusMessage = this.i18n.T("st_prefs_saved");
+  }
+
+  public void TrimConsole() {
+    // Limite anti-vazamento: terminal retém no máximo 800 linhas.
+    // Sem isso a lista cresce sem parar e cada frame percorre tudo.
+    if (this.consoleOutput.Length > 800) {
+      int drop = this.consoleOutput.Length - 800;
+      list<string> kept;
+      for (int i = drop; i < this.consoleOutput.Length; i++) {
+        kept.Add(this.consoleOutput[i]);
+      }
+      this.consoleOutput = kept;
+    }
+  }
+
+  public void EnsureExplorerCache() {
+    // Reagrupa arquivos por pasta apenas quando a lista muda.
+    // Antes: grouping com sub_str/char_at rodava a 60 FPS (milhares de
+    // alocações/segundo mesmo parado). Agora: O(1) por frame — o render
+    // só indexa as listas paralelas abaixo, sem construir strings.
+    string key = this.project.rootPath + "|" + toString(this.project.files.Length);
+    if (key == this.explorerCacheKey) return;
+    list<string> folders;
+    list<string> rootFiles;
+    list<string> rootNames;
+    list<string> rootLabels;
+    list<string> rootCtx;
+    list<string> itemFolder;
+    list<string> itemName;
+    list<string> itemLabel;
+    list<string> itemCtx;
+    for (int i = 0; i < this.project.files.Length; i++) {
+      string f = this.project.files[i];
+      string rel = f;
+      if (starts_with(f, this.project.rootPath + "/") || starts_with(f, this.project.rootPath + "\\")) {
+        int pLen = str_len(this.project.rootPath) + 1;
+        rel = sub_str(f, pLen, str_len(f) - pLen);
+      } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+        rel = sub_str(f, 2, str_len(f) - 2);
+      }
+      int lastSlash = -1;
+      for (int j = 0; j < str_len(rel); j++) {
+        if (ord(rel, j) == 92 || ord(rel, j) == 47) {
+          lastSlash = j;
+        }
+      }
+      string icon = this.iconFile;
+      if (ends_with(f, ".hphl")) {
+        icon = this.iconFileCode;
+      } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
+        icon = this.iconCpu;
+      } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
+        icon = this.iconPackage;
+      }
+      if (lastSlash < 0) {
+        rootFiles.Add(f);
+        rootNames.Add(rel);
+        rootLabels.Add(icon + " " + rel + "##File_" + toString(100000 + rootFiles.Length - 1));
+        rootCtx.Add("ItemCtx##" + toString(100000 + rootFiles.Length - 1));
+        itemFolder.Add("");
+        itemName.Add(rel);
+        itemLabel.Add(icon + " " + rel + "##File_" + toString(i));
+        itemCtx.Add("ItemCtx##" + toString(i));
+      } else {
+        string fld = sub_str(rel, 0, lastSlash);
+        string nm = sub_str(rel, lastSlash + 1, str_len(rel) - (lastSlash + 1));
+        bool exists = false;
+        for (int k = 0; k < folders.Length; k++) {
+          if (folders[k] == fld) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          folders.Add(fld);
+        }
+        itemFolder.Add(fld);
+        itemName.Add(nm);
+        itemLabel.Add(icon + " " + nm + "##File_" + toString(i));
+        itemCtx.Add("ItemCtx##" + toString(i));
+      }
+    }
+    this.explorerFolders = folders;
+    this.explorerRootFiles = rootFiles;
+    this.explorerRootNames = rootNames;
+    this.explorerRootLabels = rootLabels;
+    this.explorerRootCtx = rootCtx;
+    this.explorerItemFolder = itemFolder;
+    this.explorerItemName = itemName;
+    this.explorerItemLabel = itemLabel;
+    this.explorerItemCtx = itemCtx;
+    this.explorerCacheKey = key;
+  }
+
+  public string ExplorerRelPath(string f) {
+    string rel = f;
+    if (starts_with(f, this.project.rootPath + "/") || starts_with(f, this.project.rootPath + "\\")) {
+      int pLen = str_len(this.project.rootPath) + 1;
+      rel = sub_str(f, pLen, str_len(f) - pLen);
+    } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+      rel = sub_str(f, 2, str_len(f) - 2);
+    }
+    return rel;
   }
 
   public void RefreshProjectFiles() {
     this.project.files = this.fileService.ScanDirectory(this.project.rootPath);
     this.git = this.gitService.RefreshStatus(this.project.rootPath);
     this.ScanTests();
+    this.explorerCacheKey = "";
+    this.EnsureExplorerCache();
   }
 
   public void BrowseAndOpenFolder() {
@@ -223,6 +409,60 @@ public class IdeViewModel {
     if (str_len(folder) > 0) {
       this.SetProjectRoot(folder);
     }
+  }
+
+  // Abre um .hphl solto (duplo clique no explorer do Windows / diálogo).
+  // Sem projeto aberto, a pasta do arquivo vira a raiz de trabalho.
+  public void BrowseAndOpenFile() {
+    string path = ImGuiOpenFileDialog();
+    if (str_len(path) > 0) {
+      this.OpenFileWithWorkspace(path);
+    }
+  }
+
+  // Abre o arquivo e, se ainda não houver projeto, adota a pasta dele como raiz.
+  public void OpenFileWithWorkspace(string path) {
+    if (str_len(path) == 0) return;
+
+    if (str_len(this.project.rootPath) == 0) {
+      string folder = Path.Directory(Path.Normalize(path));
+      if (str_len(folder) > 0 && folder != ".") {
+        this.SetProjectRoot(folder);
+      }
+    }
+    this.OpenFile(path);
+  }
+
+  // ==== Tela inicial (estilo Visual Studio) ====
+  // A IDE abre sem projeto e sem abas: o usuário escolhe o que fazer.
+  public void StartNewFile() {
+    this.NewFile();
+  }
+
+  public void StartNewProject() {
+    this.showNewProjectWizard = true;
+  }
+
+  public void StartOpenFile() {
+    this.BrowseAndOpenFile();
+  }
+
+  public void StartOpenFolder() {
+    this.showOpenFolderModal = true;
+  }
+
+  // Quantidade de projetos recentes da tela inicial.
+  public int GetRecentProjectsCount() {
+    return this.preferences.recentProjects.Length;
+  }
+
+  // Recent projects da tela inicial. NÃO devolver a lista por valor: o runtime
+  // HP-HL copia a referência do buffer ao retornar e a cópia fica inválida,
+  // causando access violation na hora de ler. O chamador deve usar
+  // RecentProjectAt(i) para obter cada entrada.
+  public string RecentProjectAt(int index) {
+    if (index < 0 || index >= this.preferences.recentProjects.Length) return "";
+    return this.preferences.recentProjects[index];
   }
 
   public void SetProjectRoot(string folder) {
@@ -233,8 +473,8 @@ public class IdeViewModel {
     if (str_len(projName) == 0) projName = clean;
     this.project.name = projName;
     this.RefreshProjectFiles();
-    this.statusMessage = "Pasta aberta: " + clean;
-    this.consoleOutput.Add("> Workspace alternado para: " + clean);
+    this.statusMessage = this.i18n.T("st_ws_opened_a") + clean;
+    this.consoleOutput.Add(this.i18n.T("log_ws_changed_a") + clean);
     this.autoScrollTerminal = true;
 
     // Atualizar Lista de Projetos Recentes
@@ -267,7 +507,7 @@ public class IdeViewModel {
     for (int i = 0; i < this.tabs.Length; i++) {
       if (this.tabs[i].filePath == path) {
         this.activeTab = i;
-        this.statusMessage = "Arquivo ativo: " + path;
+        this.statusMessage = this.i18n.T("st_file_active_a") + path;
         return;
       }
     }
@@ -276,26 +516,26 @@ public class IdeViewModel {
     tab.LoadFromFile();
     this.tabs.Add(tab);
     this.activeTab = this.tabs.Length - 1;
-    this.statusMessage = "Arquivo aberto: " + path;
+    this.statusMessage = this.i18n.T("st_file_opened_a") + path;
   }
 
   public void NewFile() {
     string fileName = "untitled_" + toString(this.tabs.Length + 1) + ".hphl";
-    if (this.project.rootPath != ".") {
+    if (str_len(this.project.rootPath) > 0) {
       fileName = Path.Join(this.project.rootPath, fileName);
     }
     EditorTab tab = new EditorTab(fileName, fileName);
     tab.LoadFromFile();
     this.tabs.Add(tab);
     this.activeTab = this.tabs.Length - 1;
-    this.statusMessage = "Novo arquivo criado: " + fileName;
+    this.statusMessage = this.i18n.T("st_new_file_a") + fileName;
   }
 
   public void SaveActiveTab() {
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
       curTab.SaveToFile();
-      this.statusMessage = "Arquivo salvo: " + curTab.filePath;
+      this.statusMessage = this.i18n.T("st_file_saved_a") + curTab.filePath;
       this.RefreshProjectFiles();
     }
   }
@@ -308,7 +548,7 @@ public class IdeViewModel {
         saved = saved + 1;
       }
     }
-    this.statusMessage = toString(saved) + " arquivo(s) salvo(s).";
+    this.statusMessage = toString(saved) + this.i18n.T("st_files_saved_b");
     this.RefreshProjectFiles();
   }
 
@@ -320,7 +560,7 @@ public class IdeViewModel {
         string formatted = this.formatterService.FormatCode(text, this.preferences.tabSize);
         curTab.editor.SetText(formatted);
         curTab.dirty = true;
-        this.statusMessage = "Documento formatado com sucesso (" + curTab.title + ").";
+        this.statusMessage = this.i18n.T("st_doc_formatted_a") + curTab.title + this.i18n.T("st_doc_formatted_b");
       }
     }
   }
@@ -339,14 +579,14 @@ public class IdeViewModel {
       if (this.splitTab >= this.tabs.Length) {
         this.splitTab = this.tabs.Length - 1;
       }
-      this.statusMessage = "Aba fechada.";
+      this.statusMessage = this.i18n.T("st_tab_closed");
     }
   }
 
   public void SaveTab(int idx) {
     if (idx >= 0 && idx < this.tabs.Length) {
       this.tabs[idx].SaveToFile();
-      this.statusMessage = "Arquivo salvo: " + this.tabs[idx].title;
+      this.statusMessage = this.i18n.T("st_file_saved_a") + this.tabs[idx].title;
       this.RefreshProjectFiles();
     }
   }
@@ -364,7 +604,7 @@ public class IdeViewModel {
     this.tabs = newTabs;
     this.activeTab = 0;
     this.splitTab = 0;
-    this.statusMessage = "Outras abas fechadas.";
+    this.statusMessage = this.i18n.T("st_other_closed");
   }
 
   public void CloseTabsToRight(int idx) {
@@ -383,7 +623,7 @@ public class IdeViewModel {
     if (this.splitTab >= this.tabs.Length) {
       this.splitTab = this.tabs.Length - 1;
     }
-    this.statusMessage = "Abas à direita fechadas.";
+    this.statusMessage = this.i18n.T("st_tabs_right");
   }
 
   public void OpenRecentProject(string folder) {
@@ -394,12 +634,26 @@ public class IdeViewModel {
     list<string> emptyList;
     this.preferences.recentProjects = emptyList;
     this.preferences.Save("ide_settings.json");
-    this.statusMessage = "Histórico de projetos recentes limpo.";
+    this.statusMessage = this.i18n.T("st_recent_cleared");
+  }
+
+  // Remove UMA entrada da lista de recentes (usado quando a pasta não existe
+  // mais e o usuário clica nela na tela inicial).
+  public void RemoveRecentProject(string path) {
+    list<string> kept;
+    for (int i = 0; i < this.preferences.recentProjects.Length; i++) {
+      if (this.preferences.recentProjects[i] != path) {
+        kept.Add(this.preferences.recentProjects[i]);
+      }
+    }
+    this.preferences.recentProjects = kept;
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = this.i18n.T("st_recent_removed");
   }
 
   public void RevealFile(string path) {
     this.fileService.RevealInExplorer(path);
-    this.statusMessage = "Revelando no Explorador: " + path;
+    this.statusMessage = this.i18n.T("st_git_reveal_a") + path;
   }
 
   public void MoveFileToFolder(string src, string destFolder) {
@@ -415,10 +669,10 @@ public class IdeViewModel {
         }
       }
       this.RefreshProjectFiles();
-      this.statusMessage = "Arquivo movido para: " + dest;
-      this.consoleOutput.Add("> Arquivo movido: " + src + " -> " + dest);
+      this.statusMessage = this.i18n.T("st_file_moved_a") + dest;
+      this.consoleOutput.Add(this.i18n.T("log_file_moved_a") + src + " -> " + dest);
     } else {
-      this.statusMessage = "Falha ao mover arquivo.";
+      this.statusMessage = this.i18n.T("st_move_fail");
     }
   }
 
@@ -434,7 +688,7 @@ public class IdeViewModel {
         }
       }
       this.RefreshProjectFiles();
-      this.statusMessage = "Arquivo renomeado para: " + newPath;
+      this.statusMessage = this.i18n.T("st_file_renamed_a") + newPath;
     }
   }
 
@@ -447,7 +701,7 @@ public class IdeViewModel {
     }
     this.preferences.splitEditor = this.splitView;
     this.SavePreferences();
-    this.statusMessage = this.splitView ? "Modo de tela dividida ativado." : "Modo de tela única ativado.";
+    this.statusMessage = this.splitView ? this.i18n.T("st_split_on") : this.i18n.T("st_split_off");
   }
 
   public void ZoomIn() {
@@ -455,7 +709,7 @@ public class IdeViewModel {
       this.editorZoom = this.editorZoom + 0.1;
     }
     int pct = (int)(this.editorZoom * 100.0 + 0.5);
-    this.statusMessage = "Zoom do editor: " + toString(pct) + "%";
+    this.statusMessage = this.i18n.T("st_zoom_a") + toString(pct) + "%";
   }
 
   public void ZoomOut() {
@@ -463,21 +717,21 @@ public class IdeViewModel {
       this.editorZoom = this.editorZoom - 0.1;
     }
     int pct = (int)(this.editorZoom * 100.0 + 0.5);
-    this.statusMessage = "Zoom do editor: " + toString(pct) + "%";
+    this.statusMessage = this.i18n.T("st_zoom_a") + toString(pct) + "%";
   }
 
   public void ResetZoom() {
     this.editorZoom = 1.0;
-    this.statusMessage = "Zoom do editor restaurado para 100%.";
+    this.statusMessage = this.i18n.T("st_zoom_reset");
   }
 
   public void InitGitRepo() {
     int rc = this.gitService.InitRepo(this.project.rootPath);
     if (rc == 0) {
-      this.statusMessage = "Repositório Git inicializado em: " + this.project.rootPath;
-      this.consoleOutput.Add("> [Git] Repositório inicializado com sucesso em " + this.project.rootPath);
+      this.statusMessage = this.i18n.T("st_git_init_a") + this.project.rootPath;
+      this.consoleOutput.Add(this.i18n.T("log_git_init_a") + this.project.rootPath);
     } else {
-      this.statusMessage = "Falha ao inicializar Git.";
+      this.statusMessage = this.i18n.T("st_git_init_fail");
     }
     this.git = this.gitService.RefreshStatus(this.project.rootPath);
     this.autoScrollTerminal = true;
@@ -487,11 +741,11 @@ public class IdeViewModel {
     if (str_len(msg) == 0) return;
     int rc = this.gitService.Commit(this.project.rootPath, msg);
     if (rc == 0) {
-      this.statusMessage = "Commit realizado com sucesso!";
-      this.consoleOutput.Add("> [Git] Commit efetuado: " + msg);
+      this.statusMessage = this.i18n.T("st_git_commit_ok");
+      this.consoleOutput.Add(this.i18n.T("log_git_commit_a") + msg);
     } else {
-      this.statusMessage = "Falha ao realizar commit.";
-      this.consoleOutput.Add("> [Git] Falha na operação de commit.");
+      this.statusMessage = this.i18n.T("st_git_commit_fail");
+      this.consoleOutput.Add(this.i18n.T("log_git_commit_fail"));
     }
     this.git = this.gitService.RefreshStatus(this.project.rootPath);
     this.autoScrollTerminal = true;
@@ -501,14 +755,14 @@ public class IdeViewModel {
     this.preferences.theme = themeId;
     ImGuiSetTheme(themeId);
     this.SavePreferences();
-    this.statusMessage = "Tema alterado com sucesso.";
+    this.statusMessage = this.i18n.T("st_theme_ok");
   }
 
   public void SetLanguage(string lang) {
     this.preferences.language = lang;
     this.i18n.SetLanguage(lang);
     this.SavePreferences();
-    this.statusMessage = "Idioma alterado: " + lang;
+    this.statusMessage = this.i18n.T("st_lang_a") + lang;
   }
 
   public void OpenFindBar() {
@@ -553,18 +807,8 @@ public class IdeViewModel {
     int curLine = curTab.GetCursorLine();
     int curCol = curTab.GetCursorColumn();
 
-    list<string> lines;
-    string curL = "";
-    for (int ci = 0; ci < str_len(content); ci++) {
-      string ch = char_at(content, ci);
-      if (ch == "\n") {
-        lines.Add(curL);
-        curL = "";
-      } else if (ch != "\r") {
-        curL = curL + ch;
-      }
-    }
-    lines.Add(curL);
+    // split em C: 1 alloc por linha em vez de O(n²) char_at + concats.
+    list<string> lines = split(content, "\n");
 
     list<int> matchLines;
     list<int> matchCols;
@@ -572,21 +816,23 @@ public class IdeViewModel {
       string lineStr = lines[li];
       string lLine = down_case(lineStr);
       int startIdx = 0;
-      while (startIdx < str_len(lLine)) {
-        string rem = sub_str(lLine, startIdx, str_len(lLine) - startIdx);
+      int lineLen = str_len(lLine);
+      while (startIdx < lineLen) {
+        string rem = sub_str(lLine, startIdx, lineLen - startIdx);
         int idx = index_of(rem, lQuery);
         if (idx < 0) break;
         int col = startIdx + idx;
         matchLines.Add(li);
         matchCols.Add(col);
         startIdx = col + qLen;
+        if (qLen <= 0) break;
       }
     }
 
     this.findTotalMatches = matchLines.Length;
     if (matchLines.Length == 0) {
       this.findCurrentIndex = 0;
-      this.statusMessage = "Nenhuma ocorrência para '" + this.findQuery + "'.";
+      this.statusMessage = this.i18n.T("st_find_none_a") + this.findQuery + this.i18n.T("st_find_none_b");
       return;
     }
 
@@ -617,7 +863,7 @@ public class IdeViewModel {
     int targetLine = matchLines[chosen];
     int targetCol = matchCols[chosen];
     curTab.SetSelection(targetLine, targetCol, targetLine, targetCol + qLen);
-    this.statusMessage = "Localizado " + toString(this.findCurrentIndex) + " de " + toString(this.findTotalMatches);
+    this.statusMessage = this.i18n.T("st_found_a") + toString(this.findCurrentIndex) + this.i18n.T("st_found_b") + toString(this.findTotalMatches);
   }
 
   public void ReplaceNextInActiveEditor() {
@@ -632,7 +878,7 @@ public class IdeViewModel {
       curTab.InsertText(this.replaceQuery);
       curTab.dirty = true;
       this.FindInActiveEditor(false);
-      this.statusMessage = "Ocorrência substituída por '" + this.replaceQuery + "'. Pressione Ctrl+Z para desfazer.";
+      this.statusMessage = this.i18n.T("st_replaced_a") + this.replaceQuery + this.i18n.T("st_replaced_b");
     } else {
       this.FindInActiveEditor(false);
     }
@@ -651,18 +897,7 @@ public class IdeViewModel {
     string lQuery = down_case(this.findQuery);
     int qLen = str_len(this.findQuery);
 
-    list<string> lines;
-    string curL = "";
-    for (int ci = 0; ci < str_len(content); ci++) {
-      string ch = char_at(content, ci);
-      if (ch == "\n") {
-        lines.Add(curL);
-        curL = "";
-      } else if (ch != "\r") {
-        curL = curL + ch;
-      }
-    }
-    lines.Add(curL);
+    list<string> lines = split(content, "\n");
 
     list<int> matchLines;
     list<int> matchCols;
@@ -670,19 +905,21 @@ public class IdeViewModel {
       string lineStr = lines[li];
       string lLine = down_case(lineStr);
       int startIdx = 0;
-      while (startIdx < str_len(lLine)) {
-        string rem = sub_str(lLine, startIdx, str_len(lLine) - startIdx);
+      int lineLen = str_len(lLine);
+      while (startIdx < lineLen) {
+        string rem = sub_str(lLine, startIdx, lineLen - startIdx);
         int idx = index_of(rem, lQuery);
         if (idx < 0) break;
         int col = startIdx + idx;
         matchLines.Add(li);
         matchCols.Add(col);
         startIdx = col + qLen;
+        if (qLen <= 0) break;
       }
     }
 
     if (matchLines.Length == 0) {
-      this.statusMessage = "Nenhuma ocorrência encontrada para substituir.";
+      this.statusMessage = this.i18n.T("st_replace_none");
       return;
     }
 
@@ -694,7 +931,7 @@ public class IdeViewModel {
       curTab.InsertText(this.replaceQuery);
     }
     curTab.dirty = true;
-    this.statusMessage = "Substituídas " + toString(matchLines.Length) + " ocorrência(s). Pressione Ctrl+Z para desfazer.";
+    this.statusMessage = this.i18n.T("st_replaced_n_a") + toString(matchLines.Length) + this.i18n.T("st_replaced_n_b");
     this.findTotalMatches = 0;
     this.findCurrentIndex = 0;
   }
@@ -705,8 +942,8 @@ public class IdeViewModel {
       int line = curTab.GetCursorLine() + 1;
       curTab.ToggleBreakpoint(line);
       this.debug.ToggleBreakpoint(curTab.filePath, line);
-      this.statusMessage = "Breakpoint alternado na linha " + toString(line);
-      this.consoleOutput.Add("> Breakpoint " + (this.debug.HasBreakpoint(curTab.filePath, line) ? "ativado" : "removido") + ": " + curTab.filePath + ":" + toString(line));
+      this.statusMessage = this.i18n.T("st_bp_a") + toString(line);
+      this.consoleOutput.Add(this.i18n.T("log_bp_a") + (this.debug.HasBreakpoint(curTab.filePath, line) ? this.i18n.T("log_bp_on") : this.i18n.T("log_bp_off")) + ": " + curTab.filePath + ":" + toString(line));
       this.autoScrollTerminal = true;
     }
   }
@@ -719,9 +956,10 @@ public class IdeViewModel {
     if (curTab.editor.IsModified()) {
       curTab.dirty = true;
       this.diagDebounce = 35; // ~600ms após parar de digitar
-    }
-
-    if (this.diagDebounce > 0) {
+    } else if (this.diagDebounce > 0) {
+      // Só conta o tempo se o usuário realmente parou de digitar: sem isto o
+      // contador herdado de uma carga inicial dispararia uma compilação
+      // bloqueante (segundos) com o usuário já interagindo.
       this.diagDebounce = this.diagDebounce - 1;
       if (this.diagDebounce == 0) {
         this.CheckActiveTabErrors();
@@ -763,10 +1001,18 @@ public class IdeViewModel {
     }
 
     if (newDiags.Length > 0) {
-      this.statusMessage = "Diagnósticos em tempo real: " + toString(newDiags.Length) + " problema(s) detectado(s).";
+      this.statusMessage = this.i18n.T("st_live_errors_a") + toString(newDiags.Length) + this.i18n.T("st_live_errors_b");
     } else {
-      this.statusMessage = "Nenhum erro de sintaxe detectado.";
+      this.statusMessage = this.i18n.T("st_no_errors");
     }
+  }
+
+  // Mapeia o idioma da IDE (pt-BR/en-US/es-ES) para a flag --language
+  // do hphlc (ptbr/en/es), para diagnósticos do compilador traduzidos.
+  public string CompilerLangFlag() {
+    if (this.preferences.language == "en-US") return "en";
+    if (this.preferences.language == "es-ES") return "es";
+    return "ptbr";
   }
 
   public bool BuildProject() {
@@ -780,8 +1026,8 @@ public class IdeViewModel {
     }
 
     if (!file_exists(targetFile)) {
-      this.consoleOutput.Add("[Erro] Arquivo fonte não encontrado: " + targetFile);
-      this.statusMessage = "Arquivo não encontrado.";
+      this.consoleOutput.Add(this.i18n.T("err_src_not_found_a") + targetFile);
+      this.statusMessage = this.i18n.T("st_file_not_found");
       this.autoScrollTerminal = true;
       return false;
     }
@@ -796,14 +1042,16 @@ public class IdeViewModel {
     string optFlag = " -O" + toString(this.project.optimization);
     string backendFlag = " --backend " + this.project.backend;
     string ltoFlag = this.project.lto ? " --lto" : "";
+    string langFlag = " --language " + this.CompilerLangFlag();
+    string libDirs = this.buildService.GetLibDirValue();
 
     string batContent = "@echo off\r\n";
-    batContent = batContent + "set \"HPHL_LIBDIR=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL\"\r\n";
-    batContent = batContent + comp + incFlags + backendFlag + optFlag + ltoFlag + " " + targetFile + " -o " + outExe + " > ide_build.log 2>&1\r\n";
+    batContent = batContent + "set \"HPHL_LIBDIR=" + libDirs + "\"\r\n";
+    batContent = batContent + comp + incFlags + backendFlag + optFlag + ltoFlag + langFlag + " " + targetFile + " -o " + outExe + " > ide_build.log 2>&1\r\n";
     write_file("_ide_build.bat", batContent);
 
     this.consoleOutput.Add("> " + comp + incFlags + backendFlag + optFlag + ltoFlag + " " + targetFile + " -o " + outExe);
-    this.statusMessage = "Compilando " + targetFile + "...";
+    this.statusMessage = this.i18n.T("st_compiling_a") + targetFile + "...";
     this.autoScrollTerminal = true;
 
     for (int t = 0; t < this.tabs.Length; t++) {
@@ -835,13 +1083,13 @@ public class IdeViewModel {
     }
 
     if (rc == 0 && file_exists(outExe)) {
-      this.consoleOutput.Add("[Sucesso] Compilado com sucesso (exit code 0). Gerado: " + outExe);
-      this.statusMessage = "Build concluído com sucesso!";
+      this.consoleOutput.Add(this.i18n.T("log_build_ok_a") + outExe);
+      this.statusMessage = this.i18n.T("st_build_ok");
       this.autoScrollTerminal = true;
       return true;
     } else {
-      this.consoleOutput.Add("[Erro] Falha na compilação. Código: " + toString(rc));
-      this.statusMessage = "Build falhou (" + toString(this.diagnostics.Length) + " diagnósticos).";
+      this.consoleOutput.Add(this.i18n.T("err_build_fail_a") + toString(rc));
+      this.statusMessage = this.i18n.T("st_build_failed_a") + toString(this.diagnostics.Length) + this.i18n.T("st_build_failed_b");
       this.autoScrollTerminal = true;
       if (this.diagnostics.Length > 0) {
         this.bottomTab = 1; // Alternar para aba Problemas
@@ -855,19 +1103,19 @@ public class IdeViewModel {
     if (!ok) return;
 
     if (this.isProfilingActive && this.targetProcessHandle != null) {
-      this.statusMessage = "Um processo já está em execução...";
+      this.statusMessage = this.i18n.T("st_proc_busy");
       return;
     }
 
     string exePath = "output_run.exe";
-    this.consoleOutput.Add("> Executando " + exePath + " no terminal integrado...");
-    this.statusMessage = "Executando " + exePath + "...";
+    this.consoleOutput.Add(this.i18n.T("log_running_a") + exePath + this.i18n.T("log_running_b"));
+    this.statusMessage = this.i18n.T("st_running_a") + exePath + "...";
     this.autoScrollTerminal = true;
 
     if (file_exists("ide_run.log")) remove_file("ide_run.log");
 
     string runBat = "@echo off\r\n";
-    runBat = runBat + "set \"PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL;%PATH%\"\r\n";
+    runBat = runBat + "set \"PATH=" + this.buildService.GetLibDirValue() + ";%PATH%\"\r\n";
     runBat = runBat + exePath + " > ide_run.log 2>&1\r\n";
     write_file("_ide_run.bat", runBat);
 
@@ -879,10 +1127,10 @@ public class IdeViewModel {
       this.targetProcessElapsedMs = 0;
       this.targetProcessMemoryKb = 0;
       this.targetProcessGcCollections = 0;
-      this.statusMessage = "Processo " + toString(this.targetProcessPid) + " ativo (monitorado em tempo real).";
+      this.statusMessage = this.i18n.T("st_proc_active_a") + toString(this.targetProcessPid) + this.i18n.T("st_proc_active_b");
     } else {
-      this.consoleOutput.Add("[Erro] Falha ao iniciar processo em segundo plano.");
-      this.statusMessage = "Erro ao iniciar processo.";
+      this.consoleOutput.Add(this.i18n.T("err_proc_start"));
+      this.statusMessage = this.i18n.T("st_proc_start_fail");
     }
   }
 
@@ -890,6 +1138,11 @@ public class IdeViewModel {
     if (!this.themeApplied) {
       ImGuiSetTheme(this.preferences.theme);
       this.themeApplied = true;
+    }
+
+    // Anti-vazamento: garante teto do terminal mesmo em sessões longas.
+    if (this.consoleOutput.Length > 800) {
+      this.TrimConsole();
     }
 
     if (this.isProfilingActive && this.targetProcessHandle != null) {
@@ -905,16 +1158,22 @@ public class IdeViewModel {
       }
       this.targetProcessGcCollections = 1 + (this.targetProcessElapsedMs / 80);
 
-      // Ler linhas geradas em ide_run.log em tempo real
-      if (file_exists("ide_run.log")) {
-        list<string> curLines = read_lines("ide_run.log");
-        if (curLines.Length > this.lastLogLineCount) {
-          for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
-            string l = curLines[i];
-            if (str_len(l) > 0) this.consoleOutput.Add(l);
+      // Ler linhas geradas em ide_run.log em tempo real, no máximo a cada
+      // 200 ms. Antes: read_lines() do arquivo inteiro a 60 FPS (o arquivo
+      // inteiro virava objetos jovens 60x/segundo mesmo sem saída nova).
+      int nowPoll = now_ms();
+      if (nowPoll - this.lastLogPollMs >= 200) {
+        this.lastLogPollMs = nowPoll;
+        if (file_exists("ide_run.log")) {
+          list<string> curLines = read_lines("ide_run.log");
+          if (curLines.Length > this.lastLogLineCount) {
+            for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
+              string l = curLines[i];
+              if (str_len(l) > 0) this.consoleOutput.Add(l);
+            }
+            this.lastLogLineCount = curLines.Length;
+            this.autoScrollTerminal = true;
           }
-          this.lastLogLineCount = curLines.Length;
-          this.autoScrollTerminal = true;
         }
       }
 
@@ -936,18 +1195,65 @@ public class IdeViewModel {
           }
         }
 
-        this.consoleOutput.Add("[Processo finalizado com código " + toString(rc) + " em " + toString(this.targetProcessElapsedMs) + " ms]");
-        this.statusMessage = "Execução finalizada (código " + toString(rc) + ").";
+        this.consoleOutput.Add(this.i18n.T("log_proc_done_a") + toString(rc) + this.i18n.T("log_proc_done_b") + toString(this.targetProcessElapsedMs) + this.i18n.T("log_proc_done_c"));
+        this.statusMessage = this.i18n.T("st_run_done_a") + toString(rc) + this.i18n.T("st_run_done_b");
         this.autoScrollTerminal = true;
+
+        // Saída de erro != 0: o programa compilou mas quebrou ao rodar.
+        // As mensagens "hphl: ... (arquivo:linha)" do runtime viram itens
+        // navegáveis no painel de Problemas, com marcador no editor.
+        if (rc != 0) {
+          this.CollectRuntimeDiagnostics();
+        }
       }
     }
+  }
+
+  // Lê ide_run.log e transforma as linhas de erro de runtime em Diagnostics.
+  public void CollectRuntimeDiagnostics() {
+    if (!file_exists("ide_run.log")) return;
+    list<string> lines = read_lines("ide_run.log");
+    list<Diagnostic> runtimeDiags = this.buildService.ParseDiagnostics(lines);
+    if (runtimeDiags.Length == 0) return;
+
+    // Substitui os diagnósticos de compilação: o problema atual é de runtime.
+    this.diagnostics = runtimeDiags;
+
+    for (int t = 0; t < this.tabs.Length; t++) {
+      this.tabs[t].ClearErrorMarkers();
+    }
+    for (int d = 0; d < runtimeDiags.Length; d++) {
+      Diagnostic diag = runtimeDiags[d];
+      for (int t = 0; t < this.tabs.Length; t++) {
+        EditorTab tab = this.tabs[t];
+        if (ends_with(tab.filePath, diag.file) || ends_with(diag.file, tab.filePath) ||
+            ends_with(tab.title, diag.file) || ends_with(diag.file, tab.title)) {
+          tab.AddErrorMarker(diag.line, diag.message);
+        }
+      }
+    }
+
+    // Salta para a primeira ocorrência, como o Visual Studio faz ao debugar.
+    if (runtimeDiags.Length > 0) {
+      Diagnostic first = runtimeDiags[0];
+      for (int t = 0; t < this.tabs.Length; t++) {
+        if (ends_with(this.tabs[t].filePath, first.file) || ends_with(first.file, this.tabs[t].filePath)) {
+          this.activeTab = t;
+          this.tabs[t].SetCursor(first.line - 1, 0);
+          break;
+        }
+      }
+      this.consoleOutput.Add(this.i18n.T("st_runtime_err_a") + toString(runtimeDiags.Length) +
+                             this.i18n.T("st_runtime_err_b"));
+    }
+    this.autoScrollTerminal = true;
   }
 
   public void StopTargetProgram() {
     if (this.isProfilingActive && this.targetProcessHandle != null) {
       Hphl_ProcessTerminate(this.targetProcessHandle);
-      this.consoleOutput.Add("[Processo interrompido pelo usuário]");
-      this.statusMessage = "Processo interrompido.";
+      this.consoleOutput.Add(this.i18n.T("log_proc_stopped"));
+      this.statusMessage = this.i18n.T("st_proc_stopped");
       this.isProfilingActive = false;
       Hphl_ProcessClose(this.targetProcessHandle);
       this.targetProcessHandle = null;
@@ -955,9 +1261,9 @@ public class IdeViewModel {
   }
 
   public void TakeMemorySnapshot() {
-    string snap = "Snapshot #" + toString(this.targetProcessSnapshots.Length + 1) + " — " + toString(this.targetProcessMemoryKb) + " KB (Heap Alocado no Processo " + toString(this.targetProcessPid) + ")";
+    string snap = "Snapshot #" + toString(this.targetProcessSnapshots.Length + 1) + " — " + toString(this.targetProcessMemoryKb) + " KB (PID " + toString(this.targetProcessPid) + ")";
     this.targetProcessSnapshots.Add(snap);
-    this.statusMessage = "Snapshot de memória registrado.";
+    this.statusMessage = this.i18n.T("st_mem_snap");
   }
 
   public void RunExternal() {
@@ -965,12 +1271,12 @@ public class IdeViewModel {
     if (!ok) return;
 
     string runBat = "@echo off\r\n";
-    runBat = runBat + "set \"PATH=C:\\Projetos\\HPHL\\packages\\imgui;C:\\Projetos\\HPHL\\packages\\skia;C:\\Projetos\\HPHL\\packages\\window;C:\\Projetos\\HPHL;%PATH%\"\r\n";
+    runBat = runBat + "set \"PATH=" + this.buildService.GetLibDirValue() + ";%PATH%\"\r\n";
     runBat = runBat + "start \"HP-HL Console\" cmd /c \"output_run.exe & echo. & pause\"\r\n";
     write_file("_ide_run_ext.bat", runBat);
 
     SystemRun("call _ide_run_ext.bat");
-    this.consoleOutput.Add("[Console externo iniciado]");
+    this.consoleOutput.Add(this.i18n.T("log_ext_started"));
     this.autoScrollTerminal = true;
   }
 
@@ -986,16 +1292,16 @@ public class IdeViewModel {
     string bat = "@echo off\r\n" + comp + incFlags + " --backend x64 --keep-asm " + targetFile + " -o output_disasm.exe > ide_disasm.log 2>&1\r\n";
     write_file("_ide_disasm.bat", bat);
 
-    this.consoleOutput.Add("> Gerando Desassembly x64 para: " + targetFile);
-    this.statusMessage = "Gerando Assembly x64...";
+    this.consoleOutput.Add(this.i18n.T("log_gen_asm_a") + targetFile);
+    this.statusMessage = this.i18n.T("st_gen_asm");
     this.autoScrollTerminal = true;
 
     SystemRun("call _ide_disasm.bat");
 
     if (file_exists("output_disasm.s")) {
       this.OpenFile("output_disasm.s");
-      this.statusMessage = "Assembly nativo aberto: output_disasm.s";
-      this.consoleOutput.Add("[Sucesso] Assembly x64 gerado.");
+      this.statusMessage = this.i18n.T("st_asm_opened_a") + "output_disasm.s";
+      this.consoleOutput.Add(this.i18n.T("log_asm_ok"));
     }
     this.autoScrollTerminal = true;
   }
@@ -1012,16 +1318,16 @@ public class IdeViewModel {
     string bat = "@echo off\r\n" + comp + incFlags + " --backend ir " + targetFile + " -o " + irOut + " > ide_disasm.log 2>&1\r\n";
     write_file("_ide_disasm.bat", bat);
 
-    this.consoleOutput.Add("> Gerando LLVM IR para: " + targetFile);
-    this.statusMessage = "Gerando LLVM IR...";
+    this.consoleOutput.Add(this.i18n.T("log_gen_ir_a") + targetFile);
+    this.statusMessage = this.i18n.T("st_gen_ir");
     this.autoScrollTerminal = true;
 
     SystemRun("call _ide_disasm.bat");
 
     if (file_exists(irOut)) {
       this.OpenFile(irOut);
-      this.statusMessage = "LLVM IR aberto: " + irOut;
-      this.consoleOutput.Add("[Sucesso] LLVM IR gerado: " + irOut);
+      this.statusMessage = this.i18n.T("st_ir_opened_a") + irOut;
+      this.consoleOutput.Add(this.i18n.T("log_ir_ok_a") + irOut);
     }
     this.autoScrollTerminal = true;
   }
@@ -1048,7 +1354,7 @@ public class IdeViewModel {
       if (res.Length >= 250) break;
     }
     this.searchResults = res;
-    this.statusMessage = "Busca concluída: " + toString(res.Length) + " ocorrências.";
+    this.statusMessage = this.i18n.T("st_search_done_a") + toString(res.Length) + this.i18n.T("st_search_done_b");
   }
 
   public void NavigateToDiagnostic(Diagnostic diag) {
@@ -1058,7 +1364,7 @@ public class IdeViewModel {
       if (diag.line > 0) {
         curTab.SetCursor(diag.line - 1, diag.column > 0 ? diag.column - 1 : 0);
       }
-      this.statusMessage = "Navegando para " + diag.file + " (linha " + toString(diag.line) + ")";
+      this.statusMessage = this.i18n.T("st_nav_a") + diag.file + this.i18n.T("st_nav_b") + toString(diag.line) + this.i18n.T("st_nav_c");
     }
   }
 
@@ -1089,7 +1395,7 @@ public class IdeViewModel {
         if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
           EditorTab curTab = this.tabs[this.activeTab];
           if (lineNum > 0) curTab.SetCursor(lineNum - 1, 0);
-          this.statusMessage = "Navegando para " + file + " (linha " + numStr + ")";
+          this.statusMessage = this.i18n.T("st_nav_a") + file + this.i18n.T("st_nav_b") + numStr + this.i18n.T("st_nav_c");
         }
       }
     }
@@ -1109,7 +1415,7 @@ public class IdeViewModel {
 
   public void RunAllTests() {
     if (this.testFiles.Length == 0) {
-      this.statusMessage = "Nenhum arquivo de teste encontrado no projeto.";
+      this.statusMessage = this.i18n.T("st_no_tests");
       return;
     }
 
@@ -1121,7 +1427,7 @@ public class IdeViewModel {
     string comp = this.buildService.GetCompilerPath();
     string incFlags = this.buildService.GetIncludeFlags();
 
-    this.consoleOutput.Add("=== EXECUTANDO TESTES DO PROJETO ===");
+    this.consoleOutput.Add(this.i18n.T("log_tests_head"));
     this.autoScrollTerminal = true;
 
     for (int i = 0; i < this.testFiles.Length; i++) {
@@ -1142,7 +1448,7 @@ public class IdeViewModel {
         this.consoleOutput.Add("  [PASS] " + tf + " (" + toString(dt) + " ms)");
       } else {
         this.testFailCount = this.testFailCount + 1;
-        results.Add("[FAIL] " + tf + " (" + toString(dt) + " ms) - Código " + toString(rc));
+        results.Add("[FAIL] " + tf + " (" + toString(dt) + " ms)" + this.i18n.T("log_test_fail_code") + toString(rc));
         this.consoleOutput.Add("  [FAIL] " + tf + " (" + toString(dt) + " ms)");
         if (file_exists("_test_run.log")) {
           list<string> errLines = read_lines("_test_run.log");
@@ -1155,9 +1461,9 @@ public class IdeViewModel {
 
     this.testResults = results;
     this.isTestingRunning = false;
-    this.statusMessage = "Testes concluídos: " + toString(this.testPassCount) + " passaram, " + toString(this.testFailCount) + " falharam.";
+    this.statusMessage = this.i18n.T("lbl_res_a") + toString(this.testPassCount) + this.i18n.T("lbl_res_b") + toString(this.testFailCount) + this.i18n.T("lbl_res_c") + toString(this.testResults.Length) + this.i18n.T("lbl_res_d");
     this.consoleOutput.Add("=====================================");
-    this.consoleOutput.Add("Resultado: " + toString(this.testPassCount) + " passaram, " + toString(this.testFailCount) + " falharam.");
+    this.consoleOutput.Add(this.i18n.T("lbl_result_a") + toString(this.testPassCount) + this.i18n.T("lbl_res_b") + toString(this.testFailCount) + this.i18n.T("lbl_res_c2"));
     this.autoScrollTerminal = true;
   }
 
@@ -1171,7 +1477,7 @@ public class IdeViewModel {
     write_file(targetPath, tpl);
     this.RefreshProjectFiles();
     this.OpenFile(targetPath);
-    this.statusMessage = "Novo teste unitário criado: " + targetPath;
+    this.statusMessage = this.i18n.T("st_new_test_a") + targetPath;
   }
 
   // ==== Ir para Linha (Ctrl+G) ====
@@ -1189,6 +1495,108 @@ public class IdeViewModel {
     this.showGoToLineModal = false;
   }
 
+  // ==== Renomear símbolo (Ctrl+R) — projeto inteiro ====
+  // Igual ao Visual Studio: renomeia o símbolo sob o cursor em TODOS os
+  // arquivos .hphl do projeto, não apenas no arquivo aberto.
+  public void OpenRenameModal() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    // Se há seleção, usa o texto selecado; senão, o identificador sob o cursor.
+    string target = "";
+    string sel = curTab.GetSelectedText();
+    if (str_len(trim(sel)) > 0) {
+      target = trim(sel);
+    } else {
+      target = curTab.GetRenameTarget();
+    }
+
+    if (str_len(target) == 0) {
+      this.statusMessage = this.i18n.T("rn_no_symbol");
+      return;
+    }
+
+    this.renameTarget = target;
+    this.renameNewName = target;
+    ImGuiSetInputText(13, target);
+    this.showRenameModal = true;
+    this.renameFocusNeeded = true;
+  }
+
+  public void CloseRenameModal() {
+    this.showRenameModal = false;
+  }
+
+  // Aplica a renomeação em todos os .hphl do projeto. Retorna o total de
+  // ocorrências trocadas.
+  public int ApplyRenameProjectWide(string oldName, string newName) {
+    if (str_len(oldName) == 0 || oldName == newName) return 0;
+
+    ptr countPtr = mem_alloc(4);
+    int total = 0;
+    int filesChanged = 0;
+
+    // 1) Arquivos do projeto (.hphl).
+    for (int f = 0; f < this.project.files.Length; f++) {
+      string path = this.project.files[f];
+      if (!ends_with(path, ".hphl")) continue;
+      if (!file_exists(path)) continue;
+
+      // Pula se for o arquivo aberto: tratado abaixo, no buffer do editor.
+      if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+        if (this.tabs[this.activeTab].filePath == path) continue;
+      }
+
+      string content = read_file(path);
+      string updated = this.renameService.RenameInText(content, oldName, newName, countPtr);
+      int c = mem_peek_i32(countPtr, 0);
+      if (c > 0) {
+        write_file(path, updated);
+        total = total + c;
+        filesChanged = filesChanged + 1;
+        this.ReloadOpenTabForPath(path);
+      }
+    }
+
+    // 2) Arquivo aberto no editor: usa o rename nativo, que preserva
+    //    histórico de undo e colorização.
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      int c = curTab.RenameSymbol(oldName, newName);
+      if (c > 0) {
+        curTab.dirty = true;
+        total = total + c;
+        filesChanged = filesChanged + 1;
+      }
+    }
+
+    mem_free(countPtr);
+
+    this.renameResultCount = total;
+    this.showRenameModal = false;
+
+    if (total > 0) {
+      this.statusMessage = this.i18n.T("rn_done") + toString(total) +
+                           this.i18n.T("rn_done_b") + toString(filesChanged) + this.i18n.T("rn_done_c");
+      // Recalcula diagnósticos: o rename pode ter quebrado referências.
+      this.diagDebounce = 0;
+    } else {
+      this.statusMessage = this.i18n.T("rn_no_refs");
+    }
+    return total;
+  }
+
+  // Recarrega o conteúdo de uma aba cujo arquivo foi alterado em disco.
+  public void ReloadOpenTabForPath(string path) {
+    for (int t = 0; t < this.tabs.Length; t++) {
+      if (this.tabs[t].filePath == path) {
+        string disk = read_file(path);
+        this.tabs[t].editor.SetText(disk);
+        this.tabs[t].dirty = false;
+      }
+    }
+  }
+
   public void GoToLine(int line) {
     if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
       EditorTab curTab = this.tabs[this.activeTab];
@@ -1196,7 +1604,7 @@ public class IdeViewModel {
       if (line < 1) line = 1;
       if (line > total) line = total;
       curTab.SetCursor(line - 1, 0);
-      this.statusMessage = "Linha " + toString(line) + " de " + toString(total) + ".";
+      this.statusMessage = this.i18n.T("st_goto_a") + toString(line) + this.i18n.T("st_goto_b") + toString(total) + this.i18n.T("st_goto_c");
     }
     this.showGoToLineModal = false;
   }
@@ -1261,40 +1669,51 @@ public class IdeViewModel {
     kw.Add("Path.FileName");
     kw.Add("Path.DirectoryName");
     this.autoKeywords = kw;
+    list<string> kl;
+    for (int i = 0; i < kw.Length; i++) {
+      kl.Add(down_case(kw[i]));
+    }
+    this.autoKeywordsLower = kl;
   }
 
   public string ExtractPrefixAtCursor(EditorTab curTab, int line, int col) {
+    // Versão sem churn: localiza a linha por índices (ord = sem alloc)
+    // e extrai com no máximo 2 sub_str, em vez de O(n) char_at + concats.
     string text = curTab.editor.GetText();
-    string lineStr = "";
+    int total = str_len(text);
     int curLineIdx = 0;
-    for (int ci = 0; ci < str_len(text); ci++) {
-      string ch = char_at(text, ci);
-      if (ch == "\n") {
-        if (curLineIdx == line) break;
-        curLineIdx = curLineIdx + 1;
-        lineStr = "";
-      } else if (ch != "\r") {
+    int lineStart = 0;
+    int lineEnd = total;
+    for (int ci = 0; ci < total; ci++) {
+      if (ord(text, ci) == 10) {
         if (curLineIdx == line) {
-          lineStr = lineStr + ch;
+          lineEnd = ci;
+          break;
         }
+        curLineIdx = curLineIdx + 1;
+        lineStart = ci + 1;
       }
     }
-
+    if (curLineIdx != line) {
+      lineEnd = total;
+    }
+    int lineLen = lineEnd - lineStart;
+    if (lineLen < 0) lineLen = 0;
     int maxC = col;
-    if (maxC > str_len(lineStr)) maxC = str_len(lineStr);
-    string beforeCursor = sub_str(lineStr, 0, maxC);
-
-    string prefix = "";
-    for (int bi = str_len(beforeCursor) - 1; bi >= 0; bi--) {
-      int code = ord(beforeCursor, bi);
+    if (maxC > lineLen) maxC = lineLen;
+    if (maxC <= 0) return "";
+    int start = lineStart;
+    int end = lineStart + maxC;
+    int p = end - 1;
+    while (p >= start) {
+      int code = ord(text, p);
       bool isIdent = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code == 95 || code == 46;
-      if (isIdent) {
-        prefix = char_at(beforeCursor, bi) + prefix;
-      } else {
-        break;
-      }
+      if (!isIdent) break;
+      p = p - 1;
     }
-    return prefix;
+    int preStart = p + 1;
+    if (preStart >= end) return "";
+    return sub_str(text, preStart, end - preStart);
   }
 
   public void TriggerAutoCompleteAt(string prefix, double sx, double sy) {
@@ -1306,16 +1725,14 @@ public class IdeViewModel {
     string lPrefix = down_case(prefix);
 
     for (int k = 0; k < this.autoKeywords.Length; k++) {
-      string word = this.autoKeywords[k];
-      if (str_len(lPrefix) == 0 || starts_with(down_case(word), lPrefix)) {
-        matches.Add(word);
+      if (str_len(lPrefix) == 0 || starts_with(this.autoKeywordsLower[k], lPrefix)) {
+        matches.Add(this.autoKeywords[k]);
       }
     }
     if (matches.Length == 0 && str_len(lPrefix) > 1) {
       for (int k = 0; k < this.autoKeywords.Length; k++) {
-        string word = this.autoKeywords[k];
-        if (index_of(down_case(word), lPrefix) >= 0) {
-          matches.Add(word);
+        if (index_of(this.autoKeywordsLower[k], lPrefix) >= 0) {
+          matches.Add(this.autoKeywords[k]);
         }
       }
     }
@@ -1369,6 +1786,6 @@ public class IdeViewModel {
     curTab.InsertText(toInsert);
     curTab.dirty = true;
     this.showAutoComplete = false;
-    this.statusMessage = "Inserido: " + chosen;
+    this.statusMessage = this.i18n.T("st_inserted_a") + chosen;
   }
 }

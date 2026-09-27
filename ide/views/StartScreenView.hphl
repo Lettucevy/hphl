@@ -1,0 +1,129 @@
+module ide.views.StartScreenView;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+// Tela inicial no estilo Visual Studio: aparece quando não há projeto nem
+// arquivo aberto. Agrupa as ações por intenção (criar / abrir) e lista os
+// projetos recentes com atalhos de teclado.
+public class StartScreenView {
+  public StartScreenView() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    // Só aparece sem projeto e sem abas.
+    if (str_len(vm.project.rootPath) > 0) return;
+    if (vm.tabs.Length > 0) return;
+
+    // O DockSpace é criado uma única vez por frame em IdeApp.Render(); aqui
+    // apenas desenhamos o conteúdo, senão o ImGui aborta com
+    // "Cannot call DockSpace() twice a frame with the same ID".
+    ImGuiBeginChild("##StartScreen", 0.0, 0.0, false);
+
+    // Centraliza horizontalmente: metade do espaço restante menos metade da
+    // largura do conteúdo.
+    double colW = 340.0;
+    double pad = 0.0;
+    double avail = ImGuiGetContentRegionAvailX();
+    if (avail > colW) pad = (avail - colW) * 0.5;
+
+    ImGuiDummy(0.0, 48.0);
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextDisabled("HP-HL IDE v1");
+    ImGuiDummy(0.0, 10.0);
+
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextColored(0.55, 0.75, 1.0, 1.0, vm.i18n.T("start_title"));
+    ImGuiDummy(0.0, 6.0);
+
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextDisabled(vm.i18n.T("start_subtitle"));
+    ImGuiDummy(0.0, 30.0);
+
+    // ==== Criar ====
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextColored(0.35, 0.85, 0.45, 1.0, vm.i18n.T("start_grp_create"));
+    ImGuiDummy(0.0, 4.0);
+
+    ImGuiSetCursorPosX(pad);
+    if (ImGuiButton(vm.iconPackage + "  " + vm.i18n.T("start_new_project"), colW, 32.0)) {
+      vm.StartNewProject();
+    }
+    ImGuiSetTooltip(vm.i18n.T("tip_start_new_project"));
+
+    ImGuiSetCursorPosX(pad);
+    if (ImGuiButton(vm.iconFile + "  " + vm.i18n.T("start_new_file"), colW, 32.0)) {
+      vm.StartNewFile();
+    }
+    ImGuiSetTooltip(vm.i18n.T("tip_start_new_file"));
+
+    ImGuiDummy(0.0, 18.0);
+
+    // ==== Abrir ====
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextColored(0.4, 0.7, 1.0, 1.0, vm.i18n.T("start_grp_open"));
+    ImGuiDummy(0.0, 4.0);
+
+    ImGuiSetCursorPosX(pad);
+    if (ImGuiButton(vm.iconFileCode + "  " + vm.i18n.T("start_open_file"), colW, 32.0)) {
+      vm.StartOpenFile();
+    }
+    ImGuiSetTooltip(vm.i18n.T("tip_start_open_file"));
+
+    ImGuiSetCursorPosX(pad);
+    if (ImGuiButton(vm.iconFolder + "  " + vm.i18n.T("start_open_folder"), colW, 32.0)) {
+      vm.StartOpenFolder();
+    }
+    ImGuiSetTooltip(vm.i18n.T("tip_start_open_folder"));
+
+    // ==== Projetos recentes ====
+    // A lista de preferências NÃO pode ser devolvida por valor: o runtime
+    // copia o ponteiro do buffer ao retornar e a cópia fica inválida
+    // (access violation). Por isso lemos item a item por índice.
+    int recentCount = vm.GetRecentProjectsCount();
+    if (recentCount > 0) {
+      ImGuiDummy(0.0, 18.0);
+      ImGuiSetCursorPosX(pad);
+      ImGuiTextColored(0.9, 0.75, 0.35, 1.0, vm.i18n.T("start_recent"));
+      ImGuiDummy(0.0, 4.0);
+
+      int shown = 0;
+      for (int i = 0; i < recentCount; i++) {
+        if (shown >= 6) break;
+        string p = vm.RecentProjectAt(i);
+        if (str_len(p) == 0) continue;
+        // Pasta removida do disco: mostra esmaecida em vez de esconder, para
+        // o usuário entender por que some da lista.
+        bool exists = file_exists(p);
+        string label = (exists ? vm.iconFolder + "  " : "?  ") + Path.FileName(p);
+        ImGuiSetCursorPosX(pad);
+        if (ImGuiButton(label, colW, 26.0)) {
+          if (exists) {
+            vm.SetProjectRoot(p);
+          } else {
+            vm.RemoveRecentProject(p);
+          }
+        }
+        ImGuiSetTooltip(exists ? p : (p + "\n\n" + vm.i18n.T("start_recent_missing")));
+        shown = shown + 1;
+      }
+
+      ImGuiSetCursorPosX(pad);
+      if (ImGuiButton(vm.iconClose + "  " + vm.i18n.T("start_clear_recents"), colW, 24.0)) {
+        vm.ClearRecentProjects();
+      }
+      ImGuiSetTooltip(vm.i18n.T("tip_start_clear_recents"));
+    }
+
+    // ==== Atalhos e dica de associação ====
+    ImGuiDummy(0.0, 22.0);
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextDisabled(vm.i18n.T("start_hint_assoc"));
+    ImGuiDummy(0.0, 2.0);
+    ImGuiSetCursorPosX(pad);
+    ImGuiTextDisabled(vm.i18n.T("start_shortcuts"));
+
+    ImGuiEndChild();
+  }
+}

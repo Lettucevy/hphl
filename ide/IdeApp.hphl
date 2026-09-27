@@ -17,6 +17,8 @@ import ide.views.CommandPaletteModal;
 import ide.views.GlobalSearchModal;
 import ide.views.PackageManagerModal;
 import ide.views.GoToLineModal;
+import ide.views.RenameModal;
+import ide.views.StartScreenView;
 import ide.views.AutoCompletePopup;
 
 public class IdeApp {
@@ -38,6 +40,8 @@ public class IdeApp {
   public GlobalSearchModal globalSearchModal;
   public PackageManagerModal packageManagerModal;
   public GoToLineModal goToLineModal;
+  public RenameModal renameModal;
+  public StartScreenView startScreenView;
   public AutoCompletePopup autoCompletePopup;
 
   public IdeApp() {
@@ -57,6 +61,8 @@ public class IdeApp {
     this.globalSearchModal = new GlobalSearchModal();
     this.packageManagerModal = new PackageManagerModal();
     this.goToLineModal = new GoToLineModal();
+    this.renameModal = new RenameModal();
+    this.startScreenView = new StartScreenView();
     this.autoCompletePopup = new AutoCompletePopup();
   }
 
@@ -84,6 +90,8 @@ public class IdeApp {
         this.vm.OpenReplaceBar();
       } else if (ctrl && !shift && vk == KEY_G()) {
         this.vm.OpenGoToLineModal();
+      } else if (ctrl && !shift && !alt && vk == 82) { // Ctrl+R = Renomear símbolo
+        this.vm.OpenRenameModal();
       } else if (ctrl && vk == KEY_SPACE()) {
         this.vm.TriggerAutoComplete();
       } else if (ctrl && (vk == 220 || vk == 226)) {
@@ -112,6 +120,8 @@ public class IdeApp {
       } else if (ctrl && vk == KEY_N()) {
         this.vm.NewFile();
       } else if (ctrl && vk == KEY_O()) {
+        this.vm.BrowseAndOpenFile();
+      } else if (ctrl && shift && vk == 79) { // Ctrl+Shift+O = abrir pasta/projeto
         this.vm.BrowseAndOpenFolder();
       } else if (ctrl && vk == KEY_W()) {
         this.vm.CloseTab(this.vm.activeTab);
@@ -140,6 +150,13 @@ public class IdeApp {
     // DockSpace com layout padrão profissional (Topo: Toolbar, Esquerda: Arquivos, Centro: Editor, Baixo: Terminal)
     ImGuiDockSpaceWithDefaultLayout("HphlMainDockSpace");
 
+    // Sem projeto e sem abas: mostra a tela inicial (estilo Visual Studio) e
+    // não desenha editor/explorer/terminal.
+    bool onStartScreen = (str_len(this.vm.project.rootPath) == 0 && this.vm.tabs.Length == 0);
+    if (onStartScreen) {
+      this.startScreenView.Render(this.vm, win);
+    }
+
     // Diálogos & Modais
     this.preferencesModal.Render(this.vm, win);
     this.newProjectModal.Render(this.vm, win);
@@ -148,10 +165,16 @@ public class IdeApp {
     this.globalSearchModal.Render(this.vm, win);
     this.packageManagerModal.Render(this.vm, win);
     this.goToLineModal.Render(this.vm, win);
+    this.renameModal.Render(this.vm, win);
     this.autoCompletePopup.Render(this.vm, win);
 
     // Menu Principal Superior
     this.menuView.Render(this.vm);
+
+    if (onStartScreen) {
+      // Na tela inicial só o menu e os modais ficam ativos (Ctrl+N, Ctrl+O...).
+      return;
+    }
 
     // Barra de Ferramentas (sem botões redundantes)
     this.toolbarView.Render(this.vm);
@@ -167,5 +190,22 @@ public class IdeApp {
 
     // Barra de Status Fixa no Rodapé
     this.statusBarView.Render(this.vm, win);
+
+    // Dispatch de ações despachadas pelo TextEditor ou teclado
+    int ctxAct = 0;
+    string dispatchPath = "";
+    int dispatchLine = 0;
+    if (this.vm.tabs.Length > 0 && this.vm.activeTab >= 0 && this.vm.activeTab < this.vm.tabs.Length) {
+      EditorTab dispatchTab = this.vm.tabs[this.vm.activeTab];
+      ctxAct = dispatchTab.GetContextAction();
+      dispatchPath = dispatchTab.filePath;
+      dispatchLine = dispatchTab.GetCursorLine() + 1;
+    }
+    if (ctxAct == 1) vm.FormatActiveDocument();
+    else if (ctxAct == 2) vm.OpenGoToLineModal();
+    else if (ctxAct == 3) vm.TriggerAutoComplete();
+    else if (ctxAct == 4) vm.debug.ToggleBreakpoint(dispatchPath, dispatchLine);
+    else if (ctxAct == 5) vm.OpenFindBar();
+    else if (ctxAct == 6) vm.OpenReplaceBar();
   }
 }

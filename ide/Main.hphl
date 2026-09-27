@@ -3,9 +3,10 @@ module main;
 import window;
 import imgui;
 import ide.IdeApp;
+import ide.services.Platform;
 
 void Main() {
-    Window win = OpenWindow("HP-HL IDE v3.0 (Vulkan 1.3 + Dear ImGui)", 1280, 800);
+    Window win = OpenWindow("HP-HL IDE v1", 1280, 800);
     print("[HP-HL IDE] Inicializando backend gráfico (Vulkan 1.3 com fallback DirectX 11)...\n");
 
     bool ok = ImGuiInit(win.GetNativeHandle());
@@ -15,26 +16,75 @@ void Main() {
         return;
     }
     string backendName = ImGuiGetBackendName();
-    win.SetTitle("HP-HL IDE v3.0 [" + backendName + " + Dear ImGui]");
+    string apiShort = "Vulkan 1.3";
+    if (!starts_with(backendName, "Vulkan")) {
+      apiShort = "DirectX 11";
+    }
+    win.SetTitle("HP-HL IDE v1 " + apiShort);
     print("[HP-HL IDE] " + backendName + " carregado a 60 FPS com aceleração por hardware.\n");
     
     
     IdeApp app = new IdeApp();
 
+    // Arquivos passados na linha de comando (ex.: duplo clique num .hphl
+    // associado): abre cada um, usando a pasta do primeiro como workspace.
+    list<string> cliArgs = args();
+    if (cliArgs.Length > 1) {
+      bool rootSet = false;
+      for (int ai = 1; ai < cliArgs.Length; ai++) {
+        string given = Path.Normalize(cliArgs[ai]);
+        if (file_exists(given)) {
+          if (!rootSet) {
+            string folder = Path.Directory(given);
+            if (str_len(folder) > 0 && folder != ".") {
+              app.vm.SetProjectRoot(folder);
+            }
+            rootSet = true;
+          }
+          app.vm.OpenFile(given);
+        }
+      }
+    }
+
     while (!win.ShouldClose() && !ImGuiShouldClose()) {
         win.PollEvents();
-        ImGuiNewFrame();
-       
-        app.Render(win);
+        if (ImGuiIsMinimized()) {
+            // Janela minimizada: não há nada para desenhar. Pula todo o
+            // trabalho de UI (o backend nativo também ignora acquire/present
+            // com área zero) e dorme, mantendo apenas o bombeamento de
+            // mensagens acima — sem isso o Windows marcava "não responde".
+            // Saída de processos em segundo plano acumula em ide_run.log e
+            // é exibida ao restaurar.
+            sleep_ms(10);
+        } else {
+            ImGuiNewFrame();
 
-        ImGuiRender(0.10, 0.11, 0.13, 1.0);
-        ImGuiPresent(1);
+            app.Render(win);
+
+            ImGuiRender(0.10, 0.11, 0.13, 1.0);
+            ImGuiPresent(1);
+        }
     }
 
     ImGuiShutdown();
     win.Close();
     print("[HP-HL IDE] Encerrado com sucesso.\n");
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -11,13 +11,20 @@ public class StatusBarView {
   public void Render(IdeViewModel vm, Window win) {
     bool sbOpen = ImGuiBeginStatusBar();
     if (sbOpen) {
-      // Indicador de status com cor dinâmica
-      if (starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]")) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + vm.statusMessage);
-      } else if (starts_with(vm.statusMessage, "Build concluído") || starts_with(vm.statusMessage, "Pronto") || starts_with(vm.statusMessage, "[Sucesso]")) {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " " + vm.statusMessage);
+      // Indicador de status com cor dinâmica (prefixos nos 3 idiomas,
+      // pois statusMessage já vem traduzida do ViewModel)
+      bool isErr = starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]");
+      isErr = isErr || starts_with(vm.statusMessage, "Build failed") || starts_with(vm.statusMessage, "Error") || starts_with(vm.statusMessage, "[Error]");
+      isErr = isErr || starts_with(vm.statusMessage, "Falló la compilación") || starts_with(vm.statusMessage, "[Error]");
+      bool isOk = starts_with(vm.statusMessage, "Build concluído") || starts_with(vm.statusMessage, "Pronto") || starts_with(vm.statusMessage, "[Sucesso]");
+      isOk = isOk || starts_with(vm.statusMessage, "Build succeeded") || starts_with(vm.statusMessage, "Ready") || starts_with(vm.statusMessage, "[Success]");
+      isOk = isOk || starts_with(vm.statusMessage, "¡Compilación exitosa") || starts_with(vm.statusMessage, "Listo") || starts_with(vm.statusMessage, "[Éxito]");
+      if (isErr) {
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " " + vm.statusMessage);
+      } else if (isOk) {
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.iconCheck + " " + vm.statusMessage);
       } else {
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CHECK() + " " + vm.statusMessage);
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.iconCheck + " " + vm.statusMessage);
       }
 
       ImGuiSameLine();
@@ -31,26 +38,26 @@ public class StatusBarView {
         int curLine = curTab.GetCursorLine() + 1;
         int curCol = curTab.GetCursorColumn() + 1;
         int totLines = curTab.GetTotalLines();
-        ImGuiText(ICON_FILE() + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " " + vm.i18n.T("lbl_lines") + ")");
+        ImGuiText(vm.iconFile + " " + fileInfo + "  |  Ln " + toString(curLine) + ", Col " + toString(curCol) + "  (" + toString(totLines) + " " + vm.i18n.T("lbl_lines") + ")");
         if (ImGuiIsItemClicked()) {
           vm.OpenGoToLineModal();
         }
-        ImGuiSetTooltip("Clique para Ir para a Linha (Ctrl+G)");
+        ImGuiSetTooltip(vm.i18n.T("tip_goto_status"));
 
         // Indicador de Régua Visual (Limites de 80 e 120 Colunas)
         ImGuiSameLine();
         if (curCol > 120) {
           ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "[Col: " + toString(curCol) + "/120!]");
-          ImGuiSetTooltip("Aviso: Cursor ultrapassou o limite recomendado de 120 colunas");
+          ImGuiSetTooltip(vm.i18n.T("tip_col_over120"));
         } else if (curCol > 80) {
           ImGuiTextColored(1.0, 0.8, 0.25, 1.0, "[Col: " + toString(curCol) + "/80-120]");
-          ImGuiSetTooltip("Aviso: Linha além do padrão de 80 colunas");
+          ImGuiSetTooltip(vm.i18n.T("tip_col_over80"));
         } else {
           ImGuiTextDisabled("[Col: " + toString(curCol) + "/80]");
-          ImGuiSetTooltip("Régua de Colunas: Dentro do padrão de 80 colunas");
+          ImGuiSetTooltip(vm.i18n.T("tip_col_ok"));
         }
       } else {
-        ImGuiText(ICON_FILE() + " " + vm.i18n.T("lbl_no_active_file"));
+        ImGuiText(vm.iconFile + " " + vm.i18n.T("lbl_no_active_file"));
       }
 
       ImGuiSameLine();
@@ -59,9 +66,9 @@ public class StatusBarView {
       // Diagnósticos responsivos
       ImGuiSameLine();
       if (vm.diagnostics.Length > 0) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, ICON_ERROR() + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_count"));
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_count"));
       } else {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " " + vm.i18n.T("lbl_zero_problems"));
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.iconCheck + " " + vm.i18n.T("lbl_zero_problems"));
       }
 
       ImGuiSameLine();
@@ -70,7 +77,7 @@ public class StatusBarView {
       // Controle de Versão / Git Branch
       ImGuiSameLine();
       ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
-      ImGuiText(ICON_GIT() + " " + vm.git.branch);
+      ImGuiText(vm.iconGit + " " + vm.git.branch);
       ImGuiPopTextColor();
 
       ImGuiSameLine();
@@ -78,7 +85,7 @@ public class StatusBarView {
 
       // Backend e Engine Gráfica
       ImGuiSameLine();
-      ImGuiText(ICON_CPU() + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  Vulkan 1.3  |  " + vm.preferences.language);
+      ImGuiText(vm.iconCpu + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  Vulkan 1.3  |  " + vm.preferences.language);
     }
     ImGuiEndStatusBar();
   }

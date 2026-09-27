@@ -7,6 +7,10 @@ public class GitService {
   public GitService() {}
 
   public bool IsGitRepo(string rootDir) {
+    // Sem projeto aberto não há onde procurar: evita um `git` bloqueante no
+    // start da IDE (a tela inicial abre sem nada carregado).
+    if (str_len(rootDir) == 0) return false;
+
     string h1 = rootDir == "." ? ".git/HEAD" : (rootDir + "/.git/HEAD");
     string h2 = rootDir == "." ? ".git\\HEAD" : (rootDir + "\\.git\\HEAD");
     if (file_exists(h1) || file_exists(h2)) return true;
