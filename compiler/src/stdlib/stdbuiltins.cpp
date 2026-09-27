@@ -124,6 +124,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"path_base", {SBType::Str}, SBType::Str, "hphl_path_base"},
       {"path_ext", {SBType::Str}, SBType::Str, "hphl_path_ext"},
       {"path_is_abs", {SBType::Str}, SBType::Bool, "hphl_path_is_abs"},
+      {"exe_icon", {}, SBType::Ptr, "hphl_exe_icon"},
       // M27 datetime:
       {"now", {}, SBType::Int, "hphl_now"},
       {"now_ms", {}, SBType::Int, "hphl_now_ms"},

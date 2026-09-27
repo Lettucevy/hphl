@@ -516,8 +516,12 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
 #define HPHL_TC_BIN_MAX     8      /* bins: 16,32,64,128,256,512,1024,2048 */
 #define HPHL_TC_BIN_MAX_SZ  2048
 /* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
- * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB). */
-#define HPHL_TC_CAP_PER_BIN 65536
+ * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB).
+ * IDE-FIX (vazamento em processos longevos): cap 65536 retinha até ~1GB
+ * (524k blocos) e, pior, o overflow em tc_free DESCARTAVA o bloco sem
+ * free() — leak monotônico sob churn (a IDE morria em ~1GB). Cap 4096
+ * (pior caso 8*4096*2KB = 64MB, típico <2MB) + free-to-OS no overflow. */
+#define HPHL_TC_CAP_PER_BIN 4096
 static HPHL_THREAD_LOCAL void** tc_bins[HPHL_TC_BIN_MAX];
 static HPHL_THREAD_LOCAL size_t tc_len[HPHL_TC_BIN_MAX];
 
@@ -539,14 +543,18 @@ static int tc_bin_for(size_t nbytes) {
 static void tc_refill_bin(int b) {
     tc_ensure_bin(b);
     if (!tc_bins[b]) return;
+    /* Cada bloco é um malloc individual (nunca slab compartilhado): assim
+     * todo bloco no bin pode ser devolvido com free() quando o bin encher
+     * (ver hphl_tc_free). Slab único impedia o free individual e causava
+     * corrupção de heap. Batch de aquecimento reduzido: basta para o
+     * steady-state LIFO; o resto vem da reciclagem do sweep. */
     size_t payload_sz = (size_t)16 << b;
     size_t total_sz = payload_sz + 16;
-    size_t batch = 2048;
-    char* slab = (char*)malloc(total_sz * batch);
-    if (!slab) return;
-    gc_track_heap_range((uintptr_t)slab, (uintptr_t)slab + total_sz * batch);
+    size_t batch = 256;
     for (size_t i = 0; i < batch && tc_len[b] < HPHL_TC_CAP_PER_BIN; i++) {
-        char* blk = slab + i * total_sz;
+        char* blk = (char*)malloc(total_sz);
+        if (!blk) return;
+        gc_track_heap_range((uintptr_t)blk, (uintptr_t)blk + total_sz);
         unsigned long long* hdr = (unsigned long long*)blk;
         hdr[0] = 1;
         hdr[1] = (payload_sz & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
@@ -585,6 +593,11 @@ void hphl_tc_free(void* payload, size_t n) {
     tc_ensure_bin(b);
     if (tc_bins[b] && tc_len[b] < HPHL_TC_CAP_PER_BIN) {
         tc_bins[b][tc_len[b]++] = payload;
+    } else {
+        /* Bin cheio: devolver ao OS. Antes o bloco era simplesmente
+         * descartado (nem cache, nem free) — leak de ~todo o churn acima
+         * do cap em processos longevos (ex.: IDE a 60 FPS). */
+        free((char*)payload - 16);
     }
 }
 
@@ -861,6 +874,37 @@ void hphl_gc_pop_roots(int n) {
     if (n <= 0 || !gc_roots) return;
     if ((size_t)n <= gc_root_count) gc_root_count -= (size_t)n;
     else gc_root_count = 0;
+}
+
+/* Frame-scoped roots (backend LLVM): balanceado por construção em TODO
+ * caminho de retorno. O prologo registra os slots E empilha a profundidade
+ * anterior; cada retorno restaura exatamente aquela profundidade — imune a
+ * efeitos de ordem de declaração (returns precoces emitiam pops com a conta
+ * parcial de slots conhecidos até ali, vazando o restante; ex.: um modal
+ * fechado vazava 8 roots/frame para sempre). Nunca cresce além da marca
+ * (não toca frames externos), então paths frios com pop parcial viram
+ * no-ops seguros em vez de drenar roots alheios. */
+static size_t* gc_mark_stack = NULL;
+static size_t gc_mark_cap = 0;
+static size_t gc_mark_count = 0;
+void hphl_gc_frame_push(void** slots, int n) {
+    if (gc_mark_count >= gc_mark_cap) {
+        size_t nc = gc_mark_cap ? gc_mark_cap * 2 : 64;
+        size_t* nb = (size_t*)realloc(gc_mark_stack, nc * sizeof(size_t));
+        if (!nb) { hphl_panic("gc_frame_push: sem memoria"); return; }
+        gc_mark_stack = nb;
+        gc_mark_cap = nc;
+    }
+    gc_mark_stack[gc_mark_count++] = gc_root_count;
+    if (slots && n > 0) {
+        gc_ensure_root_cap((size_t)n);
+        for (int i = 0; i < n; i++) gc_roots[gc_root_count++] = slots[i];
+    }
+}
+void hphl_gc_frame_pop(void) {
+    if (gc_mark_count == 0 || !gc_roots) return;
+    size_t mark = gc_mark_stack[--gc_mark_count];
+    if (mark <= gc_root_count) gc_root_count = mark;
 }
 
 /* forward decl para atexit */
@@ -1204,10 +1248,13 @@ void hphl_gc_cleanup_rem(void) {
     if (gc_remembered) { free(gc_remembered); gc_remembered = NULL; }
     if (gc_roots) { free(gc_roots); gc_roots = NULL; }
     if (gc_roots_perm) { free(gc_roots_perm); gc_roots_perm = NULL; }
+    if (gc_mark_stack) { free(gc_mark_stack); gc_mark_stack = NULL; }
     gc_rem_cap = GC_REM_INIT;
     gc_rem_count = 0;
     gc_root_cap = 0;
     gc_root_count = 0;
+    gc_mark_cap = 0;
+    gc_mark_count = 0;
 }
 /* M18.4: minor GC — varre só young + remembered set.
  * Objetos young mortos são liberados. Young vivos são marcados
