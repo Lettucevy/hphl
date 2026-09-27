@@ -16,9 +16,10 @@ public class EditorView {
 
         // Linha Superior de Abas e Ferramentas do Editor
         if (Hphl_igBeginTabBar("EditorTabs", 1)) {
+          string tabIcon = vm.iconFileCode;
           for (int i = 0; i < vm.tabs.Length; i++) {
             EditorTab tab = vm.tabs[i];
-            string tabName = ICON_FILE_CODE() + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + tab.filePath;
+            string tabName = tabIcon + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + tab.filePath;
             mem_poke_i32(tab.openFlag, 0, 1);
             if (Hphl_igBeginTabItem(tabName, tab.openFlag, 0)) {
               vm.activeTab = i;
@@ -30,24 +31,24 @@ public class EditorView {
 
             // Menu de Contexto da Aba (Botão Direito)
             if (ImGuiBeginPopupContextItem("TabCtx_" + toString(i))) {
-              if (ImGuiMenuItem("Fechar Aba")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_tab"))) {
                 tabToClose = i;
               }
-              if (ImGuiMenuItem("Fechar Outras Abas")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_others"))) {
                 vm.CloseOtherTabs(i);
               }
-              if (ImGuiMenuItem("Fechar Abas à Direita")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_right"))) {
                 vm.CloseTabsToRight(i);
               }
               ImGuiSeparator();
-              if (ImGuiMenuItem("Salvar Arquivo")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_save_file"))) {
                 vm.SaveTab(i);
               }
-              if (ImGuiMenuItem("Copiar Caminho")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_copy_path"))) {
                 ImGuiSetClipboardText(tab.filePath);
-                vm.statusMessage = "Caminho copiado: " + tab.filePath;
+                vm.statusMessage = vm.i18n.T("st_path_copied_a") + tab.filePath;
               }
-              if (ImGuiMenuItem("Revelar no Explorador")) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_reveal"))) {
                 vm.RevealFile(tab.filePath);
               }
               ImGuiEndPopup();
@@ -64,29 +65,29 @@ public class EditorView {
           EditorTab curTab = vm.tabs[vm.activeTab];
 
           // Barra Superior de Controles Rápidos (Split View, Replace & Zoom)
-          if (ImGuiSmallButton(vm.splitView ? "[ ] Tela Única" : "[ | ] Dividir")) {
+          if (ImGuiSmallButton(vm.splitView ? vm.i18n.T("tb_split_single") : vm.i18n.T("tb_split"))) {
             vm.ToggleSplitView();
           }
-          ImGuiSetTooltip("Alternar Visualização Dividida Lado a Lado (Ctrl+\\)");
+          ImGuiSetTooltip(vm.i18n.T("tip_split"));
 
           ImGuiSameLine();
-          if (ImGuiSmallButton(vm.showReplaceBar ? "Ocultar Substituir" : "Substituir (Ctrl+H)")) {
+          if (ImGuiSmallButton(vm.showReplaceBar ? vm.i18n.T("tb_replace_hide") : vm.i18n.T("tb_replace_show"))) {
             if (vm.showReplaceBar) vm.CloseReplaceBar();
             else vm.OpenReplaceBar();
           }
-          ImGuiSetTooltip("Localizar e Substituir no Arquivo (Ctrl+H)");
+          ImGuiSetTooltip(vm.i18n.T("tip_replace"));
 
           ImGuiSameLine();
-          if (ImGuiSmallButton("Linha (Ctrl+G)##QuickGo")) {
+          if (ImGuiSmallButton(vm.i18n.T("tb_goto") + "##QuickGo")) {
             vm.OpenGoToLineModal();
           }
-          ImGuiSetTooltip("Ir para a Linha (Ctrl + G)");
+          ImGuiSetTooltip(vm.i18n.T("tip_goto"));
 
           ImGuiSameLine();
-          if (ImGuiSmallButton("Sugestões (Ctrl+Espaço)##QuickAC")) {
+          if (ImGuiSmallButton(vm.i18n.T("tb_suggest") + "##QuickAC")) {
             vm.TriggerAutoComplete();
           }
-          ImGuiSetTooltip("Sugestões de Código e IntelliSense (Ctrl + Espaço)");
+          ImGuiSetTooltip(vm.i18n.T("tip_suggest"));
 
           // Controles de Zoom do Editor
           ImGuiSameLine();
@@ -95,33 +96,33 @@ public class EditorView {
           if (ImGuiSmallButton(" - ##ZoomOut")) {
             vm.ZoomOut();
           }
-          ImGuiSetTooltip("Diminuir Zoom do Código (Ctrl + -)");
+          ImGuiSetTooltip(vm.i18n.T("tip_zoom_out"));
 
           ImGuiSameLine();
           int zoomPct = (int)(vm.editorZoom * 100.0 + 0.5);
           if (ImGuiSmallButton(toString(zoomPct) + "%##ZoomReset")) {
             vm.ResetZoom();
           }
-          ImGuiSetTooltip("Restaurar Zoom para 100% (Ctrl + 0)");
+          ImGuiSetTooltip(vm.i18n.T("tip_zoom_reset"));
 
           ImGuiSameLine();
           if (ImGuiSmallButton(" + ##ZoomIn")) {
             vm.ZoomIn();
           }
-          ImGuiSetTooltip("Aumentar Zoom do Código (Ctrl + + / Ctrl + Roda do Mouse)");
+          ImGuiSetTooltip(vm.i18n.T("tip_zoom_in"));
 
           ImGuiSameLine();
-          if (ImGuiSmallButton("Formatar##QuickFmt")) {
+          if (ImGuiSmallButton(vm.i18n.T("tb_format") + "##QuickFmt")) {
             vm.FormatActiveDocument();
           }
-          ImGuiSetTooltip("Formatar Documento (Shift + Alt + F)");
+          ImGuiSetTooltip(vm.i18n.T("tip_format"));
 
           ImGuiSeparator();
 
           // Barra de Busca Inline (Ctrl+F)
           if (vm.showFindBar) {
             ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-            ImGuiText(ICON_SEARCH() + " " + vm.i18n.T("lbl_find"));
+            ImGuiText(vm.iconSearch + " " + vm.i18n.T("lbl_find"));
             ImGuiPopTextColor();
             ImGuiSameLine();
 
@@ -134,17 +135,17 @@ public class EditorView {
             bool enterPressed = ImGuiIsKeyPressed(525, false);
             bool shiftDown = win.input.IsKeyDown(KEY_SHIFT());
 
-            ImGuiSameLine();
-            if (ImGuiSmallButton(vm.i18n.T("lbl_next")) || (enterPressed && !shiftDown && !vm.showReplaceBar)) {
-              vm.FindInActiveEditor(false);
-            }
-            ImGuiSetTooltip("Localizar Próxima Ocorrência (Enter)");
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.i18n.T("lbl_next")) || (enterPressed && !shiftDown && !vm.showReplaceBar)) {
+            vm.FindInActiveEditor(false);
+          }
+          ImGuiSetTooltip(vm.i18n.T("tip_find_next"));
 
-            ImGuiSameLine();
-            if (ImGuiSmallButton(vm.i18n.T("lbl_prev")) || (enterPressed && shiftDown && !vm.showReplaceBar)) {
-              vm.FindInActiveEditor(true);
-            }
-            ImGuiSetTooltip("Localizar Ocorrência Anterior (Shift+Enter)");
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.i18n.T("lbl_prev")) || (enterPressed && shiftDown && !vm.showReplaceBar)) {
+            vm.FindInActiveEditor(true);
+          }
+          ImGuiSetTooltip(vm.i18n.T("tip_find_prev"));
 
             if (vm.findTotalMatches > 0) {
               ImGuiSameLine();
@@ -152,15 +153,15 @@ public class EditorView {
             }
 
             ImGuiSameLine();
-            if (ImGuiSmallButton(ICON_CLOSE() + "##CloseFind")) {
+            if (ImGuiSmallButton(vm.iconClose + "##CloseFind")) {
               vm.CloseFindBar();
             }
-            ImGuiSetTooltip("Fechar Barra de Busca (Esc)");
+            ImGuiSetTooltip(vm.i18n.T("tip_find_close"));
 
             // Barra de Substituição (Ctrl+H)
             if (vm.showReplaceBar) {
               ImGuiPushTextColor(0.95, 0.75, 0.3, 1.0);
-              ImGuiText("Substituir:");
+              ImGuiText(vm.i18n.T("lbl_replace"));
               ImGuiPopTextColor();
               ImGuiSameLine();
 
@@ -169,19 +170,19 @@ public class EditorView {
                 vm.replaceFocusNeeded = false;
               }
 
-              ImGuiInputTextWithHint("##EditorReplaceInput", "Texto para substituição...", 11);
+              ImGuiInputTextWithHint("##EditorReplaceInput", vm.i18n.T("lbl_replace_hint"), 11);
 
               ImGuiSameLine();
-              if (ImGuiSmallButton("Substituir") || (enterPressed && !shiftDown)) {
+              if (ImGuiSmallButton(vm.i18n.T("btn_replace_one")) || (enterPressed && !shiftDown)) {
                 vm.ReplaceNextInActiveEditor();
               }
-              ImGuiSetTooltip("Substituir Ocorrência Atual");
+              ImGuiSetTooltip(vm.i18n.T("tip_replace_one"));
 
               ImGuiSameLine();
-              if (ImGuiSmallButton("Substituir Todos")) {
+              if (ImGuiSmallButton(vm.i18n.T("btn_replace_all"))) {
                 vm.ReplaceAllInActiveEditor();
               }
-              ImGuiSetTooltip("Substituir Todas as Ocorrências no Arquivo");
+              ImGuiSetTooltip(vm.i18n.T("tip_replace_all"));
             }
 
             ImGuiSeparator();
@@ -200,7 +201,7 @@ public class EditorView {
             // Painel Esquerdo
             bool leftChild = ImGuiBeginChild("EditorPaneLeft", halfW, availH, true);
             if (leftChild) {
-              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "[Painel 1] " + curTab.title);
+              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("lbl_panel1") + curTab.title);
               curTab.SetFontScale(vm.editorZoom);
               curTab.Render(halfW - 8.0, availH - 26.0);
             }
@@ -215,9 +216,9 @@ public class EditorView {
 
             bool rightChild = ImGuiBeginChild("EditorPaneRight", halfW, availH, true);
             if (rightChild) {
-              ImGuiTextColored(0.95, 0.75, 0.3, 1.0, "[Painel 2] " + rightTab.title);
+              ImGuiTextColored(0.95, 0.75, 0.3, 1.0, vm.i18n.T("lbl_panel2") + rightTab.title);
               ImGuiSameLine();
-              if (ImGuiSmallButton("Próx Aba##SplitNext")) {
+              if (ImGuiSmallButton(vm.i18n.T("btn_next_tab") + "##SplitNext")) {
                 vm.splitTab = (vm.splitTab + 1) % vm.tabs.Length;
               }
               rightTab.SetFontScale(vm.editorZoom);

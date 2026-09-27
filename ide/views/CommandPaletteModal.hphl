@@ -32,94 +32,94 @@ public class CommandPaletteModal {
         vm.paletteFocusNeeded = false;
       }
 
-      ImGuiInputTextWithHint("##CmdFilter", "Digite um comando ou atalho...", 0);
+      ImGuiInputTextWithHint("##CmdFilter", vm.i18n.T("pal_hint"), 0);
       string q = down_case(ImGuiGetInputText(0));
       ImGuiSeparator();
 
       bool cmdChild = ImGuiBeginChild("CmdList", 520.0, 280.0, true);
       if (cmdChild) {
         if (str_len(q) == 0 || contains(q, "exec") || contains(q, "rod") || contains(q, "f5")) {
-          if (ImGuiButton("> Executar Projeto (Terminal Integrado)  [F5]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_run"), -1.0, 24.0)) {
             vm.RunProject();
             closePalette = true;
           }
-          if (ImGuiButton("> Executar em Console Externo  [Ctrl+F5]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_run_ext"), -1.0, 24.0)) {
             vm.RunExternal();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "comp") || contains(q, "build") || contains(q, "f7")) {
-          if (ImGuiButton("> Compilar Projeto  [F7]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_compile"), -1.0, 24.0)) {
             vm.BuildProject();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "depur") || contains(q, "break") || contains(q, "f9")) {
-          if (ImGuiButton("> Alternar Breakpoint no Cursor  [F9]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_bp"), -1.0, 24.0)) {
             vm.ToggleActiveBreakpoint();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "asm") || contains(q, "disasm") || contains(q, "ctrl+d")) {
-          if (ImGuiButton("> Desassembly: Ver Código Assembly x64  [Ctrl+D]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_asm"), -1.0, 24.0)) {
             vm.ViewDisassembly();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "ir") || contains(q, "llvm")) {
-          if (ImGuiButton("> LLVM IR: Ver Código Intermediário (.ll)", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_ir"), -1.0, 24.0)) {
             vm.ViewLlvmIr();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "format") || contains(q, "indent") || contains(q, "codigo")) {
-          if (ImGuiButton("> Formatar Documento  [Shift+Alt+F]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_format"), -1.0, 24.0)) {
             vm.FormatActiveDocument();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "linha") || contains(q, "line") || contains(q, "goto") || contains(q, "ctrl+g")) {
-          if (ImGuiButton("> Ir para a Linha...  [Ctrl+G]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_goto"), -1.0, 24.0)) {
             vm.OpenGoToLineModal();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "sugest") || contains(q, "auto") || contains(q, "intel") || contains(q, "complet")) {
-          if (ImGuiButton("> Sugestões de Código / IntelliSense  [Ctrl+Espaço]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_ac"), -1.0, 24.0)) {
             vm.TriggerAutoComplete();
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "pref") || contains(q, "tema") || contains(q, "idioma") || contains(q, "config")) {
-          if (ImGuiButton("> Preferências: Temas e Idiomas  [Ctrl+,]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_prefs"), -1.0, 24.0)) {
             vm.showPreferences = true;
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "past") || contains(q, "folder") || contains(q, "abrir")) {
-          if (ImGuiButton("> Abrir Pasta de Projeto no Explorador...", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_open_folder"), -1.0, 24.0)) {
             vm.showOpenFolderModal = true;
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "busc") || contains(q, "find") || contains(q, "search")) {
-          if (ImGuiButton("> Localizar no Arquivo Atual  [Ctrl+F]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_find"), -1.0, 24.0)) {
             vm.OpenFindBar();
             closePalette = true;
           }
-          if (ImGuiButton("> Busca Global em Todos os Arquivos  [Ctrl+Shift+F]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_search"), -1.0, 24.0)) {
             vm.showGlobalSearch = true;
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "proj") || contains(q, "wizard") || contains(q, "ctrl+shift+n")) {
-          if (ImGuiButton("> Assistente de Novo Projeto  [Ctrl+Shift+N]", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_new_project"), -1.0, 24.0)) {
             vm.showNewProjectWizard = true;
             closePalette = true;
           }
         }
         if (str_len(q) == 0 || contains(q, "pkg") || contains(q, "pacote") || contains(q, "pack")) {
-          if (ImGuiButton("> Gerenciador de Pacotes HP-HL", -1.0, 24.0)) {
+          if (ImGuiButton(vm.i18n.T("pal_packages"), -1.0, 24.0)) {
             vm.showPackageManager = true;
             closePalette = true;
           }

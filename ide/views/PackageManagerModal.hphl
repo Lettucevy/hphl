@@ -29,23 +29,23 @@ public class PackageManagerModal {
       bool pkgChild = ImGuiBeginChild("InstalledPkgList", 540.0, 180.0, true);
       if (pkgChild) {
         ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "[NATIVO] imgui  (v1.91.5)");
-        ImGuiTextDisabled("  Bindings de alto desempenho para Dear ImGui (Vulkan 1.3 / DirectX 11)");
+        ImGuiTextDisabled(vm.i18n.T("pkg_desc_imgui"));
         ImGuiSeparator();
 
         ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "[NATIVO] skia  (m128)");
-        ImGuiTextDisabled("  Motor gráfico 2D acelerado por hardware (Canvas, Vetores, Textos)");
+        ImGuiTextDisabled(vm.i18n.T("pkg_desc_skia"));
         ImGuiSeparator();
 
         ImGuiTextColored(0.9, 0.8, 0.3, 1.0, "[NATIVO] window  (v2.0)");
-        ImGuiTextDisabled("  Sub-sistema de janelas Win32, eventos de teclado e mouse");
+        ImGuiTextDisabled(vm.i18n.T("pkg_desc_window"));
         ImGuiSeparator();
       }
       ImGuiEndChild();
 
       ImGuiSeparator();
       if (ImGuiButton(vm.i18n.T("btn_sync_pkgs"), 160.0, 28.0)) {
-        vm.statusMessage = "Sincronizando dependências do ecossistema HP-HL...";
-        vm.consoleOutput.Add("> hphlc install: pacotes em packages/ verificados com sucesso.");
+        vm.statusMessage = vm.i18n.T("pkg_sync_msg");
+        vm.consoleOutput.Add(vm.i18n.T("pkg_sync_log"));
         vm.autoScrollTerminal = true;
       }
       ImGuiSameLine();

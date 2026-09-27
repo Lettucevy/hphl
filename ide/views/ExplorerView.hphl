@@ -6,37 +6,29 @@ import ide.viewmodels.IdeViewModel;
 public class ExplorerView {
   public ExplorerView() {}
 
-  public void RenderFileItem(IdeViewModel vm, string fullPath, string displayName, int idx, string activePath, list<string> folders) {
-    string icon = ICON_FILE();
-    if (ends_with(fullPath, ".hphl")) {
-      icon = ICON_FILE_CODE();
-    } else if (ends_with(fullPath, ".s") || ends_with(fullPath, ".ll")) {
-      icon = ICON_CPU();
-    } else if (ends_with(fullPath, ".hpkg") || ends_with(fullPath, ".json") || ends_with(fullPath, ".toml")) {
-      icon = ICON_PACKAGE();
-    }
-
+  public void RenderFileItem(IdeViewModel vm, string fullPath, string itemLabel, string ctxId, string activePath, list<string> folders) {
+    // itemLabel e ctxId vêm pré-construídos do cache (zero concat por frame).
     bool isSelected = (activePath == fullPath);
-    if (ImGuiSelectable(icon + " " + displayName + "##File_" + toString(idx), isSelected)) {
+    if (ImGuiSelectable(itemLabel, isSelected)) {
       vm.OpenFile(fullPath);
     }
 
     // Menu de Contexto
-    if (ImGuiBeginPopupContextItem("ItemCtx##" + toString(idx))) {
+    if (ImGuiBeginPopupContextItem(ctxId)) {
       if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
         vm.OpenFile(fullPath);
       }
-      if (ImGuiMenuItem("Revelar no Explorador de Arquivos")) {
+      if (ImGuiMenuItem(vm.i18n.T("ctx_reveal"))) {
         vm.RevealFile(fullPath);
       }
       ImGuiSeparator();
-      if (ImGuiBeginMenu("Mover Arquivo para...")) {
-        if (ImGuiMenuItem("Raiz do Projeto (.)")) {
+      if (ImGuiBeginMenu(vm.i18n.T("ctx_move_to"))) {
+        if (ImGuiMenuItem(vm.i18n.T("ctx_move_root"))) {
           vm.MoveFileToFolder(fullPath, vm.project.rootPath);
         }
         for (int k = 0; k < folders.Length; k++) {
           string fld = folders[k];
-          if (ImGuiMenuItem(ICON_FOLDER() + " " + fld)) {
+          if (ImGuiMenuItem(vm.iconFolder + " " + fld)) {
             string targetDir = vm.project.rootPath == "." ? fld : (vm.project.rootPath + "\\" + fld);
             vm.MoveFileToFolder(fullPath, targetDir);
           }
@@ -47,7 +39,7 @@ public class ExplorerView {
       if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
         vm.fileService.Delete(fullPath);
         vm.RefreshProjectFiles();
-        vm.statusMessage = "Arquivo excluído: " + fullPath;
+        vm.statusMessage = vm.i18n.T("st_file_deleted_a") + fullPath;
       }
       ImGuiEndPopup();
     }
@@ -57,20 +49,20 @@ public class ExplorerView {
     bool expOpen = ImGuiBegin(vm.i18n.T("pnl_explorer") + "###HphlExplorerWindow");
     if (expOpen) {
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(ICON_FOLDER() + " " + vm.project.name);
+      ImGuiText(vm.iconFolder + " " + vm.project.name);
       ImGuiPopTextColor();
       ImGuiTextDisabled(vm.project.rootPath);
       ImGuiSeparator();
 
-      if (ImGuiSmallButton(ICON_FOLDER_ADD() + " " + vm.i18n.T("btn_folder"))) {
+      if (ImGuiSmallButton(vm.iconFolder + " " + vm.i18n.T("btn_folder"))) {
         string sel = ImGuiOpenFolderDialog();
         if (str_len(sel) > 0) {
           vm.SetProjectRoot(sel);
         }
       }
-      ImGuiSetTooltip("Escolher Pasta do Projeto no Windows Explorer");
+      ImGuiSetTooltip(vm.i18n.T("tip_open_folder"));
       ImGuiSameLine();
-      if (ImGuiSmallButton(ICON_FILE_ADD() + " " + vm.i18n.T("btn_file"))) {
+      if (ImGuiSmallButton(vm.iconFile + " " + vm.i18n.T("btn_file"))) {
         vm.NewFile();
       }
       ImGuiSameLine();
@@ -85,7 +77,7 @@ public class ExplorerView {
           ImGuiSpacing();
           ImGuiTextDisabled(vm.i18n.T("lbl_no_files_found"));
           ImGuiSpacing();
-          if (ImGuiButton(ICON_FILE_ADD() + " " + vm.i18n.T("act_new_file"), 160.0, 26.0)) {
+          if (ImGuiButton(vm.iconFile + " " + vm.i18n.T("act_new_file"), 160.0, 26.0)) {
             vm.NewFile();
           }
         } else {
@@ -94,93 +86,31 @@ public class ExplorerView {
             activePath = vm.tabs[vm.activeTab].filePath;
           }
 
-          // Agrupar arquivos por diretório
-          list<string> folders;
-          list<int> rootFiles;
+          // Agrupamento via cache no ViewModel: calculado 1x quando a lista
+          // de arquivos muda; por frame usa direto os campos (sem alias
+          // local de lista, sem char_at por caractere).
+          vm.EnsureExplorerCache();
 
-          for (int i = 0; i < vm.project.files.Length; i++) {
-            string f = vm.project.files[i];
-            string rel = f;
-            if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
-              int pLen = str_len(vm.project.rootPath) + 1;
-              rel = sub_str(f, pLen, str_len(f) - pLen);
-            } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
-              rel = sub_str(f, 2, str_len(f) - 2);
-            }
-
-            int lastSlash = -1;
-            for (int j = 0; j < str_len(rel); j++) {
-              string ch = char_at(rel, j);
-              if (ch == "\\" || ch == "/") {
-                lastSlash = j;
-              }
-            }
-
-            if (lastSlash < 0) {
-              rootFiles.Add(i);
-            } else {
-              string fld = sub_str(rel, 0, lastSlash);
-              bool exists = false;
-              for (int k = 0; k < folders.Length; k++) {
-                if (folders[k] == fld) {
-                  exists = true;
-                  break;
-                }
-              }
-              if (!exists) {
-                folders.Add(fld);
-              }
-            }
-          }
-
-          // Renderizar Pastas em nós colapsáveis (Tree-View)
-          for (int fIdx = 0; fIdx < folders.Length; fIdx++) {
-            string fldName = folders[fIdx];
+          // Renderizar Pastas em nós colapsáveis (Tree-View).
+          // Zero construção de strings por frame: pastas, nomes e pertinência
+          // vêm das listas paralelas do cache (mesma ordem de project.files).
+          for (int fIdx = 0; fIdx < vm.explorerFolders.Length; fIdx++) {
+            string fldName = vm.explorerFolders[fIdx];
             // 32 = ImGuiTreeNodeFlags_DefaultOpen
-            bool nodeOpen = ImGuiTreeNodeEx(ICON_FOLDER() + " " + fldName + "##Dir_" + fldName, 32);
+            bool nodeOpen = ImGuiTreeNodeEx(vm.iconFolder + " " + fldName + "##Dir_" + fldName, 32);
             if (nodeOpen) {
               for (int i = 0; i < vm.project.files.Length; i++) {
-                string f = vm.project.files[i];
-                string rel = f;
-                if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
-                  int pLen = str_len(vm.project.rootPath) + 1;
-                  rel = sub_str(f, pLen, str_len(f) - pLen);
-                } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
-                  rel = sub_str(f, 2, str_len(f) - 2);
-                }
-
-                int lastSlash = -1;
-                for (int j = 0; j < str_len(rel); j++) {
-                  string ch = char_at(rel, j);
-                  if (ch == "\\" || ch == "/") {
-                    lastSlash = j;
-                  }
-                }
-
-                if (lastSlash >= 0) {
-                  string curFld = sub_str(rel, 0, lastSlash);
-                  if (curFld == fldName) {
-                    string fileName = sub_str(rel, lastSlash + 1, str_len(rel) - (lastSlash + 1));
-                    this.RenderFileItem(vm, f, fileName, i, activePath, folders);
-                  }
+                if (vm.explorerItemFolder[i] == fldName) {
+                  this.RenderFileItem(vm, vm.project.files[i], vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
                 }
               }
               ImGuiTreePop();
             }
           }
 
-          // Renderizar Arquivos na Raiz
-          for (int r = 0; r < rootFiles.Length; r++) {
-            int i = rootFiles[r];
-            string f = vm.project.files[i];
-            string rel = f;
-            if (starts_with(f, vm.project.rootPath + "/") || starts_with(f, vm.project.rootPath + "\\")) {
-              int pLen = str_len(vm.project.rootPath) + 1;
-              rel = sub_str(f, pLen, str_len(f) - pLen);
-            } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
-              rel = sub_str(f, 2, str_len(f) - 2);
-            }
-            this.RenderFileItem(vm, f, rel, i, activePath, folders);
+          // Renderizar Arquivos na Raiz (labels pré-construídos em cache)
+          for (int r = 0; r < vm.explorerRootFiles.Length; r++) {
+            this.RenderFileItem(vm, vm.explorerRootFiles[r], vm.explorerRootLabels[r], vm.explorerRootCtx[r], activePath, vm.explorerFolders);
           }
         }
       }

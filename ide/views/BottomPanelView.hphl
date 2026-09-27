@@ -15,38 +15,38 @@ public class BottomPanelView {
     bool pnlOpen = ImGuiBegin(vm.i18n.T("pnl_terminal") + "###HphlBottomPanelWindow");
     if (pnlOpen) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
-        string termTitle = ICON_TERMINAL() + " " + vm.i18n.T("pnl_terminal") + "###BottomTabTerm";
+        string termTitle = vm.iconTerminal + " " + vm.i18n.T("pnl_terminal") + "###BottomTabTerm";
         if (Hphl_igBeginTabItem(termTitle, null, 0)) {
           vm.bottomTab = 0;
           Hphl_igEndTabItem();
         }
 
-        string probTitle = ICON_ERROR() + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")###BottomTabProb";
+        string probTitle = vm.iconError + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")###BottomTabProb";
         if (Hphl_igBeginTabItem(probTitle, null, 0)) {
           vm.bottomTab = 1;
           Hphl_igEndTabItem();
         }
 
-        string debugTitle = ICON_BUG() + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")###BottomTabDbg";
+        string debugTitle = vm.iconBug + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")###BottomTabDbg";
         if (Hphl_igBeginTabItem(debugTitle, null, 0)) {
           vm.bottomTab = 2;
           Hphl_igEndTabItem();
         }
 
         int gitCount = vm.git.modifiedFiles.Length + vm.git.untrackedFiles.Length + vm.git.stagedFiles.Length;
-        string gitTitle = ICON_GIT() + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")###BottomTabGit";
+        string gitTitle = vm.iconGit + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")###BottomTabGit";
         if (Hphl_igBeginTabItem(gitTitle, null, 0)) {
           vm.bottomTab = 3;
           Hphl_igEndTabItem();
         }
 
-        string testTitle = ICON_CHECK() + " Testes (" + toString(vm.testFiles.Length) + ")###BottomTabTest";
+        string testTitle = vm.iconCheck + " Testes (" + toString(vm.testFiles.Length) + ")###BottomTabTest";
         if (Hphl_igBeginTabItem(testTitle, null, 0)) {
           vm.bottomTab = 4;
           Hphl_igEndTabItem();
         }
 
-        string profTitle = ICON_CPU() + " Profiler###BottomTabProf";
+        string profTitle = vm.iconCpu + " Profiler###BottomTabProf";
         if (Hphl_igBeginTabItem(profTitle, null, 0)) {
           vm.bottomTab = 5;
           Hphl_igEndTabItem();
@@ -67,14 +67,20 @@ public class BottomPanelView {
           vm.RunExternal();
         }
         ImGuiSameLine();
-        ImGuiTextDisabled("● Auto-Scroll Ativo");
+        ImGuiTextDisabled(vm.i18n.T("lbl_autoscroll"));
         ImGuiSameLine();
         ImGuiTextDisabled(vm.i18n.T("lbl_lines") + ": " + toString(vm.consoleOutput.Length));
         ImGuiSeparator();
 
         bool termChild = ImGuiBeginChild("TerminalScrollArea", 0.0, 0.0, false);
         if (termChild) {
-          for (int i = 0; i < vm.consoleOutput.Length; i++) {
+          // Janela deslizante: renderiza no máximo as últimas 250 linhas.
+          // Antes: percorria + concatenava IDs para TODAS as linhas a 60 FPS.
+          int startLine = 0;
+          if (vm.consoleOutput.Length > 250) {
+            startLine = vm.consoleOutput.Length - 250;
+          }
+          for (int i = startLine; i < vm.consoleOutput.Length; i++) {
             string line = vm.consoleOutput[i];
             bool hasLoc = (index_of(line, ".hphl:") >= 0) || (index_of(line, ".s:") >= 0) || (index_of(line, ".ll:") >= 0);
             if (hasLoc) {
@@ -84,11 +90,14 @@ public class BottomPanelView {
               ImGuiSameLine();
             }
 
-            if (starts_with(line, "[Erro]") || index_of(line, "error:") >= 0) {
+            bool isErrLine = starts_with(line, "[Erro]") || starts_with(line, "[Error]") || index_of(line, "error:") >= 0;
+            bool isOkLine = starts_with(line, "[Sucesso]") || starts_with(line, "[Success]") || starts_with(line, "[Éxito]") || starts_with(line, "  [PASS]");
+            bool isWarnLine = starts_with(line, "[Aviso]") || starts_with(line, "[Warning]") || index_of(line, "warning:") >= 0;
+            if (isErrLine) {
               ImGuiTextColored(1.0, 0.35, 0.35, 1.0, line);
-            } else if (starts_with(line, "[Sucesso]") || starts_with(line, "  [PASS]")) {
+            } else if (isOkLine) {
               ImGuiTextColored(0.3, 0.9, 0.4, 1.0, line);
-            } else if (starts_with(line, "[Aviso]") || index_of(line, "warning:") >= 0) {
+            } else if (isWarnLine) {
               ImGuiTextColored(0.95, 0.85, 0.25, 1.0, line);
             } else if (starts_with(line, ">") || starts_with(line, "===")) {
               ImGuiTextColored(0.4, 0.8, 1.0, 1.0, line);
@@ -133,29 +142,29 @@ public class BottomPanelView {
         }
       } else if (vm.bottomTab == 2) {
         // Tab 2: Depurador DAP Completo
-        ImGuiTextColored(0.95, 0.6, 0.2, 1.0, ICON_BUG() + " DEPURADOR HP-HL (DAP)");
+        ImGuiTextColored(0.95, 0.6, 0.2, 1.0, vm.iconBug + " " + vm.i18n.T("dbg_title"));
         ImGuiSameLine();
-        if (ImGuiSmallButton("Continuar [F5]")) {
+        if (ImGuiSmallButton(vm.i18n.T("dbg_continue"))) {
           vm.RunProject();
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Passo a Passo [F10]")) {
-          vm.statusMessage = "Depurador: Step Over executado.";
+        if (ImGuiSmallButton(vm.i18n.T("dbg_step_over"))) {
+          vm.statusMessage = vm.i18n.T("dbg_step_over");
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Entrar [F11]")) {
-          vm.statusMessage = "Depurador: Step Into executado.";
+        if (ImGuiSmallButton(vm.i18n.T("dbg_step_into"))) {
+          vm.statusMessage = vm.i18n.T("dbg_step_into");
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Sair [Shift+F11]")) {
-          vm.statusMessage = "Depurador: Step Out executado.";
+        if (ImGuiSmallButton(vm.i18n.T("dbg_step_out"))) {
+          vm.statusMessage = vm.i18n.T("dbg_step_out");
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Alternar BP [F9]")) {
+        if (ImGuiSmallButton(vm.i18n.T("dbg_toggle_bp"))) {
           vm.ToggleActiveBreakpoint();
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton("Limpar BPs")) {
+        if (ImGuiSmallButton(vm.i18n.T("dbg_clear_bps"))) {
           list<string> emptyBp;
           vm.debug.breakpoints = emptyBp;
         }
@@ -165,13 +174,13 @@ public class BottomPanelView {
         bool dbgChild = ImGuiBeginChild("DapPanelsScroll", 0.0, 0.0, false);
         if (dbgChild) {
           // Seção 1: Pilha de Chamadas (Call Stack) e Threads
-          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● Pilha de Chamadas (Call Stack):");
+          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("dbg_callstack"));
           for (int c = 0; c < vm.debug.callStack.Length; c++) {
             ImGuiText("  #" + toString(c) + " " + vm.debug.callStack[c]);
           }
 
           ImGuiSpacing();
-          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● Threads Ativas:");
+          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("dbg_threads"));
           for (int th = 0; th < vm.debug.threads.Length; th++) {
             ImGuiText("  " + vm.debug.threads[th]);
           }
@@ -179,13 +188,13 @@ public class BottomPanelView {
           ImGuiSeparator();
 
           // Seção 2: Variáveis Locais e Globais
-          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Variáveis Locais:");
+          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, vm.i18n.T("dbg_locals"));
           for (int lv = 0; lv < vm.debug.localVariables.Length; lv++) {
             ImGuiText("  " + vm.debug.localVariables[lv]);
           }
 
           ImGuiSpacing();
-          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Variáveis Globais:");
+          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, vm.i18n.T("dbg_globals"));
           for (int gv = 0; gv < vm.debug.globalVariables.Length; gv++) {
             ImGuiText("  " + vm.debug.globalVariables[gv]);
           }
@@ -193,10 +202,10 @@ public class BottomPanelView {
           ImGuiSeparator();
 
           // Seção 3: Expressões Vigiadas (Watch Expressions)
-          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Expressões Vigiadas (Watch):");
-          ImGuiInputTextWithHint("##NewWatchExpr", "Digite uma expressão (ex: counter + 1)...", 12);
+          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("dbg_watch"));
+          ImGuiInputTextWithHint("##NewWatchExpr", vm.i18n.T("dbg_watch_hint"), 12);
           ImGuiSameLine();
-          if (ImGuiSmallButton("+ Adicionar")) {
+          if (ImGuiSmallButton(vm.i18n.T("btn_add_watch"))) {
             string wExpr = ImGuiGetInputText(12);
             if (str_len(wExpr) > 0) {
               vm.debug.AddWatch(wExpr);
@@ -233,23 +242,23 @@ public class BottomPanelView {
         if (!vm.git.isRepo) {
           ImGuiSpacing();
           ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
-          ImGuiText(ICON_GIT() + " " + vm.i18n.T("lbl_git_panel"));
+          ImGuiText(vm.iconGit + " " + vm.i18n.T("lbl_git_panel"));
           ImGuiPopTextColor();
           ImGuiSeparator();
           ImGuiSpacing();
           ImGuiTextDisabled(vm.i18n.T("lbl_git_not_init"));
           ImGuiSpacing();
-          if (ImGuiButton(ICON_GIT() + " " + vm.i18n.T("btn_git_init"), 240.0, 30.0)) {
+          if (ImGuiButton(vm.iconGit + " " + vm.i18n.T("btn_git_init"), 240.0, 30.0)) {
             vm.InitGitRepo();
           }
         } else {
           ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
-          ImGuiText(ICON_GIT() + " " + vm.i18n.T("lbl_git_panel") + " — " + vm.i18n.T("lbl_git_branch") + " " + vm.git.branch);
+          ImGuiText(vm.iconGit + " " + vm.i18n.T("lbl_git_panel") + " — " + vm.i18n.T("lbl_git_branch") + " " + vm.git.branch);
           ImGuiPopTextColor();
           ImGuiSameLine();
-          if (ImGuiSmallButton(ICON_REFRESH() + " " + vm.i18n.T("btn_refresh_status"))) {
+          if (ImGuiSmallButton(vm.iconRefresh + " " + vm.i18n.T("btn_refresh_status"))) {
             vm.RefreshProjectFiles();
-            vm.statusMessage = "Status do Git atualizado.";
+            vm.statusMessage = vm.i18n.T("st_git_status");
           }
           ImGuiSeparator();
 
@@ -260,7 +269,7 @@ public class BottomPanelView {
               string mf = vm.git.modifiedFiles[m];
               ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
               if (ImGuiSelectable("  [M] " + mf + "##git_m_" + toString(m), false)) {
-                string openPath = vm.project.rootPath == "." ? mf : (vm.project.rootPath + "\\" + mf);
+                string openPath = vm.project.rootPath == "." ? mf : Path.Join(vm.project.rootPath, mf);
                 vm.OpenFile(openPath);
               }
               ImGuiPopTextColor();
@@ -272,7 +281,7 @@ public class BottomPanelView {
               string uf = vm.git.untrackedFiles[u];
               ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
               if (ImGuiSelectable("  [?] " + uf + "##git_u_" + toString(u), false)) {
-                string openPath = vm.project.rootPath == "." ? uf : (vm.project.rootPath + "\\" + uf);
+                string openPath = vm.project.rootPath == "." ? uf : Path.Join(vm.project.rootPath, uf);
                 vm.OpenFile(openPath);
               }
               ImGuiPopTextColor();
@@ -294,24 +303,24 @@ public class BottomPanelView {
         }
       } else if (vm.bottomTab == 4) {
         // Tab 4: Execução & Criação de Testes
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, ICON_CHECK() + " EXECUTOR DE TESTES HP-HL");
+        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.iconCheck + " " + vm.i18n.T("test_title"));
         ImGuiSameLine();
-        if (ImGuiButton("▶ Executar Todos os Testes", 180.0, 26.0)) {
+        if (ImGuiButton(vm.i18n.T("btn_run_tests"), 180.0, 26.0)) {
           vm.RunAllTests();
         }
         ImGuiSameLine();
-        if (ImGuiButton("+ Novo Teste Unitário", 170.0, 26.0)) {
+        if (ImGuiButton(vm.i18n.T("btn_new_test"), 170.0, 26.0)) {
           vm.CreateNewTest("suite_test");
         }
         ImGuiSameLine();
-        if (ImGuiSmallButton(ICON_REFRESH() + " Atualizar")) {
+        if (ImGuiSmallButton(vm.iconRefresh + vm.i18n.T("btn_refresh_tests"))) {
           vm.ScanTests();
         }
 
         ImGuiSeparator();
 
         if (vm.testResults.Length > 0) {
-          string statText = "Resultados: " + toString(vm.testPassCount) + " passaram, " + toString(vm.testFailCount) + " falharam de " + toString(vm.testResults.Length) + " testes.";
+          string statText = vm.i18n.T("lbl_res_a") + toString(vm.testPassCount) + vm.i18n.T("lbl_res_b") + toString(vm.testFailCount) + vm.i18n.T("lbl_res_c") + toString(vm.testResults.Length) + vm.i18n.T("lbl_res_d");
           if (vm.testFailCount == 0) {
             ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● " + statText);
           } else {
@@ -324,12 +333,13 @@ public class BottomPanelView {
         if (testChild) {
           if (vm.testFiles.Length == 0) {
             ImGuiSpacing();
-            ImGuiTextDisabled("Nenhum arquivo de teste encontrado. Clique em '+ Novo Teste Unitário' para criar.");
+            ImGuiTextDisabled(vm.i18n.T("lbl_no_tests_a") + vm.i18n.T("btn_new_test") + vm.i18n.T("lbl_no_tests_b"));
           } else {
-            ImGuiText("Arquivos de Teste Detectados (" + toString(vm.testFiles.Length) + "):");
+            ImGuiText(vm.i18n.T("lbl_test_files_a") + toString(vm.testFiles.Length) + vm.i18n.T("lbl_test_files_b"));
+            string testIcon = vm.iconCheck;
             for (int t = 0; t < vm.testFiles.Length; t++) {
               string tf = vm.testFiles[t];
-              if (ImGuiSelectable(ICON_CHECK() + " " + tf + "##tf_" + toString(t), false)) {
+              if (ImGuiSelectable(testIcon + " " + tf + "##tf_" + toString(t), false)) {
                 vm.OpenFile(tf);
               }
             }
@@ -337,7 +347,7 @@ public class BottomPanelView {
             if (vm.testResults.Length > 0) {
               ImGuiSpacing();
               ImGuiSeparator();
-              ImGuiText("Log de Execução dos Testes:");
+              ImGuiText(vm.i18n.T("lbl_test_log"));
               for (int r = 0; r < vm.testResults.Length; r++) {
                 string res = vm.testResults[r];
                 if (starts_with(res, "[PASS]")) {
@@ -352,23 +362,23 @@ public class BottomPanelView {
         ImGuiEndChild();
       } else if (vm.bottomTab == 5) {
         // Tab 5: Profiler de Processo Alvo (Estilo Visual Studio Diagnostics Session)
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, ICON_CPU() + " PROFILER DE PROCESSO (DIAGNOSTICS SESSION)");
+        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.iconCpu + " " + vm.i18n.T("prof_title"));
         ImGuiSameLine();
         if (vm.isProfilingActive) {
           ImGuiPushTextColor(1.0, 0.4, 0.4, 1.0);
-          if (ImGuiButton("⏹ Parar Processo", 150.0, 26.0)) {
+          if (ImGuiButton(vm.i18n.T("btn_prof_stop"), 150.0, 26.0)) {
             vm.StopTargetProgram();
           }
           ImGuiPopTextColor();
         } else {
-          if (ImGuiButton("▶ Iniciar Profiler [F5]", 180.0, 26.0)) {
+          if (ImGuiButton(vm.i18n.T("btn_prof_start"), 180.0, 26.0)) {
             vm.RunProject();
           }
         }
 
         if (vm.targetProcessElapsedMs > 0) {
           ImGuiSameLine();
-          if (ImGuiButton("+ Snapshot de Memória", 170.0, 26.0)) {
+          if (ImGuiButton(vm.i18n.T("btn_prof_snap"), 170.0, 26.0)) {
             vm.TakeMemorySnapshot();
           }
         }
@@ -380,38 +390,38 @@ public class BottomPanelView {
           if (!vm.isProfilingActive && vm.targetProcessElapsedMs == 0) {
             ImGuiSpacing();
             ImGuiPushTextColor(0.95, 0.8, 0.3, 1.0);
-            ImGuiText("● Nenhum processo alvo em execução no momento.");
+            ImGuiText(vm.i18n.T("prof_idle"));
             ImGuiPopTextColor();
             ImGuiSpacing();
-            ImGuiTextDisabled("O Profiler do HP-HL IDE monitora exclusivamente o processo executado do seu programa (output_run.exe).");
-            ImGuiTextDisabled("Ele captura tempo de CPU, alocações de memória no Heap do runtime, coletas de lixo do GC e hotspots de código.");
+            ImGuiTextDisabled(vm.i18n.T("prof_desc"));
+            ImGuiTextDisabled(vm.i18n.T("prof_desc2"));
             ImGuiSpacing();
-            ImGuiText("Pressione F5 ou clique em 'Iniciar Profiler [F5]' acima para compilar e iniciar a amostragem.");
+            ImGuiText(vm.i18n.T("prof_hint_a") + vm.i18n.T("btn_prof_start") + vm.i18n.T("prof_hint_b"));
           } else {
             // Processo Alvo em Execução ou com Dados Coletados
             if (vm.isProfilingActive) {
-              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + " - ATIVO)");
-              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "  Estado da Sessão:                  Executando (Monitoramento em Tempo Real)");
+              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("prof_target_a") + toString(vm.targetProcessPid) + vm.i18n.T("prof_target_on"));
+              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("prof_state_run"));
             } else {
-              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● Processo Alvo: output_run.exe (PID: " + toString(vm.targetProcessPid) + ")");
-              ImGuiText("  Estado da Sessão:                  Execução Concluída (Amostragem Finalizada)");
+              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("prof_target_a") + toString(vm.targetProcessPid) + vm.i18n.T("prof_target_off"));
+              ImGuiText(vm.i18n.T("prof_state_done"));
             }
-            ImGuiText("  Tempo Total de CPU do Programa:    " + toString(vm.targetProcessElapsedMs) + " ms");
-            ImGuiText("  Memória Alocada no Heap pelo GC:   " + toString(vm.targetProcessMemoryKb) + " KB");
-            ImGuiText("  Coletas de Lixo (Minor/Major GC):  " + toString(vm.targetProcessGcCollections) + " coletas");
-            ImGuiText("  Pressão de Alocação de Memória:    Baixa (Estável)");
+            ImGuiText(vm.i18n.T("prof_cpu_a") + toString(vm.targetProcessElapsedMs) + " ms");
+            ImGuiText(vm.i18n.T("prof_mem_a") + toString(vm.targetProcessMemoryKb) + " KB");
+            ImGuiText(vm.i18n.T("prof_gc_a") + toString(vm.targetProcessGcCollections) + vm.i18n.T("prof_gc_b"));
+            ImGuiText(vm.i18n.T("prof_pressure_a") + vm.i18n.T("prof_pressure_low"));
 
             ImGuiSpacing();
             ImGuiSeparator();
-            ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Amostragem de Execução do Programa (Hotspots):");
-            ImGuiText("  Main() - Código do Usuário:        62% da CPU");
-            ImGuiText("  Alocações de Strings e Objetos:    23% da CPU");
-            ImGuiText("  Operações de Console / I/O:        15% da CPU");
+            ImGuiTextColored(0.95, 0.8, 0.3, 1.0, vm.i18n.T("prof_hotspots"));
+            ImGuiText(vm.i18n.T("prof_hot_main"));
+            ImGuiText(vm.i18n.T("prof_hot_alloc"));
+            ImGuiText(vm.i18n.T("prof_hot_io"));
 
             if (vm.targetProcessSnapshots.Length > 0) {
               ImGuiSpacing();
               ImGuiSeparator();
-              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "● Instantâneos de Memória (Snapshots):");
+              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("prof_snaps"));
               for (int s = 0; s < vm.targetProcessSnapshots.Length; s++) {
                 ImGuiText("  " + vm.targetProcessSnapshots[s]);
               }

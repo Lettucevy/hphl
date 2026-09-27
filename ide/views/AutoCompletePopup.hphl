@@ -75,9 +75,13 @@ public class AutoCompletePopup {
         win.input.scrollDelta = 0.0;
       }
 
-      // Cabeçalho elegante
+      // Cabeçalho elegante (ícones do cache, 1x por frame)
+      string acIconFile = vm.iconFileCode;
+      string acIconCpu = vm.iconCpu;
+      string acIconHammer = vm.iconHammer;
+      string acIconCheck = vm.iconCheck;
       ImGuiPushTextColor(0.55, 0.78, 1.0, 1.0);
-      ImGuiText(ICON_FILE_CODE() + " Sugestões: '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
+      ImGuiText(acIconFile + " " + vm.i18n.T("ac_suggest") + ": '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
       ImGuiPopTextColor();
       ImGuiSeparator();
 
@@ -86,17 +90,17 @@ public class AutoCompletePopup {
       if (listOpen) {
         for (int i = 0; i < vm.matchingKeywords.Length; i++) {
           string word = vm.matchingKeywords[i];
-          string iconStr = ICON_FILE_CODE();
+          string iconStr = acIconFile;
           string badge = "kw";
 
           if (word == "int" || word == "double" || word == "string" || word == "bool" || word == "void" || word == "list" || word == "map" || word == "ptr") {
-            iconStr = ICON_CPU();
+            iconStr = acIconCpu;
             badge = "type";
           } else if (word == "print" || word == "println" || word == "mem_alloc" || word == "mem_free" || word == "str_len" || word == "sub_str" || word == "char_at" || word == "ord" || word == "chr" || word == "toString" || starts_with(word, "ImGui") || starts_with(word, "Hphl")) {
-            iconStr = ICON_HAMMER();
+            iconStr = acIconHammer;
             badge = "fn";
           } else if (word == "true" || word == "false" || word == "null") {
-            iconStr = ICON_CHECK();
+            iconStr = acIconCheck;
             badge = "val";
           }
 

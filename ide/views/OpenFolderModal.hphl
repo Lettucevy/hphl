@@ -24,14 +24,14 @@ public class OpenFolderModal {
       }
 
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(ICON_FOLDER() + " " + vm.i18n.T("modal_open_folder"));
+      ImGuiText(vm.iconFolder + " " + vm.i18n.T("modal_open_folder"));
       ImGuiPopTextColor();
-      ImGuiTextDisabled("Selecione visualmente uma pasta no Windows Explorer ou digite o caminho.");
+      ImGuiTextDisabled(vm.i18n.T("lbl_pick_folder_desc"));
       ImGuiSeparator();
 
       // Botão nativo do Windows Explorer para escolher pasta com 1 clique
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton(ICON_FOLDER() + " Escolher Pasta no Windows Explorer...", 360.0, 32.0)) {
+      if (ImGuiButton(vm.iconFolder + " " + vm.i18n.T("btn_pick_folder"), 360.0, 32.0)) {
         string sel = ImGuiOpenFolderDialog();
         if (str_len(sel) > 0) {
           vm.SetProjectRoot(sel);
@@ -39,7 +39,7 @@ public class OpenFolderModal {
         }
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip("Abre a janela nativa do Windows Explorer para navegar e selecionar pastas graficamente");
+      ImGuiSetTooltip(vm.i18n.T("tip_pick_folder"));
 
       ImGuiSeparator();
       ImGuiText(vm.i18n.T("lbl_folder_path"));
@@ -47,7 +47,7 @@ public class OpenFolderModal {
 
       ImGuiSeparator();
       ImGuiText(vm.i18n.T("lbl_quick_folders"));
-      if (ImGuiSmallButton("Raiz Atual (.)")) {
+      if (ImGuiSmallButton(vm.i18n.T("btn_folder_quick_root"))) {
         ImGuiSetInputText(5, ".");
       }
       ImGuiSameLine();

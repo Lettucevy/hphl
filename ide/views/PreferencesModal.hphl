@@ -64,24 +64,24 @@ public class PreferencesModal {
       ImGuiSeparator();
 
       // Seção 3: Editor de Código & Fontes
-      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Editor & Tipografia:");
-      ImGuiText("Tamanho da Tabulação (Tab Size):");
-      if (ImGuiRadioButton("2 Espaços", vm.preferences.tabSize == 2)) {
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_editor"));
+      ImGuiText(vm.i18n.T("pref_tabsize"));
+      if (ImGuiRadioButton("2 " + vm.i18n.T("pref_spaces"), vm.preferences.tabSize == 2)) {
         vm.preferences.tabSize = 2;
         vm.SavePreferences();
       }
       ImGuiSameLine();
-      if (ImGuiRadioButton("4 Espaços", vm.preferences.tabSize == 4)) {
+      if (ImGuiRadioButton("4 " + vm.i18n.T("pref_spaces"), vm.preferences.tabSize == 4)) {
         vm.preferences.tabSize = 4;
         vm.SavePreferences();
       }
       ImGuiSameLine();
-      if (ImGuiRadioButton("8 Espaços", vm.preferences.tabSize == 8)) {
+      if (ImGuiRadioButton("8 " + vm.i18n.T("pref_spaces"), vm.preferences.tabSize == 8)) {
         vm.preferences.tabSize = 8;
         vm.SavePreferences();
       }
 
-      ImGuiText("Tamanho da Fonte (Font Size):");
+      ImGuiText(vm.i18n.T("pref_fontsize"));
       if (ImGuiRadioButton("14px", vm.preferences.fontSize == 14)) {
         vm.preferences.fontSize = 14;
         vm.SavePreferences();
@@ -111,7 +111,7 @@ public class PreferencesModal {
         vm.project.backend = "llvm";
       }
       ImGuiSameLine();
-      if (ImGuiRadioButton("x64 Nativo", vm.project.backend == "x64")) {
+      if (ImGuiRadioButton(vm.i18n.T("lbl_backend_native"), vm.project.backend == "x64")) {
         vm.project.backend = "x64";
       }
 
@@ -127,15 +127,15 @@ public class PreferencesModal {
       ImGuiSeparator();
 
       // Seção 5: Atalhos de Teclado Ativos (Hotkeys)
-      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Atalhos de Teclado (Hotkeys Ativas):");
-      ImGuiTextDisabled("  F5: Executar Projeto        | F7: Compilar Projeto (AOT)");
-      ImGuiTextDisabled("  Ctrl+F5: Console Externo    | F9: Alternar Breakpoint");
-      ImGuiTextDisabled("  Ctrl+S: Salvar Arquivo      | Ctrl+F: Localizar no Arquivo");
-      ImGuiTextDisabled("  Ctrl+H: Localizar/Substituir| Ctrl+\\: Dividir Editor");
-      ImGuiTextDisabled("  Ctrl+Shift+P: Comandos      | Ctrl+Shift+F: Busca Global");
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_hotkeys"));
+      ImGuiTextDisabled(vm.i18n.T("hk_row1"));
+      ImGuiTextDisabled(vm.i18n.T("hk_row2"));
+      ImGuiTextDisabled(vm.i18n.T("hk_row3"));
+      ImGuiTextDisabled(vm.i18n.T("hk_row4"));
+      ImGuiTextDisabled(vm.i18n.T("hk_row5"));
 
       ImGuiSeparator();
-      if (ImGuiButton("Salvar Preferências", 160.0, 28.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_save_prefs"), 160.0, 28.0)) {
         vm.SavePreferences();
         closePref = true;
       }

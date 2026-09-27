@@ -16,9 +16,9 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+O")) {
           vm.BrowseAndOpenFolder();
         }
-        if (ImGuiBeginMenu("Abrir Recente")) {
+        if (ImGuiBeginMenu(vm.i18n.T("menu_open_recent"))) {
           if (vm.preferences.recentProjects.Length == 0) {
-            ImGuiMenuItemDisabled("Nenhum projeto recente");
+            ImGuiMenuItemDisabled(vm.i18n.T("recent_empty"));
           } else {
             for (int r = 0; r < vm.preferences.recentProjects.Length; r++) {
               string rp = vm.preferences.recentProjects[r];
@@ -27,7 +27,7 @@ public class MenuView {
               }
             }
             ImGuiSeparator();
-            if (ImGuiMenuItem("Limpar Histórico Recente")) {
+            if (ImGuiMenuItem(vm.i18n.T("recent_clear"))) {
               vm.ClearRecentProjects();
             }
           }
@@ -39,7 +39,7 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_save"), "Ctrl+S")) {
           vm.SaveActiveTab();
         }
-        if (ImGuiMenuItemShortcut("Salvar Todos", "Ctrl+Shift+S")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_save_all"), "Ctrl+Shift+S")) {
           vm.SaveAllTabs();
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_close"), "Ctrl+W")) {
@@ -60,27 +60,27 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_cmd_palette"), "Ctrl+Shift+P")) {
           vm.showCommandPalette = true;
         }
-        if (ImGuiMenuItemShortcut("Ir para a Linha...", "Ctrl+G")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_goto_line"), "Ctrl+G")) {
           vm.OpenGoToLineModal();
         }
-        if (ImGuiMenuItemShortcut("Sugestões de Código (IntelliSense)", "Ctrl+Espaço")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_autocomplete"), vm.i18n.T("sc_space"))) {
           vm.TriggerAutoComplete();
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_find"), "Ctrl+F")) {
           vm.OpenFindBar();
         }
-        if (ImGuiMenuItemShortcut("Substituir no Arquivo...", "Ctrl+H")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_replace"), "Ctrl+H")) {
           vm.OpenReplaceBar();
         }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_global_find"), "Ctrl+Shift+F")) {
           vm.showGlobalSearch = true;
         }
         ImGuiSeparator();
-        if (ImGuiMenuItemShortcut("Dividir Editor (Lado a Lado)", "Ctrl+\\")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_split"), "Ctrl+\\")) {
           vm.ToggleSplitView();
         }
         ImGuiSeparator();
-        if (ImGuiMenuItemShortcut("Formatar Documento", "Shift+Alt+F")) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_format"), "Shift+Alt+F")) {
           vm.FormatActiveDocument();
         }
         ImGuiSeparator();
@@ -112,11 +112,11 @@ public class MenuView {
           vm.ToggleActiveBreakpoint();
         }
         ImGuiSeparator();
-        if (ImGuiMenuItem("Executar Testes do Projeto")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_run_tests"))) {
           vm.bottomTab = 4;
           vm.RunAllTests();
         }
-        if (ImGuiMenuItem("Profiler de Processo")) {
+        if (ImGuiMenuItem(vm.i18n.T("act_profiler"))) {
           vm.bottomTab = 5;
         }
         ImGuiSeparator();
@@ -145,12 +145,12 @@ public class MenuView {
         string b1 = "Backend: LLVM AOT" + (vm.project.backend == "llvm" ? " [OK]" : "");
         if (ImGuiMenuItem(b1)) {
           vm.project.backend = "llvm";
-          vm.statusMessage = "Backend selecionado: LLVM AOT";
+          vm.statusMessage = vm.i18n.T("st_backend_sel_a") + "LLVM AOT";
         }
         string b2 = "Backend: x64 Nativo" + (vm.project.backend == "x64" ? " [OK]" : "");
         if (ImGuiMenuItem(b2)) {
           vm.project.backend = "x64";
-          vm.statusMessage = "Backend selecionado: x64 Nativo";
+          vm.statusMessage = vm.i18n.T("st_backend_sel_a") + vm.i18n.T("lbl_backend_native");
         }
         ImGuiEndMenu();
       }
@@ -158,21 +158,21 @@ public class MenuView {
       if (ImGuiBeginMenu(vm.i18n.T("menu_window"))) {
         if (ImGuiMenuItem(vm.i18n.T("act_restore_layout"))) {
           Hphl_igResetDockLayout();
-          vm.statusMessage = "Layout restaurado ao padrão de fábrica.";
+          vm.statusMessage = vm.i18n.T("st_layout_reset");
         }
         ImGuiSeparator();
-        if (ImGuiMenuItem("Terminal")) vm.bottomTab = 0;
-        if (ImGuiMenuItem("Problemas")) vm.bottomTab = 1;
-        if (ImGuiMenuItem("Depurador (DAP)")) vm.bottomTab = 2;
-        if (ImGuiMenuItem("Controle de Versão (Git)")) vm.bottomTab = 3;
-        if (ImGuiMenuItem("Testes")) vm.bottomTab = 4;
-        if (ImGuiMenuItem("Profiler")) vm.bottomTab = 5;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_terminal"))) vm.bottomTab = 0;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_problems"))) vm.bottomTab = 1;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_debugger"))) vm.bottomTab = 2;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_git"))) vm.bottomTab = 3;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_tests"))) vm.bottomTab = 4;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_profiler"))) vm.bottomTab = 5;
         ImGuiEndMenu();
       }
 
       if (ImGuiBeginMenu(vm.i18n.T("menu_help"))) {
         if (ImGuiMenuItem(vm.i18n.T("act_about"))) {
-          vm.statusMessage = "HP-HL Studio v3.0 - Compilador e IDE 100% Nativos.";
+          vm.statusMessage = vm.i18n.T("st_about");
         }
         ImGuiEndMenu();
       }

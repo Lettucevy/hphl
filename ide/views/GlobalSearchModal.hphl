@@ -32,21 +32,21 @@ public class GlobalSearchModal {
         vm.searchFocusNeeded = false;
       }
 
-      ImGuiInputTextWithHint("##GlobalFilter", "Digite o termo para pesquisar...", 1);
+      ImGuiInputTextWithHint("##GlobalFilter", vm.i18n.T("pal_hint"), 1);
       string sq = ImGuiGetInputText(1);
 
       ImGuiSameLine();
-      if (ImGuiButton("Buscar", 80.0, 24.0) || ImGuiIsKeyPressed(525, false)) {
+      if (ImGuiButton(vm.i18n.T("btn_search"), 80.0, 24.0) || ImGuiIsKeyPressed(525, false)) {
         vm.PerformGlobalSearch(sq);
       }
 
       ImGuiSeparator();
-      ImGuiText("Resultados da Busca (" + toString(vm.searchResults.Length) + "):");
+      ImGuiText(vm.i18n.T("lbl_search_results_a") + toString(vm.searchResults.Length) + vm.i18n.T("lbl_search_results_b"));
 
       bool resChild = ImGuiBeginChild("GlobalResultsList", 540.0, 260.0, true);
       if (resChild) {
         if (vm.searchResults.Length == 0) {
-          ImGuiTextDisabled("Nenhum resultado encontrado.");
+          ImGuiTextDisabled(vm.i18n.T("lbl_no_results"));
         } else {
           for (int s = 0; s < vm.searchResults.Length; s++) {
             string matchStr = vm.searchResults[s];

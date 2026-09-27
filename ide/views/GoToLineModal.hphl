@@ -9,7 +9,7 @@ public class GoToLineModal {
   public GoToLineModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = "Ir para a Linha###GoToLineModal";
+    string modalId = vm.i18n.T("modal_goto_title") + "###GoToLineModal";
 
     if (vm.showGoToLineModal) {
       ImGuiSetBoolSlot(5, true);
@@ -29,7 +29,7 @@ public class GoToLineModal {
         totalLines = vm.tabs[vm.activeTab].GetTotalLines();
       }
 
-      ImGuiText("Número da Linha (1 a " + toString(totalLines) + "):");
+      ImGuiText(vm.i18n.T("lbl_goto_line_a") + toString(totalLines) + vm.i18n.T("lbl_goto_line_b"));
       ImGuiSeparator();
 
       if (vm.goToLineFocusNeeded) {
@@ -44,7 +44,7 @@ public class GoToLineModal {
       ImGuiSpacing();
       ImGuiSeparator();
 
-      if (ImGuiButton("Ir", 120.0, 26.0) || enterPressed) {
+      if (ImGuiButton(vm.i18n.T("btn_go"), 120.0, 26.0) || enterPressed) {
         string txt = ImGuiGetInputText(12);
         int target = parse_int(txt);
         if (target < 1) target = 1;
@@ -54,7 +54,7 @@ public class GoToLineModal {
       }
 
       ImGuiSameLine();
-      if (ImGuiButton("Cancelar", 100.0, 26.0)) {
+      if (ImGuiButton(vm.i18n.T("btn_cancel"), 100.0, 26.0)) {
         closeModal = true;
       }
 

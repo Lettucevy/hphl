@@ -10,71 +10,71 @@ public class ToolbarView {
     // Flags: 2048 (HorizontalScrollbar) | 32 (NoCollapse)
     bool tbOpen = ImGuiBeginFlags("Barra de Ferramentas###HphlToolbarWindow", 2048 | 32);
     if (tbOpen) {
-      // Grupo 1: Execução, Compilação e Depuração
+      // Grupo 1: Execução, Compilação e Depuração (ícones do cache)
       ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton(ICON_PLAY() + " " + vm.i18n.T("tb_run"), 0.0, 26.0)) {
+      if (ImGuiButton(vm.iconPlay + " " + vm.i18n.T("tb_run"), 0.0, 26.0)) {
         vm.RunProject();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip("Executar Projeto no Terminal Integrado (F5)");
+      ImGuiSetTooltip(vm.i18n.T("tip_run"));
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      if (ImGuiButton(ICON_HAMMER() + " " + vm.i18n.T("tb_compile"), 0.0, 26.0)) {
+      if (ImGuiButton(vm.iconHammer + " " + vm.i18n.T("tb_compile"), 0.0, 26.0)) {
         vm.BuildProject();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip("Compilar Projeto Ativo com hphlc (F7)");
+      ImGuiSetTooltip(vm.i18n.T("tip_compile"));
 
       ImGuiSameLine();
       ImGuiPushTextColor(0.95, 0.6, 0.2, 1.0);
-      if (ImGuiButton(ICON_BUG() + " " + vm.i18n.T("tb_breakpoint"), 0.0, 26.0)) {
+      if (ImGuiButton(vm.iconBug + " " + vm.i18n.T("tb_breakpoint"), 0.0, 26.0)) {
         vm.ToggleActiveBreakpoint();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip("Alternar Breakpoint na Linha do Cursor (F9)");
+      ImGuiSetTooltip(vm.i18n.T("tip_breakpoint"));
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Grupo 2: Backend & Desassembly
       ImGuiSameLine();
-      string bText = ICON_CPU() + " Backend: " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
+      string bText = vm.iconCpu + " Backend: " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
       if (ImGuiButton(bText, 0.0, 26.0)) {
         if (vm.project.backend == "llvm") vm.project.backend = "x64";
         else vm.project.backend = "llvm";
-        vm.statusMessage = "Backend alternado para: " + vm.project.backend;
+        vm.statusMessage = vm.i18n.T("st_backend_a") + vm.project.backend;
       }
-      ImGuiSetTooltip("Alternar Backend entre LLVM AOT e x64 Nativo");
+      ImGuiSetTooltip(vm.i18n.T("tip_backend"));
 
       ImGuiSameLine();
       if (ImGuiButton("ASM x64", 0.0, 26.0)) {
         vm.ViewDisassembly();
       }
-      ImGuiSetTooltip("Gerar e Visualizar Desassembly x64 Nativo (Ctrl+D)");
+      ImGuiSetTooltip(vm.i18n.T("tip_asm"));
 
       ImGuiSameLine();
       if (ImGuiButton("LLVM IR", 0.0, 26.0)) {
         vm.ViewLlvmIr();
       }
-      ImGuiSetTooltip("Gerar e Visualizar Código Intermediário LLVM (.ll)");
+      ImGuiSetTooltip(vm.i18n.T("tip_ir"));
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
       // Grupo 3: Pacotes e Sincronização
       ImGuiSameLine();
-      if (ImGuiButton(ICON_PACKAGE() + " " + vm.i18n.T("tb_packages"), 0.0, 26.0)) {
+      if (ImGuiButton(vm.iconPackage + " " + vm.i18n.T("tb_packages"), 0.0, 26.0)) {
         vm.showPackageManager = true;
       }
-      ImGuiSetTooltip("Gerenciador de Dependências e Pacotes HP-HL");
+      ImGuiSetTooltip(vm.i18n.T("tip_packages"));
 
       ImGuiSameLine();
-      if (ImGuiButton(ICON_REFRESH() + "##RefreshFiles", 0.0, 26.0)) {
+      if (ImGuiButton(vm.iconRefresh + "##RefreshFiles", 0.0, 26.0)) {
         vm.RefreshProjectFiles();
-        vm.statusMessage = "Arquivos recarregados.";
+        vm.statusMessage = vm.i18n.T("st_reload_done");
       }
-      ImGuiSetTooltip("Recarregar Arquivos do Projeto");
+      ImGuiSetTooltip(vm.i18n.T("tip_reload"));
     }
     ImGuiEnd();
   }

@@ -58,7 +58,7 @@ public class NewProjectModal {
       ImGuiText(vm.i18n.T("lbl_dest_folder"));
       ImGuiInputText("##ProjLocation", 4);
       ImGuiSameLine();
-      if (ImGuiButton(ICON_FOLDER() + " Escolher...##PickNewProjFolder", 120.0, 0.0)) {
+      if (ImGuiButton(vm.iconFolder + " " + vm.i18n.T("btn_choose") + "##PickNewProjFolder", 120.0, 0.0)) {
         string chosen = ImGuiOpenFolderDialog();
         if (str_len(chosen) > 0) {
           ImGuiSetInputText(4, Path.Normalize(chosen));
@@ -80,7 +80,7 @@ public class NewProjectModal {
 
         // Atualizar o explorador diretamente para a nova pasta criada!
         vm.SetProjectRoot(targetDir);
-        vm.statusMessage = "Projeto '" + pName + "' criado e aberto com sucesso!";
+        vm.statusMessage = vm.i18n.T("st_newproj_a") + pName + vm.i18n.T("st_newproj_b");
         closeWiz = true;
       }
       ImGuiSameLine();

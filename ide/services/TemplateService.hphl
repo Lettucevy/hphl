@@ -24,7 +24,7 @@ public class TemplateService {
       code = "// Aplicação de Console HP-HL: " + projName + "\r\n";
       code = code + "module main;\r\n\r\n";
       code = code + "void Main() {\r\n";
-      code = code + "  print(\"Bem-vindo ao HP-HL 2.0: " + projName + "!\\n\");\r\n";
+      code = code + "  print(\"Bem-vindo ao HP-HL v1: " + projName + "!\\n\");\r\n";
       code = code + "  print(\"Compilado com LLVM AOT nativo de ultra-alta performance.\\n\");\r\n";
       code = code + "}\r\n";
     } else if (tmpl == 1) {
