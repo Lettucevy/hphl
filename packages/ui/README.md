@@ -2,6 +2,17 @@
 
 The official, cross-platform, general-purpose immediate & retained mode 2D GUI library for the HP-HL programming language. Designed to power both desktop applications (such as the official HP-HL IDE) and game engine editors (such as Prokion Engine).
 
+## Relationship to `imgui` and `skia`
+
+- `ui` — dependency-free 2D primitives, best for ultra-light overlays and
+  software-rendered tooling with zero native DLLs.
+- `imgui` — full immediate-mode toolkit (Dear ImGui + Vulkan 1.3/DX11 +
+  `ImGuiColorTextEdit`): docking, tabs, trees, code editor. Powers the HP-HL
+  IDE and engine editors. See `packages/imgui/README.md`.
+- `skia` — GPU vector canvas for elegant apps (gradients, Bézier paths, rich
+  text). See `packages/skia/README.md` and
+  `examples/showcase/SkiaInteractiveDemo`.
+
 ## Architecture
 
 - **`DrawList`**: High-performance 2D geometry generation (vertex buffers with standard `[x, y, u, v, col]` layout, index buffers).

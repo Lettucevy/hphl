@@ -106,3 +106,110 @@ This flag enables:
 - Common subexpression elimination (CSE) and dead-code elimination (DCE).
 - AVX/AVX2 SIMD autovectorization.
 - Inlining of small functions and methods.
+
+---
+
+### 4. Immediate-mode UI at 60 FPS: taming per-frame allocations (IDE lesson)
+
+The HP-HL IDE renders continuously at 60 FPS. Every heap string allocated per
+frame (`"a" + b`, `toString(i)`, `sub_str`, `char_at`, extern calls returning
+`string`) accumulates in the young generation until the next minor GC (default
+threshold: 65536 young objects). In Task Manager this looks like memory
+"allocating non-stop": it climbs for seconds, then drops at collection time.
+The fixes below made IDE memory stable with zero behavior change:
+
+- **Cache icon/label strings once.** `Hphl_RiIcon("play")` and friends cross
+  the extern boundary on every call. The IDE resolves all icons a single time
+  in `IdeViewModel()` (`iconPlay`, `iconFileCode`, `iconCpu`, ...) and views
+  reuse the fields. Never call `ICON_*()` inside a per-item/per-frame loop.
+- **Cache grouping, don't recompute it per frame.** The file explorer used to
+  regroup ~120 files with `sub_str`/`char_at` loops 60x/second. It now groups
+  once in `IdeViewModel.EnsureExplorerCache()` (invalidated only when the file
+  list changes) into parallel lists (`explorerFolders`, `explorerRootFiles` /
+  `explorerRootNames` / `explorerRootLabels` / `explorerRootCtx`,
+  `explorerItemFolder` / `explorerItemName` / `explorerItemLabel` /
+  `explorerItemCtx` in `project.files` order) and frames only index them —
+  zero string building per frame in the explorer, including prebuilt ImGui
+  labels and context-menu IDs.
+- **Throttle whole-file re-reads.** While a target program runs, the IDE used
+  to `read_lines("ide_run.log")` the entire file 60x/second. It now polls at
+  most every 200 ms (`lastLogPollMs` gate in `Update()`), keeping live output
+  with ~12x fewer allocations.
+- **Cap long-lived buffers.** The integrated terminal truncates retained output
+  to the last 800 lines (`TrimConsole()`, enforced every frame in `Update()`)
+  and renders at most the last 250 lines. An unbounded `consoleOutput` list
+  grows forever and is re-walked every frame.
+- **Prefer `ord(s, i)` over `char_at(s, i)` in scans.** `char_at` allocates a
+  1-char string per call; `ord` returns the byte code with zero allocation.
+  Likewise, prefer a single C-level `split(text, "\n")` over rebuilding lines
+  char-by-char with `line = line + ch` (which is O(n^2) in allocations).
+- **Precompute lowercase keyword tables.** Autocomplete used to `down_case()`
+  every keyword on every keystroke; the IDE now builds `autoKeywordsLower`
+  once in `InitAutoKeywords()` and reuses it.
+
+### 5. Ownership pitfall: aliasing a field list into a local
+
+Scope-end releases free every tracked `list`/`map` local that did not escape.
+Aliasing a field into a local **without copying** makes the epilogue free the
+field's live object (use-after-free, usually an access violation a few frames
+later):
+
+```hphl
+// WRONG: `folders` aliases the live field object; the epilogue frees it.
+list<string> folders = vm.explorerFolders;
+// ... use folders ...
+
+// RIGHT: read the field directly, no aliasing local.
+for (int i = 0; i < vm.explorerFolders.Length; i++) {
+  string fld = vm.explorerFolders[i];
+}
+```
+
+Rules of thumb:
+- Assigning a local list to a field (`this.items = items`) is safe: the
+  compiler marks the local escaped and skips the release.
+- Assigning a field to a local (`list<string> x = obj.items`) is **not** safe:
+  the local is tracked and freed at scope end, destroying the field's object.
+  Index the field directly instead.
+- The same applies to `map` locals. `string`/`int`/`double` temporaries are
+  never scope-released (they die on GC sweep), so string aliasing is harmless.
+
+---
+
+### 6. Runtime lesson: thread-cache bins must be bounded (the real IDE leak)
+
+Reducing per-frame allocations was not enough: the IDE still grew ~12 MB/s
+idle with a *healthy* GC (young fully swept every minor, old generation flat
+at ~518 objects). The growth was underneath the GC, in the thread-cache
+allocator (`compiler/src/runtime/gc/gc.c`):
+
+- `hphl_tc_free()` silently **dropped** blocks when the destination bin was
+  full (no cache, no `free()`) — every dropped block leaked. Under 60 FPS
+  churn (~260k dead objects per minor), bins were perpetually full at sweep
+  time, so nearly the whole churn leaked: ~12 MB/s, 1 GB+ in 90 s.
+- The per-bin cap (`HPHL_TC_CAP_PER_BIN = 65536`) additionally retained up to
+  ~1 GB of dead blocks instead of returning them to the OS.
+- A shared-slab refill carved 2048 blocks out of one `malloc`, so individual
+  blocks could never be `free()`d — any free-on-full fix would corrupt the
+  heap (this exact mistake hung the IDE test suite during the fix).
+
+The fix, with zero behavior change:
+
+1. `hphl_tc_free()` returns overflow blocks to the OS with `free()`.
+2. Cap lowered to 4096 per bin (worst case 64 MB retained, typical <2 MB).
+3. Refill allocates blocks with individual `malloc`s (batch of 256), so every
+   cached block stays individually `free()`able.
+4. `hphl_set_env()` on Windows now also syncs the CRT block (`_putenv`), since
+   `SetEnvironmentVariableA` alone is invisible to the CRT `getenv()` the GC
+   uses — previously in-process tuning (e.g. `HPHL_GC_ALLOC_THRESHOLD`) had
+   silently no effect on Windows.
+
+Verified by measurement: `HPHL_IDE.exe` idle went from +12 MB/s (1.1 GB in
+90 s) to a flat ~130–142 MB sawtooth over 120 s, with `positive`/`llvm`
+110/110 and the 60-frame IDE render suite passing.
+
+Known minor follow-up (negligible, ~8 KB/s): transient GC roots
+(`gc_root_count`) drift upward slowly, i.e. some per-frame path pushes root
+slots without a matching pop. Old-generation size stays flat and sweep
+ignores the stale slots, so it is harmless at this scale, but a push/pop
+audit in `irgen` should close it.

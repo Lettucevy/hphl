@@ -1,56 +1,137 @@
-# HP-HL IDE v2.0
+# HP-HL IDE v1
 
-> Ambiente Integrado de Desenvolvimento (IDE) oficial, leve e de alta performance, escrito **100% nativo em HP-HL**.
+> Official, lightweight, high-performance Integrated Development Environment (IDE), written **100% natively in HP-HL**.
 
-A **HP-HL IDE** é o ambiente primário e oficial de edição, navegação e compilação para desenvolvedores HP-HL. Totalmente desacoplada de runtimes externos, ela substitui a antiga implementação baseada em C# Avalonia por um binário AOT nativo ultraleve (~420 KB) gerado via backend LLVM com renderização a 60 FPS via `hphl.ui` e `hphl.window`.
-
----
-
-## ✨ Recursos
-
-* **100% Nativo em HP-HL**: Exemplo completo de dogfooding da linguagem e de seus pacotes oficiais (`math3d`, `window`, `ui`).
-* **Edição de Texto em Tempo Real**:
-  * Inserção de caracteres ASCII e símbolos.
-  * Suporte a `Tab` (indentação automática com 2 espaços).
-  * Quebra de linha inteligente com `Enter`.
-  * Remoção com `Backspace` e `Delete` (com mescla de linhas).
-  * Cursor interativo com posicionamento por clique do mouse e navegação via setas direcionais, `Home` e `End`.
-  * Auto-scroll para manter a linha do cursor sempre visível.
-* **Explorador Dinâmico do Projeto**: Escaneamento automático de pastas com `list_dir(path)` exibindo módulos `.hphl`, manifestos `.hpkg`, níveis `.lvl` e documentações `.md`.
-* **Gerenciamento de Abas**: Multi-arquivo com indicador visual de alterações pendentes (`*`).
-* **Editor com Syntax Highlighting**: Cores temáticas para palavras-chave, controle de fluxo e comentários.
-* **Console e Terminal Integrados**: Execução direta de comandos do compilador `hphlc` com relatório de status e código de retorno.
-* **Atalhos Produtivos**:
-  * `F7`: Compilar projeto via `hphlc -O2`.
-  * `F5`: Compilar e executar imediatamente.
-  * `Ctrl+S`: Salvar arquivo da aba ativa.
+The **HP-HL IDE** is the primary official environment for editing, navigating and compiling HP-HL code. Fully decoupled from external runtimes, it replaces the old C# Avalonia implementation with an ultralight native AOT binary (~420 KB) generated via the LLVM backend, rendering at 60 FPS via `hphl.ui` and `hphl.window`.
 
 ---
 
-## 🛠️ Compilação
+## ✨ Features
 
-Para compilar a IDE nativamente:
+* **100% Native HP-HL**: complete dogfooding of the language and its official packages (`math3d`, `window`, `ui`).
+* **Real-Time Text Editing**:
+  * ASCII and symbol character insertion.
+  * `Tab` support (automatic 2-space indentation).
+  * Smart line breaking with `Enter`.
+  * Deletion with `Backspace` and `Delete` (with line merging).
+  * Interactive cursor with mouse-click positioning and arrow-key, `Home` and `End` navigation.
+  * Auto-scroll to keep the cursor line always visible.
+* **Dynamic Project Explorer**: automatic folder scanning with `list_dir(path)`, showing `.hphl` modules, `.hpkg` manifests, `.lvl` levels and `.md` docs.
+* **Tab Management**: multi-file with visual dirty indicator (`*`).
+* **Syntax Highlighting Editor**: theme colors for keywords, control flow and comments.
+* **Integrated Console & Terminal**: direct `hphlc` command execution with status report and return code.
+* **Productive Shortcuts**:
+  * `F7`: compile project via `hphlc -O2`.
+  * `F5`: compile and run immediately.
+  * `Ctrl+S`: save the active tab file.
+
+---
+
+## 🛠️ Building
+
+To compile the IDE natively:
 
 ```powershell
-# A partir da pasta ide/
+# From the ide/ folder
 .\build_ide.ps1
 
-# Ou a partir da raiz do repositório
+# Or from the repository root
 powershell -ExecutionPolicy Bypass -File ide\build_ide.ps1
 ```
 
-O binário nativo `ide/HPHL_IDE.exe` será gerado.
+The native `ide/HPHL_IDE.exe` binary is generated.
 
 ---
 
-## 🏗️ Estrutura de Arquivos
+## 🎨 Icons and `.hphl` file association
+
+The PNGs in `assets/` (`Hphl-IDE.png`, `HphlFile.png`, 1000×1000) are the
+single source of truth for icons. The build derives and applies everything
+by itself:
+
+1. `tools/png2ico.py` regenerates `assets/*.ico` from the PNGs whenever a PNG
+   is newer (PNG payload inside `.ico`, Vista+ standard).
+2. `ide/addicon.exe` (built from `ide/addicon.c` via TCC/MinGW) stamps
+   `Hphl-IDE.ico` as the main icon of `HPHL_IDE.exe` (group id 1).
+3. `HphlFile.ico` is copied to `ide/` next to the executable.
+4. The `window` package applies the embedded icon (via the `exe_icon()`
+   builtin) to the window class (`hIcon`) and with `WM_SETICON` (big/small)
+   — this is what shows in the title bar, taskbar and Alt+Tab. Without an
+   embedded icon it falls back to the Windows default with no behavior change.
+
+To open `.hphl` on double click (HKCU only, no admin needed):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ide\register_assoc.ps1
+# undo:
+powershell -ExecutionPolicy Bypass -File .\ide\register_assoc.ps1 -Unregister
+```
+
+This registers the `HPHLIDE.Document` ProgID (`HphlFile.ico` icon,
+`"HPHL_IDE.exe" "%1"` command) and the `Applications\HPHL_IDE.exe` entry
+("Open with" dialog). The IDE accepts files on the command line
+(`HPHL_IDE.exe path\file.hphl`, several included): it opens each one using
+the first file's folder as workspace (requires the LLVM backend with
+initialized `args()` — see `hphl_init_args`). There is no single instance
+yet: each double click opens a new window.
+
+---
+
+## 🏗️ File Structure (MVVM)
 
 ```text
 ide/
-├── EditorTab.hphl     # Buffer de texto, manipulação de cursor, inserção e deleção
-├── IdeApp.hphl        # Layout visual, explorador dinâmico, loop de entrada e renderização
-├── Main.hphl          # Ponto de entrada, inicialização de Window e ciclo a 60 FPS
-├── build_ide.ps1      # Script de compilação automatizada via hphlc
-└── package.hpkg       # Manifesto de pacote padrão do HP-HL
+├── Main.hphl            # Entry point, Window setup and 60 FPS loop
+├── IdeApp.hphl          # View composition, global shortcuts and render loop
+├── models/              # Domain entities (EditorTab, Project, Preferences,
+│                        #   Diagnostic, GitStatus, DebugSession)
+├── services/           # System integrations (BuildService, FileService, GitService,
+│                        #   TemplateService, I18nService, FormatterService, Platform)
+├── viewmodels/         # IdeViewModel: central state, commands and anti-allocation caches
+├── views/              # Dear ImGui visual components (Toolbar, Explorer, Editor,
+│                        #   BottomPanel, StatusBar, Menu + modals)
+├── build_ide.ps1       # Automated build script via hphlc
+└── package.hpkg        # Standard HP-HL package manifest
 ```
 
+---
+
+## 🧠 Stable memory at 60 FPS
+
+The IDE renders continuously at 60 frames per second, so any per-frame heap
+allocation (string concatenation, `toString(i)` per line, `sub_str`/`char_at`
+in loops) shows up in Task Manager as endlessly "allocating memory" until the
+next minor GC. The current defenses, all behavior-preserving, are:
+
+* **Cached icons in the ViewModel** (`vm.iconPlay`, `vm.iconFileCode`, ...,
+  resolved once in the constructor) — views never call `ICON_*()` in loops.
+* **Cached explorer grouping** (`EnsureExplorerCache()`): regroups by folder
+  only when the file list changes, into parallel lists (`explorerFolders`,
+  `explorerRootFiles`/`explorerRootNames`/`explorerRootLabels`/`explorerRootCtx`,
+  `explorerItemFolder`/`explorerItemName`/`explorerItemLabel`/`explorerItemCtx`);
+  frames only index the fields without building any string (and without
+  creating aliased locals — see `docs/performance_guide.md`, section 5).
+* **Bounded terminal**: retained output truncated at 800 lines (`TrimConsole()`,
+  enforced in `Update()`), rendering of the last 250 lines, and `ide_run.log`
+  re-reads at most every 200 ms (`lastLogPollMs`).
+* **Leak-free runtime**: the GC thread cache returns overflow to the OS, is
+  capped at 4096 blocks/bin, and refills without a shared slab (see
+  `docs/performance_guide.md`, section 6) — the IDE stays flat at ~130–142 MB
+  instead of climbing ~12 MB/s.
+* **No-O(n²) hot paths**: autocomplete prefix by indexes with `ord()`
+  (zero alloc), `Find`/`Replace` via C-level `split(text, "\n")`,
+  precomputed lowercase keywords (`autoKeywordsLower`).
+
+Validation suites: `tools/test.ps1 -Suite positive`, `-Suite llvm`
+(110/110) and `tests/scripts/test_ide_v3_features.hphl` (60 render frames
+crash-free).
+
+## 🧠 Minimized behavior
+
+When minimized, the main loop (`Main.hphl`) skips all UI work via
+`ImGuiIsMinimized()` and sleeps 10 ms per iteration, keeping only message
+pumping (`PollEvents`) — previously, infinite waits in the Vulkan swapchain
+froze the loop and Windows flagged it "not responding". The native backend
+also ignores zero-area acquire/present and uses bounded timeouts (see
+`packages/imgui/README.md`). Background processes keep accumulating output
+in `ide_run.log`, shown on restore.

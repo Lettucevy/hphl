@@ -3,7 +3,7 @@
 > **Auto-generated** from `compiler/src/stdlib/stdbuiltins.cpp` by `tools/gen_stdlib_doc.py`.
 > Do not edit by hand; re-run the script after changing the table.
 
-Total: **134** builtins across **7** categories.
+Total: **135** builtins across **7** categories.
 
 ## Table of Contents
 
@@ -93,6 +93,7 @@ Total: **134** builtins across **7** categories.
 | `path_base` | `path_base(Str)` | `Str` | [`hphl_path_base`](runtime.md#hphl_path_base) |
 | `path_ext` | `path_ext(Str)` | `Str` | [`hphl_path_ext`](runtime.md#hphl_path_ext) |
 | `path_is_abs` | `path_is_abs(Str)` | `bool` | [`hphl_path_is_abs`](runtime.md#hphl_path_is_abs) |
+| `exe_icon` | `exe_icon()` | `ptr` | [`hphl_exe_icon`](runtime.md#hphl_exe_icon) |
 | `now_ms` | `now_ms()` | `int` | [`hphl_now_ms`](runtime.md#hphl_now_ms) |
 | `now_us` | `now_us()` | `int` | [`hphl_now_us`](runtime.md#hphl_now_us) |
 | `formatDate` | `formatDate(int, Str)` | `Str` | [`hphl_format_date`](runtime.md#hphl_format_date) |

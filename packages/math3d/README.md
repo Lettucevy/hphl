@@ -13,6 +13,13 @@ Official high-performance 3D linear algebra and vector math library for the HP-H
 - `AABB`: Axis-aligned bounding box with `ContainsPoint`, `IntersectsAABB`, `IntersectsRay`.
 - `Color`: RGBA color representations with 32-bit packing (`PackABGR`, `PackRGBA`) for immediate rendering.
 
+## Performance
+
+All primitives are `struct` value types (stack/registers, zero GC pressure),
+so hot math loops stay allocation-free and LLVM-vectorizable. Prefer `in`
+parameters for read-only operands (zero copies). See
+`docs/performance_guide.md` (golden rule: `struct` vs `class`).
+
 ## Usage
 
 ```hphl
