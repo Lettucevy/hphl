@@ -23,6 +23,7 @@ extern "user32" int SetWindowTextA(ptr hwnd, string title);
 extern "user32" ptr GetDC(ptr hwnd);
 extern "user32" int ReleaseDC(ptr hwnd, ptr hdc);
 extern "user32" ptr SetFocus(ptr hwnd);
+extern "user32" ptr SendMessageA(ptr hwnd, int msg, int wparam, ptr lparam);
 
 public ptr Win32GetModuleHandle() {
   return GetModuleHandleA(null);
@@ -40,6 +41,7 @@ public ptr Win32CreateWindow(string title, int width, int height) {
   mem_poke_u32(wc, 0, 3); // CS_HREDRAW (2) | CS_VREDRAW (1)
   mem_poke_ptr(wc, 8, pDefWndProc); // lpfnWndProc
   mem_poke_ptr(wc, 24, hinst); // hInstance
+  mem_poke_ptr(wc, 32, exe_icon()); // hIcon: ícone embutido do exe (id 1) ou padrão
   mem_poke_ptr(wc, 40, LoadCursorA(null, 32512)); // IDC_ARROW (32512)
   mem_poke_ptr(wc, 64, (ptr)"HPHL_WINDOW"); // lpszClassName
   RegisterClassA(wc);
@@ -52,6 +54,13 @@ public ptr Win32CreateWindow(string title, int width, int height) {
     ShowWindow(hwnd, 5); // SW_SHOW
     UpdateWindow(hwnd);
     SetFocus(hwnd);
+    // Garante o ícone na legenda, taskbar e Alt+Tab mesmo se a classe
+    // for reutilizada: WM_SETICON (0x80), ICON_BIG (1) / ICON_SMALL (0).
+    ptr hIcon = exe_icon();
+    if (hIcon != null) {
+      SendMessageA(hwnd, 128, 1, hIcon);
+      SendMessageA(hwnd, 128, 0, hIcon);
+    }
   }
   return hwnd;
 }

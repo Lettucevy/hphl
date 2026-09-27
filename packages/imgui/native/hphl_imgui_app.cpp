@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <shlobj.h>
 #include <psapi.h>
+#include <shobjidl.h>
 
 #include "cimgui/imgui/imgui.h"
 #include "cimgui/imgui/imgui_internal.h"
@@ -132,19 +133,40 @@ static void SetupFontsAndStyle() {
 }
 
 // ==== Vulkan Internal Routines ====
+// Minimized (or zero-area) windows must never block the frame loop:
+// with UINT64_MAX waits, acquire/fence can stall forever while the window
+// is iconic, freezing message pumping ("Not Responding"). Bounded waits +
+// early-outs keep the loop alive; HPHL side additionally skips UI work.
+static bool Hphl_IsWindowMinimized() {
+    if (!g_hWnd) return false;
+    if (IsIconic(g_hWnd)) return true;
+    RECT rect;
+    if (!GetClientRect(g_hWnd, &rect)) return true;
+    return (rect.right - rect.left) <= 0 || (rect.bottom - rect.top) <= 0;
+}
+
 static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
     if (!wd || wd->Swapchain == VK_NULL_HANDLE || wd->Frames.Size == 0) return;
+    if (wd->Width == 0 || wd->Height == 0) return;
+    if (Hphl_IsWindowMinimized()) return;
     VkSemaphore image_acquired_semaphore  = wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
     VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
-    VkResult err = vkAcquireNextImageKHR(g_VkDevice, wd->Swapchain, UINT64_MAX, image_acquired_semaphore, VK_NULL_HANDLE, &wd->FrameIndex);
+    // Bounded acquire: never block the frame loop indefinitely when the
+    // window is minimized/occluded (timeout => skip frame, retry next loop).
+    VkResult err = vkAcquireNextImageKHR(g_VkDevice, wd->Swapchain, 100000000, image_acquired_semaphore, VK_NULL_HANDLE, &wd->FrameIndex);
     if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {
         g_VkSwapChainRebuild = true;
     }
-    if (err == VK_ERROR_OUT_OF_DATE_KHR)
+    if (err != VK_SUCCESS)
         return;
 
     ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
-    vkWaitForFences(g_VkDevice, 1, &fd->Fence, VK_TRUE, UINT64_MAX);
+    // Bounded fence wait: only reset/submit when the GPU actually went idle.
+    // On timeout the acquired image stays acquired; it recycles over the
+    // next frames via the semaphore ring, no leak, no hang.
+    err = vkWaitForFences(g_VkDevice, 1, &fd->Fence, VK_TRUE, 100000000);
+    if (err != VK_SUCCESS)
+        return;
     vkResetFences(g_VkDevice, 1, &fd->Fence);
 
     vkResetCommandPool(g_VkDevice, fd->CommandPool, 0);
@@ -185,6 +207,8 @@ static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
 static void VkFramePresent(ImGui_ImplVulkanH_Window* wd) {
     if (g_VkSwapChainRebuild || !wd || wd->Swapchain == VK_NULL_HANDLE)
         return;
+    if (Hphl_IsWindowMinimized())
+        return;
     VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
     VkPresentInfoKHR info = {};
     info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -219,6 +243,10 @@ __declspec(dllexport) int Hphl_ImGui_WndProcHandler(void* hwnd, unsigned int msg
 
 __declspec(dllexport) bool Hphl_ImGui_ShouldClose() {
     return g_bShouldClose;
+}
+
+__declspec(dllexport) bool Hphl_ImGui_IsMinimized() {
+    return Hphl_IsWindowMinimized();
 }
 
 __declspec(dllexport) void Hphl_ImGui_SetShouldClose(bool close) {
@@ -999,6 +1027,16 @@ __declspec(dllexport) void Hphl_igDummy(double width, double height) {
     ImGui::Dummy(ImVec2((float)width, (float)height));
 }
 
+// Wrappers de cursor/conteúdo: chamar ig* diretamente do HP-HL não funciona
+// porque o cimgui passa o ImGuiContext* como primeiro argumento.
+__declspec(dllexport) void Hphl_igSetCursorPosX(double x) {
+    ImGui::SetCursorPosX((float)x);
+}
+
+__declspec(dllexport) void Hphl_igSetCursorPosY(double y) {
+    ImGui::SetCursorPosY((float)y);
+}
+
 __declspec(dllexport) const char* Hphl_RiIcon(const char* name) {
     if (!name) return "";
     if (strcmp(name, "play") == 0) return "\xEF\x80\x8A";          // ri-play-fill
@@ -1038,6 +1076,70 @@ __declspec(dllexport) const char* Hphl_OpenFolderDialog() {
         CoTaskMemFree(pidl);
     }
     return g_folderDialogResult;
+}
+
+static char g_fileDialogResult[1024] = {0};
+
+// CLSID_FileOpenDialog e IID_IFileOpenDialog em vez das macros, para não
+// depender das libs de UUID no link.
+static const CLSID kClsidFileOpenDialog = {
+    0xd57c7288, 0xd4ad, 0x4768, { 0xbe, 0x02, 0x9d, 0x49, 0x6c, 0x89, 0x57, 0xf4 }
+};
+static const IID kIidFileOpenDialog = {
+    0xd57c7288, 0xd4ad, 0x4768, { 0xbe, 0x02, 0x9d, 0x49, 0x6c, 0x89, 0x57, 0xf4 }
+};
+
+// Diálogo "Abrir arquivo" da IDE (Common Item Dialog do Windows).
+// Filtra .hphl, como o "Open File" do Visual Studio.
+__declspec(dllexport) const char* Hphl_OpenFileDialog() {
+    g_fileDialogResult[0] = '\0';
+
+    IFileOpenDialog* pDialog = NULL;
+    HRESULT hr = CoCreateInstance(kClsidFileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&pDialog));
+    if (FAILED(hr) || !pDialog) return g_fileDialogResult;
+
+    // Filtro: fontes HP-HL; "Todos os arquivos" como alternativa.
+    static const COMDLG_FILTERSPEC filters[] = {
+        { L"Codigo HP-HL", L"*.hphl" },
+        { L"Todos os arquivos", L"*.*" }
+    };
+    pDialog->SetFileTypes(ARRAYSIZE(filters), filters);
+    pDialog->SetTitle(L"Abrir Arquivo - HP-HL IDE");
+    pDialog->SetOptions(FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST);
+
+    // Deriva a pasta do arquivo aberto na sessão anterior (arquivos recentes).
+    if (g_hWnd) {
+        IShellItem* pFolder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(L".", NULL, IID_PPV_ARGS(&pFolder))) && pFolder) {
+            pDialog->SetFolder(pFolder);
+            pFolder->Release();
+        }
+    }
+
+    if (SUCCEEDED(pDialog->Show(g_hWnd))) {
+        IShellItemArray* pItems = NULL;
+        if (SUCCEEDED(pDialog->GetResults(&pItems)) && pItems) {
+            DWORD count = 0;
+            pItems->GetCount(&count);
+            if (count > 0) {
+                IShellItem* pItem = NULL;
+                if (SUCCEEDED(pItems->GetItemAt(0, &pItem)) && pItem) {
+                    PWSTR wpath = NULL;
+                    if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &wpath)) && wpath) {
+                        WideCharToMultiByte(CP_UTF8, 0, wpath, -1, g_fileDialogResult,
+                                            (int)sizeof(g_fileDialogResult), NULL, NULL);
+                        CoTaskMemFree(wpath);
+                    }
+                    pItem->Release();
+                }
+            }
+            pItems->Release();
+        }
+    }
+
+    pDialog->Release();
+    return g_fileDialogResult;
 }
 
 __declspec(dllexport) void Hphl_igSetWindowFontScale(double scale) {
