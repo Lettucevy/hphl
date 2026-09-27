@@ -97,6 +97,11 @@ __declspec(dllexport) void TextEditor_SetText(void* handle, const char* text) {
     static_cast<TextEditor*>(handle)->SetText(text);
 }
 
+__declspec(dllexport) void TextEditor_ClearTextChanged(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->ClearTextChanged();
+}
+
 static std::string g_textBuffer;
 
 __declspec(dllexport) const char* TextEditor_GetText(void* handle) {
@@ -256,6 +261,61 @@ __declspec(dllexport) int64_t TextEditor_GetAutoCompleteNavAction() {
     int act = g_AutoCompleteNavAction;
     g_AutoCompleteNavAction = 0;
     return act;
+}
+
+// ==== Multi-cursor ====
+__declspec(dllexport) void TextEditor_AddCaret(void* handle, int line, int col) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->AddCaret(TextEditor::Coordinates(line, col));
+}
+__declspec(dllexport) void TextEditor_ClearExtraCarets(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->ClearExtraCarets();
+}
+__declspec(dllexport) int64_t TextEditor_GetExtraCaretCount(void* handle) {
+    if (!handle) return 0;
+    return (int64_t)static_cast<TextEditor*>(handle)->GetExtraCaretCount();
+}
+__declspec(dllexport) void TextEditor_GetExtraCaret(void* handle, int index, int* out_line, int* out_col) {
+    if (!handle || !out_line || !out_col) return;
+    auto c = static_cast<TextEditor*>(handle)->GetExtraCaret(index);
+    if (c.mLine < 0) { *out_line = 0; *out_col = 0; return; }
+    *out_line = c.mLine;
+    *out_col = c.mColumn;
+}
+__declspec(dllexport) void TextEditor_RemoveLastExtraCaret(void* handle) {
+    if (!handle) return;
+    static_cast<TextEditor*>(handle)->RemoveLastExtraCaret();
+}
+
+__declspec(dllexport) bool TextEditor_IsBoxSelecting(void* handle) {
+    if (!handle) return false;
+    return static_cast<TextEditor*>(handle)->IsBoxSelecting();
+}
+
+__declspec(dllexport) void TextEditor_GetBoxBounds(void* handle, int* out_anchorLine, int* out_anchorCol, int* out_endLine, int* out_endCol) {
+    if (!handle || !out_anchorLine || !out_anchorCol || !out_endLine || !out_endCol) return;
+    TextEditor* te = static_cast<TextEditor*>(handle);
+    auto a = te->GetBoxAnchor();
+    auto e = te->GetBoxEnd();
+    *out_anchorLine = a.mLine;
+    *out_anchorCol = a.mColumn;
+    *out_endLine = e.mLine;
+    *out_endCol = e.mColumn;
+}
+
+// ==== Rename (Ctrl+R) ====
+static std::string g_renameTargetBuffer;
+
+__declspec(dllexport) const char* TextEditor_GetRenameTarget(void* handle) {
+    if (!handle) return "";
+    g_renameTargetBuffer = static_cast<TextEditor*>(handle)->GetRenameTarget();
+    return g_renameTargetBuffer.c_str();
+}
+
+__declspec(dllexport) int64_t TextEditor_RenameSymbol(void* handle, const char* oldName, const char* newName) {
+    if (!handle || !oldName || !newName) return 0;
+    return (int64_t)static_cast<TextEditor*>(handle)->RenameSymbol(oldName, newName);
 }
 
 #ifdef __cplusplus

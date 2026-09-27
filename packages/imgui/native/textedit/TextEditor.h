@@ -9,6 +9,7 @@
 #include <map>
 #include <regex>
 #include <cstdint>
+#include <functional>
 #include "imgui.h"
 
 class TextEditor
@@ -213,6 +214,10 @@ public:
 	void SetReadOnly(bool aValue);
 	bool IsReadOnly() const { return mReadOnly; }
 	bool IsTextChanged() const { return mTextChanged; }
+	// Limpa o flag de "modificado". Usado após carregar um arquivo por código
+	// (SetText marca como alterado), para que a carga inicial não dispare
+	// compilação de diagnósticos.
+	void ClearTextChanged() { mTextChanged = false; }
 	bool IsCursorPositionChanged() const { return mCursorPositionChanged; }
 
 	bool IsColorizerEnabled() const { return mColorizerEnabled; }
@@ -220,6 +225,36 @@ public:
 
 	Coordinates GetCursorPosition() const { return GetActualCursorCoordinates(); }
 	void SetCursorPosition(const Coordinates& aPosition);
+
+	// ==== Multi-cursor (Alt+Click / Alt+Drag) ====
+	// Cursors adicionais vivem em mExtraCarets; o cursor principal continua
+	// em mState.mCursorPosition. Edições de texto são replicadas em todos eles
+	// como uma única transação de undo.
+	void AddCaret(const Coordinates& aPosition);
+	void ClearExtraCarets();
+	int GetExtraCaretCount() const { return (int)mExtraCarets.size(); }
+	Coordinates GetExtraCaret(int aIndex) const;
+	// Remove o último caret extra adicionado (Ctrl+Alt+Up/Down / Escape).
+	void RemoveLastExtraCaret();
+
+	// Seleção em caixa (igual ao Visual Studio): segure Alt e arraste para
+	// criar um retângulo; cada linha dentro dele ganha um caret na coluna
+	// final da caixa, e uma digitação edita todas essas linhas de uma vez.
+	void BeginBoxSelection(const Coordinates& aAnchor);
+	void UpdateBoxSelection(const Coordinates& aCurrent);
+	void EndBoxSelection();
+	bool IsBoxSelecting() const { return mBoxSelecting; }
+	Coordinates GetBoxAnchor() const { return mBoxAnchor; }
+	Coordinates GetBoxEnd() const { return mBoxEnd; }
+
+	// ==== Rename (Ctrl+R) ====
+	// Identificador sob o cursor (ou na seleção), respeitando limites de
+	// palavra. Vazio se não houver identificador.
+	std::string GetRenameTarget() const;
+	// Substitui todas as ocorrências de aOldName por aNewName no documento,
+	// ignorando strings e comentários. Devolve o número de substituições.
+	// Registra tudo como uma única transação de undo.
+	int RenameSymbol(const std::string& aOldName, const std::string& aNewName);
 
 	inline void SetHandleMouseInputs    (bool aValue){ mHandleMouseInputs    = aValue;}
 	inline bool IsHandleMouseInputsEnabled() const { return mHandleKeyboardInputs; }
@@ -312,6 +347,13 @@ private:
 		Coordinates mRemovedStart;
 		Coordinates mRemovedEnd;
 
+		// Transação multi-cursor: substitui o documento inteiro quando
+		// mIsFullSnapshot é true (várias edições atômicas em carets distintos
+		// não caberiam em um único par added/removed).
+		bool mIsFullSnapshot = false;
+		std::string mSnapshotBefore;
+		std::string mSnapshotAfter;
+
 		EditorState mBefore;
 		EditorState mAfter;
 	};
@@ -344,6 +386,12 @@ private:
 	void RemoveLine(int aStart, int aEnd);
 	void RemoveLine(int aIndex);
 	Line& InsertLine(int aIndex);
+	// Corpo real das edições; os métodos públicos wrapping-as chamam via
+	// ForEachCaretTransaction para suportar múltiplos carets.
+	void EnterCharacterImpl(ImWchar aChar, bool aShift);
+	void BackspaceImpl();
+	void DeleteImpl();
+	void InsertTextImpl(const char* aValue);
 	void EnterCharacter(ImWchar aChar, bool aShift);
 	void Backspace();
 	void DeleteSelection();
@@ -354,6 +402,29 @@ private:
 	void HandleKeyboardInputs();
 	void HandleMouseInputs();
 	void Render();
+
+	// ==== Multi-cursor (interno) ====
+	// Snapshot do documento antes/depois de uma edição multi-cursor, para que
+	// undo/redo trate o grupo como uma única transação.
+	std::string CaptureDocumentText() const;
+	// Restaura o documento preservando o buffer de undo (SetText() o limparia).
+	void RestoreDocumentText(const std::string& aText);
+	// Executa aSame em todos os carets (principal + extras) como uma única
+	// transação de undo. Sem carets extras, executa só no cursor principal.
+	void ForEachCaretTransaction(const std::function<void()>& aEdit);
+	// Aplica aEdicao em um caret e devolve onde ele terminou.
+	Coordinates ApplyEditAtCaret(const Coordinates& aPosition, const std::function<void()>& aEdit);
+
+	// Carets adicionais (Alt+Click). O principal é mState.mCursorPosition.
+	std::vector<Coordinates> mExtraCarets;
+	// Estado da seleção em caixa (Alt+arrastar).
+	bool mBoxSelecting = false;
+	Coordinates mBoxAnchor;
+	Coordinates mBoxEnd;
+	// Estado de edição multi-cursor em andamento (suprime AddUndo aninhado).
+	int mMultiCursorDepth = 0;
+	bool mMultiCursorSnapshotActive = false;
+	std::string mMultiCursorSnapshotBefore;
 
 	float mLineSpacing;
 	Lines mLines;

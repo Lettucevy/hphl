@@ -1,0 +1,142 @@
+module ide.services.RenameService;
+
+import ide.services.Platform;
+
+// ==== Rename de símbolo em todo o projeto (estilo Visual Studio) ====
+// Renomeia um identificador em TODOS os arquivos .hphl do projeto, e não só
+// no arquivo aberto. A varredura é feita com um scanner simples que entende
+// comentários (// e /* */), strings e linhas de preprocessor, para não
+// renomear ocorrências que não são código.
+public class RenameService {
+  public RenameService() {}
+
+  public bool IsIdentChar(int code) {
+    // a-z A-Z 0-9 _
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+           (code >= 48 && code <= 57) || code == 95;
+  }
+
+  public bool IsIdentStart(int code) {
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code == 95;
+  }
+
+  // Substitui aOldName por aNewName em src, ignorando comentários, strings e
+  // diretivas de preprocessor. Devolve o texto novo; aCount recebe o número de
+  // substituições (0 = nada alterado).
+  public string RenameInText(string src, string aOldName, string aNewName, ptr aCount) {
+    int oldLen = str_len(aOldName);
+    if (oldLen == 0) {
+      mem_poke_i32(aCount, 0, 0);
+      return src;
+    }
+
+    string res = "";
+    int n = str_len(src);
+    int i = 0;
+    int replaced = 0;
+
+    // Estados do scanner.
+    bool inBlockComment = false;
+
+    while (i < n) {
+      string ch = char_at(src, i);
+      int code = ord(ch, 0);
+
+      // Comentário de bloco /* ... */ (pode spanning linhas).
+      if (inBlockComment) {
+        res = res + ch;
+        if (ch == "*") {
+          string nxt = char_at(src, i + 1);
+          if (nxt == "/") {
+            res = res + nxt;
+            i = i + 2;
+            inBlockComment = false;
+            continue;
+          }
+        }
+        i = i + 1;
+        continue;
+      }
+
+      // Comentário de linha // até o fim da linha.
+      if (ch == "/" && char_at(src, i + 1) == "/") {
+        while (i < n && char_at(src, i) != "\n") {
+          res = res + char_at(src, i);
+          i = i + 1;
+        }
+        continue;
+      }
+
+      // Início de comentário de bloco.
+      if (ch == "/" && char_at(src, i + 1) == "*") {
+        res = res + "/" + "*";
+        i = i + 2;
+        inBlockComment = true;
+        continue;
+      }
+
+      // String com aspas duplas: copia inteira, respecting escapes.
+      if (ch == "\"") {
+        res = res + ch;
+        i = i + 1;
+        while (i < n) {
+          string sc = char_at(src, i);
+          res = res + sc;
+          i = i + 1;
+          if (sc == "\\" && i < n) {
+            res = res + char_at(src, i);
+            i = i + 1;
+            continue;
+          }
+          if (sc == "\"") break;
+        }
+        continue;
+      }
+
+      // Diretiva de preprocessor: renomear em #define/#include alteraria a
+      // semântica, então apenas copia a linha inteira.
+      if (ch == "#" && this.IsAtLineStart(src, i)) {
+        while (i < n && char_at(src, i) != "\n") {
+          res = res + char_at(src, i);
+          i = i + 1;
+        }
+        continue;
+      }
+
+      // Identificador: chance de renomear se casar exatamente e estiver
+      // limitado por caracteres não-identificador.
+      if (this.IsIdentStart(code)) {
+        int start = i;
+        while (i < n && this.IsIdentChar(ord(char_at(src, i), 0))) {
+          i = i + 1;
+        }
+        string word = sub_str(src, start, i - start);
+        if (word == aOldName) {
+          res = res + aNewName;
+          replaced = replaced + 1;
+        } else {
+          res = res + word;
+        }
+        continue;
+      }
+
+      res = res + ch;
+      i = i + 1;
+    }
+
+    mem_poke_i32(aCount, 0, replaced);
+    return res;
+  }
+
+  // Verdadeiro se a posição i está no início da linha (só espaços antes).
+  public bool IsAtLineStart(string src, int i) {
+    int j = i - 1;
+    while (j >= 0) {
+      string c = char_at(src, j);
+      if (c == "\n") return true;
+      if (c != " " && c != "\t") return false;
+      j = j - 1;
+    }
+    return true;
+  }
+}

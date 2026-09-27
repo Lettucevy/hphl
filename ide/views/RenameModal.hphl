@@ -1,0 +1,70 @@
+module ide.views.RenameModal;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+// Modal de renomeação de símbolo (Ctrl+R), no estilo do Visual Studio:
+// mostra o símbolo atual, deixa digitar o novo nome e aplica a mudança em
+// todos os arquivos do projeto.
+public class RenameModal {
+  public RenameModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("rn_title") + "###RenameModal";
+
+    if (vm.showRenameModal) {
+      ImGuiSetBoolSlot(7, true);
+      ImGuiOpenPopup(modalId);
+      vm.showRenameModal = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 7)) {
+      bool closeModal = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(7)) {
+        closeModal = true;
+      }
+
+      ImGuiText(vm.i18n.T("rn_current") + vm.renameTarget);
+      ImGuiSeparator();
+
+      ImGuiText(vm.i18n.T("rn_new_name"));
+      if (vm.renameFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        vm.renameFocusNeeded = false;
+      }
+
+      // Slot 13 para o novo nome.
+      ImGuiInputTextWithHint("##RenameInput", vm.i18n.T("rn_hint"), 13);
+      string typed = ImGuiGetInputText(13);
+
+      bool enterPressed = ImGuiIsKeyPressed(525, false);
+
+      ImGuiSpacing();
+      ImGuiTextColored(0.6, 0.6, 0.6, 1.0, vm.i18n.T("rn_scope"));
+      ImGuiSeparator();
+
+      // Botões: renomear (Enter) e cancelar.
+      if (ImGuiButton(vm.i18n.T("rn_rename_btn"), 130.0, 26.0) || enterPressed) {
+        if (str_len(trim(typed)) == 0) {
+          typed = vm.renameTarget;
+        }
+        if (typed != vm.renameTarget) {
+          vm.ApplyRenameProjectWide(vm.renameTarget, trim(typed));
+        }
+        closeModal = true;
+      }
+
+      ImGuiSameLine();
+      if (ImGuiButton(vm.i18n.T("btn_cancel"), 100.0, 26.0)) {
+        closeModal = true;
+      }
+
+      if (closeModal) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

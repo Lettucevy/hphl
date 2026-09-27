@@ -314,6 +314,12 @@ int TextEditor::InsertTextAt(Coordinates& /* inout */ aWhere, const char * aValu
 void TextEditor::AddUndo(UndoRecord& aValue)
 {
 	assert(!mReadOnly);
+
+	// Durante uma transação multi-cursor, os registros individuais de cada
+	// caret são descartados: o snapshot do documento é a transação única.
+	if (mMultiCursorSnapshotActive)
+		return;
+
 	//printf("AddUndo: (@%d.%d) +\'%s' [%d.%d .. %d.%d], -\'%s', [%d.%d .. %d.%d] (@%d.%d)\n",
 	//	aValue.mBefore.mCursorPosition.mLine, aValue.mBefore.mCursorPosition.mColumn,
 	//	aValue.mAdded.c_str(), aValue.mAddedStart.mLine, aValue.mAddedStart.mColumn, aValue.mAddedEnd.mLine, aValue.mAddedEnd.mColumn,
@@ -738,6 +744,25 @@ void TextEditor::HandleKeyboardInputs()
 			}
 		}
 
+		if (!g_AutoCompleteActive)
+		{
+			// Escape remove os carets extras um a um (o último volta a ser só
+			// o cursor principal). Sem carets extras, não interfere em nada.
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !mExtraCarets.empty())
+			{
+				RemoveLastExtraCaret();
+			}
+			// Ctrl+Alt+Up/Down também adiciona/remove carets, para teclado.
+			else if (ctrl && alt && shift && ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+			{
+				AddCaret(Coordinates(mState.mCursorPosition.mLine, GetLineMaxColumn(mState.mCursorPosition.mLine)));
+			}
+			else if (ctrl && alt && ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+			{
+				RemoveLastExtraCaret();
+			}
+		}
+
 		if (!IsReadOnly() && ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_Z))
 			Undo();
 		else if (!IsReadOnly() && !ctrl && !shift && alt && ImGui::IsKeyPressed(ImGuiKey_Backspace))
@@ -823,7 +848,39 @@ void TextEditor::HandleMouseInputs()
 
 	if (ImGui::IsWindowHovered())
 	{
-		if (!shift && !alt)
+		// ==== Alt + arrastar = seleção em caixa (multi-linha) ====
+		// Pressionar Alt e arrastar com o botão esquerdo cria um retângulo;
+		// cada linha dentro dele ganha um caret, para editar várias linhas de
+		// uma vez (igual ao Visual Studio).
+		if (alt && !mReadOnly)
+		{
+			// Sem isto, o próximo BeginChild pode roubar o arrasto e o retângulo
+			// nunca se expande.
+			io.WantCaptureMouse = true;
+
+			if (mBoxSelecting)
+			{
+				// Arrasto em andamento: atualiza a caixa enquanto o botão estiver
+				// pressionado. IsMouseDragging tem limiar; usamos IsMouseDown
+				// para não perder a primeira frame e frames lentas.
+				if (ImGui::IsMouseDown(0))
+				{
+					UpdateBoxSelection(ScreenPosToCoordinates(ImGui::GetMousePos()));
+					mInteractiveStart = mInteractiveEnd = mState.mCursorPosition;
+				}
+				else
+				{
+					EndBoxSelection();
+					mInteractiveStart = mInteractiveEnd = mState.mCursorPosition;
+				}
+			}
+			else if (ImGui::IsMouseClicked(0))
+			{
+				BeginBoxSelection(ScreenPosToCoordinates(ImGui::GetMousePos()));
+				mInteractiveStart = mInteractiveEnd = mState.mCursorPosition;
+			}
+		}
+		else if (!shift && !alt)
 		{
 			auto click = ImGui::IsMouseClicked(0);
 			auto doubleClick = ImGui::IsMouseDoubleClicked(0);
@@ -1010,8 +1067,45 @@ void TextEditor::Render()
 			auto lineNoWidth = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, -1.0f, buf, nullptr, nullptr).x;
 			drawList->AddText(ImVec2(lineStartScreenPos.x + mTextStart - lineNoWidth, lineStartScreenPos.y), mPalette[(int)PaletteIndex::LineNumber], buf);
 
-			if (mState.mCursorPosition.mLine == lineNo)
+		// Carets extras só são desenhados com o editor em foco.
+		const bool focusedForExtras = (ImGui::IsWindowFocused() || g_AutoCompleteActive) && !mExtraCarets.empty();
+
+		// Seleção em caixa (Alt+arrastar): destaca o retângulo para que o
+		// usuário veja exatamente quais linhas serão editadas juntas.
+		// Fica atrás do texto, mas com uma faixa visível mesmo quando a caixa
+		// tem largura zero (arrasto só na vertical), que é o caso mais comum.
+		if (focusedForExtras)
+		{
+			const int boxFromLine = std::min(mBoxAnchor.mLine, mBoxEnd.mLine);
+			const int boxToLine = std::max(mBoxAnchor.mLine, mBoxEnd.mLine);
+			const int boxHi = mBoxEnd.mColumn < mBoxAnchor.mColumn ? mBoxAnchor.mColumn : mBoxEnd.mColumn;
+			const int boxLo = mBoxEnd.mColumn < mBoxAnchor.mColumn ? mBoxEnd.mColumn : mBoxAnchor.mColumn;
+
+			if (lineNo >= boxFromLine && lineNo <= boxToLine && mBoxEnd.mLine != mBoxAnchor.mLine)
 			{
+				float x0 = TextDistanceToLineStart(Coordinates(lineNo, std::min(boxHi, GetLineMaxColumn(lineNo))));
+				float x1 = TextDistanceToLineStart(Coordinates(lineNo, std::min(boxLo, GetLineMaxColumn(lineNo))));
+
+				// Faixa mínima: uma célula de caractere, para a caixa vertical
+				// (largura 0) continuar visível.
+				const float minWidth = ImGui::GetFontSize() * 0.5f;
+				if (x1 - x0 < minWidth)
+				{
+					float xm = (x0 + x1) * 0.5f;
+					x0 = xm - minWidth * 0.5f;
+					x1 = xm + minWidth * 0.5f;
+				}
+
+				ImVec2 rstart(textScreenPos.x + x0, lineStartScreenPos.y);
+				ImVec2 rend(textScreenPos.x + x1, lineStartScreenPos.y + mCharAdvance.y);
+				drawList->AddRectFilled(rstart, rend, mPalette[(int)PaletteIndex::Selection]);
+				// Contorno para a caixa não se perder sobre o texto.
+				drawList->AddRect(rstart, rend, mPalette[(int)PaletteIndex::Cursor], 1.0f);
+			}
+		}
+
+		if (mState.mCursorPosition.mLine == lineNo)
+		{
 				auto focused = ImGui::IsWindowFocused() || g_AutoCompleteActive;
 
 				// Highlight the current line (where the cursor is)
@@ -1054,11 +1148,28 @@ void TextEditor::Render()
 						}
 						ImVec2 cstart(textScreenPos.x + cx, lineStartScreenPos.y);
 						ImVec2 cend(textScreenPos.x + cx + width, lineStartScreenPos.y + mCharAdvance.y);
-						drawList->AddRectFilled(cstart, cend, mPalette[(int)PaletteIndex::Cursor]);
-						if (elapsed > 800)
-							mStartTime = timeEnd;
-					}
+					drawList->AddRectFilled(cstart, cend, mPalette[(int)PaletteIndex::Cursor]);
+					if (elapsed > 800)
+						mStartTime = timeEnd;
 				}
+			}
+
+			// Carets extras (Alt+Click): desenhados em qualquer linha, inclusive
+			// onde não está o cursor principal. Sempre visíveis (não piscam),
+			// como no Visual Studio.
+			if (focusedForExtras)
+			{
+				for (const auto& extra : mExtraCarets)
+				{
+					if (extra.mLine != lineNo)
+						continue;
+					float ex = TextDistanceToLineStart(extra);
+					ImVec2 estart(textScreenPos.x + ex, lineStartScreenPos.y);
+					ImVec2 eend(textScreenPos.x + ex + 1.0f, lineStartScreenPos.y + mCharAdvance.y);
+					drawList->AddRectFilled(estart, eend, mPalette[(int)PaletteIndex::Cursor]);
+				}
+			}
+
 			}
 
 			// Render colorized text
@@ -1340,6 +1451,18 @@ void TextEditor::EnterCharacter(ImWchar aChar, bool aShift)
 {
 	assert(!mReadOnly);
 
+	// Com carets extras, a mesma tecla é aplicada em todos eles como uma
+	// única transação de undo (ver ForEachCaretTransaction).
+	ForEachCaretTransaction([this, aChar, aShift]()
+	{
+		EnterCharacterImpl(aChar, aShift);
+	});
+}
+
+void TextEditor::EnterCharacterImpl(ImWchar aChar, bool aShift)
+{
+	assert(!mReadOnly);
+
 	UndoRecord u;
 
 	u.mBefore = mState;
@@ -1514,6 +1637,346 @@ void TextEditor::SetReadOnly(bool aValue)
 	mReadOnly = aValue;
 }
 
+// ==== Multi-cursor (Alt+Click) ====
+std::string TextEditor::CaptureDocumentText() const
+{
+	// Reproduz exatamente o que SetText()/GetText() fazem: um \n entre linhas
+	// consecutivas, SEM \n final (um \n no fim criaria uma linha vazia extra ao
+	// restaurar). Também ignora \r, como SetText.
+	std::string out;
+	for (size_t i = 0; i < mLines.size(); i++)
+	{
+		if (i > 0)
+			out.push_back('\n');
+		for (const auto& ch : mLines[i])
+		{
+			if (ch.mChar != '\r')
+				out.push_back(ch.mChar);
+		}
+	}
+	return out;
+}
+
+// Substitui o conteúdo sem tocar no buffer de undo (usado por undo/redo de
+// snapshot). SetText() limparia mUndoBuffer e destruiria o próprio undo.
+void TextEditor::RestoreDocumentText(const std::string& aText)
+{
+	mLines.clear();
+	mLines.emplace_back(Line());
+	for (char chr : aText)
+	{
+		if (chr == '\r')
+			continue;
+		if (chr == '\n')
+			mLines.emplace_back(Line());
+		else
+			mLines.back().emplace_back(Glyph(chr, PaletteIndex::Default));
+	}
+	mTextChanged = true;
+	Colorize(0, -1);
+}
+
+void TextEditor::AddCaret(const Coordinates& aPosition)
+{
+	if (mReadOnly)
+		return;
+
+	Coordinates pos = SanitizeCoordinates(aPosition);
+
+	// O cursor principal já está aqui: nada a adicionar.
+	if (pos == GetActualCursorCoordinates())
+		return;
+
+	for (const auto& c : mExtraCarets)
+	{
+		if (c == pos)
+			return;
+	}
+
+	mExtraCarets.push_back(pos);
+}
+
+void TextEditor::ClearExtraCarets()
+{
+	mExtraCarets.clear();
+}
+
+void TextEditor::RemoveLastExtraCaret()
+{
+	if (!mExtraCarets.empty())
+		mExtraCarets.pop_back();
+}
+
+// ==== Seleção em caixa (Alt+arrastar) ====
+// Igual ao Visual Studio: Alt + botão esquerdo + arrastar define um retângulo.
+// Cada linha atravessada pelo retângulo recebe um caret na coluna final, de modo
+// que digitar aplica o texto em todas elas. Também permite colar/apagar em
+// várias linhas de uma vez.
+void TextEditor::BeginBoxSelection(const Coordinates& aAnchor)
+{
+	mBoxSelecting = true;
+	mBoxAnchor = SanitizeCoordinates(aAnchor);
+	mBoxEnd = mBoxAnchor;
+	UpdateBoxSelection(mBoxAnchor);
+}
+
+void TextEditor::UpdateBoxSelection(const Coordinates& aCurrent)
+{
+	if (!mBoxSelecting)
+		return;
+
+	mBoxEnd = SanitizeCoordinates(aCurrent);
+
+	const int fromLine = std::min(mBoxAnchor.mLine, mBoxEnd.mLine);
+	const int toLine = std::max(mBoxAnchor.mLine, mBoxEnd.mLine);
+
+	// Coluna de destino: a coluna "final" do retângulo. Quando o arrasto vai
+	// para a esquerda, usamos a coluna inicial para que o caret fique onde o
+	// usuário espera (na borda visual do cursor).
+	int col = mBoxEnd.mColumn < mBoxAnchor.mColumn ? mBoxAnchor.mColumn : mBoxEnd.mColumn;
+	col = std::max(0, std::min(col, GetLineMaxColumn(std::min(mBoxEnd.mLine, (int)mLines.size() - 1))));
+
+	// O caret principal é o ponto final do arrasto (sob o mouse), para que o
+	// cursor visível acompanhe a seleção em qualquer direção.
+	const Coordinates primary = Coordinates(mBoxEnd.mLine, std::min(col, GetLineMaxColumn(mBoxEnd.mLine)));
+	mState.mCursorPosition = primary;
+	mState.mSelectionStart = primary;
+	mState.mSelectionEnd = primary;
+
+	// Uma linha por vez dentro do retângulo, exceto a do cursor principal.
+	mExtraCarets.clear();
+	for (int line = fromLine; line <= toLine; line++)
+	{
+		Coordinates c(line, std::min(col, GetLineMaxColumn(line)));
+		if (c == primary)
+			continue;
+		mExtraCarets.push_back(c);
+	}
+}
+
+void TextEditor::EndBoxSelection()
+{
+	// Um clique simples (sem arrastar) degenera em um caret só: sem
+	// duplicar o cursor na mesma linha.
+	if (mBoxAnchor.mLine == mBoxEnd.mLine && mBoxAnchor.mColumn == mBoxEnd.mColumn)
+	{
+		mExtraCarets.clear();
+	}
+	mBoxSelecting = false;
+}
+
+std::string TextEditor::GetRenameTarget() const
+{
+	// Seleção explícita tem prioridade: permite renomear um símbolo escolhido
+	// com o mouse, como o Visual Studio.
+	if (HasSelection())
+	{
+		std::string sel = GetSelectedText();
+		// Recorta espaços/newlines das pontas.
+		size_t b = sel.find_first_not_of(" \t\r\n");
+		size_t e = sel.find_last_not_of(" \t\r\n");
+		if (b == std::string::npos)
+			return std::string();
+		sel = sel.substr(b, e - b + 1);
+		// Só um identificador simples (sem pontuação) pode ser renomeado.
+		for (char c : sel)
+		{
+			if (!(isalnum((unsigned char)c) || c == '_'))
+				return std::string();
+		}
+		return sel;
+	}
+
+	return GetWordUnderCursor();
+}
+
+int TextEditor::RenameSymbol(const std::string& aOldName, const std::string& aNewName)
+{
+	if (mReadOnly || aOldName.empty() || aOldName == aNewName)
+		return 0;
+
+	// Valida o novo nome: precisa ser um identificador válido.
+	if (!(isalpha((unsigned char)aNewName[0]) || aNewName[0] == '_'))
+		return 0;
+	for (char c : aNewName)
+	{
+		if (!(isalnum((unsigned char)c) || c == '_'))
+			return 0;
+	}
+
+	const std::string before = CaptureDocumentText();
+
+	// Substituição em ordem decrescente para não invalidar as posições ainda
+	// não processadas. Percorre as linhas de baixo para cima e, dentro de cada
+	// linha, da direita para a esquerda.
+	int count = 0;
+	for (int line = (int)mLines.size() - 1; line >= 0; line--)
+	{
+		Line& ln = mLines[line];
+
+		// Ignore linhas cujo texto é igual ao nome fora de código? Não: ainda
+		// precisamos respeitar strings/comentários. Usa o colorizador para
+		// saber o que é código, que já está calculado por Colorize().
+		std::string plain;
+		plain.reserve(ln.size());
+		for (const auto& g : ln)
+			plain.push_back(g.mChar);
+
+		for (int i = (int)plain.size() - (int)aOldName.size(); i >= 0; i--)
+		{
+			if (plain.compare(i, aOldName.size(), aOldName) != 0)
+				continue;
+
+			// Limites de palavra: o caractere anterior/seguinte não pode ser
+			// parte de um identificador maior (evita renomear "myFoo" em
+			// "myFoobar").
+			if (i > 0)
+			{
+				char prev = plain[i - 1];
+				if (isalnum((unsigned char)prev) || prev == '_')
+					continue;
+			}
+			int afterIdx = i + (int)aOldName.size();
+			if (afterIdx < (int)plain.size())
+			{
+				char nxt = plain[afterIdx];
+				if (isalnum((unsigned char)nxt) || nxt == '_')
+					continue;
+			}
+
+			// Pula glyphs colorizados como string/comentário/preprocessador:
+			// renomear dentro deles quebraria o código.
+			if (i < (int)ln.size())
+			{
+				PaletteIndex idx = ln[i].mColorIndex;
+				if (ln[i].mComment || ln[i].mMultiLineComment || ln[i].mPreprocessor)
+					continue;
+				if (idx == PaletteIndex::String || idx == PaletteIndex::Comment ||
+					idx == PaletteIndex::Preprocessor || idx == PaletteIndex::CharLiteral)
+					continue;
+			}
+
+			// Remove os glyphs antigos e insere os novos na mesma posição.
+			ln.erase(ln.begin() + i, ln.begin() + i + aOldName.size());
+			for (size_t k = 0; k < aNewName.size(); k++)
+				ln.insert(ln.begin() + i + k, Glyph(aNewName[k], PaletteIndex::Identifier));
+
+			plain.replace(i, aOldName.size(), aNewName);
+			count++;
+		}
+	}
+
+	if (count == 0)
+		return 0;
+
+	UndoRecord u;
+	u.mIsFullSnapshot = true;
+	u.mSnapshotBefore = before;
+	u.mBefore = mState;
+	u.mSnapshotAfter = CaptureDocumentText();
+	u.mAfter = mState;
+	AddUndo(u);
+
+	Colorize(0, -1);
+	EnsureCursorVisible();
+	mTextChanged = true;
+	return count;
+}
+
+TextEditor::Coordinates TextEditor::GetExtraCaret(int aIndex) const
+{
+	if (aIndex < 0 || aIndex >= (int)mExtraCarets.size())
+		return Coordinates::Invalid();
+	return mExtraCarets[aIndex];
+}
+
+TextEditor::Coordinates TextEditor::ApplyEditAtCaret(const Coordinates& aPosition, const std::function<void()>& aEdit)
+{
+	// Isola o caret: sem seleção, para que a edição seja a de cursor simples.
+	mState.mSelectionStart = aPosition;
+	mState.mSelectionEnd = aPosition;
+	mState.mCursorPosition = aPosition;
+
+	aEdit();
+
+	return mState.mCursorPosition;
+}
+
+void TextEditor::ForEachCaretTransaction(const std::function<void()>& aEdit)
+{
+	if (mExtraCarets.empty())
+	{
+		// Caso simples: deixa o caminho normal (com seu próprio UndoRecord)
+		// cuidar da edição e do estado do cursor.
+		aEdit();
+		return;
+	}
+
+	// Snapshot completo do documento: as edições em carets distintos não cabem
+	// em um único registro added/removed, então guardamos o antes/depois.
+	const std::string before = CaptureDocumentText();
+	UndoRecord snapshot;
+	snapshot.mIsFullSnapshot = true;
+	snapshot.mSnapshotBefore = before;
+	snapshot.mBefore = mState;
+
+	// Os carets são editados de baixo para cima: assim as coordenadas dos
+	// carets ainda não processados continuam válidas apesar das inserções e
+	// remoções de linha/shift de colunas.
+	std::vector<Coordinates> carets = mExtraCarets;
+	carets.push_back(mState.mCursorPosition);
+	std::sort(carets.begin(), carets.end(), [](const Coordinates& a, const Coordinates& b)
+	{
+		if (a.mLine != b.mLine)
+			return a.mLine < b.mLine;
+		return a.mColumn < b.mColumn;
+	});
+
+	// Suprime os UndoRecord individuais: a transação do snapshot é a única
+	// que entra no buffer de undo.
+	mMultiCursorSnapshotActive = true;
+
+	std::vector<Coordinates> results(carets.size());
+	const Coordinates primaryBefore = mState.mCursorPosition;
+
+	for (int i = 0; i < (int)carets.size(); i++)
+		results[i] = ApplyEditAtCaret(carets[i], aEdit);
+
+	mMultiCursorSnapshotActive = false;
+
+	// O caret principal é o último da lista ordenada; os demais continuam como
+	// carets extras já reposicionados.
+	Coordinates primaryAfter = results.back();
+	mExtraCarets.clear();
+	for (int i = 0; i + 1 < (int)results.size(); i++)
+		mExtraCarets.push_back(results[i]);
+
+	// Um cursor que terminou sobre outro perde o posto de caret: evita dois
+	// cursores na mesma posição (comum ao digitar em linhas vazias).
+	std::sort(mExtraCarets.begin(), mExtraCarets.end(), [](const Coordinates& a, const Coordinates& b)
+	{
+		if (a.mLine != b.mLine)
+			return a.mLine < b.mLine;
+		return a.mColumn < b.mColumn;
+	});
+	mExtraCarets.erase(std::unique(mExtraCarets.begin(), mExtraCarets.end()), mExtraCarets.end());
+	mExtraCarets.erase(std::remove(mExtraCarets.begin(), mExtraCarets.end(), primaryAfter), mExtraCarets.end());
+
+	mState.mSelectionStart = primaryAfter;
+	mState.mSelectionEnd = primaryAfter;
+	mState.mCursorPosition = primaryAfter;
+
+	snapshot.mSnapshotAfter = CaptureDocumentText();
+	snapshot.mAfter = mState;
+
+	// Só registra se o documento realmente mudou.
+	if (snapshot.mSnapshotBefore != snapshot.mSnapshotAfter)
+		AddUndo(snapshot);
+
+	Colorize(0, -1);
+	EnsureCursorVisible();
+}
+
 void TextEditor::SetColorizerEnable(bool aValue)
 {
 	mColorizerEnabled = aValue;
@@ -1592,6 +2055,18 @@ void TextEditor::InsertText(const std::string & aValue)
 }
 
 void TextEditor::InsertText(const char * aValue)
+{
+	if (aValue == nullptr || mReadOnly)
+		return;
+
+	// Colar/autocompletar também se replica em todos os carets.
+	ForEachCaretTransaction([this, aValue]()
+	{
+		InsertTextImpl(aValue);
+	});
+}
+
+void TextEditor::InsertTextImpl(const char * aValue)
 {
 	if (aValue == nullptr || mReadOnly)
 		return;
@@ -1902,6 +2377,16 @@ void TextEditor::Delete()
 {
 	assert(!mReadOnly);
 
+	ForEachCaretTransaction([this]()
+	{
+		DeleteImpl();
+	});
+}
+
+void TextEditor::DeleteImpl()
+{
+	assert(!mReadOnly);
+
 	if (mLines.empty())
 		return;
 
@@ -1957,6 +2442,16 @@ void TextEditor::Delete()
 }
 
 void TextEditor::Backspace()
+{
+	assert(!mReadOnly);
+
+	ForEachCaretTransaction([this]()
+	{
+		BackspaceImpl();
+	});
+}
+
+void TextEditor::BackspaceImpl()
 {
 	assert(!mReadOnly);
 
@@ -2624,6 +3119,17 @@ TextEditor::UndoRecord::UndoRecord(
 
 void TextEditor::UndoRecord::Undo(TextEditor * aEditor)
 {
+	if (mIsFullSnapshot)
+	{
+		aEditor->mMultiCursorSnapshotActive = false;
+		aEditor->RestoreDocumentText(mSnapshotBefore);
+		aEditor->mState = mBefore;
+		aEditor->mExtraCarets.clear();
+		aEditor->EnsureCursorVisible();
+		aEditor->mTextChanged = true;
+		return;
+	}
+
 	if (!mAdded.empty())
 	{
 		aEditor->DeleteRange(mAddedStart, mAddedEnd);
@@ -2644,6 +3150,17 @@ void TextEditor::UndoRecord::Undo(TextEditor * aEditor)
 
 void TextEditor::UndoRecord::Redo(TextEditor * aEditor)
 {
+	if (mIsFullSnapshot)
+	{
+		aEditor->mMultiCursorSnapshotActive = false;
+		aEditor->RestoreDocumentText(mSnapshotAfter);
+		aEditor->mState = mAfter;
+		aEditor->mExtraCarets.clear();
+		aEditor->EnsureCursorVisible();
+		aEditor->mTextChanged = true;
+		return;
+	}
+
 	if (!mRemoved.empty())
 	{
 		aEditor->DeleteRange(mRemovedStart, mRemovedEnd);

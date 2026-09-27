@@ -27,6 +27,10 @@ public class EditorTab {
       this.editor.SetText(initial);
     }
     this.dirty = false;
+    // SetText marca o documento como alterado. Sem limpar, a aba recién
+    // carregada dispara compilação de diagnósticos logo no start, travando a
+    // UI por vários segundos.
+    this.editor.ClearTextChanged();
   }
 
   public void SaveToFile() {
@@ -120,6 +124,28 @@ public class EditorTab {
 
   public double GetCursorScreenPosY() {
     return this.editor.GetCursorScreenPosY();
+  }
+
+  // ==== Multi-cursor ====
+  public int GetExtraCaretCount() {
+    return this.editor.GetExtraCaretCount();
+  }
+
+  public void ClearExtraCarets() {
+    this.editor.ClearExtraCarets();
+  }
+
+  public void RemoveLastExtraCaret() {
+    this.editor.RemoveLastExtraCaret();
+  }
+
+  // ==== Rename (Ctrl+R) ====
+  public string GetRenameTarget() {
+    return this.editor.GetRenameTarget();
+  }
+
+  public int RenameSymbol(string oldName, string newName) {
+    return this.editor.RenameSymbol(oldName, newName);
   }
 
   public void Close() {

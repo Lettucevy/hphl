@@ -103,6 +103,7 @@ extern "cimgui" ptr  TextEditor_Create();
 extern "cimgui" void TextEditor_Destroy(ptr handle);
 extern "cimgui" void TextEditor_SetLanguage(ptr handle, int lang);
 extern "cimgui" void TextEditor_SetText(ptr handle, string text);
+extern "cimgui" void TextEditor_ClearTextChanged(ptr handle);
 extern "cimgui" string TextEditor_GetText(ptr handle);
 extern "cimgui" void TextEditor_Render(ptr handle, string title, double w, double h, bool border);
 extern "cimgui" int  TextEditor_GetTotalLines(ptr handle);
@@ -132,6 +133,15 @@ extern "cimgui" double TextEditor_GetCursorScreenPosX(ptr handle);
 extern "cimgui" double TextEditor_GetCursorScreenPosY(ptr handle);
 extern "cimgui" void TextEditor_SetAutoCompleteActive(bool active);
 extern "cimgui" int  TextEditor_GetAutoCompleteNavAction();
+// ==== Multi-cursor ====
+extern "cimgui" void TextEditor_AddCaret(ptr handle, int line, int col);
+extern "cimgui" void TextEditor_ClearExtraCarets(ptr handle);
+extern "cimgui" int  TextEditor_GetExtraCaretCount(ptr handle);
+extern "cimgui" void TextEditor_GetExtraCaret(ptr handle, int index, ptr out_line, ptr out_col);
+extern "cimgui" void TextEditor_RemoveLastExtraCaret(ptr handle);
+// ==== Rename (Ctrl+R) ====
+extern "cimgui" string TextEditor_GetRenameTarget(ptr handle);
+extern "cimgui" int  TextEditor_RenameSymbol(ptr handle, string oldName, string newName);
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
@@ -318,6 +328,12 @@ public bool ImGuiShouldClose() {
   return Hphl_ImGui_ShouldClose();
 }
 
+extern "cimgui" bool Hphl_ImGui_IsMinimized();
+
+public bool ImGuiIsMinimized() {
+  return Hphl_ImGui_IsMinimized();
+}
+
 public void ImGuiSetShouldClose(bool close) {
   Hphl_ImGui_SetShouldClose(close);
 }
@@ -332,6 +348,20 @@ public double ImGuiGetWindowHeight() {
 
 public double ImGuiGetContentRegionAvailX() {
   return Hphl_igGetContentRegionAvailX();
+}
+
+// Move o cursor horizontalmente (usado para centralizar a tela inicial).
+// Usa os wrappers Hphl_: chamar ig* direto não funciona, pois o cimgui passa
+// o ImGuiContext* como primeiro argumento da função.
+extern "cimgui" void Hphl_igSetCursorPosX(double x);
+extern "cimgui" void Hphl_igSetCursorPosY(double y);
+
+public void ImGuiSetCursorPosX(double x) {
+  Hphl_igSetCursorPosX(x);
+}
+
+public void ImGuiSetCursorPosY(double y) {
+  Hphl_igSetCursorPosY(y);
 }
 
 public double ImGuiGetContentRegionAvailY() {
@@ -514,6 +544,13 @@ public string ImGuiOpenFolderDialog() {
   return Hphl_OpenFolderDialog();
 }
 
+extern "cimgui" string Hphl_OpenFileDialog();
+
+// Abre o diálogo nativo "Abrir arquivo" (.hphl). Devolve "" se cancelado.
+public string ImGuiOpenFileDialog() {
+  return Hphl_OpenFileDialog();
+}
+
 public void ImGuiSetWindowFontScale(double scale) {
   Hphl_igSetWindowFontScale(scale);
 }
@@ -529,6 +566,10 @@ public class CodeEditor {
     if (this.handle != null) {
       TextEditor_SetText(this.handle, text);
     }
+  }
+
+  public void ClearTextChanged() {
+    if (this.handle != null) TextEditor_ClearTextChanged(this.handle);
   }
 
   public string GetText() {
@@ -644,6 +685,55 @@ public class CodeEditor {
 
   public int GetContextAction() {
     if (this.handle != null) return TextEditor_GetContextAction(this.handle);
+    return 0;
+  }
+
+  public void AddCaret(int line, int col) {
+    if (this.handle != null) TextEditor_AddCaret(this.handle, line, col);
+  }
+
+  public void ClearExtraCarets() {
+    if (this.handle != null) TextEditor_ClearExtraCarets(this.handle);
+  }
+
+  public int GetExtraCaretCount() {
+    if (this.handle != null) return TextEditor_GetExtraCaretCount(this.handle);
+    return 0;
+  }
+
+  public int GetExtraCaretLine(int index) {
+    if (this.handle == null) return 0;
+    ptr linePtr = mem_alloc(4);
+    ptr colPtr = mem_alloc(4);
+    TextEditor_GetExtraCaret(this.handle, index, linePtr, colPtr);
+    int line = mem_peek_i32(linePtr, 0);
+    mem_free(linePtr);
+    mem_free(colPtr);
+    return line;
+  }
+
+  public int GetExtraCaretColumn(int index) {
+    if (this.handle == null) return 0;
+    ptr linePtr = mem_alloc(4);
+    ptr colPtr = mem_alloc(4);
+    TextEditor_GetExtraCaret(this.handle, index, linePtr, colPtr);
+    int col = mem_peek_i32(colPtr, 0);
+    mem_free(linePtr);
+    mem_free(colPtr);
+    return col;
+  }
+
+  public void RemoveLastExtraCaret() {
+    if (this.handle != null) TextEditor_RemoveLastExtraCaret(this.handle);
+  }
+
+  public string GetRenameTarget() {
+    if (this.handle != null) return TextEditor_GetRenameTarget(this.handle);
+    return "";
+  }
+
+  public int RenameSymbol(string oldName, string newName) {
+    if (this.handle != null) return TextEditor_RenameSymbol(this.handle, oldName, newName);
     return 0;
   }
 
