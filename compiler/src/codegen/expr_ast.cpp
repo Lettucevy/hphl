@@ -1,4 +1,14 @@
-// Auto-generated from codegen.cpp
+// ============================================================================
+// IMPORTANTE — ver o aviso em expr_hir.cpp
+// ============================================================================
+// Este arquivo implementa o caminho AST (Expr*) do backend x64. Ele coexiste
+// com expr_hir.cpp (caminho HIR) e AMBOS são usados: funções sem corpo HIR —
+// instâncias de genéricos, helpers `derive`, tarefas sintéticas — são
+// geradas por aqui via genFunction(). Ver o bloco de comentário no topo de
+// expr_hir.cpp para o critério exato de escolha e para a lista de políticas
+// que precisam ser replicadas nos dois lados.
+// ============================================================================
+
 #include "codegen.h"
 #include <cstdio>
 #include <functional>
@@ -559,8 +569,26 @@ void Codegen::genExpr(Expr* e) {
             case AssignOp::Add: emitText("addq %rcx, %rax"); break;
             case AssignOp::Sub: emitText("subq %rcx, %rax"); break;
             case AssignOp::Mul: emitText("imulq %rcx, %rax"); break;
-            case AssignOp::Div: emitText("cqto"); emitText("idivq %rcx"); break;
-            case AssignOp::Mod: emitText("cqto"); emitText("idivq %rcx"); emitText("movq %rdx, %rax"); break;
+            // x /= 0 e x %= 0: idivq por zero levanta #DE (trap). Checamos
+            // quando --null-checks está ligado, como na divisão normal.
+            case AssignOp::Div:
+            case AssignOp::Mod: {
+              if (nullChecks_) {
+                emitText("testq %rcx, %rcx");
+                std::string okZ = newLabel("compound_divz_ok");
+                emitText("jne " + okZ);
+                // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+                emitErrLineNow();
+
+                emitRuntimeCall("hphl_divide_by_zero");
+                emitText(okZ + ":");
+              }
+              emitText("cqto");
+              emitText("idivq %rcx");
+              if (ex->op == AssignOp::Mod) emitText("movq %rdx, %rax");
+              break;
+            }
             default: break;
           }
           applyOverflowPolicy(ex->exprType); // policy do alvo (ex.: int<8, wrap>)
@@ -1282,10 +1310,17 @@ void Codegen::genBinary(BinaryExpr* b) {
     case BinOp::Mul: emitText("imulq %rcx, %rax"); break;
     case BinOp::Div: {
       bool uns = b->lhs->exprType.kind == Type::Kind::UInt;
-      if (b->exprType.policy == OverflowPolicy::Checked) {
+      // Checar sempre: idivq por zero levanta #DE e mata o processo com um
+      // trap. A política "Checked" já exigia isso; com --null-checks ligamos
+      // por padrão para que divisão por zero seja um panic legível.
+      if (b->exprType.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }
@@ -1300,10 +1335,14 @@ void Codegen::genBinary(BinaryExpr* b) {
     }
     case BinOp::Mod: {
       bool uns = b->lhs->exprType.kind == Type::Kind::UInt;
-      if (b->exprType.policy == OverflowPolicy::Checked) {
+      if (b->exprType.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }

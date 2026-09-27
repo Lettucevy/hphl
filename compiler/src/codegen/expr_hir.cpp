@@ -7,6 +7,31 @@
 #include <cstring>
 static int wb_counter_hir = 0;
 
+// ============================================================================
+// IMPORTANTE — dois caminhos de codegen, ambos VIVOS
+// ============================================================================
+// O backend x64 tem duas implementações paralelas de expressões:
+//
+//   expr_ast.cpp : genExpr/genAddr/genBinary/...  sobre Expr*  (AST)
+//   expr_hir.cpp : genHirExpr/genHirAddr/...      sobre HirExpr* (HIR)
+//
+// NÃO é código morto. generateFunctionFromHir() (emit_helpers.cpp) escolhe:
+//   - função COM corpo HIR  -> genFunctionHir (este arquivo)
+//   - função SEM corpo HIR  -> genFunction   (codegen_main.cpp, caminho AST)
+//                            Happens com funções sintéticas que a análise cria
+//                            e que não passam pelo lowering: instâncias de
+//                            genéricos, helpers `derive`, tarefas sintéticas.
+//
+// Consequência prática: qualquer política de runtime (null check, bounds
+// check, div-by-zero, overflow) precisa ser implementada NOS DOIS arquivos,
+// ou o comportamento diverge silenciosamente entre os dois caminhos. Foi
+// exatamente o que aconteceu com o div-by-zero: ele já existia em expr_ast.cpp
+// sob a política "Checked" e faltava aqui.
+//
+// Ao adicionar uma verificação nova, pesquise nos dois arquivos.
+// ============================================================================
+
+
 /* M27: hphl_set_class_desc — called at startup to register class bitmaps. */
 extern "C" int hphl_set_class_desc(int size, int nbytes, const unsigned char* bm);
 
@@ -197,6 +222,11 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   if (frame > 0) emitText("subq $" + std::to_string(frame) + ", %rsp");
   /* M27: init runtime args for args() builtin */
   if (entry) {
+    // Registra o global de linha de erro: o runtime usa para anexar
+    // "arquivo:linha" às mensagens de bounds/null check e panic.
+    emitText("leaq .Lhphl_err_file(%rip), %rcx");
+    emitText("leaq .Lhphl_err_line(%rip), %rdx");
+    emitRuntimeCall("hphl_err_register");
     emitText("movq 24(%rbp), %rcx");
     emitText("leaq 32(%rbp), %rdx");
     emitRuntimeCall("hphl_init_args");
@@ -447,6 +477,13 @@ if (entry) emitText("xorl %eax, %eax");
 }
 
 void Codegen::genHirStmt(HirStmt* s) {
+  // Localização de erro: publica a linha corrente no global .Lhphl_err_line,
+  // lido pelo runtime para anexar "arquivo:linha" às mensagens. Um store de
+  // 8 bytes por statement — sem call no caminho quente.
+  if (s->kind != HirStmtKind::Block && s->line > 0) {
+    emitText("movq $" + std::to_string(s->line) + ", .Lhphl_err_line(%rip)");
+  }
+
   // debugger (M7): trap por linha executável (line 0 = stmt sintético; Block
   // não tem execução própria — seus statements trapam)
   if (s->kind != HirStmtKind::Block && s->line > 0 &&
@@ -1344,6 +1381,13 @@ void Codegen::genHirExpr(HirExpr* e) {
         genHirExpr(ex->object.get());
         emitText("movq %rax, %rdx");
       }
+
+      // Obj/campo nulo: sem esta checagem, o load abaixo causa
+      // ACCESS VIOLATION (0xC0000005) e mata o processo sem diagnóstico.
+      emitNullCheck("%rdx", ex->object->kind == HirExprKind::This
+                                  ? "this." + ex->member
+                                  : (ex->member.size() ? ex->member : "campo"));
+
       if (isFloatType(ex->type)) {
         emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
       } else {
@@ -1586,6 +1630,9 @@ void Codegen::genHirExpr(HirExpr* e) {
                   emitText("cvtsi2sdq %rax, %xmm0");
               }
               emitText("movq " + slotRef(base->slot) + ", %rcx");
+              // Objeto nulo: o store abaixo escreveria em endereço ~0 e o
+              // processo morreria com ACCESS VIOLATION sem diagnóstico.
+              emitNullCheck("%rcx", mem->member.empty() ? std::string("campo") : mem->member);
               std::string dst = (mem->fieldOffset == 0)
                                     ? std::string("(%rcx)")
                                     : std::to_string(mem->fieldOffset) + "(%rcx)";
@@ -1739,8 +1786,26 @@ void Codegen::genHirExpr(HirExpr* e) {
               case AssignOp::Add: emitText("addq %rcx, %rax"); break;
               case AssignOp::Sub: emitText("subq %rcx, %rax"); break;
               case AssignOp::Mul: emitText("imulq %rcx, %rax"); break;
-              case AssignOp::Div: emitText("cqto"); emitText("idivq %rcx"); break;
-              case AssignOp::Mod: emitText("cqto"); emitText("idivq %rcx"); emitText("movq %rdx, %rax"); break;
+              // x /= 0 e x %= 0: idivq por zero levanta #DE (trap). Checamos
+              // quando --null-checks está ligado, como na divisão normal.
+              case AssignOp::Div:
+              case AssignOp::Mod: {
+                if (nullChecks_) {
+                  emitText("testq %rcx, %rcx");
+                  std::string okZ = newLabel("compound_divz_ok");
+                  emitText("jne " + okZ);
+                  // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+                  emitErrLineNow();
+
+                  emitRuntimeCall("hphl_divide_by_zero");
+                  emitText(okZ + ":");
+                }
+                emitText("cqto");
+                emitText("idivq %rcx");
+                if (ex->op == AssignOp::Mod) emitText("movq %rdx, %rax");
+                break;
+              }
               default: break;
             }
             applyOverflowPolicy(ex->type);
@@ -1882,8 +1947,24 @@ void Codegen::genHirExpr(HirExpr* e) {
             case AssignOp::Add: emitText("addq %rdx, %rax"); break;
             case AssignOp::Sub: emitText("subq %rdx, %rax"); break;
             case AssignOp::Mul: emitText("imulq %rdx, %rax"); break;
-            case AssignOp::Div: emitText("cqto"); emitText("idivq %rdx"); break;
-            case AssignOp::Mod: emitText("cqto"); emitText("idivq %rdx"); emitText("movq %rdx, %rax"); break;
+            case AssignOp::Div:
+            case AssignOp::Mod: {
+              if (nullChecks_) {
+                emitText("testq %rdx, %rdx");
+                std::string okZ = newLabel("compound2_divz_ok");
+                emitText("jne " + okZ);
+                // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+                emitErrLineNow();
+
+                emitRuntimeCall("hphl_divide_by_zero");
+                emitText(okZ + ":");
+              }
+              emitText("cqto");
+              emitText("idivq %rdx");
+              if (ex->op == AssignOp::Mod) emitText("movq %rdx, %rax");
+              break;
+            }
             default: break;
           }
           applyOverflowPolicy(ex->type);
@@ -2016,6 +2097,8 @@ void Codegen::genHirAddr(HirExpr* e) {
         return;
       }
       genHirExpr(ex->object.get());
+      // Endereço de campo em objeto nulo: o addq/store seguinte usaria ~0.
+      emitNullCheck("%rax", ex->member.empty() ? std::string("campo") : ex->member);
       if (ex->fieldOffset != 0) {
         emitText("addq $" + std::to_string(ex->fieldOffset) + ", %rax");
       }
@@ -2651,6 +2734,8 @@ void Codegen::genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
 
   if (thisArg) {
     genHirExpr(thisArg);
+    // Receptor nulo: o metodo escrevendo em %rcx causaria ACCESS VIOLATION.
+    emitNullCheck("%rax", "this." + fn->name);
     emitText("movq %rax, 0(%rsp)");
   }
 
@@ -3039,10 +3124,14 @@ void Codegen::genHirBinary(HirBinary* b) {
           break;
         }
       }
-      if (b->type.policy == OverflowPolicy::Checked) {
+      if (b->type.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }
@@ -3080,10 +3169,14 @@ void Codegen::genHirBinary(HirBinary* b) {
           break;
         }
       }
-      if (b->type.policy == OverflowPolicy::Checked) {
+      if (b->type.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }

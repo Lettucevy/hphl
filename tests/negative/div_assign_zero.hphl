@@ -1,0 +1,13 @@
+// Divisão composta por zero (x /= 0) também precisa de diagnóstico: idivq
+// com divisor zero levanta #DE e o processo morre sem mensagem.
+
+int Zero() {
+  return 0;
+}
+
+void Main() {
+  int x = 10;
+  print("antes\n");
+  x /= Zero();
+  print("depois\n");
+}

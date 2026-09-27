@@ -29,9 +29,21 @@ public:
   // epílogo que retorna default, propagando através dos frames via flag).
   void setWasmEh(bool w) { wasmEh_ = w; }
 
+  // Liga as verificações de ponteiro nulo (--null-checks ou -O0). Sem elas,
+  // um acesso a campo de objeto nulo produz ACCESS VIOLATION (0xC0000005)
+  // sem diagnóstico; com elas, um panic "NullReferenceError: expr
+  // (arquivo:linha)" que aponta o bug.
+  void setNullChecks(bool v) { nullChecks_ = v; }
+  bool getNullChecks() const { return nullChecks_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
+  // Linha do statement HIR em codificação, usada nas mensagens de
+  // NullReferenceError. -1 = desconhecida.
+  int curLine_ = -1;
+  // Verificações de ponteiro nulo: ligadas por --null-checks ou em -O0.
+  bool nullChecks_ = false;
   bool debug_ = false; // F2.4: instrumentação do debugger (IR/LLVM)
 
   // F2.4 debug IR/LLVM: os locais de usuário são espelhados num bloco
@@ -186,6 +198,17 @@ private:
   bool curBlockTerminated(); // M11-prep: bloco corrente já tem terminator?
   void emitBrIfOpen(const std::string& label);
 
+  // Verificação de ponteiro nulo. Um getelementptr/load em ptr nulo é
+  // indefinido no LLVM e vira um ACCESS VIOLATION (0xC0000005) sem
+  // diagnóstico. Com isto, emits um panic "NullReferenceError: <expr>
+  // (arquivo:linha)" e o processo morre de forma controlada.
+  void emitNullCheck(const std::string& aPtr, const std::string& aWhat, int aLine = -1);
+
+  // Divisão/modulo inteiro por zero. No LLVM isso é comportamento indefinido e
+  // costuma virar um trap (0x80000003) sem diagnóstico; aqui emitimos um panic
+  // "DivisaoPorZero: divisor e zero (arquivo:linha)".
+  void emitDivZeroCheck(const std::string& aDiv, const std::string& aType, bool aIsMod);
+
   // tipo HP-HL → tipo LLVM IR
   std::string llvmType(const Type& t);
   // tipo de retorno (void → "void", etc.)
@@ -213,8 +236,8 @@ private:
   void analyzeGcAwareFunctions(const HirProgram& hir);
   std::vector<std::string> gcRootSlots_; // allocas com GC-pointer (funcao corrente)
   void gcFrameBegin(); // limpa gcRootSlots_
-  void gcFrameEnd(); // array+call register_addrs (ou push_root) no fim do prologo
-  void emitGcPop(); // pop_roots (antes de cada ret)
+  void gcFrameEnd(); // array+call frame_push (marca) no fim do prologo
+  void emitGcPop(); // frame_pop (restaura a marca, antes de cada ret)
 
   // M33/v2 Fase 3: scope-end releases (espelha x64 heapSlots_/listSlots_/mapSlots_).
   struct TrackedLocal {

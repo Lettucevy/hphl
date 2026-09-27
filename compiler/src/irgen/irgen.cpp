@@ -26,6 +26,36 @@ std::string Irgen::newTemp() {
   return "%t" + std::to_string(tempCounter_++);
 }
 
+void Irgen::emitNullCheck(const std::string& aPtr, const std::string& aWhat, int aLine) {
+  // Fora de -O0/--null-checks não emitimos nada: um branch por acesso a campo
+  // custa caro no caminho quente do IR otimizado.
+  if (!nullChecks_) return;
+
+  const int line = (aLine > 0) ? aLine : curLine_;
+
+  std::string isNull = newTemp();
+  out_ << "  " << isNull << " = icmp eq ptr " << aPtr << ", null\n";
+  std::string okL = newLabel("null.ok");
+  std::string failL = newLabel("null.fail");
+  out_ << "  br i1 " << isNull << ", label %" << failL << ", label %" << okL << "\n";
+
+  out_ << failL << ":\n";
+  std::string what = aWhat;
+  for (char& c : what)
+    if (c == '\n' || c == '\r') c = ' '; // quebra de linha corromperia o literal
+  std::string msg = (line > 0)
+      ? ("NullReferenceError: " + what + " (" + filename_ + ":" + std::to_string(line) + ")")
+      : ("NullReferenceError: " + what + " (" + filename_ + ")");
+  auto lit = std::make_unique<HirStringLit>();
+  lit->value = msg;
+  lit->type = Type::makeString();
+  std::string msgPtr = genHirStringLit(lit.get());
+  out_ << "  call void @hphl_panic(ptr " << msgPtr << ")\n";
+  out_ << "  unreachable\n";
+
+  out_ << okL << ":\n";
+}
+
 // ---------------------------------------------------------------------------
 // Tipo HP-HL → tipo LLVM IR
 // ---------------------------------------------------------------------------
@@ -116,6 +146,15 @@ static long long arrayElementStride(const HirExpr* object, const Type& elemType)
   if (elemType.kind == Type::Kind::Array)
     return isGlobalArrayObject(object) ? globalSizeBytes(elemType) : 8;
   return typeSize(elemType);
+}
+
+// Comprimento constante de um array, para o bounds check. Devolve -1 quando o
+// tamanho não é conhecido estaticamente, caso em que o check é omitido em vez
+// de gerar alarmes falsos.
+static long long arrayConstLen(const HirExpr* obj) {
+  if (!obj || obj->type.kind != Type::Kind::Array) return -1;
+  if (obj->type.arraySize < 0) return -1;
+  return obj->type.arraySize;
 }
 
 // resolve o nome canônico da classe (ownerClass pode vir como nome simples,
@@ -250,6 +289,23 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_print_char(i64)\n";
   out_ << "declare void @hphl_print_string(ptr)\n";
   out_ << "declare void @hphl_panic(ptr)\n";
+  // Localização de erro: um store de i32 por statement (barato) num global
+  // cujo ponteiro é registrado uma vez no runtime. O runtime anexa
+  // "arquivo:linha" às mensagens de bounds/null check e panic.
+  out_ << "declare void @hphl_err_register(ptr, ptr)\n";
+  out_ << "declare void @hphl_err_set_location(ptr, i32)\n";
+  out_ << "declare void @hphl_array_check(i64, i64)\n";
+  {
+    // Nome do arquivo como constant global. Evitamos c"..." (escape de
+    // backslash é sutil) usando i8 por elemento — a forma que o parser
+    // aceita em todas as versões do LLVM sem ambiguidade.
+    out_ << "@.hphl_err_file = internal constant [";
+    out_ << (filename_.size() + 1) << " x i8] [";
+    for (size_t k = 0; k < filename_.size(); k++)
+      out_ << "i8 " << (int)(unsigned char)filename_[k] << ", ";
+    out_ << "i8 0]\n";
+  }
+  out_ << "@.hphl_err_line = internal global i32 0\n";
   out_ << "declare i64 @hphl_clock_ns()\n";
   // M12.0: declares da biblioteca padrão geradas do registro
   {
@@ -325,6 +381,9 @@ std::string Irgen::generate() {
   out_ << "declare void @hphl_gc_pop_roots1()\n";
   out_ << "declare void @hphl_gc_pop_roots2()\n";
   out_ << "declare void @hphl_gc_pop_roots3()\n";
+  out_ << "declare void @hphl_gc_frame_push(ptr, i32)\n";
+  out_ << "declare void @hphl_gc_frame_pop()\n";
+  out_ << "declare void @hphl_init_args(i32, ptr)\n";
   // M33/v2 Fase 3: scope-end releases
   out_ << "declare i64 @hphl_shared_release(ptr)\n";
   out_ << "declare void @hphl_list_free(ptr)\n";
@@ -1029,8 +1088,14 @@ void Irgen::genFunction(const HirFunction& hf) {
     params += pType + pAttrs + " %." + hf.params[i].first;
   }
 
-  std::string fnAttrs = "";
+  // Entry point recebe argc/argv do CRT para inicializar args() (builtin).
+  // Sem isso, hphl_argc/hphl_argv ficavam zerados no backend LLVM e args()
+  // voltava sempre vazio (ex.: duplo clique em .hphl não abria o arquivo).
   bool isEntry = (hf.decl && hf.decl->isEntryPoint);
+  bool entryTakesArgs = isEntry && hf.params.empty() && !isMethod;
+  if (entryTakesArgs) params = "i32 %.argc, ptr %.argv";
+
+  std::string fnAttrs = "";
   bool isRecursive = (callGraph_.count(fname) && callGraph_[fname].count(fname));
   bool isCtor = (hf.decl && hf.decl->isConstructor);
   std::string canonOwner = canonClassName(hf.ownerClass);
@@ -1061,6 +1126,12 @@ void Irgen::genFunction(const HirFunction& hf) {
   std::ostringstream headBuf;
   std::string entryLabel = newLabel("entry");
   headBuf << entryLabel << ":\n";
+  // Registra o global de linha de erro UMA vez, no entry point, para que o
+  // runtime consiga anexar "arquivo:linha" às mensagens de erro.
+  headBuf << "  call void @hphl_err_register(ptr @.hphl_err_file, ptr @.hphl_err_line)\n";
+  if (entryTakesArgs) {
+    headBuf << "  call void @hphl_init_args(i32 %.argc, ptr %.argv)\n";
+  }
 
   for (auto& rp : refParams) {
     const std::string& pName = rp.first;
@@ -1243,6 +1314,12 @@ void Irgen::genBlock(const HirStmt* s) {
 
 void Irgen::genHirStmt(const HirStmt* s) {
   if (!s) return;
+  // Guarda a linha corrente para as mensagens de NullReferenceError.
+  if (s->line > 0) curLine_ = s->line;
+  // Publica arquivo:linha para o runtime anexar às mensagens de erro.
+  if (s->line > 0 && s->kind != HirStmtKind::Block) {
+    out_ << "  store i32 " << s->line << ", ptr @.hphl_err_line, align 4\n";
+  }
   // F2.4 debug: trap por linha executável (0 = sintético; dedup por linha)
   dbgEmitTrap(s->line);
   switch (s->kind) {
@@ -2953,6 +3030,8 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
       const HirMember* m = static_cast<const HirMember*>(e);
       std::string obj = genHirExpr(m->object.get());
       std::string objTy = llvmType(m->object->type);
+      // Ponteiro de struct/campo nulo: o GEP abaixo leria memória arbitrária.
+      emitNullCheck(obj, m->member.empty() ? std::string("campo") : m->member);
       std::string ptrTmp = newTemp();
       out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr "
            << llvmInstrOperand(obj, objTy) << ", i64 " << m->fieldOffset << "\n";
@@ -3164,6 +3243,14 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   }
   std::string obj = genHirExpr(m->object.get());
   std::string objType = llvmType(m->object->type);
+
+  // Objeto/campo nulo: sem esta checagem, o load abaixo é um GEP em ptr nulo,
+  // que o LLVM materializa como ACCESS VIOLATION sem diagnóstico.
+  emitNullCheck(obj,
+                m->object->kind == HirExprKind::This
+                    ? ("this." + m->member)
+                    : (m->member.empty() ? std::string("campo") : m->member));
+
   int fieldOffset = m->fieldOffset;
   if (fieldOffset < 0) fieldOffset = 0;
   std::string ptrTmp = newTemp();
@@ -3238,6 +3325,24 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
                               ? static_cast<const HirVar*>(i->object.get())->name
                               : "";
     base = emitListIndexBase(obj, idx64, varName);
+  }
+
+  // Array: base nula e índice fora do intervalo viravam GEP em memória
+  // arbitrária (ACCESS VIOLATION sem diagnóstico). Agora há panic descritivo.
+  if (i->object->type.kind == Type::Kind::Array) {
+    emitNullCheck(base, "array nulo");
+    long long n = arrayConstLen(i->object.get());
+    if (n >= 0) {
+      std::string inB = newTemp();
+      out_ << "  " << inB << " = icmp ult i64 " << idx64 << ", " << n << "\n";
+      std::string okL = newLabel("arr.ok");
+      std::string badL = newLabel("arr.oob");
+      out_ << "  br i1 " << inB << ", label %" << okL << ", label %" << badL << "\n";
+      out_ << badL << ":\n";
+      out_ << "  call void @hphl_array_check(i64 " << idx64 << ", i64 " << n << ")\n";
+      out_ << "  unreachable\n";
+      out_ << okL << ":\n";
+    }
   }
   // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
   // contígua (packed [N x i8]) — neste caso o resultado é o ENDEREÇO da
@@ -3951,6 +4056,9 @@ std::string Irgen::genHirCall(const HirCall* c) {
         std::string thisArg = genHirExpr(c->args[0].get());
         thisVal = thisArg;
         thisTyV = c->args[0]->type;
+        // Receptor nulo: o método escreveria em this e causaria
+        // ACCESS VIOLATION. Panic descritivo em vez disso.
+        emitNullCheck(thisArg, "this." + (c->resolved ? c->resolved->name : std::string("metodo")));
         args += llvmCallOperand(thisArg, llvmType(c->args[0]->type));
         start = 1;
       }
@@ -4324,6 +4432,13 @@ if (b->op == BinOp::Ne) {
   std::string tmp = newTemp();
   std::string resultTypeStr = llvmType(t);
 
+  // Divisão/modulo inteiro por zero: em LLVM isso é comportamento INDEFINIDO e
+  // costuma virar um trap (0x80000003) sem diagnóstico. Panic explícito.
+  if ((b->op == BinOp::Div || b->op == BinOp::Mod) &&
+      t.kind != Type::Kind::Float) {
+    emitDivZeroCheck(rhs, llvmType(rhsT), b->op == BinOp::Mod);
+  }
+
   // Fix: IntLits with bits=0 should be treated as matching the result type
   Type lhsTFixed = lhsT;
   if (lhsTFixed.kind == Type::Kind::Int && lhsTFixed.bits == 0) {
@@ -4414,6 +4529,28 @@ if (b->op == BinOp::Ne) {
   return tmp;
 }
 
+
+void Irgen::emitDivZeroCheck(const std::string& aDiv, const std::string& aType, bool aIsMod) {
+  if (!nullChecks_) return;
+
+  std::string zero = newTemp();
+  out_ << "  " << zero << " = icmp eq " << aType << " " << aDiv << ", 0\n";
+  std::string okL = newLabel("divz.ok");
+  std::string badL = newLabel("divz.fail");
+  out_ << "  br i1 " << zero << ", label %" << badL << ", label %" << okL << "\n";
+
+  out_ << badL << ":\n";
+  auto lit = std::make_unique<HirStringLit>();
+  lit->value = std::string("Divisao") + (aIsMod ? "Modulo" : "PorZero") +
+               ": divisor e zero" +
+               ((curLine_ > 0) ? (" (" + filename_ + ":" + std::to_string(curLine_) + ")") : "");
+  lit->type = Type::makeString();
+  std::string msgPtr = genHirStringLit(lit.get());
+  out_ << "  call void @hphl_panic(ptr " << msgPtr << ")\n";
+  out_ << "  unreachable\n";
+
+  out_ << okL << ":\n";
+}
 
 std::string Irgen::genHirUnary(const HirUnary* u) {
   std::string operand = genHirExpr(u->operand.get());
@@ -4699,6 +4836,8 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       std::string targetType = llvmType(m->type);
       std::string obj = genHirExpr(m->object.get());
       std::string objType = llvmType(m->object->type);
+      // Objeto nulo: o store abaixo escreveria em ~0 (ACCESS VIOLATION).
+      emitNullCheck(obj, m->member.empty() ? std::string("campo") : m->member);
       int fieldOffset = m->fieldOffset;
       if (fieldOffset < 0) fieldOffset = 0;
       std::string ptrTmp = newTemp();
@@ -4804,6 +4943,9 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       const HirMember* m = static_cast<const HirMember*>(a->target.get());
       std::string obj = genHirExpr(m->object.get());
       std::string objTy = llvmType(m->object->type);
+      // Atribuir em campo de objeto nulo: mesmo ACCESS VIOLATION, agora com
+      // arquivo:linha.
+      emitNullCheck(obj, m->member.empty() ? std::string("campo") : m->member);
       int off = m->fieldOffset;
       if (off < 0) off = 0;
       std::string ptr = newTemp();
@@ -4833,6 +4975,11 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
   std::string opStr = llvmBinOp(binOp, a->target->type);
   std::string result = newTemp();
   std::string rhsFixed = extendToMatch(rhs, actualTypeOf(a->value.get()), lType);
+  // x /= 0 e x %= 0: mesma armadilha indefinida da divisão normal.
+  if ((binOp == BinOp::Div || binOp == BinOp::Mod) &&
+      a->target->type.kind != Type::Kind::Float) {
+    emitDivZeroCheck(rhsFixed, lType, binOp == BinOp::Mod);
+  }
   out_ << "  " << result << " = " << opStr << " " << lType << " " << targetVal << ", " << rhsFixed << "\n";
   result = applyOverflowPolicy(result, a->target->type);
 
@@ -5479,18 +5626,18 @@ void Irgen::gcFrameBegin() {
 }
 
 void Irgen::gcFrameEnd() {
+  // Frame-scoped roots: registra os slots E empilha a marca de profundidade
+  // anterior (hphl_gc_frame_push). Cada return restaura exatamente a marca
+  // (hphl_gc_frame_pop) — balanceado por construção em TODO caminho.
+  // Isso elimina a classe de vazamento em que returns precoces emitiam pops
+  // com a conta PARCIAL de slots conhecidos até ali (o N final só existe
+  // aqui, após o corpo): ex. um modal fechado vazava 8 roots/frame.
+  // Gated em canGc_ (estável por função): sem GC-awareness, zero chamadas,
+  // preservando o custo zero em folhas numéricas (Step/Dot/etc).
+  if (!canGc_) return;
   size_t n = gcRootSlots_.size();
-  if (n == 0) return;
-  if (n == 1) {
-    prologue_ << "  call void @hphl_gc_push_root1(ptr " << gcRootSlots_[0] << ")\n";
-    return;
-  }
-  if (n == 2) {
-    prologue_ << "  call void @hphl_gc_push_root2(ptr " << gcRootSlots_[0] << ", ptr " << gcRootSlots_[1] << ")\n";
-    return;
-  }
-  if (n == 3) {
-    prologue_ << "  call void @hphl_gc_push_root3(ptr " << gcRootSlots_[0] << ", ptr " << gcRootSlots_[1] << ", ptr " << gcRootSlots_[2] << ")\n";
+  if (n == 0) {
+    prologue_ << "  call void @hphl_gc_frame_push(ptr null, i32 0)\n";
     return;
   }
   prologue_ << "  %.gcroots = alloca [" << n << " x ptr], align 8\n";
@@ -5498,25 +5645,15 @@ void Irgen::gcFrameEnd() {
     prologue_ << "  %grt" << i << " = getelementptr [" << n << " x ptr], ptr %.gcroots, i32 0, i32 " << i << "\n";
     prologue_ << "  store ptr " << gcRootSlots_[i] << ", ptr %grt" << i << ", align 8\n";
   }
-  prologue_ << "  call void @hphl_gc_register_addrs(ptr %.gcroots, i32 " << n << ")\n";
+  prologue_ << "  call void @hphl_gc_frame_push(ptr %.gcroots, i32 " << n << ")\n";
 }
 
 void Irgen::emitGcPop() {
-  size_t n = gcRootSlots_.size();
-  if (n == 0) return;
-  if (n == 1) {
-    out_ << "  call void @hphl_gc_pop_roots1()\n";
-    return;
-  }
-  if (n == 2) {
-    out_ << "  call void @hphl_gc_pop_roots2()\n";
-    return;
-  }
-  if (n == 3) {
-    out_ << "  call void @hphl_gc_pop_roots3()\n";
-    return;
-  }
-  out_ << "  call void @hphl_gc_pop_roots(i32 " << n << ")\n";
+  // Sem contagem: a marca empilhada no prologo diz exatamente até onde
+  // voltar. Funciona em returns precoces (qualquer ponto do corpo) e nunca
+  // drena roots de frames externos (o pop antigo com N errado zerava tudo).
+  if (!canGc_) return;
+  out_ << "  call void @hphl_gc_frame_pop()\n";
 }
 
 // M33/v2 Fase 3: scope-end releases

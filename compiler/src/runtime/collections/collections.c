@@ -161,15 +161,31 @@ void* hphl_list_slice(void* p, long long from, long long count, long long elemSi
   return out;
 }
 
-/* bounds check de indexaÃ§Ã£o de list (tamanho dinÃ¢mico) */
+/* bounds check de indexação de list (tamanho dinâmico) */
 void hphl_list_check(long long index, void* p) {
   long long len = ((HphlList*)p)->count;
   if (index < 0 || index >= len) {
     char m[256];
-    snprintf(m, sizeof m, "Ã­ndice %lld fora dos limites do list (tamanho %lld)",
-             index, len);
+    snprintf(m, sizeof m, "Índice %lld fora dos limites do list (tamanho %lld)%s",
+             index, len, hphl_err_where());
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(2, m);
+    exit(1);
+  }
+}
+
+/* Bounds check de array de tamanho constante. Sem isto, arr[i] fora do
+   intervalo é um GEP em memória arbitrária: o processo morre com
+   ACCESS VIOLATION e nenhum diagnóstico.
+   (hphl_bounds_check em core.c faz o mesmo para o backend x64; os dois
+   mensagens são mantidas idênticas para o programador ver o mesmo texto.) */
+void hphl_array_check(long long index, long long len) {
+  if (index < 0 || index >= len) {
+    char m[256];
+    snprintf(m, sizeof m, "Indice %lld fora dos limites do array (tamanho %lld)%s",
+             index, len, hphl_err_where());
+    fprintf(stderr, "hphl: %s\n", m);
+    hphl_dbg_exc_report(3, m);
     exit(1);
   }
 }
@@ -237,7 +253,19 @@ static void hphl_map_grow(HphlMap *m) {
   free(m->occupied);
   m->keys=nk; m->vals=nv; m->occupied=no; m->capacity=nc;
 }
+/* Mapa nulo: sem esta guarda, m->count em p NULL e um ACCESS VIOLATION sem
+   diagnostico. Panic descritivo com arquivo:linha. */
+static void hphl_map_require(void* p, const char* op) {
+  if (p) return;
+  char m[256];
+  snprintf(m, sizeof m, "NullReferenceError: map nulo em map.%s()%s", op,
+           hphl_err_where());
+  fprintf(stderr, "hphl: panic: %s\n", m);
+  hphl_dbg_exc_report(11, m);
+  exit(1);
+}
 void hphl_map_put(void *p, long long k, long long v) {
+  hphl_map_require(p, "Put");
   HphlMap *m=(HphlMap*)p;
   if (m->count*4 >= m->capacity*3) hphl_map_grow(m); /* M_RV1 F6: 0.75 load factor */
   unsigned long long h=hphl_map_hash(k,m->keyKind);
@@ -251,6 +279,7 @@ void hphl_map_put(void *p, long long k, long long v) {
   hphl_map_grow(m); hphl_map_put(p,k,v);
 }
 long long hphl_map_get(void *p, long long k) {
+  hphl_map_require(p, "Get");
   HphlMap *m=(HphlMap*)p;
   unsigned long long h=hphl_map_hash(k,m->keyKind);
   for (long long j=0;j<m->capacity;j++){ long long idx=(h+j)%m->capacity;
@@ -260,6 +289,7 @@ long long hphl_map_get(void *p, long long k) {
   return 0;
 }
 long long hphl_map_contains(void *p, long long k) {
+  hphl_map_require(p, "Contains");
   HphlMap *m=(HphlMap*)p;
   unsigned long long h=hphl_map_hash(k,m->keyKind);
   for (long long j=0;j<m->capacity;j++){ long long idx=(h+j)%m->capacity;
@@ -269,6 +299,7 @@ long long hphl_map_contains(void *p, long long k) {
   return 0;
 }
 long long hphl_map_remove(void *p, long long k) {
+  hphl_map_require(p, "Remove");
   HphlMap *m=(HphlMap*)p;
   unsigned long long h=hphl_map_hash(k,m->keyKind);
   for (long long j=0;j<m->capacity;j++){ long long idx=(h+j)%m->capacity;
@@ -277,8 +308,8 @@ long long hphl_map_remove(void *p, long long k) {
   }
   return 0;
 }
-void hphl_map_clear(void *p){ HphlMap *m=(HphlMap*)p; memset(m->occupied,0,m->capacity); m->count=0; }
-long long hphl_map_len(void *p){ return ((HphlMap*)p)->count; }
+void hphl_map_clear(void *p){ hphl_map_require(p, "Clear"); HphlMap *m=(HphlMap*)p; memset(m->occupied,0,m->capacity); m->count=0; }
+long long hphl_map_len(void *p){ hphl_map_require(p, "Length"); return ((HphlMap*)p)->count; }
 
 /* tupla (M10.1b): bloco heap de NÃ—8 bytes; valor = handle (como classe).
  * AtribuiÃ§Ã£o entre variÃ¡veis clona (semÃ¢ntica de valor); elementos sÃ£o

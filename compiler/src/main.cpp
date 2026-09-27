@@ -78,6 +78,7 @@ struct Options {
   int jobs = 0;            // M26 14.5: -1=auto, 0=default(auto), N>0=limite de paralelismo
   std::string targetOs;    // M26 14.5: --target-os windows|linux|macos (para conditional)
   std::string language = "en";   // M30: language for compiler messages (en|ptbr|es, default en)
+  bool nullChecks = false;  // --null-checks: panic descritivo em vez de ACCESS VIOLATION
   std::string buildTask;   // M26 14.5: --task <nome> (compila só esta task)
   std::string package;  // M14.2: diretório com package.hpkg (package manager)
   bool frozenLockfile = false; // M17 Fase 3: --frozen-lockfile
@@ -459,6 +460,8 @@ bool parseArgs(int argc, char** argv, Options& opts) {
       opts.dap = true;
     } else if (a == "--debug") {
       opts.debug = true;
+    } else if (a == "--null-checks") {
+      opts.nullChecks = true;
     } else if (a == "--backend") {
       if (i + 1 >= argc) return false;
       opts.backend = argv[++i];
@@ -1470,6 +1473,7 @@ int main(int argc, char** argv) {
           }
         }
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
+        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
         std::string irText = irgen.generate();
         if (!writeFile(irPath, irText)) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_cannot_write_file", {irPath}) << "\n";
@@ -1483,6 +1487,9 @@ int main(int argc, char** argv) {
         // Backend LLVM API real (Milestone 3): o IR textual do Irgen é
         // compilado via libLLVM (parse + verify + object file) — sem clang.
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
+        // --null-checks: acesso a campo/receptor nulo vira panic descritivo em
+        // vez de ACCESS VIOLATION. Em -O0 ligamos por padrão (modo de depuração).
+        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
         // M14.3: wasm32 não suporta o modelo CONTEXT (returns_twice/naked
         // asm) — usa EH por flag de propagação com arestas de CFG estáticas
         if (opts.target.rfind("wasm", 0) == 0) irgen.setWasmEh(true);
@@ -1575,7 +1582,13 @@ int main(int argc, char** argv) {
         return 0;
       }
 
-     hphl::Codegen codegen(semantic, opts.input, opts.debug);
+    // --null-checks liga a verificação de ponteiro nulo; em -O0 ligamos por
+    // padrão, porque é justamente o modo de depuração onde um acesso a campo
+    // nulo deve virar um panic legível em vez de um ACCESS VIOLATION.
+    bool wantNullChecks = opts.nullChecks || (opts.optLevel == 0);
+
+    hphl::Codegen codegen(semantic, opts.input, opts.debug);
+    codegen.setNullChecks(wantNullChecks);
     std::string asmText = codegen.generate();
 
     if (!writeFile(asmPath, asmText)) {

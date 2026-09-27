@@ -1,0 +1,27 @@
+// NullReferenceError: chamar método em receptor nulo deve produzir panic
+// descritivo, não um crash de hardware. Regressão de --null-checks / -O0.
+
+class User {
+  public string name;
+
+  public User(string name) {
+    this.name = name;
+  }
+
+  public int GetNum() {
+    return 42;
+  }
+}
+
+User FindUser(string id) {
+  if (id == "") {
+    return null;
+  }
+  return new User("Ana");
+}
+
+void Main() {
+  User u = FindUser("");
+  // Dispara NullReferenceError: this.GetNum
+  print(u.GetNum() + "\n");
+}

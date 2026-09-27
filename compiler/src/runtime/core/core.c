@@ -398,7 +398,18 @@ void* hphl_args(void) {
 }
 int64_t hphl_set_env(const char* name, const char* value) {
 #ifdef _WIN32
-    return SetEnvironmentVariableA(name, value) ? 1 : 0;
+    /* Win32 + CRT têm blocos de ambiente separados: SetEnvironmentVariableA
+     * NÃO é visível via getenv() do CRT (que o GC usa para thresholds).
+     * Sincroniza os dois para que set_env() afete o próprio processo. */
+    int rc = SetEnvironmentVariableA(name, value) ? 1 : 0;
+    size_t need = strlen(name) + strlen(value) + 2;
+    char* kv = (char*)malloc(need);
+    if (kv) {
+        snprintf(kv, need, "%s=%s", name, value);
+        _putenv(kv);
+        free(kv);
+    }
+    return rc;
 #else
     return setenv(name, value, 1) == 0 ? 1 : 0;
 #endif
@@ -447,6 +458,24 @@ int64_t hphl_now_us(void) {
 }
 
 /* OS & Path builtins */
+void* hphl_exe_icon(void) {
+    /* Ícone da janela a partir dos recursos do próprio executável
+     * (grupo id 1, ex.: carimbado por ide/addicon.c). Compartilhado pelo
+     * sistema: nunca destruir o HICON devolvido. Sem ícone embutido,
+     * devolve o ícone padrão da aplicação (comportamento anterior). */
+#ifdef _WIN32
+    HMODULE h = GetModuleHandleA(NULL);
+    if (h) {
+        HICON ic = LoadIconA(h, MAKEINTRESOURCEA(1));
+        if (ic) return (void*)ic;
+    }
+    return (void*)LoadIconA(NULL, IDI_APPLICATION);
+#else
+    (void)0;
+    return NULL;
+#endif
+}
+
 char* hphl_os_name(void) {
     const char* name =
 #if defined(_WIN32) || defined(_WIN64)
@@ -735,11 +764,39 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
           (unsigned long)mbiRip.Protect, (unsigned long)mbiRdi.Protect, (unsigned long)mbiRsp.Protect);
   fflush(stderr);
 
+  // Resumo legível: o dump cru de registradores abaixo é útil para quem
+  // depura o runtime, mas o programador HP-HL precisa saber o que aconteceu
+  // e onde. Usa a linha corrente publicada pelo codegen.
+  {
+    const char* where = hphl_err_where();
+    const char* kind = "erro fatal";
+    switch (ep->ExceptionRecord->ExceptionCode) {
+      case 0xC0000005: kind = "acesso invalido de memoria (ACCESS VIOLATION)"; break;
+      case 0xC000001D: kind = "instrucao ilegal (falha de float/overflow)"; break;
+      case 0xC0000135: kind = "STATUS_DLL_NOT_FOUND"; break;
+      case 0xC0000139: kind = "ponto de entrada nao encontrado"; break;
+      case 0xC0000374: kind = "heap corrompido (STATUS_HEAP_CORRUPTION)"; break;
+      case 0x80000003: kind = "breakpoint/ud2 executado (codigo invalido)"; break;
+      case 0x80000004: kind = "excesso de ponto flutuante"; break;
+      case 0xC0000006: kind = "STATUS_IN_PAGE_ERROR"; break;
+      default: break;
+    }
+    fprintf(stderr,
+            "hphl: %s%s\n"
+            "     Se for 'acesso invalido de memoria', a causa quase sempre e um\n"
+            "     ponteiro nulo ou indice fora do intervalo checado em codigo nativo\n"
+            "     (FFI/codegen). Use -O0 ou --null-checks para ver a linha exata.\n",
+            kind, where);
+    fflush(stderr);
+  }
+
   // M34: Grava arquivo de log no disco para diagnóstico persistente mesmo após fechamento da janela
   FILE* flog = fopen("crash.log", "w");
   if (!flog) flog = fopen("hphl_crash.log", "w");
   if (flog) {
     fprintf(flog, "=== HP-HL CRASH REPORT ===\n");
+    fprintf(flog, "SourceLocation:   %s\n",
+            (hphl_err_where()[0] ? hphl_err_where() + 2 : "(desconhecida)"));
     fprintf(flog, "ExceptionCode:    0x%08lx\n", (unsigned long)ep->ExceptionRecord->ExceptionCode);
     fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
     fprintf(flog, "RIP Offset:       0x%llx\n", (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self));
@@ -881,15 +938,15 @@ void hphl_print_string(const char* s) {
 void hphl_bounds_check(long long index, long long size) {
   if (index < 0 || index >= size) {
     char m[256];
-    snprintf(m, sizeof m, "Ã­ndice %lld fora dos limites do array (tamanho %lld)",
-             index, size);
+    snprintf(m, sizeof m, "Indice %lld fora dos limites do array (tamanho %lld)%s",
+             index, size, hphl_err_where());
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(1, m);
     exit(1);
   }
 }
 
-/* overflow policies (Milestone 2): 'checked' â€” resultado fora da faixa da
+/* overflow policies (Milestone 2): 'checked' — resultado fora da faixa da
    largura do tipo (em bits) Ã© erro de runtime */
 void hphl_overflow_check(long long v, long long min, long long max) {
   if (v < min || v > max) {
@@ -917,8 +974,10 @@ void hphl_float_overflow_check(double* v) {
 
 /* divisÃ£o por zero sob polÃ­tica 'checked' */
 void hphl_divide_by_zero(void) {
-  fprintf(stderr, "hphl: divisÃ£o por zero\n");
-  hphl_dbg_exc_report(5, "divisÃ£o por zero");
+  // "panic:" para ficar idêntico ao caminho LLVM (hphl_panic), de modo que o
+  // programador veja a mesma linha nos dois backends.
+  fprintf(stderr, "hphl: panic: DivisaoPorZero: divisor e zero%s\n", hphl_err_where());
+  hphl_dbg_exc_report(5, "DivisaoPorZero: divisor e zero");
   exit(1);
 }
 
@@ -930,10 +989,52 @@ void hphl_match_fail(void) {
   exit(1);
 }
 
-/* panic("...") â€” falha crÃ­tica do programa */
+/* ==== Localizacao de erro ====
+ * O modulo gerado mantem um global de linha corrente e registra o ponteiro
+ * uma vez (hphl_err_register). Cada statement faz so um store de i32 nesse
+ * global -- sem call no caminho quente -- e o runtime anexa "arquivo:linha"
+ * as mensagens de bounds check, null check e panic. E o que transforma
+ * "Indice 5 fora dos limites" em "... (src\\main.hphl:42)". */
+static const char* g_err_file_ptr;
+static int* g_err_line_ptr;
+
+/* Chamado UMA vez pelo modulo gerado, apontando para os globais que ele
+ * mantem. Assim o store por statement e so um mov de 4 bytes. */
+void hphl_err_register(const char* file, int* lineSlot) {
+  g_err_file_ptr = file;
+  g_err_line_ptr = lineSlot;
+}
+
+void hphl_err_set_location(const char* file, int line) {
+  (void)file;
+  if (g_err_line_ptr) *g_err_line_ptr = line;
+}
+
+void hphl_err_clear_location(void) {
+  if (g_err_line_ptr) *g_err_line_ptr = 0;
+}
+
+const char* hphl_err_where(void) {
+  static __thread char buf[600];
+  buf[0] = '\0';
+  if (!g_err_file_ptr || !g_err_line_ptr) return buf;
+  int line = *g_err_line_ptr;
+  if (!g_err_file_ptr[0] || line <= 0) return buf;
+  snprintf(buf, sizeof buf, " (%s:%d)", g_err_file_ptr, line);
+  return buf;
+}
+
+/* panic("...") — falha crítica do programa */
 void hphl_panic(const char* msg) {
   char m[512];
-  snprintf(m, sizeof m, "panic: %s", msg ? msg : "(sem mensagem)");
+  /* Se a mensagem já traz arquivo:linha (NullReferenceError), não duplica. */
+  const char* paren = msg ? strrchr(msg, '(') : NULL;
+  int hasLoc = (paren != NULL && strchr(paren, ':') != NULL);
+  if (hasLoc) {
+    snprintf(m, sizeof m, "panic: %s", msg ? msg : "(sem mensagem)");
+  } else {
+    snprintf(m, sizeof m, "panic: %s%s", msg ? msg : "(sem mensagem)", hphl_err_where());
+  }
   fprintf(stderr, "hphl: %s\n", m);
   hphl_dbg_exc_report(7, m);
   exit(1);

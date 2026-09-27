@@ -215,6 +215,41 @@ void Codegen::emitDebugTrap(int line) {
   if (!dbgFns_.empty()) dbgFns_.back().trapLines.push_back(line);
 }
 
+void Codegen::emitErrLineNow() {
+  if (lastTrapLine_ > 0)
+    emitText("movq $" + std::to_string(lastTrapLine_) + ", .Lhphl_err_line(%rip)");
+}
+
+void Codegen::emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine) {  // Sem verificação: geraria um branch por acesso a campo, com custo alto no
+  // caminho quente. Use -O0 ou --null-checks para ligar explicitamente.
+  if (!nullChecks_) return;
+
+  const int line = (aLine > 0) ? aLine : lastTrapLine_;
+
+  // teste q = (aReg == 0)
+  std::string ok = newLabel("null_ok");
+  emitText("testq " + aReg + ", " + aReg);
+  emitText("jne " + ok);
+
+  // Monta: "NullReferenceError: <expr> em <arquivo>:<linha>"
+  char buf[512];
+  std::string what = aWhat;
+  // A mensagem fica num literal .asciz; quebras de linha corromperiam o dado.
+  std::string clean;
+  for (char c : what) clean += (c == '\n' || c == '\r') ? ' ' : c;
+  if (line > 0)
+    snprintf(buf, sizeof buf, "NullReferenceError: %s (%s:%d)", clean.c_str(),
+             filename_.c_str(), line);
+  else
+    snprintf(buf, sizeof buf, "NullReferenceError: %s (%s)", clean.c_str(),
+             filename_.c_str());
+  std::string msg = internString(buf);
+  emitText("leaq " + msg + "(%rip), %rcx");
+  emitRuntimeCall("hphl_panic");
+
+  emitText(ok + ":");
+}
+
 void Codegen::emitDebugPrologue() {
   // fnId via %r10 (volÃ¡til, sem valor vivo): o enter Ã© chamado ANTES dos
   // stores de args do corpo, e %rcx ainda carrega o 1Âº parÃ¢metro da funÃ§Ã£o
@@ -337,6 +372,23 @@ std::string Codegen::generate() {
     tlsSizeBytes_ = tlsNext;
   }
   for (auto* g : sem_.globals()) genGlobal(g);
+  // Globais de localização de erro: o nome do fonte (constante) e a linha
+  // corrente (8 bytes, escrito por statement). O runtime registra os
+  // ponteiros no entry e anexa "arquivo:linha" às mensagens de erro.
+  {
+    // Converte o nome em bytes .asciz seguro para o GAS.
+    std::string safe;
+    for (char c : filename_) {
+      unsigned char u = (unsigned char)c;
+      if (c == '"' || c == '\\') { safe += '\\'; safe += c; }
+      else if (u < 0x20 || u >= 0x7f) { safe += '?'; } // não-ASCII vira '?'
+      else safe += c;
+    }
+    rodata_ << ".Lhphl_err_file:\n";
+    rodata_ << "  .asciz \"" << safe << "\"\n";
+    data_ << ".globl .Lhphl_err_line\n";
+    data_ << ".Lhphl_err_line: .quad 0\n";
+  }
   // M10 (v0.44): vtables â€” por classe nÃ£o-struct, slot i = implementaÃ§Ã£o
   // mais derivada visÃ­vel a partir dela
   for (auto& [canon, ci] : sem_.classes()) {

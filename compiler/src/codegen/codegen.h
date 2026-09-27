@@ -28,6 +28,11 @@ public:
   // Verifica se o programa tem HIR dispon├¡vel
   bool hasHir() const;
 
+  // Liga/desliga as verificações de ponteiro nulo. Ligado por --null-checks
+  // ou automaticamente em -O0.
+  void setNullChecks(bool v) { nullChecks_ = v; }
+  bool getNullChecks() const { return nullChecks_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
@@ -106,6 +111,10 @@ private:
     std::vector<int> trapLines;
   };
   bool debug_ = false;
+  // Verificações de ponteiro nulo (member access, index, method call em this).
+  //Ligado com --null-checks ou automaticamente em -O0, para não pagar o custo
+  // no caminho quente de código otimizado.
+  bool nullChecks_ = false;
   std::vector<DbgFnMeta> dbgFns_;
   // M20-A 4.4: tabela de globais para debug (mapeia nome->label .data)
   struct DbgGlobalMeta {
@@ -140,6 +149,21 @@ private:
   void emitDebugPrologue();
   void emitDebugEpilogue();
   std::string buildDbgMeta(); // tabelas .data (chamado por generate())
+
+  // Verificação de ponteiro nulo em tempo de execução. Sem isso, um acesso a
+  // campo de objeto nulo gera um ACCESS VIOLATION (0xC0000005) que mata o
+  // processo sem dizer nada. Aqui emitimos um panic com arquivo:linha e a
+  // expressão que falhou, para o programador localizar o bug.
+  //   aReg: registro com o ponteiro (ex.: "%rdx")
+  //   aWhat: descrição curta (ex.: "campo" / "this.metodo")
+  void emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine = -1);
+
+  // Republica a linha corrente no global de erro. Necessário antes de
+  // operações cujo operando é avaliado DEPOIS do store do statement: sem
+  // isto, uma chamada a função no meio do operando sobrescreve a linha e o
+  // erro reporta o lugar errado (ex.: `x /= Zero()` reportava a linha
+  // interna de Zero em vez da chamada).
+  void emitErrLineNow();
 
   std::ostringstream text_;
   std::ostringstream data_;

@@ -1,0 +1,26 @@
+// Atribuir em campo de objeto nulo deve gerar panic descritivo, não um
+// ACCESS VIOLATION. Regressão do null check em HirAssign/Member.
+
+class User {
+  public string name;
+  public int age;
+
+  public User(string name, int age) {
+    this.name = name;
+    this.age = age;
+  }
+}
+
+User FindUser(string id) {
+  if (id == "") {
+    return null;
+  }
+  return new User("Ana", 30);
+}
+
+void Main() {
+  User u = FindUser("");
+  print("antes\n");
+  u.age = 99;
+  print("depois\n");
+}

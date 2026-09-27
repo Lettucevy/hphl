@@ -11,6 +11,16 @@
 void hphl_panic(const char* msg);
 void hphl_dbg_exc_report(int cod, const char* msg);
 void hphl_install_crash_handler(void);
+
+/* ==== Localização de erro em runtime ====
+ * O codegen publica a linha corrente e o runtime a anexa às mensagens de
+ * erro (bounds check, null check, panic), para que o programador veja
+ * "arquivo:linha" em vez de um código de exceção do Windows.
+ * hphl_err_where() devolve "" se nada foi publicado. */
+void hphl_err_set_location(const char* file, int line);
+void hphl_err_clear_location(void);
+void hphl_err_register(const char* file, int* lineSlot);
+const char* hphl_err_where(void);
 void* hphl_exc_new(void);
 void  hphl_exc_free(void* p);
 void  hphl_exc_push(void* p);
@@ -47,6 +57,10 @@ void hphl_gc_remove_roots_batch(void** slots, int n);
 void hphl_gc_register_slots(const int64_t* offs, void* base, int n);
 void hphl_gc_unregister_slots(const int64_t* offs, void* base, int n);
 void hphl_gc_pop_roots(int n);
+/* Frame-scoped roots (LLVM): push registra slots + empilha a marca;
+ * pop restaura a marca (balanceado por construção em todo return). */
+void hphl_gc_frame_push(void** slots, int n);
+void hphl_gc_frame_pop(void);
 /* M33/v2 Fase 2: batch por enderecos diretos (LLVM allocas) — transiente */
 void hphl_gc_register_addrs(void** slots, int n);
 void hphl_gc_push_root1(void* s0);
@@ -67,6 +81,8 @@ void* hphl_struct_save(void);
 void hphl_struct_restore(void* mark);
 
 /* OS & Path builtins */
+void hphl_init_args(int argc, char** argv);
+void* hphl_exe_icon(void);
 char* hphl_os_name(void);
 char* hphl_path_sep(void);
 char* hphl_path_normalize(const char* p);
