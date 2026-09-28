@@ -7,6 +7,8 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #endif
 #include <string.h>
 #include <stdlib.h>
@@ -101,5 +103,97 @@ int64_t hphl_close_socket(int64_t s) {
     return closesocket((SOCKET)s) == 0 ? 0 : -1;
 #else
     return close((int)s) == 0 ? 0 : -1;
+#endif
+}
+
+/* ---- UDP para multiplayer (snapshot/input em datagramas) ----
+ * O formato de snapshot PROKIONSCENE é texto sem byte zero, então viaja
+ * como string comum. Para binário futuro será preciso API com length
+ * explícito (strlen quebra em \0); estes três usam strlen de propósito e
+ * documentam o limite.
+ *
+ * udp_sendto: envia datagrama; devolve bytes enviados ou -1.
+ * udp_recvfrom: recebe um datagrama; devolve "FROM <ip> <port>\n<payload>"
+ *   ou string vazia quando não há nada (non-blocking) — mensagens do jogo
+ *   nunca são vazias, então vazio = sem pacote. O endereço do remetente é
+ *   essencial: o servidor distingue clientes por ele.
+ * udp_set_nonblock: põe o socket em non-blocking (o loop do jogo não pode
+ *   travar num recv); devolve 0 ok / -1 erro.
+ *
+ * Orçamento de MTU: datagrama prático sem fragmentação ~1400 bytes.
+ * Snapshot de ~20 entidades em texto dá ~2KB — ok em loopback (MTU 64KB),
+ * mas em LAN real precisa delta/fatiamento (trabalho futuro, não spike). */
+int64_t hphl_udp_sendto(int64_t s, const char* ip, int64_t port, const char* data) {
+    if (!ip || !data) return -1;
+    if (port <= 0 || port > 65535) return -1;
+    ensure_wsa();
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((int)port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
+        struct hostent* he = gethostbyname(ip);
+        if (!he) return -1;
+        memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
+    }
+    size_t n = strlen(data);
+#ifdef _WIN32
+    int r = sendto((SOCKET)s, data, (int)n, 0, (struct sockaddr*)&addr, sizeof(addr));
+#else
+    ssize_t r = sendto((int)s, data, n, 0, (struct sockaddr*)&addr, sizeof(addr));
+#endif
+    return r < 0 ? -1 : (int64_t)r;
+}
+
+char* hphl_udp_recvfrom(int64_t s, int64_t maxlen) {
+    if (maxlen <= 0) maxlen = 4096;
+    if (maxlen > 65536) maxlen = 65536;
+    /* payload + header "FROM ip port\n" + NUL */
+    char* out = (char*)hphl_str_alloc((size_t)maxlen + 64);
+    if (!out) return NULL;
+    out[0] = 0;
+    struct sockaddr_in from;
+    memset(&from, 0, sizeof(from));
+#ifdef _WIN32
+    int flen = sizeof(from);
+    int n = recvfrom((SOCKET)s, out + 64, (int)maxlen, 0, (struct sockaddr*)&from, &flen);
+    if (n == SOCKET_ERROR) {
+        int e = WSAGetLastError();
+        if (e == WSAEWOULDBLOCK) return out; /* vazio = sem pacote */
+        return out;
+    }
+#else
+    socklen_t flen = sizeof(from);
+    ssize_t n = recvfrom((int)s, out + 64, (size_t)maxlen, 0, (struct sockaddr*)&from, &flen);
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return out;
+        return out;
+    }
+#endif
+    if (n < 0) n = 0;
+    out[64 + n] = 0;
+    char ipstr[64];
+#ifdef _WIN32
+    InetNtopA(AF_INET, &from.sin_addr, ipstr, sizeof(ipstr));
+#else
+    inet_ntop(AF_INET, &from.sin_addr, ipstr, sizeof(ipstr));
+#endif
+    /* header no início: "FROM ip port\n" (ip sem espaços, parse por split) */
+    char head[64];
+    snprintf(head, sizeof(head), "FROM %s %d\n", ipstr, (int)ntohs(from.sin_port));
+    size_t hl = strlen(head);
+    memmove(out, head, hl);
+    memmove(out + hl, out + 64, (size_t)n + 1);
+    return out;
+}
+
+int64_t hphl_udp_set_nonblock(int64_t s) {
+#ifdef _WIN32
+    u_long mode = 1;
+    return ioctlsocket((SOCKET)s, FIONBIO, &mode) == 0 ? 0 : -1;
+#else
+    int flags = fcntl((int)s, F_GETFL, 0);
+    if (flags < 0) return -1;
+    return fcntl((int)s, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
 #endif
 }

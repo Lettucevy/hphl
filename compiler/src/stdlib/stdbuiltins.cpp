@@ -140,6 +140,11 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"send", {SBType::Int, SBType::Str}, SBType::Int, "hphl_send"},
       {"recv", {SBType::Int, SBType::Int}, SBType::Str, "hphl_recv"},
       {"close_socket", {SBType::Int}, SBType::Int, "hphl_close_socket"},
+      // UDP para multiplayer: snapshot/input em datagramas (texto sem \0).
+      // socket(2, 2, 0) cria UDP; bind() existente serve para UDP também.
+      {"udp_sendto", {SBType::Int, SBType::Str, SBType::Int, SBType::Str}, SBType::Int, "hphl_udp_sendto"},
+      {"udp_recvfrom", {SBType::Int, SBType::Int}, SBType::Str, "hphl_udp_recvfrom"},
+      {"udp_set_nonblock", {SBType::Int}, SBType::Int, "hphl_udp_set_nonblock"},
       // ---- M20 1.4 ----
       {"gc_pressure", {}, SBType::Int, "hphl_gc_pressure"},
       // ---- M31: estatísticas do GC (leitura; sem alocação) ----

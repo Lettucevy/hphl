@@ -1,0 +1,64 @@
+// net_udp.hphl — builtins UDP em loopback num processo só.
+//
+// Cobre socket/bind/sendto/recvfrom/nonblock/close sem precisar de dois
+// processos: dois sockets UDP no loopback conversam entre si. O teste
+// multiplayer de dois processos (snapshot real) fica fora da suite.
+
+void Main() {
+  int a = socket(2, 2, 0);
+  int b = socket(2, 2, 0);
+  print("fds=");
+  print(a >= 0 && b >= 0 ? 1 : 0);
+  print("\n");
+
+  print("bind=");
+  print(bind(a, 41100) == 0 && bind(b, 41101) == 0 ? 1 : 0);
+  print("\n");
+
+  udp_set_nonblock(a);
+  udp_set_nonblock(b);
+
+  // vazio = sem pacote, sem travar
+  print("empty=");
+  print(udp_recvfrom(a, 512) == "" ? 1 : 0);
+  print("\n");
+
+  int n = udp_sendto(a, "127.0.0.1", 41101, "PING-123");
+  print("sent=");
+  print(n > 0 ? 1 : 0);
+  print("\n");
+
+  string got = "";
+  for (int i = 0; i < 100 && got == ""; i++) {
+    got = udp_recvfrom(b, 512);
+    sleep_ms(10);
+  }
+  print("recv=");
+  print(got != "" ? 1 : 0);
+  print("\n");
+
+  // header "FROM ip port\n" + payload intacto
+  list<string> lines = split(got, "\n");
+  print("header=");
+  print(lines.Length >= 2 ? 1 : 0);
+  print("\n");
+  print("payload=");
+  print(lines[1] == "PING-123" ? 1 : 0);
+  print("\n");
+
+  // resposta no caminho de volta (endereço do header funciona)
+  list<string> head = split(lines[0], " ");
+  int back = udp_sendto(b, head[1], parse_int(head[2]), "PONG");
+  string backGot = "";
+  for (int i = 0; i < 100 && backGot == ""; i++) {
+    backGot = udp_recvfrom(a, 512);
+    sleep_ms(10);
+  }
+  print("roundtrip=");
+  print(back > 0 && backGot != "" ? 1 : 0);
+  print("\n");
+
+  close_socket(a);
+  close_socket(b);
+  print("OK\n");
+}
