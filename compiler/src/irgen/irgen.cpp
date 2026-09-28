@@ -3095,12 +3095,17 @@ std::string Irgen::genHirMember(const HirMember* m) {
   }
   if (m->isListLength) {
     std::string obj = genHirExpr(m->object.get());
+    // List nulo: o load de count abaixo seria um deref em ~0. Estes ramos
+    // retornam ANTES do null check do caminho geral de campo, então cada um
+    // precisa do seu (ver `length` de list/map e os Result/Option).
+    emitNullCheck(obj, m->object->kind == HirExprKind::This ? "this.Length" : "list.Length");
     std::string tmp = newTemp();
     out_ << "  " << tmp << " = load i64, ptr " << llvmInstrOperand(obj, "ptr") << ", align 8\n";
     return tmp;
   }
   if (m->isMapLength) {
     std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "map.Length");
     std::string tmp = newTemp();
     out_ << "  " << tmp << " = call i64 @hphl_map_len(" << llvmCallOperand(obj, llvmType(m->object->type)) << ")\n";
     return tmp;
@@ -3113,6 +3118,7 @@ std::string Irgen::genHirMember(const HirMember* m) {
   }
   if (m->isResultIsOk) {
     std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "Result.IsOk");
     std::string tag = newTemp();
     out_ << "  " << tag << " = load i64, ptr " << obj << ", align 8\n";
     std::string cmp = newTemp();
@@ -3123,6 +3129,7 @@ std::string Irgen::genHirMember(const HirMember* m) {
   }
   if (m->isResultIsError) {
     std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "Result.IsError");
     std::string tag = newTemp();
     out_ << "  " << tag << " = load i64, ptr " << obj << ", align 8\n";
     std::string cmp = newTemp();
@@ -3133,6 +3140,7 @@ std::string Irgen::genHirMember(const HirMember* m) {
   }
   if (m->isOptionHasValue) {
     std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "Option.HasValue");
     std::string tag = newTemp();
     out_ << "  " << tag << " = load i64, ptr " << obj << ", align 8\n";
     std::string cmp = newTemp();
@@ -3143,6 +3151,7 @@ std::string Irgen::genHirMember(const HirMember* m) {
   }
   if (m->isOptionIsNone) {
     std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "Option.IsNone");
     std::string tag = newTemp();
     out_ << "  " << tag << " = load i64, ptr " << obj << ", align 8\n";
     std::string cmp = newTemp();
