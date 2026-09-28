@@ -1,0 +1,55 @@
+﻿// lib.hphl - entry point do pacote net.
+module net;
+
+import net.Addr;
+import net.Socket;
+
+// Helper de teste: manda `bytes` bytes (com NUL no meio) por loopback e
+// confere que chegou igual. Devolve os bytes conferidos, ou -1 se falhou.
+// Usa portas fixas — o runtime ainda não expõe getsockname, então porta
+// efêmera não é descobrível pelo outro lado.
+//
+// Devolve o count no retorno em vez de usar `out`: param é por valor, e
+// `out` é desajeitado no loop de drenagem.
+public int<64> LoopbackEcho(int<64> bytes) {
+  int<64> pa = 41710;
+  int<64> pb = 41711;
+  Socket a = new Socket();
+  Socket b = new Socket();
+  if (!a.Listen(pa) || !b.Listen(pb)) {
+    a.Close();
+    b.Close();
+    return -1;
+  }
+  Addr target = Addr.Loopback(pb);
+  Addr reply = Addr.Loopback(pa);
+  ptr tx = mem_alloc(bytes);
+  ptr rx = mem_alloc(bytes);
+  int<64> i = 0;
+  while (i < bytes) {
+    mem_poke_u8(tx, i, i % 256);
+    i = i + 1;
+  }
+  // NUL no meio: prova que o caminho é binário, não string.
+  mem_poke_u8(tx, bytes / 2, 0);
+  int<64> ok = -1;
+  if (a.SendTo(tx, bytes, target) == bytes) {
+    int<64> n = b.RecvFrom(rx, bytes, reply);
+    bool same = n == bytes;
+    int<64> k = 0;
+    while (same && k < bytes) {
+      if (mem_peek_u8(rx, k) != mem_peek_u8(tx, k)) {
+        same = false;
+      }
+      k = k + 1;
+    }
+    if (same) {
+      ok = bytes;
+    }
+  }
+  mem_free(tx);
+  mem_free(rx);
+  a.Close();
+  b.Close();
+  return ok;
+}

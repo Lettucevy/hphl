@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* runtime_api.h (core.c): alocador de strings gerenciadas pelo runtime. */
+void* hphl_str_alloc(size_t n);
+
 /* aloca size bytes zerados; devolve NULL se size <= 0 ou sem memória */
 void* hphl_mem_alloc(int64_t size) {
   if (size <= 0) return NULL;
@@ -64,6 +67,21 @@ void* hphl_mem_peek_ptr(void* p, int64_t off) {
   return x;
 }
 
+// Lê uma C string NUL-terminada em (p, off) e devolve uma string HP-HL
+// própria (cópia). `mem_peek_ptr` devolve o ponteiro cru, que não pode ser
+// atribuído a `string`; e mesmo que pudesse, o buffer de origem é
+// `mem_alloc` e seria liberado. Strings do HP-HL vivem em hphl_str_alloc.
+char* hphl_mem_peek_str(void* p, int64_t off) {
+  const char* s = (p ? (const char*)p + off : NULL);
+  if (!s) s = "";
+  size_t len = strlen(s);
+  char* out = (char*)hphl_str_alloc(len + 1);
+  if (!out) return NULL;
+  memcpy(out, s, len);
+  out[len] = 0;
+  return out;
+}
+
 void hphl_mem_poke_f32(void* p, int64_t off, double v) {
   if (!p) return;
   float x = (float)v;
@@ -85,6 +103,22 @@ double hphl_mem_peek_f64(void* p, int64_t off) {
   double x = 0.0;
   if (p) memcpy(&x, (const char*)p + off, 8);
   return x;
+}
+
+/* u8: byte cru. Bit-packing de snapshot precisa disso — sem u8 nao ha
+ * como ler/escrever um byte sem arrastar 4 bytes vizinhos (peek_u32 no
+ * offset errado le bytes da frente e de tras, e o poke_u32 no fim do
+ * buffer estoura). */
+void hphl_mem_poke_u8(void* p, int64_t off, int64_t v) {
+  if (!p) return;
+  unsigned char x = (unsigned char)(v & 0xFF);
+  memcpy((char*)p + off, &x, 1);
+}
+
+int64_t hphl_mem_peek_u8(void* p, int64_t off) {
+  unsigned char x = 0;
+  if (p) memcpy(&x, (const char*)p + off, 1);
+  return (int64_t)x;
 }
 
 void hphl_mem_copy(void* dst, void* src, int64_t n) {

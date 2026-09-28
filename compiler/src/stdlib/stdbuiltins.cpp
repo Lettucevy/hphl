@@ -40,6 +40,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"exp2", {SBType::Float}, SBType::Float, "hphl_exp2"},
       // ---- M12.2 (v0.54.2): string query ----
       {"str_len", {SBType::Str}, SBType::Int, "hphl_str_len"},
+      {"str_assign", {SBType::Ptr, SBType::Ptr}, SBType::Void, "hphl_str_assign"},
       {"sub_str", {SBType::Str, SBType::Int, SBType::Int}, SBType::Str,
        "hphl_str_sub"},
       {"index_of", {SBType::Str, SBType::Str}, SBType::Int,
@@ -131,28 +132,18 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"now_us", {}, SBType::Int, "hphl_now_us"},
       {"formatDate", {SBType::Int, SBType::Str}, SBType::Str, "hphl_format_date"},
       {"parseDate", {SBType::Str, SBType::Str}, SBType::Int, "hphl_parse_date"},
-      // M_RV1 G7: socket
-      {"socket", {SBType::Int, SBType::Int, SBType::Int}, SBType::Int, "hphl_socket"},
-      {"bind", {SBType::Int, SBType::Int}, SBType::Int, "hphl_bind"},
-      {"connect", {SBType::Int, SBType::Str, SBType::Int}, SBType::Int, "hphl_connect"},
-      {"listen", {SBType::Int, SBType::Int}, SBType::Int, "hphl_listen"},
-      {"accept", {SBType::Int}, SBType::Int, "hphl_accept"},
-      {"send", {SBType::Int, SBType::Str}, SBType::Int, "hphl_send"},
-      {"recv", {SBType::Int, SBType::Int}, SBType::Str, "hphl_recv"},
-      {"close_socket", {SBType::Int}, SBType::Int, "hphl_close_socket"},
-      // UDP para multiplayer: snapshot/input em datagramas (texto sem \0).
-      // socket(2, 2, 0) cria UDP; bind() existente serve para UDP também.
-      {"udp_sendto", {SBType::Int, SBType::Str, SBType::Int, SBType::Str}, SBType::Int, "hphl_udp_sendto"},
-      {"udp_recvfrom", {SBType::Int, SBType::Int}, SBType::Str, "hphl_udp_recvfrom"},
-      {"udp_set_nonblock", {SBType::Int}, SBType::Int, "hphl_udp_set_nonblock"},
-      // UDP binário: length explícito, sem strlen. Necessário para
-      // bit-packing (byte zero no meio do payload).
-      {"udp_send_bytes",
-       {SBType::Int, SBType::Str, SBType::Int, SBType::Ptr, SBType::Int},
-       SBType::Int, "hphl_udp_send_bytes"},
-      {"udp_recv_bytes",
-       {SBType::Int, SBType::Ptr, SBType::Int, SBType::Ptr, SBType::Int, SBType::Ptr},
-       SBType::Int, "hphl_udp_recv_bytes"},
+      // REDE FOI REMOVIDA DA LINGUAGEM.
+      // socket/bind/connect/listen/accept/send/recv/close_socket e
+      // udp_sendto/udp_recvfrom/udp_set_nonblock/udp_send_bytes/
+      // udp_recv_bytes saíram de stdbuiltins e foram para o pacote
+      // `net` (packages/net). Rede nunca foi parte da linguagem em
+      // nenhuma linguagem de propósito — Go/Rust/Python/JS têm stdlib
+      // ou pacote, nunca sintaxe. Os símbolos hphl_* continuam no
+      // runtime e o pacote os acessa por `extern` sem nome de lib
+      // (linkage direto), como `extern int system(...)`.
+      // Benefício: mexer no protocolo/codec/transportar TCP passa a ser
+      // editar .hphl do pacote, sem rebuildar o compilador.
+      //
       // ---- M20 1.4 ----
       {"gc_pressure", {}, SBType::Int, "hphl_gc_pressure"},
       // ---- M31: estatísticas do GC (leitura; sem alocação) ----
@@ -197,7 +188,10 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"mem_poke_i64", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_i64"},
       {"mem_peek_i64", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_i64"},
       {"mem_poke_ptr", {SBType::Ptr, SBType::Int, SBType::Ptr}, SBType::Void, "hphl_mem_poke_ptr"},
+      {"mem_peek_u8", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_u8"},
+      {"mem_poke_u8", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_u8"},
       {"mem_peek_ptr", {SBType::Ptr, SBType::Int}, SBType::Ptr, "hphl_mem_peek_ptr"},
+      {"mem_peek_str", {SBType::Ptr, SBType::Int}, SBType::Str, "hphl_mem_peek_str"},
       {"mem_poke_f32", {SBType::Ptr, SBType::Int, SBType::Float}, SBType::Void, "hphl_mem_poke_f32"},
       {"mem_peek_f32", {SBType::Ptr, SBType::Int}, SBType::Float, "hphl_mem_peek_f32"},
       {"mem_poke_f64", {SBType::Ptr, SBType::Int, SBType::Float}, SBType::Void, "hphl_mem_poke_f64"},

@@ -1,0 +1,129 @@
+﻿// Socket.hphl - socket UDP com API tipada.
+//
+// Binário é o primitivo: tudo trafega como (ptr, len). Texto é só um
+// wrapper em cima, para o handshake; NÃO serve para payload.
+//
+// Não usamos `out` nos parâmetros: o padrão de netcode é drenar o
+// socket num loop, e o flow analysis do `out` não sobrevive a isso
+// (`string m = RecvText(out from)` dentro de um while dá "leitura do
+// out antes de atribuição"). `Addr` é classe, então é mutada in place.
+module net.Socket;
+
+import net.Addr;
+
+// Contrato com o runtime (compiler/src/runtime/net/socket.c).
+// Os builtins saíram da linguagem; estes pontos de entrada continuam
+// C e são resolvidos por linkage direto.
+extern int<64> hphl_socket(int af, int type, int proto);
+extern int<64> hphl_bind(int<64> s, int<64> port);
+extern int<64> hphl_close_socket(int<64> s);
+extern int<64> hphl_udp_set_nonblock(int<64> s);
+extern int<64> hphl_udp_send_bytes(int<64> s, string ip, int<64> port, ptr data, int<64> len);
+extern int<64> hphl_udp_recv_bytes(int<64> s, ptr buf, int<64> maxlen, ptr fromIp, int<64> cap, ptr fromPort);
+
+public const int SOCK_TOOBIG = -2;
+
+// Valor de retorno de RecvFrom quando o datagrama não cabe em buf.
+public const int RECV_TOOBIG = SOCK_TOOBIG;
+
+public class Socket {
+  public int<64> fd;
+  public int<64> boundPort;
+
+  public Socket() {
+    this.fd = -1;
+    this.boundPort = 0;
+  }
+
+  // Socket UDP sem bind (cliente). Devolve true se abriu.
+  public bool Open() {
+    int<64> s = hphl_socket(2, 2, 0); // AF_INET, SOCK_DGRAM
+    if (s < 0) {
+      return false;
+    }
+    // Non-blocking: o loop do jogo não pode travar num recv.
+    hphl_udp_set_nonblock(s);
+    this.fd = s;
+    return true;
+  }
+
+  // Abre e faz bind. port 0 = efêmera (boundPort volta 0; o runtime
+  // ainda não expõe getsockname, então use porta fixa quando precisar
+  // que o outro lado descubra a porta).
+  public bool Listen(int<64> port) {
+    if (!this.Open()) {
+      return false;
+    }
+    if (hphl_bind(this.fd, port) != 0) {
+      hphl_close_socket(this.fd);
+      this.fd = -1;
+      return false;
+    }
+    this.boundPort = port;
+    return true;
+  }
+
+  public bool IsOpen() {
+    return this.fd >= 0;
+  }
+
+  public void Close() {
+    if (this.fd >= 0) {
+      hphl_close_socket(this.fd);
+      this.fd = -1;
+    }
+  }
+
+  // Envia len bytes crus. Devolve bytes enviados, ou -1 em erro.
+  public int<64> SendTo(ptr data, int<64> len, Addr addr) {
+    if (this.fd < 0 || addr == null || !addr.valid) {
+      return -1;
+    }
+    return hphl_udp_send_bytes(this.fd, addr.ip, addr.port, data, len);
+  }
+
+  // Recebe UM datagrama em buf (capacidade maxlen) e preenche from com
+  // o remetente. Devolve: >0 bytes, 0 = sem pacote, -2 = o datagrama era
+  // maior que maxlen (conteúdo descartado, from preenchido).
+  public int<64> RecvFrom(ptr buf, int<64> maxlen, Addr from) {
+    if (this.fd < 0) {
+      return -1;
+    }
+    ptr ipBuf = mem_alloc(64);
+    ptr portBuf = mem_alloc(8);
+    mem_poke_u32(portBuf, 0, 0);
+    int<64> n = hphl_udp_recv_bytes(this.fd, buf, maxlen, ipBuf, 64, portBuf);
+    if (n > 0 || n == SOCK_TOOBIG) {
+      if (from != null) {
+        // `addr_of(from.ip)` e o endereco do SLOT (o char* do campo), nao
+        // um buffer: por isso str_assign, que copia para memoria gerenciada.
+        str_assign(addr_of(from.ip), ipBuf);
+        from.port = mem_peek_u32(portBuf, 0);
+        from.valid = true;
+      }
+    }
+    mem_free(ipBuf);
+    mem_free(portBuf);
+    return n;
+  }
+
+  // Envia uma string. Só para caminho de texto (handshake).
+  public int<64> SendText(Addr addr, string msg) {
+    return this.SendTo(msg, str_len(msg), addr);
+  }
+
+  // Recebe um datagrama e devolve o texto (NUL corta, como string C).
+  // Usa mem_peek_str (cópia gerenciada): mem_peek_ptr devolve o ponteiro
+  // cru, que não é atribuível a `string` e apontaria para buffer livre.
+  public string RecvText(Addr from) {
+    ptr buf = mem_alloc(2048);
+    int<64> n = this.RecvFrom(buf, 2048, from);
+    string msg = "";
+    if (n > 0) {
+      mem_poke_u8(buf, n, 0);
+      msg = mem_peek_str(buf, 0);
+    }
+    mem_free(buf);
+    return msg;
+  }
+}

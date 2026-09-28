@@ -1,0 +1,39 @@
+// net.Addr — endereço de peer (ip + porta) como valor.
+//
+// No transporte antigo o ip e a porta saíam em out-param分开 e o chamador
+// parseava "FROM ip port\n" da string. Aqui o endereço é um valor que se
+// compara e copia — o roteamento por (ip, porta) do servidor fica legível.
+
+module net.Addr;
+
+public const int IP_LEN = 64;
+
+public class Addr {
+  public string ip;
+  public int port;
+  public bool valid;
+
+  public Addr() {
+    this.ip = "";
+    this.port = 0;
+    this.valid = false;
+  }
+
+  public Addr(string ip, int port) {
+    this.ip = ip;
+    this.port = port;
+    this.valid = str_len(ip) > 0 && port > 0;
+  }
+
+  // Endereço de loopback numa porta — o padrão dos testes locais.
+  public static Addr Loopback(int port) {
+    return new Addr("127.0.0.1", port);
+  }
+
+  public bool Same(Addr o) {
+    if (o == null) {
+      return false;
+    }
+    return this.ip == o.ip && this.port == o.port;
+  }
+}

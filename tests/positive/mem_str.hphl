@@ -1,0 +1,98 @@
+// mem_str.hphl - `mem_peek_str` e `str_assign`.
+//
+//lacuna FFI que os motivou: `mem_peek_ptr` devolve o ponteiro CRU (Int64),
+// que nao e atribuivel a `string`; e apontar direto para um buffer
+// `mem_alloc` seria dangling quando o caller o librasse. Estes dois
+// primitivos fazem a copia para memoria gerenciada do runtime.
+//
+// `str_assign` recebe o endereco do SLOT (`addr_of(objeto.string)`), que
+// guarda o char* — e nao um buffer de bytes. Por isso o teste do
+// roundtrip abaixo importa de verdade: escrever byte a byte no slot
+// sobrescreveria o ponteiro, nao o texto.
+
+void Main() {
+  int bad = 0;
+
+  // --- mem_peek_str: le C string de um buffer e devolve copia gerenciada
+  ptr p = mem_alloc(16);
+  mem_poke_u8(p, 0, 104);  // 'h'
+  mem_poke_u8(p, 1, 105);  // 'i'
+  mem_poke_u8(p, 2, 0);
+  string a = mem_peek_str(p, 0);
+  if (a != "hi") {
+    println("peek-str-valor=");
+    println(a);
+    bad = 1;
+  }
+  if (str_len(a) != 2) {
+    println("peek-str-len=");
+    println(toString(str_len(a)));
+    bad = 1;
+  }
+
+  // a copia e independente: liberar o buffer nao pode affects a string
+  mem_free(p);
+  if (a != "hi") {
+    println("peek-str-aliasing-dangeroso");
+    bad = 1;
+  }
+
+  // offset e respeitado
+  ptr q = mem_alloc(32);
+  mem_zero(q, 32);
+  mem_poke_u8(q, 8, 65);
+  mem_poke_u8(q, 9, 66);
+  mem_poke_u8(q, 10, 0);
+  if (mem_peek_str(q, 8) != "AB") {
+    println("peek-str-offset");
+    bad = 1;
+  }
+  mem_free(q);
+
+  // buffer vazio -> string vazia, nao null
+  ptr z = mem_alloc(4);
+  mem_zero(z, 4);
+  if (mem_peek_str(z, 0) != "") {
+    println("peek-str-vazio");
+    bad = 1;
+  }
+  mem_free(z);
+
+  // --- str_assign: escreve por valor no slot de um campo string
+  Box bx = new Box();
+  ptr src = mem_alloc(8);
+  mem_poke_u8(src, 0, 111);
+  mem_poke_u8(src, 1, 107);
+  mem_poke_u8(src, 2, 0);
+  str_assign(addr_of(bx.name), src);
+  mem_free(src);
+  if (bx.name != "ok") {
+    println("str-assign=");
+    println(bx.name);
+    bad = 1;
+  }
+
+  // reatribuicao troca o conteudo, nao concatena
+  str_assign(addr_of(bx.name), "segundo");
+  if (bx.name != "segundo") {
+    println("str-assign-reatrib=");
+    println(bx.name);
+    bad = 1;
+  }
+
+  // origem null -> string vazia, sem crash
+  str_assign(addr_of(bx.name), null);
+  if (bx.name != "") {
+    println("str-assign-null");
+    bad = 1;
+  }
+
+  println("mem-str-bad=");
+  println(toString(bad));
+  println("OK");
+}
+
+public class Box {
+  public string name;
+  public Box() { this.name = "vazio"; }
+}

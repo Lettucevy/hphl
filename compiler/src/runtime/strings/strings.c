@@ -58,6 +58,23 @@ int64_t hphl_is_numeric(const char* s) {
 }
 /* M12.2 stdlib: string queries (strings HP-HL sao NUL-terminadas) */
 int64_t hphl_str_len(const char* s) { return s ? (int64_t)strlen(s) : 0; }
+
+/* Atribui por valor uma C string para um slot `string`.
+ *
+ * `dst` e o endereco do campo (`addr_of(objeto.string)`), que guarda um
+ * char*. Copia para memoria gerenciada — ponteirar direto para buffer
+ * `mem_alloc` seria dangling quando o caller liberasse.
+ */
+void hphl_str_assign(char** dst, const char* src) {
+  if (!dst) return;
+  if (!src) src = "";
+  size_t len = strlen(src);
+  char* out = (char*)hphl_str_alloc(len + 1);
+  if (!out) return;
+  memcpy(out, src, len);
+  out[len] = 0;
+  *dst = out;
+}
 char* hphl_str_sub(const char* s, int64_t start, int64_t n) {
     if (!s) s = "";
     size_t len = strlen(s);
