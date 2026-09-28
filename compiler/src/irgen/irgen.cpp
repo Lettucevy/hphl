@@ -266,9 +266,28 @@ static bool exprProducesI1(const HirExpr* e) {
   return false;
 }
 
+// valor i64 (ponteiro cru materializado) -> ptr, como temp SSA
+inline std::string toRawPtr(const std::string& v) {
+  return "inttoptr i64 " + v + " to ptr";
+}
+
 // Always include type (for call arguments)
 inline std::string llvmCallOperand(const std::string& value, const std::string& type) {
   return type + " " + value;
+}
+
+// true quando a expressão é uma chamada de builtin da std cujo retorno é um
+// ponteiro cru (`ptr` opaco, sem tag de GC). Nesse caso o irgen materializa o
+// valor como i64 — o HIR não tem tipo de ponteiro para o retorno do builtin —
+// então quem precisar de um operando `ptr` tem que converter na fronteira.
+static bool runtimeCallReturnsRawPtr(const HirExpr* e) {
+  if (!e || e->kind != HirExprKind::Call) return false;
+  const HirCall* c = static_cast<const HirCall*>(e);
+  if (c->kind != HirCallKind::Runtime) return false;
+  for (auto& b : stdBuiltinTable())
+    if (c->runtimeName == b.symbol && b.params.size() == c->args.size())
+      return b.ret == SBType::Ptr;
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3027,9 +3046,26 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
         }
         return globalName;
       }
+      // Parâmetro por valor sem slot de spill: o próprio SSA já é o
+      // endereço. Para array, `llvmType` = ptr e o param JÁ é o ponteiro do
+      // bloco de dados (por isso `a[0]` funciona); sem isso, addr_of de
+      // parâmetro array devolvia string vazia.
+      if (paramNames_.count(v->name) && slotStack_.find(v->name) == slotStack_.end())
+        return "%." + v->name;
       std::string slotName = findLocalSlot(v->name);
       // ref-slot (%.lsN.name): o slot guarda o endereço → carrega o ponteiro
       if (slotName.find(".ls") != std::string::npos) {
+        std::string inner = newTemp();
+        out_ << "  " << inner << " = load ptr, ptr " << slotName << ", align 8\n";
+        return inner;
+      }
+      // Array LOCAL: o slot guarda o PONTEIRO do bloco de dados (o storage
+      // nao e' inline no slot, ao contrario do backend x64). addr_of precisa
+      // do endereco dos DADOS; devolver o slot fazia o runtime escrever por
+      // cima do ponteiro, e a leitura seguinte (`a[0]`) desreferenciava o
+      // valor escrito. Espelha o que genHirExpr(Var) faz para arrays.
+      if (v->type.kind == Type::Kind::Array && !slotName.empty() &&
+          slotName.compare(0, 3, "%.l") == 0) {
         std::string inner = newTemp();
         out_ << "  " << inner << " = load ptr, ptr " << slotName << ", align 8\n";
         return inner;
@@ -4188,7 +4224,18 @@ std::string Irgen::genHirCall(const HirCall* c) {
         } else {
           argType = llvmType(c->args[i]->type);
         }
-        args += llvmCallOperand(arg, argIsRef ? ptrTo(argType) : argType);
+        std::string wantTy = argIsRef ? ptrTo(argType) : argType;
+        // FFI: builtin da std que DEVOLVE ponteiro cru (mem_peek_ptr) chega
+        // aqui como i64, porque o HIR tipa a chamada como int. Passar esse
+        // i64 direto num param `ptr` gerava IR invalido — o erro só aparecia
+        // no uso INLINE (lstrlenA(mem_peek_ptr(b, 0))); com atribuição a um
+        // local o inttoptr do store mascareva o bug. Converte na fronteira.
+        if (wantTy == "ptr" && !argIsRef && runtimeCallReturnsRawPtr(c->args[i].get())) {
+          std::string raw = newTemp();
+          out_ << "  " << raw << " = " << toRawPtr(arg) << "\n";
+          arg = raw;
+        }
+        args += llvmCallOperand(arg, wantTy);
       }
       if (c->type.kind == Type::Kind::Void) {
         // M10 (v0.44): dispatch virtual — slot com override em alguma derivada
