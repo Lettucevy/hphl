@@ -4895,11 +4895,20 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
           // para o slab via hphl_struct_copy. genStructStackCopy (alloca no
           // frame) deixava dangling pointer no campo — foi o que quebrou
           // struct aninhado (`Outer{Inner(1,2),3}` lia lixo no LLVM; x64,
-          // que sempre heap-copia, funcionava). Fresh usa direto (sem
-          // cópia e sem órfão), como antes.
-          if (!isFreshAlloc(a->value.get())) {
-            value = genStructCopy(a->value->type, value);
-          }
+          // que sempre heap-copia, funcionava).
+          //
+          // A cópia é SEMPRE feita aqui, sem consultar isFreshAlloc. Antes
+          // esse guard existia para não duplicar um bloco que já fosse heap
+          // ("fresh usa direto, sem órfão"), mas a premissa era falsa: no
+          // LLVM `new Struct` e o construtor de struct produzem um ALLOCA DE
+          // STACK, não um objeto heap estável. Sem a cópia, o campo ficava
+          // apontando para o temporário do frame, que o próximo ciclo
+          // reusa. Sintoma exato: `list<Struct>` com struct aninhada lia o
+          // valor do ÚLTIMO elemento em todos os slots (1999 de 2000
+          // errados), enquanto struct plana passava — porque a struct
+          // plana é copiada byte a byte por hphl_struct_copy e não
+          // captura endereço de temporário.
+          value = genStructCopy(a->value->type, value);
         } else {
           value = genStructCopy(a->value->type, value);
         }

@@ -1,0 +1,125 @@
+// list_struct.hphl - list cujo elemento tem struct aninhada.
+//
+// Regressão: no backend llvm, `list<Struct>` com struct aninhada lia lixo
+// depois de crescer. O campo aninhado guardava o ponteiro do ALLOCA DE
+// STACK do `new` (o llvm não heap-aloca struct), e o frame reusa esse slot
+// no ciclo seguinte — então todos os slots da lista acabavam apontando
+// para o mesmo temporário, e l[0] devolvia o valor do ÚLTIMO elemento.
+//
+// Medido antes: 1999 de 2000 errados em E1/E3/E9, 0 em EP (plana, que é
+// copiada byte a byte e não captura endereço de temporário).
+//
+// O teste cresce a lista bem além do capacity inicial para forçar o
+// realloc, e compara em CADA elemento — os primeiros N passavam, por isso
+// um teste curto não pega isso.
+
+public struct S1 { public double a; public S1(double x) { this.a = x; } }
+public struct S3 {
+  public double a; public double b; public double c;
+  public S3(double x) { this.a = x; this.b = x; this.c = x; }
+}
+public struct S9 {
+  public double a; public double b; public double c; public double d; public double e;
+  public double f; public double g; public double h; public double i;
+  public S9(double x) { this.a=x; this.b=x; this.c=x; this.d=x; this.e=x; this.f=x; this.g=x; this.h=x; this.i=x; }
+}
+public struct E1 { public u64 net; public S1 t; }
+public struct E3 { public u64 net; public S3 t; }
+public struct E9 { public u64 net; public S9 t; }
+public struct EP { public u64 net; public double px; public double py; }
+
+const int TOTAL = 2000;
+
+int bad1 = 0;
+int bad3 = 0;
+int bad9 = 0;
+int badp = 0;
+int first1 = 0;
+int first3 = 0;
+int first9 = 0;
+int firstp = 0;
+
+void Main() {
+  list<E1> l1;
+  list<E3> l3;
+  list<E9> l9;
+  list<EP> lp;
+  int i = 0;
+  while (i < TOTAL) {
+    E1 a;
+    a.net = (u64)(i + 1);
+    a.t = new S1((double)i);
+    l1.Add(a);
+    E3 c;
+    c.net = (u64)(i + 1);
+    c.t = new S3((double)i);
+    l3.Add(c);
+    E9 d;
+    d.net = (u64)(i + 1);
+    d.t = new S9((double)i);
+    l9.Add(d);
+    EP p;
+    p.net = (u64)(i + 1);
+    p.px = (double)i;
+    p.py = (double)i * 2.0;
+    lp.Add(p);
+    i = i + 1;
+  }
+
+  i = 0;
+  while (i < TOTAL) {
+    E1 a = l1[i];
+    if (a.t.a != (double)i) {
+      if (bad1 == 0) first1 = i;
+      bad1 = bad1 + 1;
+    }
+    E3 c = l3[i];
+    if (c.t.a != (double)i) {
+      if (bad3 == 0) first3 = i;
+      bad3 = bad3 + 1;
+    }
+    E9 d = l9[i];
+    if (d.t.a != (double)i) {
+      if (bad9 == 0) first9 = i;
+      bad9 = bad9 + 1;
+    }
+    EP p = lp[i];
+    if (p.px != (double)i || p.py != (double)i * 2.0) {
+      if (badp == 0) firstp = i;
+      badp = badp + 1;
+    }
+    i = i + 1;
+  }
+
+  println("E1 erros=");
+  println(toString(bad1));
+  println(" primeiro=");
+  println(toString(first1));
+  println("E3 erros=");
+  println(toString(bad3));
+  println("E9 erros=");
+  println(toString(bad9));
+  println("EP erros=");
+  println(toString(badp));
+  int bad = bad1 + bad3 + bad9 + badp;
+  if (l1.Length != TOTAL || l3.Length != TOTAL || l9.Length != TOTAL || lp.Length != TOTAL) {
+    println("contagem-errada");
+    bad = 1;
+  }
+  // o último elemento sempre esteve certo (é o temporário vivo); o
+  // primeiro é o que denuncia o aliasing.
+  if (l1[0].t.a != 0.0) {
+    println("l1[0] nao e 0=");
+    println(toString(l1[0].t.a));
+    bad = 1;
+  }
+  if (l1[TOTAL - 1].t.a != (double)(TOTAL - 1)) {
+    println("l1[ultimo] errado");
+    bad = 1;
+  }
+  println("list-struct-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}
