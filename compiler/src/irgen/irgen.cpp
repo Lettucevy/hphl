@@ -539,6 +539,16 @@ std::string Irgen::generate() {
       } else {
         out_ << gname << " = global [" << total << " x i8] zeroinitializer\n";
       }
+    } else if (isStructType(g->type)) {
+      // Struct = pointer para bloco. Sem init, `zeroinitializer` deixava
+      // o global nulo e escrever em campo dereferenciava NULL (segfault
+      // cru). Materializa o bloco e aponta o global para ele.
+      auto it = sem_.classes().find(g->type.name);
+      long long sz = (it != sem_.classes().end()) ? it->second.size : 8;
+      if (sz <= 0) sz = 8;
+      out_ << "@.Lgblk_" << g->name << " = global [" << sz
+           << " x i8] zeroinitializer\n";
+      out_ << gname << " = global ptr @.Lgblk_" << g->name << "\n";
     } else {
       std::string initVal = "zeroinitializer";
       if (g->init) {

@@ -450,6 +450,16 @@ void Codegen::genGlobal(VarDecl* v) {
   if (!v->init) {
     if (v->type.kind == Type::Kind::Array) {
       emitData(lbl + ": .zero " + std::to_string(typeSize(v->type)));
+    } else if (isStructType(v->type)) {
+      // Struct é representada por POINTER para um bloco. Sem init, o
+      // `.quad 0` deixava o global nulo e `g.a = 1.0` desreferenciava
+      // NULL — segfault cru, sem nem o NullReferenceError, porque a
+      // escrita em campo não passa pelo check de nulo que a leitura tem.
+      // Materializa o bloco em .data (endereço resolvido na linkagem, sem
+      // init em runtime) e o global aponta para ele.
+      std::string blk = lbl + "_blk";
+      emitData(blk + ": .zero " + std::to_string(classSize(v->type.name)));
+      emitData(lbl + ": .quad " + blk);
     } else {
       emitData(lbl + ": .quad 0");
     }

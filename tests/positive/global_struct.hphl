@@ -1,0 +1,75 @@
+// global_struct.hphl - global de tipo struct sem inicializador.
+//
+// Regressão: `public P g;` emitia `.Lg_g: .quad 0` no .data. Como struct
+// é representada por POINTER para um bloco, o global ficava nulo e a
+// primeira escrita em campo (`g.a = 1.0`) desreferenciava NULL —
+// ACCESS VIOLATION cru, sem nem o NullReferenceError, porque a escrita em
+// campo não passa pelo check de nulo que a leitura tem.
+//
+// Agora o codegen materializa um bloco zerado no .data e o global aponta
+// para ele. O endereço é resolvido na linkagem, então não precisa de init
+// em runtime (que o HP-HL não tem: ver o comentário do fim).
+
+public struct P { public double x; public double y; }
+public struct Big { public double a; public double b; public double c; public int n; public bool f; }
+
+public P gp;
+public Big gbig;
+public string gs;
+public int gz;
+public double gd;
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  // escrita em campo: era o segfault
+  gp.x = 5.5;
+  gp.y = 1.25;
+  println("gp.x=");
+  println(toString(gp.x));
+  Check("gp.x", gp.x == 5.5);
+  Check("gp.y", gp.y == 1.25);
+
+  // reler logo em seguida pega bloco corrompido
+  gp.x = gp.x + 0.5;
+  Check("gp.x+=0.5", gp.x == 6.0);
+
+  // struct com mais campos, incluindo int e bool
+  gbig.a = 1.0;
+  gbig.b = 2.0;
+  gbig.c = 3.0;
+  gbig.n = 42;
+  gbig.f = true;
+  println("gbig.c=");
+  println(toString(gbig.c));
+  Check("gbig.a", gbig.a == 1.0);
+  Check("gbig.c", gbig.c == 3.0);
+  Check("gbig.n", gbig.n == 42);
+  Check("gbig.f", gbig.f);
+
+  // globais de string, int e double continuam igual
+  gs = "ola";
+  Check("gs", gs == "ola");
+  Check("gz", gz == 0);
+  Check("gd", gd == 0.0);
+
+  println("global-struct-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+
+  // NÃO COBERTO por este teste, e continua quebrado: global com
+  // inicializador que exige runtime, tipo `public K gk = new K();`. O
+  // genGlobal só sabe emitir literais constantes; qualquer outra coisa cai
+  // em `.quad 0` e o inicializador nunca roda. O conserto é uma passagem de
+  // init de globais, que é feature e não correção pontual.
+}
