@@ -34,6 +34,10 @@ extern "vulkan-1" int vkQueuePresentKHR(ptr queue, ptr pPresentInfo);
 // Image Views
 extern "vulkan-1" int vkCreateImageView(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pView);
 extern "vulkan-1" int vkDestroyImageView(ptr device, ptr view, ptr pAllocator);
+extern "vulkan-1" int vkCreateImage(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pImage);
+extern "vulkan-1" int vkDestroyImage(ptr device, ptr image, ptr pAllocator);
+extern "vulkan-1" int vkGetImageMemoryRequirements(ptr device, ptr image, ptr pMemoryRequirements);
+extern "vulkan-1" int vkBindImageMemory(ptr device, ptr image, ptr memory, int<64> offset);
 
 // Shaders & Pipeline
 extern "vulkan-1" int vkCreateShaderModule(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pModule);
@@ -65,6 +69,9 @@ extern "vulkan-1" int vkCmdSetViewport(ptr cmdBuffer, int first, int count, ptr 
 extern "vulkan-1" int vkCmdSetScissor(ptr cmdBuffer, int first, int count, ptr pScissors);
 extern "vulkan-1" int vkCmdDraw(ptr cmdBuffer, int vertexCount, int instanceCount, int firstVertex, int firstInstance);
 extern "vulkan-1" int vkCmdDrawIndexed(ptr cmdBuffer, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance);
+extern "vulkan-1" int vkCmdBindVertexBuffers(ptr cmdBuffer, int firstBinding, int bindingCount, ptr pBuffers, ptr pOffsets);
+extern "vulkan-1" int vkCmdBindIndexBuffer(ptr cmdBuffer, ptr buffer, int<64> offset, int indexType);
+extern "vulkan-1" int vkCmdPushConstants(ptr cmdBuffer, ptr layout, int stageFlags, int offset, int size, ptr pValues);
 
 // Buffers & Memory
 extern "vulkan-1" int vkCreateBuffer(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pBuffer);

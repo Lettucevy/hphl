@@ -138,3 +138,529 @@ public ptr VkAllocMemoryAI(int<64> sizeBytes, int memTypeIndex) {
   mem_poke_u32(p, 24, memTypeIndex);
   return p;
 }
+
+// ==== Swapchain -> pipeline (frame path) ====
+// Layouts de bytes provados no exemplo FPS da Prokion (VkMem.hphl próprio).
+// sTypes como inteiros crus de propósito: são exatamente os bytes que já
+// funcionaram; helpers VK_*() existem para a maioria mas o inteiro cru não
+// depende de nenhum deles existir.
+
+// VkSwapchainCreateInfoKHR (sType 1000001000)
+// Layout deste SDK (1.4.313.1) e' o "field order" novo: preTransform@80,
+// compositeAlpha@84, presentMode@88 (enum unico, sem array), clipped@92,
+// oldSwapchain@96. sizeof = 104.
+public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present) {
+  ptr p = mem_alloc(104);
+  mem_zero(p, 104);
+  mem_poke_i32(p, 0, 1000001000);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, surface);
+  mem_poke_u32(p, 32, imgCount);
+  mem_poke_u32(p, 36, fmt);
+  mem_poke_u32(p, 40, cs);
+  mem_poke_u32(p, 44, w);
+  mem_poke_u32(p, 48, h);
+  mem_poke_u32(p, 52, 1);
+  mem_poke_u32(p, 56, 16);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 0);
+  mem_poke_ptr(p, 72, null);
+  mem_poke_u32(p, 80, 1);
+  mem_poke_u32(p, 84, 1);
+  mem_poke_u32(p, 88, present);
+  mem_poke_u32(p, 92, 1);
+  mem_poke_ptr(p, 96, null);
+  return p;
+}
+
+// VkImageViewCreateInfo color 2D (sType 15)
+public ptr VkAllocImageViewCI(ptr image, int fmt) {
+  ptr p = mem_alloc(80);
+  mem_zero(p, 80);
+  mem_poke_i32(p, 0, 15);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, image);
+  mem_poke_u32(p, 32, 1);
+  mem_poke_u32(p, 36, fmt);
+  mem_poke_u32(p, 40, 0);
+  mem_poke_u32(p, 44, 0);
+  mem_poke_u32(p, 48, 0);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, 1);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 1);
+  mem_poke_u32(p, 68, 0);
+  mem_poke_u32(p, 72, 1);
+  return p;
+}
+
+// VkImageViewCreateInfo com aspect explícito (depth usa aspect 2)
+public ptr VkAllocImageViewAspectCI(ptr image, int fmt, int aspect) {
+  ptr p = mem_alloc(80);
+  mem_zero(p, 80);
+  mem_poke_i32(p, 0, 15);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, image);
+  mem_poke_u32(p, 32, 1);
+  mem_poke_u32(p, 36, fmt);
+  mem_poke_u32(p, 40, 0);
+  mem_poke_u32(p, 44, 0);
+  mem_poke_u32(p, 48, 0);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, aspect);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 1);
+  mem_poke_u32(p, 68, 0);
+  mem_poke_u32(p, 72, 1);
+  return p;
+}
+
+// VkImageCreateInfo 2D (sType 14)
+public ptr VkAllocImage2DCI(int fmt, int w, int h, int usage) {
+  ptr p = mem_alloc(88);
+  mem_zero(p, 88);
+  mem_poke_i32(p, 0, 14);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_u32(p, 24, fmt);
+  mem_poke_u32(p, 28, w);
+  mem_poke_u32(p, 32, h);
+  mem_poke_u32(p, 36, 1);
+  mem_poke_u32(p, 40, 1);
+  mem_poke_u32(p, 44, 1);
+  mem_poke_u32(p, 48, 1);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, usage);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 0);
+  mem_poke_ptr(p, 72, null);
+  mem_poke_u32(p, 80, 0);
+  return p;
+}
+
+// VkShaderModuleCreateInfo (sType 16)
+public ptr VkAllocShaderModuleCI(int<64> codeSize, ptr code) {
+  ptr p = mem_alloc(40);
+  mem_zero(p, 40);
+  mem_poke_i32(p, 0, 16);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_i64(p, 24, codeSize);
+  mem_poke_ptr(p, 32, code);
+  return p;
+}
+
+// VkPipelineLayoutCreateInfo + push-constant range embutido (48 + 12).
+// stageFlags: 1 = vertex (é onde o MVP/tint é lido).
+public ptr VkAllocPipelineLayoutPushCI(int stageFlags, int size) {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, 30);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_ptr(p, 24, null);
+  mem_poke_u32(p, 32, 1);
+  int<64> layBase = p;
+  mem_poke_i64(p, 40, layBase + 48);
+  mem_poke_u32(p, 48, stageFlags);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, size);
+  return p;
+}
+
+// VkPipelineShaderStageCreateInfo (sType 18)
+public ptr VkAllocShaderStageCI(int stage, ptr mod, ptr name) {
+  ptr p = mem_alloc(48);
+  mem_zero(p, 48);
+  mem_poke_i32(p, 0, 18);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, stage);
+  mem_poke_ptr(p, 24, mod);
+  mem_poke_ptr(p, 32, name);
+  mem_poke_ptr(p, 40, null);
+  return p;
+}
+
+// Vertex input pos+color (stride 24): loc0 RGB32F @0, loc1 RGB32F @12.
+public ptr VkAllocVertexInputMeshCI() {
+  // 48 CI + 12 binding + 32 attrs (2x16) = 92, arredonda 96.
+  ptr p = mem_alloc(96);
+  mem_zero(p, 96);
+  mem_poke_i32(p, 0, 19);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  int<64> viBase = p;
+  mem_poke_i64(p, 24, viBase + 48);
+  mem_poke_u32(p, 32, 2);
+  mem_poke_i64(p, 40, viBase + 60);
+  mem_poke_u32(p, 48, 0);
+  mem_poke_u32(p, 52, 24);
+  mem_poke_u32(p, 56, 0);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 0);
+  mem_poke_u32(p, 68, 106);
+  mem_poke_u32(p, 72, 0);
+  mem_poke_u32(p, 76, 1);
+  mem_poke_u32(p, 80, 0);
+  mem_poke_u32(p, 84, 106);
+  mem_poke_u32(p, 88, 12);
+  return p;
+}
+
+// VkPipelineInputAssemblyStateCreateInfo: triângulos (topology 3)
+public ptr VkAllocInputAssemblyCI() {
+  ptr p = mem_alloc(32);
+  mem_zero(p, 32);
+  mem_poke_i32(p, 0, 20);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 3);
+  mem_poke_u32(p, 24, 0);
+  return p;
+}
+
+public ptr VkAllocViewportCI(ptr viewport, ptr scissor) {
+  ptr p = mem_alloc(48);
+  mem_zero(p, 48);
+  mem_poke_i32(p, 0, 22);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_ptr(p, 24, viewport);
+  mem_poke_u32(p, 32, 1);
+  mem_poke_ptr(p, 40, scissor);
+  return p;
+}
+
+public ptr VkAllocViewport(float<64> w, float<64> h) {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_f32(p, 0, 0.0);
+  mem_poke_f32(p, 4, 0.0);
+  mem_poke_f32(p, 8, w);
+  mem_poke_f32(p, 12, h);
+  mem_poke_f32(p, 16, 0.0);
+  mem_poke_f32(p, 20, 1.0);
+  return p;
+}
+
+public ptr VkAllocScissor(int w, int h) {
+  ptr p = mem_alloc(16);
+  mem_zero(p, 16);
+  mem_poke_i32(p, 0, 0);
+  mem_poke_i32(p, 4, 0);
+  mem_poke_u32(p, 8, w);
+  mem_poke_u32(p, 12, h);
+  return p;
+}
+
+public ptr VkAllocRasterCI() {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, 23);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 0);
+  mem_poke_u32(p, 32, 0);
+  mem_poke_u32(p, 36, 1);
+  mem_poke_u32(p, 40, 0);
+  mem_poke_f32(p, 44, 0.0);
+  mem_poke_f32(p, 48, 0.0);
+  mem_poke_f32(p, 52, 0.0);
+  mem_poke_f32(p, 56, 1.0);
+  return p;
+}
+
+// Raster com cull back (provado no FPS: com Y flip da projeção Vulkan, o
+// depth test ativo resolve a visibilidade; CCW como front).
+public ptr VkAllocRasterCullBackCI() {
+  ptr p = VkAllocRasterCI();
+  mem_poke_u32(p, 32, 2);
+  mem_poke_u32(p, 36, 0);
+  return p;
+}
+
+// VkPipelineDepthStencilStateCreateInfo com depth LESS (112 bytes)
+public ptr VkAllocDepthStencilCI() {
+  ptr p = mem_alloc(112);
+  mem_zero(p, 112);
+  mem_poke_i32(p, 0, 25);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_u32(p, 24, 1);
+  mem_poke_u32(p, 28, 1);
+  mem_poke_u32(p, 32, 0);
+  mem_poke_u32(p, 36, 0);
+  mem_poke_u32(p, 40, 0);
+  mem_poke_u32(p, 44, 0);
+  mem_poke_u32(p, 48, 0);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, 0);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 0);
+  mem_poke_u32(p, 68, 0);
+  mem_poke_u32(p, 72, 0);
+  mem_poke_u32(p, 76, 0);
+  mem_poke_u32(p, 80, 0);
+  mem_poke_u32(p, 84, 0);
+  mem_poke_u32(p, 88, 0);
+  mem_poke_u32(p, 92, 0);
+  mem_poke_u32(p, 96, 0);
+  mem_poke_u32(p, 100, 0);
+  mem_poke_f32(p, 104, 0.0);
+  mem_poke_f32(p, 108, 1.0);
+  return p;
+}
+
+public ptr VkAllocMultisampleCI() {
+  ptr p = mem_alloc(48);
+  mem_zero(p, 48);
+  mem_poke_i32(p, 0, 24);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_f32(p, 28, 0.0);
+  mem_poke_ptr(p, 32, null);
+  mem_poke_u32(p, 40, 0);
+  mem_poke_u32(p, 44, 0);
+  return p;
+}
+
+public ptr VkAllocBlendAttach() {
+  ptr p = mem_alloc(32);
+  mem_zero(p, 32);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, 2);
+  mem_poke_u32(p, 8, 1);
+  mem_poke_u32(p, 12, 0);
+  mem_poke_u32(p, 16, 2);
+  mem_poke_u32(p, 20, 1);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 15);
+  return p;
+}
+
+public ptr VkAllocColorBlendCI(ptr attach) {
+  ptr p = mem_alloc(56);
+  mem_zero(p, 56);
+  mem_poke_i32(p, 0, 26);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 3);
+  mem_poke_u32(p, 28, 1);
+  mem_poke_ptr(p, 32, attach);
+  mem_poke_f32(p, 40, 0.0);
+  mem_poke_f32(p, 44, 0.0);
+  mem_poke_f32(p, 48, 0.0);
+  mem_poke_f32(p, 52, 0.0);
+  return p;
+}
+
+// VkGraphicsPipelineCreateInfo (sType 28) com depth
+public ptr VkAllocGraphicsPipelineDepthCI(ptr stages, ptr vi, ptr ia, ptr vpci, ptr rast, ptr ms, ptr depth, ptr blend, ptr layout, ptr pass) {
+  ptr p = mem_alloc(144);
+  mem_zero(p, 144);
+  mem_poke_i32(p, 0, 28);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 2);
+  mem_poke_ptr(p, 24, stages);
+  mem_poke_ptr(p, 32, vi);
+  mem_poke_ptr(p, 40, ia);
+  mem_poke_ptr(p, 48, null);
+  mem_poke_ptr(p, 56, vpci);
+  mem_poke_ptr(p, 64, rast);
+  mem_poke_ptr(p, 72, ms);
+  mem_poke_ptr(p, 80, depth);
+  mem_poke_ptr(p, 88, blend);
+  mem_poke_ptr(p, 96, null);
+  mem_poke_ptr(p, 104, layout);
+  mem_poke_ptr(p, 112, pass);
+  mem_poke_u32(p, 120, 0);
+  mem_poke_ptr(p, 128, null);
+  mem_poke_i32(p, 136, -1);
+  return p;
+}
+
+// VkAttachmentDescription: sizeof = 36 (9 x u32). O stride do array em
+// pAttachments e' 36, nao 40.
+public ptr VkAllocAttachDesc(int fmt) {
+  ptr p = mem_alloc(36);
+  mem_zero(p, 36);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, fmt);
+  mem_poke_u32(p, 8, 1);
+  mem_poke_u32(p, 12, 1);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 0);
+  mem_poke_u32(p, 32, 1000001002);
+  return p;
+}
+
+// VkAttachmentDescription depth D32_SFLOAT (126), clear, final DEPTH_OPTIMAL.
+// initialLayout = UNDEFINED (0): GENERAL (1) obrigaria a imagem ja estar
+// transitioned antes do primeiro render pass.
+public ptr VkAllocAttachDepthDesc() {
+  ptr p = mem_alloc(36);
+  mem_zero(p, 36);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, 126);
+  mem_poke_u32(p, 8, 1);
+  mem_poke_u32(p, 12, 1);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 0);
+  mem_poke_u32(p, 32, 3);
+  return p;
+}
+
+public ptr VkAllocAttachRef() {
+  ptr p = mem_alloc(8);
+  mem_zero(p, 8);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, 2);
+  return p;
+}
+
+public ptr VkAllocAttachDepthRef() {
+  ptr p = mem_alloc(8);
+  mem_zero(p, 8);
+  mem_poke_u32(p, 0, 1);
+  mem_poke_u32(p, 4, 3);
+  return p;
+}
+
+public ptr VkAllocSubpassColorDepth(ptr colorRef, ptr depthRef) {
+  ptr p = mem_alloc(72);
+  mem_zero(p, 72);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, 0);
+  mem_poke_u32(p, 8, 0);
+  mem_poke_ptr(p, 16, null);
+  mem_poke_u32(p, 24, 1);
+  mem_poke_ptr(p, 32, colorRef);
+  mem_poke_ptr(p, 40, null);
+  mem_poke_ptr(p, 48, depthRef);
+  mem_poke_u32(p, 56, 0);
+  mem_poke_ptr(p, 64, null);
+  return p;
+}
+
+// VkRenderPassCreateInfo (sType 38) com 2 attachments (color + depth)
+public ptr VkAllocRenderPassColorDepthCI(ptr attachArr, ptr subpass) {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, 38);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_u32(p, 20, 2);
+  mem_poke_ptr(p, 24, attachArr);
+  mem_poke_u32(p, 32, 1);
+  mem_poke_ptr(p, 40, subpass);
+  mem_poke_u32(p, 48, 0);
+  mem_poke_ptr(p, 56, null);
+  return p;
+}
+
+// Framebuffer color+depth (64 CI + 16 de 2 views)
+public ptr VkAllocFramebuffer2CI(ptr pass, ptr colorView, ptr depthView, int w, int h) {
+  ptr p = mem_alloc(80);
+  mem_zero(p, 80);
+  mem_poke_i32(p, 0, 37);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, pass);
+  mem_poke_u32(p, 32, 2);
+  mem_poke_ptr(p, 64, colorView);
+  mem_poke_ptr(p, 72, depthView);
+  int<64> arrBase = p;
+  mem_poke_i64(p, 40, arrBase + 64);
+  mem_poke_u32(p, 48, w);
+  mem_poke_u32(p, 52, h);
+  mem_poke_u32(p, 56, 1);
+  return p;
+}
+
+// VkCommandBufferBeginInfo + render-pass begin color+depth (2 clears)
+public ptr VkAllocPassBeginColorDepth(ptr pass, ptr fb, int w, int h) {
+  ptr p = mem_alloc(96);
+  mem_zero(p, 96);
+  mem_poke_i32(p, 0, 43);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_ptr(p, 16, pass);
+  mem_poke_ptr(p, 24, fb);
+  mem_poke_i32(p, 32, 0);
+  mem_poke_i32(p, 36, 0);
+  mem_poke_u32(p, 40, w);
+  mem_poke_u32(p, 44, h);
+  mem_poke_u32(p, 48, 2);
+  mem_poke_f32(p, 64, 0.08);
+  mem_poke_f32(p, 68, 0.09);
+  mem_poke_f32(p, 72, 0.14);
+  mem_poke_f32(p, 76, 1.0);
+  mem_poke_f32(p, 80, 1.0);
+  mem_poke_u32(p, 84, 0);
+  mem_poke_u32(p, 88, 0);
+  mem_poke_u32(p, 92, 0);
+  int<64> clrBase = p;
+  mem_poke_i64(p, 56, clrBase + 64);
+  return p;
+}
+
+// VkCommandPoolCreateInfo com flags explícitas (2 = RESET_COMMAND_BUFFER,
+// sem o qual vkResetCommandBuffer por frame é inválido).
+public ptr VkAllocCommandPoolFlagsCI(int qfi, int flags) {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_i32(p, 0, 39);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, flags);
+  mem_poke_u32(p, 20, qfi);
+  return p;
+}
+
+// VkSubmitInfo (1 wait, 1 cmd, 1 signal)
+public ptr VkAllocSubmitInfo(ptr waitSem, ptr waitMask, ptr cmd, ptr sigSem) {
+  ptr p = mem_alloc(72);
+  mem_zero(p, 72);
+  mem_poke_i32(p, 0, 4);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_ptr(p, 24, waitSem);
+  mem_poke_ptr(p, 32, waitMask);
+  mem_poke_u32(p, 40, 1);
+  mem_poke_ptr(p, 48, cmd);
+  mem_poke_u32(p, 56, 1);
+  mem_poke_ptr(p, 64, sigSem);
+  return p;
+}
+
+// VkPresentInfoKHR (sType 1000001001)
+public ptr VkAllocPresentInfo(ptr waitSem, ptr swap, ptr imgIdx) {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, 1000001001);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_ptr(p, 24, waitSem);
+  mem_poke_u32(p, 32, 1);
+  mem_poke_ptr(p, 40, swap);
+  mem_poke_ptr(p, 48, imgIdx);
+  mem_poke_ptr(p, 56, null);
+  return p;
+}
