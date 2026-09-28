@@ -2,6 +2,7 @@
   "name": "math3d",
   "version": "2.0.0",
   "description": "High-performance 3D linear algebra and vector math library for HP-HL",
+  "author": "velaface",
   "entry": "lib.hphl",
   "sources": [
     "lib.hphl",

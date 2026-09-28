@@ -1,6 +1,7 @@
 package skia {
   version: "1.0.0"
   description: "Google Skia 2D Vector Graphics Engine for HP-HL"
+  author: "velaface"
   modules: [
     "Skia.hphl"
   ]

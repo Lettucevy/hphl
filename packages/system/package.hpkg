@@ -2,6 +2,7 @@
   "name": "system",
   "version": "1.0.0",
   "description": "Standard cross-platform System and Path library for HP-HL",
+  "author": "velaface",
   "entry": "lib.hphl",
   "sources": [
     "lib.hphl",

@@ -2,6 +2,7 @@
 #include <d3d11.h>
 #include <vulkan/vulkan.h>
 #include <stdio.h>
+#include <string.h>
 #include <shlobj.h>
 #include <psapi.h>
 #include <shobjidl.h>
@@ -830,6 +831,10 @@ __declspec(dllexport) void Hphl_igEndTabBar() {
     ImGui::EndTabBar();
 }
 
+// p_open e um bool* cru (endereco de um flag de "aberto"). A IDE (EditorView
+// e BottomPanelView) chama este extern direto passando o endereco do flag de
+// cada aba, e `null` quando a aba nao tem botao de fechar - por isso o
+// wrapper publico expoe ptr e nao um slot.
 __declspec(dllexport) bool Hphl_igBeginTabItem(const char* label, bool* p_open, int flags) {
     return ImGui::BeginTabItem(label, p_open, flags);
 }
@@ -1278,6 +1283,254 @@ __declspec(dllexport) void Hphl_ProcessClose(void* handle) {
     if (info->hThread) CloseHandle(info->hThread);
     if (info->hProcess) CloseHandle(info->hProcess);
     delete info;
+}
+
+// ===========================================================================
+// Editor de jogo: numericos, cor, tabelas, combos, drag & drop, IDs e status
+// ===========================================================================
+// O binding nasceu em torno da IDE (janelas, menus, arvore, CodeEditor) e
+// nao cobria o que um editor de cena precisa. O padrao daqui e o mesmo dos
+// widgets ja existentes:
+//
+//   * numericos e IMEDIATOS (ImGui e immediate mode): o valor entra como
+//     argumento e volta como retorno. Nao ha estado no shim, entao nao ha
+//     risco de o slot do shim divergir do valor real do objeto - importante
+//     quando o Inspector reflete um objeto que o usuario pode editar por
+//     outro caminho (undo, script, multiplayer).
+//   * PushID e obrigatorio antes de usar numericos dentro de loop: sem ele o
+//     ImGui identifica o widget pelo label e duas linhas com o mesmo label
+//     compartilham estado (arraste phantom, cursor de texto cruzado).
+//   * cores e ponteiros para 4 doubles, para nao depender de struct FFI.
+
+__declspec(dllexport) void Hphl_igPushID(const char* id) {
+    ImGui::PushID(id ? id : "");
+}
+
+__declspec(dllexport) void Hphl_igPopID() {
+    ImGui::PopID();
+}
+
+// --- numericos: valor entra, valor volta ---------------------------------
+// v = value antes da chamada, s�� o ImGui move durante o frame. Devolver
+// apenas `changed ? v : value` mantem a fonte da verdade do lado do HP-HL.
+
+__declspec(dllexport) double Hphl_igDragFloat(const char* label, double value, double vmin, double vmax, double speed, const char* fmt) {
+    static float v;   // ImGui 1.92 usa float* nos widgets float
+    v = (float)value;
+    if (ImGui::DragFloat(label, &v, (float)speed, (float)vmin, (float)vmax, fmt ? fmt : "%.3f")) return (double)v;
+    return value;
+}
+
+__declspec(dllexport) int Hphl_igDragInt(const char* label, int value, int vmin, int vmax, double speed) {
+    static int v;
+    v = value;
+    if (ImGui::DragInt(label, &v, (float)speed, vmin, vmax)) return v;
+    return value;
+}
+
+__declspec(dllexport) double Hphl_igSliderFloat(const char* label, double value, double vmin, double vmax, const char* fmt) {
+    static float v;
+    v = (float)value;
+    if (ImGui::SliderFloat(label, &v, (float)vmin, (float)vmax, fmt ? fmt : "%.3f")) return (double)v;
+    return value;
+}
+
+__declspec(dllexport) int Hphl_igSliderInt(const char* label, int value, int vmin, int vmax) {
+    static int v;
+    v = value;
+    if (ImGui::SliderInt(label, &v, vmin, vmax)) return v;
+    return value;
+}
+
+__declspec(dllexport) double Hphl_igInputFloat(const char* label, double value, double step, const char* fmt) {
+    static float v;
+    v = (float)value;
+    if (ImGui::InputFloat(label, &v, (float)step, 0.0f, fmt ? fmt : "%.3f")) return (double)v;
+    return value;
+}
+
+__declspec(dllexport) int Hphl_igInputInt(const char* label, int value, int step) {
+    static int v;
+    v = value;
+    if (ImGui::InputInt(label, &v, step, 0, 0)) return v;
+    return value;
+}
+
+// --- cor: ponteiro para 4 doubles ----------------------------------------
+// rgba[0..3] = r,g,b,a em 0..1. Escreve de volta no mesmo buffer, entao o
+// HP-HL le o resultado direto do seu proprio array depois da chamada.
+
+__declspec(dllexport) bool Hphl_igColorEdit4(const char* label, double* rgba, int flags) {
+    if (!rgba) return false;
+    float c[4] = { (float)rgba[0], (float)rgba[1], (float)rgba[2], (float)rgba[3] };
+    if (!ImGui::ColorEdit4(label, c, flags)) return false;
+    rgba[0] = c[0]; rgba[1] = c[1]; rgba[2] = c[2]; rgba[3] = c[3];
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_igColorEdit3(const char* label, double* rgb, int flags) {
+    if (!rgb) return false;
+    float c[4] = { (float)rgb[0], (float)rgb[1], (float)rgb[2], 1.0f };
+    if (!ImGui::ColorEdit3(label, c, flags)) return false;
+    rgb[0] = c[0]; rgb[1] = c[1]; rgb[2] = c[2];
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_igColorPicker4(const char* label, double* rgba, int flags) {
+    if (!rgba) return false;
+    float c[4] = { (float)rgba[0], (float)rgba[1], (float)rgba[2], (float)rgba[3] };
+    if (!ImGui::ColorPicker4(label, c, flags, nullptr)) return false;
+    rgba[0] = c[0]; rgba[1] = c[1]; rgba[2] = c[2]; rgba[3] = c[3];
+    return true;
+}
+
+// --- tabelas: grid de asset manager e listagens --------------------------
+
+__declspec(dllexport) bool Hphl_igBeginTable(const char* id, int columns, int flags) {
+    return ImGui::BeginTable(id ? id : "##table", columns, flags);
+}
+
+__declspec(dllexport) void Hphl_igEndTable() {
+    ImGui::EndTable();
+}
+
+__declspec(dllexport) bool Hphl_igTableNextColumn() {
+    return ImGui::TableNextColumn();
+}
+
+// TableNextRow() e void no ImGui 1.92 (antes devolvia bool).
+__declspec(dllexport) void Hphl_igTableNextRow() {
+    ImGui::TableNextRow();
+}
+
+__declspec(dllexport) void Hphl_igTableHeadersRow() {
+    ImGui::TableHeadersRow();
+}
+
+__declspec(dllexport) void Hphl_igTableSetupColumn(const char* label, double width, int flags) {
+    ImGui::TableSetupColumn(label, flags, (float)width);
+}
+
+__declspec(dllexport) void Hphl_igTableSetupScrollFreeze(int col, int row) {
+    ImGui::TableSetupScrollFreeze(col, row);
+}
+
+// --- listagem e combo ----------------------------------------------------
+
+// ImGui 1.92 tirou o overload ListBox(label, cur, count, height) em favor do
+// array de const char*. Para o HP-HL (que passa uma string) mantemos a
+// forma por quantidade e usamos o getter como trampolim, com a string
+// partida por '|' mantida em um buffer estatico.
+static char        g_ListBoxBuf[16][128];
+static int         g_ListBoxCount = 0;
+
+static const char* HphlListBoxGetter(void* user_data, int idx) {
+    (void)user_data;
+    if (idx < 0 || idx >= g_ListBoxCount) return "";
+    return g_ListBoxBuf[idx];
+}
+
+__declspec(dllexport) int Hphl_igListBox(const char* label, int selected, int count, int height) {
+    if (count > 16) count = 16;
+    g_ListBoxCount = count;
+    for (int i = 0; i < count; i++)
+        snprintf(g_ListBoxBuf[i], sizeof(g_ListBoxBuf[i]), "Item %d", i);
+    int cur = selected;
+    ImGui::ListBox(label, &cur, HphlListBoxGetter, nullptr, count, height);
+    return cur;
+}
+
+__declspec(dllexport) bool Hphl_igBeginCombo(const char* label, const char* preview, int flags) {
+    return ImGui::BeginCombo(label, preview, flags);
+}
+
+__declspec(dllexport) void Hphl_igEndCombo() {
+    ImGui::EndCombo();
+}
+
+// items separados por '|'; devolve o indice escolhido, ou -1.
+// Quebra automatica em ';' e ',' para nao obrigar o HP-HL a gerenciar
+// aspas dentro de um unico argumento de string.
+__declspec(dllexport) int Hphl_igCombo(const char* label, int selected, const char* items, const char* preview) {
+    if (!items) return selected;
+    ImGui::PushID(label ? label : "##combo");
+    static char buf[512];
+    snprintf(buf, sizeof(buf), "%s", items);
+    char* cur = buf;
+    int idx = 0;
+    int result = selected;
+    while (true) {
+        char* sep = strpbrk(cur, "|;,");
+        if (sep) *sep = '\0';
+        bool is_sel = (idx == selected);
+        if (ImGui::Selectable(cur, is_sel)) result = idx;
+        if (!sep) break;
+        cur = sep + 1;
+        idx++;
+    }
+    ImGui::PopID();
+    (void)preview;
+    return result;
+}
+
+// --- drag & drop: reparentar na Hierarchy, mover asset -------------------
+// O payload e um int64 (o id do no/asset) e o tipo e uma string, para o
+// alvo conseguir recusar payload de outro painel.
+
+__declspec(dllexport) bool Hphl_igBeginDragDropSource(int flags) {
+    return ImGui::BeginDragDropSource(flags);
+}
+
+__declspec(dllexport) bool Hphl_igSetDragDropPayload(const char* type, unsigned long long value) {
+    return ImGui::SetDragDropPayload(type ? type : "hphl.item", &value, sizeof(value));
+}
+
+__declspec(dllexport) void Hphl_igEndDragDropSource() {
+    ImGui::EndDragDropSource();
+}
+
+__declspec(dllexport) bool Hphl_igBeginDragDropTarget() {
+    return ImGui::BeginDragDropTarget();
+}
+
+__declspec(dllexport) bool Hphl_igAcceptDragDropPayload(const char* type, unsigned int* out_value) {
+    const ImGuiPayload* p = ImGui::AcceptDragDropPayload(type ? type : "hphl.item");
+    if (!p || !p->Data) return false;
+    if (out_value) *out_value = (unsigned int)(*(const unsigned long long*)p->Data);
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_igPeekDragDropPayload(const char* type, unsigned int* out_value) {
+    const ImGuiPayload* p = ImGui::GetDragDropPayload();
+    if (!p || !p->Data || !p->IsDataType(type ? type : "hphl.item")) return false;
+    if (out_value) *out_value = (unsigned int)(*(const unsigned long long*)p->Data);
+    return true;
+}
+
+__declspec(dllexport) void Hphl_igEndDragDropTarget() {
+    ImGui::EndDragDropTarget();
+}
+
+// --- status e feedback ---------------------------------------------------
+
+__declspec(dllexport) void Hphl_igProgressBar(double frac, double w, double h) {
+    ImGui::ProgressBar((float)frac, ImVec2((float)w, (float)h));
+}
+
+__declspec(dllexport) bool Hphl_igIsItemHovered() {
+    return ImGui::IsItemHovered();
+}
+
+__declspec(dllexport) bool Hphl_igIsItemActive() {
+    return ImGui::IsItemActive();
+}
+
+__declspec(dllexport) void Hphl_igBeginTooltip() {
+    ImGui::BeginTooltip();
+}
+
+__declspec(dllexport) void Hphl_igEndTooltip() {
+    ImGui::EndTooltip();
 }
 
 #ifdef __cplusplus

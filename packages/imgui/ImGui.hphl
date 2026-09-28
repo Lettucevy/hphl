@@ -71,6 +71,55 @@ extern "cimgui" void Hphl_igEndTabBar();
 extern "cimgui" bool Hphl_igBeginTabItem(string label, ptr p_open, int flags);
 extern "cimgui" void Hphl_igEndTabItem();
 
+// ==== Editor: IDs, numericos, cor, tabelas, combo, drag & drop ====
+// PushID e obrigatorio antes de widgets em loop: sem ele o ImGui identifica
+// o item pelo label e linhas com o mesmo label compartilham estado.
+extern "cimgui" void Hphl_igPushID(string id);
+extern "cimgui" void Hphl_igPopID();
+
+// Numericos IMEDIATOS: o valor entra como argumento e volta como retorno.
+// Nao ha estado no shim, entao o valor do objeto continua sendo a fonte da
+// verdade (seguro com undo, script e multiplayer).
+extern "cimgui" double Hphl_igDragFloat(string label, double value, double vmin, double vmax, double speed, string fmt);
+extern "cimgui" int   Hphl_igDragInt(string label, int value, int vmin, int vmax, double speed);
+extern "cimgui" double Hphl_igSliderFloat(string label, double value, double vmin, double vmax, string fmt);
+extern "cimgui" int   Hphl_igSliderInt(string label, int value, int vmin, int vmax);
+extern "cimgui" double Hphl_igInputFloat(string label, double value, double step, string fmt);
+extern "cimgui" int   Hphl_igInputInt(string label, int value, int step);
+
+// Cor: ponteiro para 4 doubles (r,g,b,a em 0..1), escrito de volta no
+// mesmo buffer. Use ImGuiColorHP (abaixo) para nao lidar com addr_of.
+extern "cimgui" bool Hphl_igColorEdit4(string label, ptr rgba, int flags);
+extern "cimgui" bool Hphl_igColorEdit3(string label, ptr rgb, int flags);
+extern "cimgui" bool Hphl_igColorPicker4(string label, ptr rgba, int flags);
+
+extern "cimgui" bool Hphl_igBeginTable(string id, int columns, int flags);
+extern "cimgui" void Hphl_igEndTable();
+extern "cimgui" bool Hphl_igTableNextColumn();
+extern "cimgui" void Hphl_igTableNextRow();
+extern "cimgui" void Hphl_igTableHeadersRow();
+extern "cimgui" void Hphl_igTableSetupColumn(string label, double width, int flags);
+extern "cimgui" void Hphl_igTableSetupScrollFreeze(int col, int row);
+
+extern "cimgui" int  Hphl_igListBox(string label, int selected, int count, int height);
+extern "cimgui" bool Hphl_igBeginCombo(string label, string preview, int flags);
+extern "cimgui" void Hphl_igEndCombo();
+extern "cimgui" int  Hphl_igCombo(string label, int selected, string items, string preview);
+
+extern "cimgui" bool Hphl_igBeginDragDropSource(int flags);
+extern "cimgui" bool Hphl_igSetDragDropPayload(string type, u64 value);
+extern "cimgui" void Hphl_igEndDragDropSource();
+extern "cimgui" bool Hphl_igBeginDragDropTarget();
+extern "cimgui" bool Hphl_igAcceptDragDropPayload(string type, ptr out_value);
+extern "cimgui" bool Hphl_igPeekDragDropPayload(string type, ptr out_value);
+extern "cimgui" void Hphl_igEndDragDropTarget();
+
+extern "cimgui" void Hphl_igProgressBar(double frac, double w, double h);
+extern "cimgui" bool Hphl_igIsItemHovered();
+extern "cimgui" bool Hphl_igIsItemActive();
+extern "cimgui" void Hphl_igBeginTooltip();
+extern "cimgui" void Hphl_igEndTooltip();
+
 // ==== InputText & Modal Popups ====
 extern "cimgui" bool Hphl_igInputText(string label, int buf_id, int flags);
 extern "cimgui" bool Hphl_igInputTextWithHint(string label, string hint, int buf_id, int flags);
@@ -494,6 +543,269 @@ public bool ImGuiTreeNodeEx(string label, int flags) {
 
 public void ImGuiTreePop() {
   Hphl_igTreePop();
+}
+
+// ==== shims que existiam mas nunca chegaram a wrappers publicos ====
+// Tab bars, indentacao e scroll estavam declarados e implementados no
+// cimgui, porem sem wrapper no HP-HL - o README prometia tab bars que nao
+// eram acessiveis. Qualquer editor com paineis precisa deles.
+
+public bool ImGuiBeginTabBar(string id, int flags) {
+  return Hphl_igBeginTabBar(id, flags);
+}
+
+public void ImGuiEndTabBar() {
+  Hphl_igEndTabBar();
+}
+
+// p_open = null quando a aba nao tem botao de fechar. A IDE ja usava os
+// externs diretamente (EditorView/BottomPanelView) com o endereco do flag
+// de cada aba, entao o wrapper expoe ptr para ficar compativel.
+public bool ImGuiBeginTabItem(string label, ptr p_open, int flags) {
+  return Hphl_igBeginTabItem(label, p_open, flags);
+}
+
+public void ImGuiEndTabItem() {
+  Hphl_igEndTabItem();
+}
+
+public void ImGuiIndent(double w) {
+  Hphl_igIndent(w);
+}
+
+public void ImGuiUnindent(double w) {
+  Hphl_igUnindent(w);
+}
+
+public double ImGuiGetScrollY() {
+  return Hphl_igGetScrollY();
+}
+
+public double ImGuiGetScrollMaxY() {
+  return Hphl_igGetScrollMaxY();
+}
+
+public void ImGuiSetScrollHereY(double center_y_ratio) {
+  Hphl_igSetScrollHereY(center_y_ratio);
+}
+
+// ==== Editor: IDs, numericos, cor, tabelas, combo, drag & drop ====
+
+// ImGui identifica widget pelo label dentro de um ID stack. Sem PushID,
+// duas linhas de Inspector com o mesmo label compartilham o mesmo estado de
+// arraste - o cursor "gruda" numa linha e o valor cruza para a outra.
+public void ImGuiPushID(string id) {
+  Hphl_igPushID(id);
+}
+
+public void ImGuiPopID() {
+  Hphl_igPopID();
+}
+
+public double ImGuiDragFloat(string label, double value, double vmin, double vmax, double speed, string fmt) {
+  return Hphl_igDragFloat(label, value, vmin, vmax, speed, fmt);
+}
+
+public int ImGuiDragInt(string label, int value, int vmin, int vmax, double speed) {
+  return Hphl_igDragInt(label, value, vmin, vmax, speed);
+}
+
+public double ImGuiSliderFloat(string label, double value, double vmin, double vmax, string fmt) {
+  return Hphl_igSliderFloat(label, value, vmin, vmax, fmt);
+}
+
+public int ImGuiSliderInt(string label, int value, int vmin, int vmax) {
+  return Hphl_igSliderInt(label, value, vmin, vmax);
+}
+
+public double ImGuiInputFloat(string label, double value, double step, string fmt) {
+  return Hphl_igInputFloat(label, value, step, fmt);
+}
+
+public int ImGuiInputInt(string label, int value, int step) {
+  return Hphl_igInputInt(label, value, step);
+}
+
+public bool ImGuiColorEdit4(string label, ptr rgba, int flags) {
+  return Hphl_igColorEdit4(label, rgba, flags);
+}
+
+public bool ImGuiColorEdit3(string label, ptr rgb, int flags) {
+  return Hphl_igColorEdit3(label, rgb, flags);
+}
+
+public bool ImGuiColorPicker4(string label, ptr rgba, int flags) {
+  return Hphl_igColorPicker4(label, rgba, flags);
+}
+
+public bool ImGuiBeginTable(string id, int columns, int flags) {
+  return Hphl_igBeginTable(id, columns, flags);
+}
+
+public void ImGuiEndTable() {
+  Hphl_igEndTable();
+}
+
+public bool ImGuiTableNextColumn() {
+  return Hphl_igTableNextColumn();
+}
+
+public void ImGuiTableNextRow() {
+  Hphl_igTableNextRow();
+}
+
+public void ImGuiTableHeadersRow() {
+  Hphl_igTableHeadersRow();
+}
+
+public void ImGuiTableSetupColumn(string label, double width, int flags) {
+  Hphl_igTableSetupColumn(label, width, flags);
+}
+
+public void ImGuiTableSetupScrollFreeze(int col, int row) {
+  Hphl_igTableSetupScrollFreeze(col, row);
+}
+
+public int ImGuiListBox(string label, int selected, int count, int height) {
+  return Hphl_igListBox(label, selected, count, height);
+}
+
+public bool ImGuiBeginCombo(string label, string preview, int flags) {
+  return Hphl_igBeginCombo(label, preview, flags);
+}
+
+public void ImGuiEndCombo() {
+  Hphl_igEndCombo();
+}
+
+// items separados por '|' (ou ';' / ','). Devolve o indice escolhido.
+public int ImGuiCombo(string label, int selected, string items, string preview) {
+  return Hphl_igCombo(label, selected, items, preview);
+}
+
+public bool ImGuiBeginDragDropSource(int flags) {
+  return Hphl_igBeginDragDropSource(flags);
+}
+
+public bool ImGuiSetDragDropPayload(string type, u64 value) {
+  return Hphl_igSetDragDropPayload(type, value);
+}
+
+public void ImGuiEndDragDropSource() {
+  Hphl_igEndDragDropSource();
+}
+
+public bool ImGuiBeginDragDropTarget() {
+  return Hphl_igBeginDragDropTarget();
+}
+
+public bool ImGuiAcceptDragDropPayload(string type, ptr out_value) {
+  return Hphl_igAcceptDragDropPayload(type, out_value);
+}
+
+public bool ImGuiPeekDragDropPayload(string type, ptr out_value) {
+  return Hphl_igPeekDragDropPayload(type, out_value);
+}
+
+public void ImGuiEndDragDropTarget() {
+  Hphl_igEndDragDropTarget();
+}
+
+public void ImGuiProgressBar(double frac, double w, double h) {
+  Hphl_igProgressBar(frac, w, h);
+}
+
+public bool ImGuiIsItemHovered() {
+  return Hphl_igIsItemHovered();
+}
+
+public bool ImGuiIsItemActive() {
+  return Hphl_igIsItemActive();
+}
+
+public void ImGuiBeginTooltip() {
+  Hphl_igBeginTooltip();
+}
+
+public void ImGuiEndTooltip() {
+  Hphl_igEndTooltip();
+}
+
+// Cor RGBA como value object. Os shims falam com 4 doubles em memoria via
+// ptr; esta classe guarda o array e faz o addr_of, para quem chama o
+// Inspector nao lidar com ponteiro. O valor e a fonte da verdade: Edit/Picker
+// escrevem de volta no mesmo array, entao da para reaproveitar a cor em
+// outro painel sem reler do widget.
+public class ImGuiColor {
+  public double[4] c;
+
+  public ImGuiColor() {
+    this.Set(1.0, 1.0, 1.0, 1.0);
+  }
+
+  public ImGuiColor(double r, double g, double b, double a) {
+    this.Set(r, g, b, a);
+  }
+
+  public double R() {
+    return this.c[0];
+  }
+
+  public double G() {
+    return this.c[1];
+  }
+
+  public double B() {
+    return this.c[2];
+  }
+
+  public double A() {
+    return this.c[3];
+  }
+
+  public void SetR(double v) {
+    this.c[0] = v;
+  }
+
+  public void SetG(double v) {
+    this.c[1] = v;
+  }
+
+  public void SetB(double v) {
+    this.c[2] = v;
+  }
+
+  public void SetA(double v) {
+    this.c[3] = v;
+  }
+
+  public void Set(double r, double g, double b, double a) {
+    this.c[0] = r;
+    this.c[1] = g;
+    this.c[2] = b;
+    this.c[3] = a;
+  }
+
+  public void CopyFrom(ImGuiColor other) {
+    this.c[0] = other.c[0];
+    this.c[1] = other.c[1];
+    this.c[2] = other.c[2];
+    this.c[3] = other.c[3];
+  }
+
+  // Devolve true se o usuario mexeu no widget.
+  public bool Edit(string label, int flags) {
+    return ImGuiColorEdit4(label, addr_of(this.c[0]), flags);
+  }
+
+  public bool Picker(string label, int flags) {
+    return ImGuiColorPicker4(label, addr_of(this.c[0]), flags);
+  }
+
+  public string ToHex() {
+    return "rgba(" + toString(this.c[0]) + ", " + toString(this.c[1]) + ", " +
+           toString(this.c[2]) + ", " + toString(this.c[3]) + ")";
+  }
 }
 
 public void ImGuiPushStyleVar1f(int idx, double val) {
