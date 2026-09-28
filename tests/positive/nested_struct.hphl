@@ -1,0 +1,87 @@
+// Regressão: struct aninhado no backend LLVM.
+//
+// `Outer{ Inner(1,2), 3 }` lia lixo nos campos internos no LLVM (x64 ok).
+// Causa: atribuição a campo de OBJETO STRUCT (`this.x = v`) usava
+// genStructStackCopy (alloca no frame do ctor) e guardava o endereço da
+// stack no campo — dangling pointer após o retorno. O x64 sempre heap-copia
+// (hphl_struct_copy) e funcionava. Fix: heap-copy também no ramo struct.
+
+module main;
+
+struct Inner {
+  u32 a;
+  u32 b;
+  public Inner(u32 a, u32 b) {
+    this.a = a;
+    this.b = b;
+  }
+}
+
+struct Outer {
+  Inner x;
+  u32 y;
+  public Outer(Inner x, u32 y) {
+    this.x = x;
+    this.y = y;
+  }
+}
+
+struct Pair {
+  u32 lo;
+  u32 hi;
+  public Pair(u32 lo, u32 hi) {
+    this.lo = lo;
+    this.hi = hi;
+  }
+}
+
+struct Holder {
+  Pair p;
+  public Holder(Pair p) {
+    this.p = p;
+  }
+}
+
+void Main() {
+  // A) construção com aninhado
+  Outer o = new Outer(new Inner(1, 2), 3);
+  print("ctor=");
+  print(o.x.a);
+  print(",");
+  print(o.x.b);
+  print(",");
+  print(o.y);
+  print("\n");
+
+  // B) atribuição de campo aninhado fora do ctor
+  Outer o2 = new Outer(new Inner(0, 0), 0);
+  o2.x = new Inner(4, 5);
+  o2.y = 6;
+  print("assign=");
+  print(o2.x.a);
+  print(",");
+  print(o2.x.b);
+  print(",");
+  print(o2.y);
+  print("\n");
+
+  // C) cópia de struct aninhado (valor independente)
+  Outer o3 = o;
+  print("copy=");
+  print(o3.x.a);
+  print(",");
+  print(o3.x.b);
+  print(",");
+  print(o3.y);
+  print("\n");
+
+  // D) padrão EntityId-dentro-de-Parent (caso real da engine)
+  Pair id = new Pair(10, 20);
+  Holder h = new Holder(id);
+  print("holder=");
+  print(h.p.lo);
+  print(",");
+  print(h.p.hi);
+  print("\n");
+  print("OK\n");
+}

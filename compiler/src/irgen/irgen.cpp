@@ -4842,8 +4842,16 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       if (a->target->kind == HirExprKind::Member) {
         auto* mem = static_cast<const HirMember*>(a->target.get());
         if (isStructType(mem->object->type)) {
+          // Campo de OBJETO STRUCT (`this.x = v` em ctor, `s.f = v`): o
+          // objeto pode viver mais que o frame corrente (this de ctor é
+          // bloco heap; elemento de lista idem), então a cópia tem de ir
+          // para o slab via hphl_struct_copy. genStructStackCopy (alloca no
+          // frame) deixava dangling pointer no campo — foi o que quebrou
+          // struct aninhado (`Outer{Inner(1,2),3}` lia lixo no LLVM; x64,
+          // que sempre heap-copia, funcionava). Fresh usa direto (sem
+          // cópia e sem órfão), como antes.
           if (!isFreshAlloc(a->value.get())) {
-            value = genStructStackCopy(a->value->type, value);
+            value = genStructCopy(a->value->type, value);
           }
         } else {
           value = genStructCopy(a->value->type, value);
