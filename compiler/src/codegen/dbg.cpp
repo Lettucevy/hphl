@@ -206,8 +206,10 @@ std::string Codegen::foldSetccJump(const std::string& text) {
 // barreira (o scan nunca atravessa). Regras:
 //   R1: mov[qsd] %r, %r (self-move) → deleta.
 //   R3: movq $I, %rcx + <op> %rcx, %rax → <op> $I, %rax (op com forma
-//       imediata: add/sub/cmp/test/and/or/xor/imul), se %rcx não for lido
-//       antes de ser redefinido.
+//       imediata: add/sub/and/or/xor/imul), se %rcx não for lido nem antes
+//       nem depois. cmp/test fora de propósito: "cmpq %rcx, %rcx" e
+//       "testq %rcx, %rcx" comparam o registro com ele mesmo, e trocar o
+//       primeiro operando pelo imediato muda o predicado.
 //   R4: leaq MEM, %r ... mov[qsd] SRC, (%r) → mov[qsd] SRC, MEM, se %r não
 //       for tocado no intervalo (sem call/label no meio).
 //   R5: mov[qsd] MEM, %r ... mov[qsd] MEM, %r (mesmo MEM e reg) → deleta o
@@ -358,12 +360,32 @@ std::string Codegen::peepholeX64(const std::string& text) {
           if (readsReg(p, "%rcx") || writesReg(p, "%rcx")) break;
           continue;
         }
-        bool foldable = (p.mnem == "addq" || p.mnem == "subq" || p.mnem == "cmpq" ||
-                         p.mnem == "testq" || p.mnem == "andq" || p.mnem == "orq" ||
+        // Só ops cuja forma imediata preserva o predicado. `cmpq` e
+        // `testq` NÃO entram: o parágrafo original é `cmpq %rcx, %rcx` /
+        // `testq %rcx, %rcx` (ou seja, comparação consigo mesmo = zero), e
+        // trocar por `cmpq $I, %rcx` / `testq $I, %rcx` muda o significado
+        // — vira comparação com I e AND bit a bit. Foi exatamente o que
+        // fez `loop % 97` dar DivisaoPorZero com divisor 97 no x64.
+        bool foldable = (p.mnem == "addq" || p.mnem == "subq" ||
+                         p.mnem == "andq" || p.mnem == "orq" ||
                          p.mnem == "xorq" || p.mnem == "imulq") &&
                         p.a == "%rcx" && isReg(p.b);
         if (foldable) {
-          // %rcx não pode ser lido entre i e j (só há o próprio uso em j).
+          // %rcx não pode ser lido DEPOIS de j, antes de ser redefinido:
+          // apagar o `movq $I, %rcx` deixaria o registro com lixo para o
+          // leitor seguinte. É o caso de `x % 97`: o check é
+          // `testq %rcx, %rcx` e o `idivq %rcx` seguinte lê %rcx — sem esta
+          // varredura a dobra apagava o mov e a divisão ia por lixo.
+          bool rcxLive = false;
+          for (size_t k = j + 1; k < lines.size() && k < j + 8; k++) {
+            Op q;
+            if (!parse(lines[k], q)) continue;   // comentário: atravessa
+            if (isControl(q.mnem)) break;        // barreira
+            if (writesReg(q, "%rcx")) break;     // redefinido: morreu aqui
+            if (readsReg(q, "%rcx")) { rcxLive = true; break; }
+          }
+          if (rcxLive) break;                    // não dobra, mantém o mov
+          // %rcx nao pode ser lido entre i e j (só há o próprio uso em j).
           lines[j] = "  " + p.mnem + " " + o.a + ", " + p.b;
           drop[i] = true;
         }
