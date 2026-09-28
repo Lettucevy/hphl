@@ -1,0 +1,110 @@
+// list_escape.hphl - list local que ESCAPA da função não pode ser liberada
+// no epílogo.
+//
+// Regressão (x64): o epílogo emitia `hphl_list_free` para todo slot de
+// list local, sem saber se o handle tinha ganhado outro dono. No padrão
+//
+//     list<int> fresh = new list<int>();
+//     b.nums = fresh;        // o campo da classe passa a apontar pra fresh
+//     ... usa fresh ...
+//
+// o retorno de quem preencheu dava free em `fresh`, e `b.nums` ficava
+// apontando para memória liberada: use-after-free. O sintoma era
+// ACCESS VIOLATION, mas só DEPOIS da próxima alocação — por isso
+// `Length` (que só lê o header) funcionava e `b.nums[0]` (que lê o buffer
+// de itens) não, e por isso o bug parecia ser de list/struct.
+//
+// É a causa raiz do CoreCheck do engine no x64: o `Capture` faz
+// `list<SnapEntity> fresh = ...; s.ents = fresh;` e devolvia a lista
+// liberada para o Snapshot.
+//
+// Não é GC: desligar o GC (HPHL_GC_ALLOC_THRESHOLD alto) mantinha o
+// crash. E a lista sobrevivia enquanto não houvesse alocação entre a
+// chamada e a leitura — o que explicava a intermitência.
+//
+// O irgen já tinha escapeLocal/isEscaped para isto; o x64 não tinha
+// nenhum mecanismo equivalente.
+
+public class B {
+  public list<int> nums;
+  public list<int> outros;
+  public B() { this.nums = new list<int>(); this.outros = new list<int>(); }
+}
+
+int Preenche(B b, int total) {
+  list<int> fresh = new list<int>();
+  b.nums = fresh;
+  int i = 0;
+  while (i < total) {
+    fresh.Add(i * 7);
+    i = i + 1;
+  }
+  return 0;
+}
+
+// a mesma list em DOIS campos: um free já bastaria para corromper os dois
+void PreencheDois(B b, int total) {
+  list<int> fresh = new list<int>();
+  b.nums = fresh;
+  b.outros = fresh;
+  int i = 0;
+  while (i < total) {
+    fresh.Add(i);
+    i = i + 1;
+  }
+}
+
+// list que NÃO escapa tem de continuar sendo liberada normalmente
+void EncheLocal(int total) {
+  list<int> temporaria = new list<int>();
+  int i = 0;
+  while (i < total) {
+    temporaria.Add(i);
+    i = i + 1;
+  }
+}
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  B b = new B();
+  Preenche(b, 4);
+  // Aloca DEPOIS da chamada, antes de ler. Isso é essencial: literal de
+  // string é ponteiro estático e não aloca nada, então a memória liberada
+  // continuava intacta e o teste passaria mesmo com o bug. toString(int) vai
+  // no hphl_str_from_int, que aloca de verdade.
+  string warm = toString(1);
+  string warmB = toString(2);
+  string warmC = toString(3);
+  Check("nums.len", b.nums.Length == 4);
+  Check("nums[0]", b.nums[0] == 0);
+  Check("nums[3]", b.nums[3] == 21);
+  Check("warm", warm == "1" && warmB == "2" && warmC == "3");
+
+  B b2 = new B();
+  PreencheDois(b2, 3);
+  string warm2 = toString(4);
+  string warm2b = toString(5);
+  Check("outros.len", b2.outros.Length == 3);
+  Check("outros[2]", b2.outros[2] == 2);
+  Check("nums==outros", b2.nums[2] == b2.outros[2]);
+  Check("warm2", warm2 == "4" && warm2b == "5");
+
+  EncheLocal(6);
+  string warm3 = toString(6);
+  Check("warm3", warm3 == "6");
+
+  println("list-escape-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

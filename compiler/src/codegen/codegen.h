@@ -65,6 +65,17 @@ private:
   std::vector<HeapSlotInfo> heapSlots_; // slots a liberar no retorno da fun├º├úo
   int arenaHandleSlot_ = -1;   // M10.2: handle da arena da fun├º├úo (bump alloc)
   std::vector<int> listSlots_; // slots de list a liberar (hphl_list_free)
+  // Slots de list local que ESCAPAM da função (viram campo de objeto, entram
+  // em outro container, ou são retornados). O epílogo NÃO pode dar
+  // hphl_list_free neles: o ponteiro continua vivo em outro lugar e o free
+  // deixaria dangling. Sem esta lista, `list<int> fresh = new list<int>();
+  // b.nums = fresh;` freedava `fresh` no retorno de quem preencheu, e o
+  // campo da classe passava a apontar para memória liberada — use-after-free
+  // que dava ACCESS VIOLATION em qualquer alocação seguinte. O irgen já
+  // tinha escapeLocal/isEscaped para isto; o x64 não tinha.
+  std::vector<int> escapedListSlots_;
+  void markListEscapeHir(const HirExpr* e);
+  void markListEscape(const Expr* e);
   std::vector<int> mapSlots_;  // slots de map a liberar (hphl_map_free)
   // M28 28.1: slots que guardam refer├¬ncias GC-managed (class/list/map/tuple
   // locals). O GC precisa desses slots como roots para alcan├ºar objetos.

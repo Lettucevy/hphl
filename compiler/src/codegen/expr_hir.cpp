@@ -43,6 +43,7 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   scopes_.clear();
   heapSlots_.clear();
   listSlots_.clear();
+  escapedListSlots_.clear();
   mapSlots_.clear();
   gcRefSlots_.clear();
   retSlot_ = -1;
@@ -411,6 +412,10 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
     emitRuntimeCall("hphl_arena_free_all");
   }
   for (auto it = listSlots_.rbegin(); it != listSlots_.rend(); ++it) {
+    // list que escapou tem dono fora da função: NÃO liberar aqui
+    if (std::find(escapedListSlots_.begin(), escapedListSlots_.end(), *it) !=
+        escapedListSlots_.end())
+      continue;
     emitText("movq " + slotRef(*it) + ", %rcx");
     std::string skip = newLabel("list_free_skip");
     emitText("cmpq $0, %rcx");
@@ -638,8 +643,11 @@ void Codegen::genHirStmt(HirStmt* s) {
     case HirStmtKind::Return: {
       auto st = static_cast<HirReturn*>(s);
       if (curFn_->isTask || curFn_->isAsync) {
-        if (st->value) {
-          genHirExpr(st->value.get());
+    if (st->value) {
+      // Devolver uma list local a entrega ao chamador: o epílogo não pode
+      // liberar (use-after-free no chamador).
+      markListEscapeHir(st->value.get());
+      genHirExpr(st->value.get());
           emitText("movq " + slotRef(taskResSlot_) + ", %r10");
           if (isFloatType(st->value->type)) {
             emitText("movsd %xmm0, (%r10)");
@@ -1743,10 +1751,16 @@ void Codegen::genHirExpr(HirExpr* e) {
           emitText("movsd " + slotRef(vt) + ", %xmm0");
           emitText("movsd %xmm0, (%rax)");
         } else {
-          int t = nextSlot_++;
-          genHirExpr(ex->value.get());
-          if (isStructType(ex->type))
-            genStructCopy(ex->type);
+      // Campo de objeto/container: o valor ganha dono que sobrevive à
+      // função. Se for uma list local, marcar como escapada para o epílogo
+      // não dar free (use-after-free via o novo dono).
+      if (ex->target->kind == HirExprKind::Member ||
+          ex->target->kind == HirExprKind::Index)
+        markListEscapeHir(ex->value.get());
+      int t = nextSlot_++;
+      genHirExpr(ex->value.get());
+      if (isStructType(ex->type))
+        genStructCopy(ex->type);
           emitText("movq %rax, " + slotRef(t));
           if (ex->target->kind == HirExprKind::Member) {
             auto* mem = static_cast<HirMember*>(ex->target.get());
@@ -2242,6 +2256,14 @@ void Codegen::genHirCall(HirCall* c) {
       genHirExpr(c->args[0].get());
       emitText("movq %rax, (%rsp)");
       genHirExpr(c->args[1].get());
+      // Elemento struct vai para o slab antes de entrar na lista. A
+      // HphlList guarda 8 bytes por elemento, então o que entra é o
+      // ponteiro do bloco; sem esta cópia a lista receberia o endereço de
+      // um temporário do frame, que morre com a função. `list<Struct>`
+      // preenchido numa função e lido em outra dava ACCESS VIOLATION no
+      // x64. O llvm já fazia isto (irgen, ListAdd).
+      if (isStructType(et))
+        genStructCopy(et);
       if (isFloatType(et)) {
         emitText("movsd %xmm0, 8(%rsp)");
         emitText("movq (%rsp), %rcx");

@@ -26,6 +26,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
   scopes_.clear();
   heapSlots_.clear();
   listSlots_.clear();
+  escapedListSlots_.clear();
   mapSlots_.clear();
   gcRefSlots_.clear();
   retSlot_ = -1;
@@ -376,7 +377,11 @@ void Codegen::genFunction(FunctionDecl* fn) {
     emitRuntimeCall("hphl_arena_free_all");
   }
   for (auto it = listSlots_.rbegin(); it != listSlots_.rend(); ++it) {
-    // slots de `..resto` podem nÃ£o ter sido criados (padrÃ£o nÃ£o casou): NULL skip
+    // list que escapou tem dono fora da função: NÃO liberar aqui
+    if (std::find(escapedListSlots_.begin(), escapedListSlots_.end(), *it) !=
+        escapedListSlots_.end())
+      continue;
+    // slots de `..resto` podem nÃ£o ter sido criados (padrÃ£o nÃ'o casou): NULL skip
     emitText("movq " + slotRef(*it) + ", %rcx");
     std::string skip = newLabel("list_free_skip");
     emitText("cmpq $0, %rcx");
@@ -440,6 +445,39 @@ void Codegen::genFunction(FunctionDecl* fn) {
 
   curFn_ = nullptr;
   if (debug_) dbgEndFunction();
+}
+
+// Marca como "escapada" uma list local cujo handle é entregue a outro
+// dono: atribuída a campo de objeto, guardada em container, ou devolvida.
+// O epilogo pula hphl_list_free nesses slots (ver escapedListSlots_).
+void Codegen::markListEscapeHir(const HirExpr* e) {
+  if (!e) return;
+  if (e->kind == HirExprKind::Var) {
+    const HirVar* v = static_cast<const HirVar*>(e);
+    if (v->type.kind != Type::Kind::List) return;
+    Local* l = findLocal(v->name);
+    if (l && std::find(escapedListSlots_.begin(), escapedListSlots_.end(),
+                       l->slot) == escapedListSlots_.end())
+      escapedListSlots_.push_back(l->slot);
+  }
+}
+
+void Codegen::markListEscape(const Expr* e) {
+  if (!e) return;
+  if (e->kind == ExprKind::Ident) {
+    const auto* id = static_cast<const IdentExpr*>(e);
+    if (id->exprType.kind != Type::Kind::List) return;
+    Local* l = findLocal(id->name);
+    if (l && std::find(escapedListSlots_.begin(), escapedListSlots_.end(),
+                       l->slot) == escapedListSlots_.end())
+      escapedListSlots_.push_back(l->slot);
+    return;
+  }
+  if (e->kind == ExprKind::Ternary) {
+    const auto* t = static_cast<const TernaryExpr*>(e);
+    markListEscape(t->thenExpr.get());
+    markListEscape(t->elseExpr.get());
+  }
 }
 
 void Codegen::genGlobal(VarDecl* v) {
