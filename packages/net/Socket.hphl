@@ -116,8 +116,14 @@ public class Socket {
   // Usa mem_peek_str (cópia gerenciada): mem_peek_ptr devolve o ponteiro
   // cru, que não é atribuível a `string` e apontaria para buffer livre.
   public string RecvText(Addr from) {
-    ptr buf = mem_alloc(2048);
-    int<64> n = this.RecvFrom(buf, 2048, from);
+    return this.RecvTextCap(from, 2048);
+  }
+
+  // Idem, com capacidade explícita. Para handshake 2048 sobra; para
+  // payload grande, passe o tamanho que o protocolo comportar.
+  public string RecvTextCap(Addr from, int<64> cap) {
+    ptr buf = mem_alloc(cap);
+    int<64> n = this.RecvFrom(buf, cap, from);
     string msg = "";
     if (n > 0) {
       mem_poke_u8(buf, n, 0);

@@ -9,7 +9,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
-#include <sys/ioctl.h>  /* FIONREAD (detecta datagrama maior que o buffer) */
+#include <sys/uio.h>   /* recvmsg + MSG_TRUNC: tamanho real do datagrama */
 #endif
 #include <string.h>
 #include <stdlib.h>
@@ -252,34 +252,55 @@ int64_t hphl_udp_recv_bytes(int64_t s, char* buf, int64_t maxlen,
      * permite detectar "veio maior que maxlen" antes de truncar. Sem isso o
      * contrato de -2 não era cumprível: no POSIX recvfrom trunca e devolve
      * maxlen (parece sucesso) e no Winsock dá WSAEMSGSIZE. */
-    int avail = 0;
-    int oversized = 0;
-#ifdef _WIN32
-    u_long avail_ul = 0;
-    if (ioctlsocket((SOCKET)s, FIONREAD, &avail_ul) == 0 && (int)avail_ul > (int)maxlen)
-        oversized = 1;
-#else
-    if (ioctl((int)s, FIONREAD, &avail) == 0 && avail > (int)maxlen)
-        oversized = 1;
-#endif
     struct sockaddr_in from;
     memset(&from, 0, sizeof(from));
     int n = 0;
+    int oversized = 0;
+    /* Detectar "veio maior que maxlen" é diferente em cada plataforma, e
+     * errar aqui é caro: marcar um datagrama BOM como grande CONSOME e
+     * descarta o pacote (a camada de cima só vê ""). Nenhuma das duas
+     * detecções abaixo pode acusar falso positivo.
+     *
+     * Não usar FIONREAD: no Winsock ele devolve o TOTAL de bytes em
+     * espera, não o tamanho do próximo datagrama (medido: com 2+ datagramas
+     * de 1381 bytes na fila acusava oversize e descartava todos — o
+     * FramingCheck caía de 35/35 para 1/35). No Linux devolve o tamanho do
+     * próximo, ou seja, a mesma chamada se comportaria de jeito diferente
+     * em cada SO. */
 #ifdef _WIN32
     int flen = sizeof(from);
     n = recvfrom((SOCKET)s, buf, (int)maxlen, 0, (struct sockaddr*)&from, &flen);
     if (n == SOCKET_ERROR) {
-        int werr = WSAGetLastError();
-        /* WSAEMSGSIZE = datagrama maior que o buffer; ele já foi
-         * descartado pelo stack, então não há resto pendente. */
-        if (werr == WSAEMSGSIZE) oversized = 1;
-        else return 0;  /* EWOULDBLOCK = sem pacote */
+        /* WSAEMSGSIZE: o stack já consumiu e descartou o datagrama, e
+         * avisa explicitamente que era grande demais. Sinal confiável. */
+        if (WSAGetLastError() == WSAEMSGSIZE) {
+            oversized = 1;
+            n = 0;
+        } else {
+            return 0;  /* EWOULDBLOCK = sem pacote */
+        }
     }
 #else
-    socklen_t flen = sizeof(from);
-    ssize_t r = recvfrom((int)s, buf, (size_t)maxlen, 0, (struct sockaddr*)&from, &flen);
+    /* recvmsg com MSG_TRUNC devolve o tamanho REAL do datagrama mesmo
+     * quando trunca (aí cabe maxlen bytes). Sinal exato, sem a ambiguidade
+     * do "n == maxlen pode ter sido exatamente maxlen". */
+    struct msghdr mh;
+    struct iovec iov;
+    iov.iov_base = buf;
+    iov.iov_len = (size_t)maxlen;
+    memset(&mh, 0, sizeof(mh));
+    mh.msg_name = &from;
+    mh.msg_namelen = sizeof(from);
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    ssize_t r = recvmsg((int)s, &mh, MSG_TRUNC);
     if (r < 0) return 0;  /* EAGAIN/EWOULDBLOCK = sem pacote */
-    n = (int)r;
+    if (r > (ssize_t)maxlen) {
+        oversized = 1;
+        n = (int)maxlen;   /* o que coube no buffer */
+    } else {
+        n = (int)r;
+    }
 #endif
     if (from_ip && from_ip_cap > 0) {
         char ipstr[64];
