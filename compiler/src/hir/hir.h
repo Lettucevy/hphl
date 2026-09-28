@@ -32,7 +32,7 @@ enum class HirStmtKind {
 };
 
 enum class HirCallKind {
-  Normal, Print, ClockNs, ListAdd, ListNew, MapPut, MapGet, MapContains, MapRemove, MapClear, MapLen, Wait, TaskCancel, ActorCall,
+  Normal, Print, ClockNs, ListAdd, ListPop, ListNew, MapPut, MapGet, MapContains, MapRemove, MapClear, MapLen, Wait, TaskCancel, ActorCall,
   ChannelSend, ChannelReceive, PrimOp, Async, ModuleCall,
   EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, Runtime, ArenaReset, Sqrt,
   ResultIsOk, ResultIsErr, ResultUnwrap, ResultUnwrapErr, ResultUnwrapOr,

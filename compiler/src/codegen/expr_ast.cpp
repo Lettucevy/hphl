@@ -916,6 +916,20 @@ void Codegen::genListAdd(CallExpr* c) {
   emitText("addq $16, %rsp");
 }
 
+// list.Pop(): remove e devolve o último elemento. hphl_list_pop devolve os
+// 8 bytes brutos em rax (i64, bits de double ou ponteiro); float reinterpreta
+// para xmm0, igual à leitura por índice (movsd (%rax), %xmm0).
+void Codegen::genListPop(CallExpr* c) {
+  auto mem = static_cast<MemberExpr*>(c->callee.get());
+  Type et = *mem->object->exprType.elem;
+  genExpr(mem->object.get());     // list → ponteiro do objeto em rax
+  emitText("movq %rax, %rcx");
+  emitRuntimeCall("hphl_list_pop");
+  if (isFloatType(et)) {
+    emitText("movq %rax, %xmm0");
+  }
+}
+
 // M10.1b: literal de tupla no caminho HIR â€” aloca o bloco, grava os
 // elementos e devolve o handle em rax.
 void Codegen::genHirTupleLit(HirTupleLit* tl) {

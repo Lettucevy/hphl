@@ -35,6 +35,7 @@ long long hphl_unbox_i64(void* p);
 int hphl_runtime_abi_version(void);
 void* hphl_list_new(void);
 void hphl_list_add_i(void*, long long);
+long long hphl_list_pop(void*);
 long long hphl_list_len(void*);
 void* hphl_list_data(void*);
 void hphl_gc_register(void*);

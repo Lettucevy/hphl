@@ -1444,7 +1444,7 @@ private:
     bool needsReceiver = false;
     if (c->isWait || c->isTaskCancel || c->isChannelSend || c->isChannelReceive ||
         c->isActorCall || c->isSerialize || c->primOp != CallExpr::PrimOp::None ||
-        c->isListAdd || c->isMapPut || c->isMapGet || c->isMapContains || c->isMapRemove || c->isMapClear ||
+        c->isListAdd || c->isListPop || c->isMapPut || c->isMapGet || c->isMapContains || c->isMapRemove || c->isMapClear ||
         c->isResultIsOk || c->isResultIsErr || c->isResultUnwrap || c->isResultUnwrapErr || c->isResultUnwrapOr ||
         c->isOptionIsSome || c->isOptionIsNone || c->isOptionUnwrap || c->isOptionUnwrapOr)
       needsReceiver = true;
@@ -1505,6 +1505,8 @@ private:
       call->isBaseCall = true;
     } else if (c->isListAdd) {
       call->kind = HirCallKind::ListAdd;
+    } else if (c->isListPop) {
+      call->kind = HirCallKind::ListPop;
     } else if (c->isMapPut) {
       call->kind = HirCallKind::MapPut;
     } else if (c->isMapGet) {
@@ -1914,6 +1916,7 @@ std::string hirCallStr(const HirCall& c) {
     case HirCallKind::ArenaReset: name = "arena_reset"; break;
     case HirCallKind::Sqrt: name = "sqrt"; break;
     case HirCallKind::ListAdd: name = "list_add"; break;
+    case HirCallKind::ListPop: name = "list_pop"; break;
     case HirCallKind::Wait: name = "wait"; break;
     case HirCallKind::TaskCancel: name = "cancel"; break;
     case HirCallKind::ActorCall: name = "actor_call"; break;

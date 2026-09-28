@@ -410,6 +410,7 @@ std::string Irgen::generate() {
   out_ << "declare noalias ptr @hphl_list_with_cap(i64)\n";
   out_ << "declare void @hphl_list_add_i(ptr, i64)\n";
   out_ << "declare void @hphl_list_add_f(ptr, double)\n";
+  out_ << "declare i64 @hphl_list_pop(ptr)\n";
   out_ << "declare i64 @hphl_list_len(ptr)\n";
   out_ << "declare void @hphl_list_check(i64, ptr)\n";
   out_ << "declare ptr @hphl_list_data(ptr)\n";
@@ -3623,6 +3624,31 @@ std::string Irgen::genHirCall(const HirCall* c) {
       }
       return "";
     }
+    case HirCallKind::ListPop: {
+      // list.Pop(): hphl_list_pop devolve os 8 bytes brutos (i64, bits de
+      // double ou ponteiro); converte para o tipo do elemento, espelhando a
+      // leitura por índice (que carrega llvmType do elemento do buffer).
+      Type et = *c->args[0]->type.elem;
+      std::string list = genHirExpr(c->args[0].get());
+      std::string raw = newTemp();
+      out_ << "  " << raw << " = call i64 @hphl_list_pop(" << llvmCallOperand(list, "ptr") << ")\n";
+      std::string ety = llvmType(et);
+      if (ety == "i64") return raw;
+      if (ety == "double" || ety == "float" || ety == "half" || ety == "fp128") {
+        std::string dbl = newTemp();
+        out_ << "  " << dbl << " = bitcast i64 " << raw << " to double\n";
+        if (ety == "double") return dbl;
+        return convertForStore(dbl, Type::makeFloat(64), ety);
+      }
+      if (ety == "ptr") {
+        std::string pv = newTemp();
+        out_ << "  " << pv << " = inttoptr i64 " << raw << " to ptr\n";
+        return pv;
+      }
+      std::string tv = newTemp();
+      out_ << "  " << tv << " = trunc i64 " << raw << " to " << ety << "\n";
+      return tv;
+    }
     case HirCallKind::MapPut: {
       if (c->args[2]->kind == HirExprKind::Var) {
         const HirVar* sv = static_cast<const HirVar*>(c->args[2].get());
@@ -4323,6 +4349,47 @@ std::string Irgen::genHirCall(const HirCall* c) {
 }
 
 std::string Irgen::genHirBinary(const HirBinary* b) {
+  // && e || com CURTO-CIRCUITO (LLVM): avalia lhs; se o resultado já está
+  // decidido, pula rhs. Antes os dois operandos eram gerados no topo desta
+  // função e combinados com `and`/`or i8`, então `false && xs[5]` acessava
+  // xs[5] e explodia — o x64 já fazia curto-circuito (expr_ast.cpp e
+  // expr_hir.cpp), só o LLVM não. Contrato de tipo preservado: o resultado
+  // continua i8 (bool), como o `and i8` anterior produzia, então
+  // genHirCondI1 segue truncando i8→i1 nas condições.
+  //
+  // Implementação com slot alloca em vez de phi: o rhs pode emitir VÁRIOS
+  // blocos (null-check desvia para panic, bounds-check para ok/panic), então
+  // um phi com predecessor nomeado quebra ("entries do not match
+  // predecessors"). O slot recebe a constante decidida no caminho pulado e
+  // o valor do rhs no caminho avaliado; o merge só faz load.
+  if (b->op == BinOp::And || b->op == BinOp::Or) {
+    bool isAnd = (b->op == BinOp::And);
+    // se o bloco corrente já terminou (código morto após return), abre um
+    // bloco novo inalcançável-mas-válido em vez de emitir após terminator
+    if (curBlockTerminated()) {
+      out_ << newLabel("logic.dead") << ":\n";
+    }
+    std::string rhsL = newLabel("logic.rhs");
+    std::string mergeL = newLabel("logic.merge");
+    std::string slot = newTemp();
+    out_ << "  " << slot << " = alloca i8, align 1\n";
+    out_ << "  store i8 " << (isAnd ? "0" : "1") << ", ptr " << slot << ", align 1\n";
+    // lhs true → rhs (And) / merge (Or); lhs false → merge (And) / rhs (Or)
+    emitCondBranch(b->lhs.get(), isAnd ? rhsL : mergeL, isAnd ? mergeL : rhsL);
+    out_ << rhsL << ":\n";
+    std::string rhs = genHirExpr(b->rhs.get());
+    if (exprProducesI1(b->rhs.get())) {
+      std::string ext = newTemp();
+      out_ << "  " << ext << " = zext i1 " << rhs << " to i8\n";
+      rhs = ext;
+    }
+    out_ << "  store i8 " << rhs << ", ptr " << slot << ", align 1\n";
+    emitBrIfOpen(mergeL);
+    out_ << mergeL << ":\n";
+    std::string tmp = newTemp();
+    out_ << "  " << tmp << " = load i8, ptr " << slot << ", align 1\n";
+    return tmp;
+  }
   std::string lhs = genHirExpr(b->lhs.get());
   std::string rhs = genHirExpr(b->rhs.get());
   Type t = b->type;
@@ -4421,25 +4488,6 @@ if (b->op == BinOp::Ne) {
     if (lhsTFixed.bits != rhsTFixed.bits) {
       lhs = extendToMatch(lhs, b->lhs->type, lhsTy);
       rhs = extendToMatch(rhs, b->rhs->type, rhsTy);
-    }
-
-    if (b->op == BinOp::And || b->op == BinOp::Or) {
-      // operands podem ser i8 (bools) ou i1 (comparações); normaliza para i8
-      if (lhsTy == "i8" || exprProducesI1(b->lhs.get()) || exprProducesI1(b->rhs.get())) {
-        if (exprProducesI1(b->lhs.get())) {
-          std::string ext = newTemp();
-          out_ << "  " << ext << " = zext i1 " << lhs << " to i8\n";
-          lhs = ext;
-        }
-        if (exprProducesI1(b->rhs.get())) {
-          std::string ext = newTemp();
-          out_ << "  " << ext << " = zext i1 " << rhs << " to i8\n";
-          rhs = ext;
-        }
-        out_ << "  " << tmp << " = " << (b->op == BinOp::And ? "and" : "or")
-             << " i8 " << lhs << ", " << rhs << "\n";
-        return tmp;
-      }
     }
 
     bool isFloatCmp = lhsT.kind == Type::Kind::Float || rhsT.kind == Type::Kind::Float;

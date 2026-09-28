@@ -132,6 +132,10 @@ void Codegen::genCall(CallExpr* c) {
     genListAdd(c);
     return;
   }
+  if (c->isListPop) {
+    genListPop(c);
+    return;
+  }
   if (c->isMapPut) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
     emitText("subq $32, %rsp");

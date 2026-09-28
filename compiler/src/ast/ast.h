@@ -472,6 +472,7 @@ struct CallExpr : Expr {
   int stdBuiltin = -1;       // M12.0: índice no registro declarativo
   std::string stdSymbol;     // M12.0: símbolo runtime resolvido
   bool isListAdd = false; // list.Add(x) — runtime, não é método de classe
+  bool isListPop = false; // list.Pop() — remove e devolve o último
   bool isListNew = false; // B11: list<T>(n) — construtor com capacidade
   Type listElemType;      // B11: tipo do elemento (do generic arg)
   bool isMapPut = false;    // map.Put(k,v)

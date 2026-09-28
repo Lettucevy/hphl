@@ -14,6 +14,7 @@ extern void* hphl_shared_alloc(size_t n);
 extern void* hphl_gc_alloc_array(size_t nbytes);
 extern long long hphl_shared_release(void* p);
 extern void hphl_write_barrier_slow(void* old_obj, void* field_addr);
+void hphl_list_check(long long index, void* p);
 typedef struct {
   long long count;
   long long capacity;
@@ -97,6 +98,30 @@ void hphl_list_add_f(void* p, double v) {
   if (l->count == l->capacity) hphl_list_grow(l);
   memcpy(l->items + l->count, &v, sizeof(double));
   l->count++;
+}
+
+/* Lista nula: sem esta guarda, l->count em p NULL é um ACCESS VIOLATION sem
+   diagnóstico. Panic descritivo com arquivo:linha, no mesmo padrão do
+   hphl_map_require (map nulo em map.Op()). */
+static void hphl_list_require(void* p, const char* op) {
+  if (p) return;
+  char m[256];
+  snprintf(m, sizeof m, "NullReferenceError: list nulo em list.%s()%s", op,
+           hphl_err_where());
+  fprintf(stderr, "hphl: panic: %s\n", m);
+  hphl_dbg_exc_report(11, m);
+  exit(1);
+}
+
+/* list.Pop(): remove e devolve o último elemento (8 bytes brutos — o chamador
+   interpreta como i64, double ou ponteiro, igual à leitura por índice).
+   Lista vazia cai no mesmo erro de OOB da indexação ("Índice -1 ..."), em vez
+   de ler antes do buffer. Não encolhe a capacidade (reuso em Add seguinte). */
+long long hphl_list_pop(void* p) {
+  hphl_list_require(p, "Pop");
+  HphlList* l = (HphlList*)p;
+  if (l->count <= 0) hphl_list_check(-1, p);
+  return l->items[--l->count];
 }
 
 char* hphl_join(void* listHandle, const char* sep) {

@@ -123,6 +123,7 @@ void hphl_dbg_exc_report(int cod, const char* msg);
 void hphl_panic(const char* msg); /* fwd: definido mais abaixo */
 void* hphl_list_new(void);
 void hphl_list_add_i(void*, long long);
+long long hphl_list_pop(void*);
 /* M12.4 stdlib: file IO (stdio, modo binÃ¡rio) */
 int64_t hphl_clock_ns(void); /* fwd: definido mais abaixo */
 /* M15-fix8: decodifica escapes de literais HP-HL e devolve corpo

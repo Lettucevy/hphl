@@ -4098,16 +4098,26 @@ Type Semantic::checkCall(CallExpr* c) {
       return c->exprType;
     }
     if (objType.kind == Type::Kind::List) {
-      if (mem->member != "Add" || c->args.size() != 1) {
-        error(c->line, "list possui apenas 'Add(x)' como método");
+      if (mem->member == "Add") {
+        if (c->args.size() != 1) {
+          error(c->line, "list.Add exige 1 argumento (valor)");
+        }
+        Type et = checkExpr(c->args[0].get(), *objType.elem);
+        if (!isAssignable(*objType.elem, et)) {
+          error(c->line, "tipo do argumento de Add incompatível com o elemento do list");
+        }
+        c->isListAdd = true;
+        c->exprType = Type::makeVoid();
+        return c->exprType;
+      } else if (mem->member == "Pop") {
+        if (c->args.size() != 0) {
+          error(c->line, "list.Pop não recebe argumentos");
+        }
+        c->isListPop = true;
+        c->exprType = *objType.elem;
+        return c->exprType;
       }
-      Type et = checkExpr(c->args[0].get(), *objType.elem);
-      if (!isAssignable(*objType.elem, et)) {
-        error(c->line, "tipo do argumento de Add incompatível com o elemento do list");
-      }
-      c->isListAdd = true;
-      c->exprType = Type::makeVoid();
-      return c->exprType;
+      error(c->line, "list possui apenas 'Add(x)' e 'Pop()' como métodos");
     }
     if (objType.kind == Type::Kind::Map) {
       if (mem->member == "Put") {

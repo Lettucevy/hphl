@@ -337,6 +337,8 @@ private:
   void genListIndexAddr(IndexExpr* ex);
   // list.Add(x): objeto e valor avaliados, chamada de runtime apropriada
   void genListAdd(CallExpr* c);
+  // list.Pop(): remove e devolve o último (bits em rax, float em xmm0)
+  void genListPop(CallExpr* c);
   // remove slot das listas de liberação (objetos/lista que "escapam" no return)
   void releaseEscapeSlot(int slot);
   // aplica a overflow policy do tipo de resultado (em %rax):

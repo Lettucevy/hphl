@@ -2256,6 +2256,18 @@ void Codegen::genHirCall(HirCall* c) {
       emitText("addq $16, %rsp");
       return;
     }
+    case HirCallKind::ListPop: {
+      // args[0] = receiver (list). hphl_list_pop devolve 8 bytes brutos em
+      // rax; float reinterpreta para xmm0, igual à leitura por índice.
+      Type et = *c->args[0]->type.elem;
+      genHirExpr(c->args[0].get());
+      emitText("movq %rax, %rcx");
+      emitRuntimeCall("hphl_list_pop");
+      if (isFloatType(et)) {
+        emitText("movq %rax, %xmm0");
+      }
+      return;
+    }
     case HirCallKind::MapPut: {
       // args[0]=map, args[1]=key, args[2]=val
       emitText("subq $32, %rsp");

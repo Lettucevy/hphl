@@ -203,6 +203,7 @@ struct MirLower {
         switch (c->kind) {
           case HirCallKind::Runtime:
           case HirCallKind::ListAdd:
+          case HirCallKind::ListPop:
           case HirCallKind::MapPut:
           case HirCallKind::MapGet:
           case HirCallKind::MapContains:
