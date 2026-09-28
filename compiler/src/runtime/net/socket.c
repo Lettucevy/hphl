@@ -197,3 +197,79 @@ int64_t hphl_udp_set_nonblock(int64_t s) {
     return fcntl((int)s, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
 #endif
 }
+
+/* ---- UDP BINÁRIO (length explícito) ----
+ *
+ * As funções de texto acima usam strlen, então um payload com \0 no meio
+ * é truncado no envio E no recebimento — medido: "AB\0CD" (5 bytes) chega
+ * com 4. Isso não é bug do chamador, é a string C: em HP-HL não existe
+ * forma de construir uma string com byte zero.
+ *
+ * Bit-packing de snapshot (pos 50 bits, rot 29 bits) exige byte zero no
+ * meio do payload o tempo todo. Daí estas duas, que recebem/escrevem em
+ * buffer do chamador com length explícito e nunca tocam em strlen.
+ *
+ * udp_send_bytes: envia `len` bytes de `data`. Devolve bytes enviados ou -1.
+ * udp_recv_bytes: recebe UM datagrama em `buf` (capacidade `maxlen`).
+ *   Devolve o número de bytes recebidos, ou 0 se não havia pacote
+ *   (non-blocking). O remetente é escrito em from_ip (string C, sem
+ *   \0) e from_port, para o roteamento por (ip, porta) do servidor.
+ *   `-2` = datagrama maior que maxlen: o conteúdo foi descartado, mas
+ *   o remetente foi preenchido, então a camada de cima ainda sabe de
+ *   quem veio e pode fechar a conexão. */
+int64_t hphl_udp_send_bytes(int64_t s, const char* ip, int64_t port,
+                           const char* data, int64_t len) {
+    if (!ip || !data || len < 0) return -1;
+    if (len == 0) return 0;
+    if (port <= 0 || port > 65535) return -1;
+    ensure_wsa();
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((int)port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
+        struct hostent* he = gethostbyname(ip);
+        if (!he) return -1;
+        memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
+    }
+#ifdef _WIN32
+    int r = sendto((SOCKET)s, data, (int)len, 0, (struct sockaddr*)&addr, sizeof(addr));
+#else
+    ssize_t r = sendto((int)s, data, (size_t)len, 0, (struct sockaddr*)&addr, sizeof(addr));
+#endif
+    return r < 0 ? -1 : (int64_t)r;
+}
+
+int64_t hphl_udp_recv_bytes(int64_t s, char* buf, int64_t maxlen,
+                           char* from_ip, int64_t from_ip_cap,
+                           int64_t* from_port) {
+    if (!buf || maxlen <= 0) return -1;
+    if (from_ip && from_ip_cap > 0) from_ip[0] = 0;
+    if (from_port) *from_port = 0;
+    struct sockaddr_in from;
+    memset(&from, 0, sizeof(from));
+#ifdef _WIN32
+    int flen = sizeof(from);
+    int n = recvfrom((SOCKET)s, buf, (int)maxlen, 0, (struct sockaddr*)&from, &flen);
+    if (n == SOCKET_ERROR) return 0;  /* EWOULDBLOCK = sem pacote */
+#else
+    socklen_t flen = sizeof(from);
+    ssize_t n = recvfrom((int)s, buf, (size_t)maxlen, 0, (struct sockaddr*)&from, &flen);
+    if (n < 0) return 0;  /* EAGAIN/EWOULDBLOCK = sem pacote */
+#endif
+    if (from_ip && from_ip_cap > 0) {
+        char ipstr[64];
+#ifdef _WIN32
+        InetNtopA(AF_INET, &from.sin_addr, ipstr, sizeof(ipstr));
+#else
+        inet_ntop(AF_INET, &from.sin_addr, ipstr, sizeof(ipstr));
+#endif
+        size_t cap = (size_t)from_ip_cap - 1;
+        size_t l = strlen(ipstr);
+        if (l > cap) l = cap;
+        memcpy(from_ip, ipstr, l);
+        from_ip[l] = 0;
+    }
+    if (from_port) *from_port = (int64_t)(int)ntohs(from.sin_port);
+    return (int64_t)n;
+}

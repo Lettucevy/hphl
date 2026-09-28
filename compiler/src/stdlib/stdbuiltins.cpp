@@ -145,6 +145,14 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"udp_sendto", {SBType::Int, SBType::Str, SBType::Int, SBType::Str}, SBType::Int, "hphl_udp_sendto"},
       {"udp_recvfrom", {SBType::Int, SBType::Int}, SBType::Str, "hphl_udp_recvfrom"},
       {"udp_set_nonblock", {SBType::Int}, SBType::Int, "hphl_udp_set_nonblock"},
+      // UDP binário: length explícito, sem strlen. Necessário para
+      // bit-packing (byte zero no meio do payload).
+      {"udp_send_bytes",
+       {SBType::Int, SBType::Str, SBType::Int, SBType::Ptr, SBType::Int},
+       SBType::Int, "hphl_udp_send_bytes"},
+      {"udp_recv_bytes",
+       {SBType::Int, SBType::Ptr, SBType::Int, SBType::Ptr, SBType::Int, SBType::Ptr},
+       SBType::Int, "hphl_udp_recv_bytes"},
       // ---- M20 1.4 ----
       {"gc_pressure", {}, SBType::Int, "hphl_gc_pressure"},
       // ---- M31: estatísticas do GC (leitura; sem alocação) ----
