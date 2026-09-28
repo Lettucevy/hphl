@@ -1002,6 +1002,19 @@ static bool isVarModifiedInStmt(const HirStmt* s, const std::string& varName) {
 // ---------------------------------------------------------------------------
 // Function generation
 // ---------------------------------------------------------------------------
+
+// Zero TIPADO para o retorno implícito. `ret double 0` é IR inválido: uma
+// constante inteira num slot float faz o LLVM recusar o módulo com
+// "integer constant must have integer type". O caminho sem retorno explícito
+// (fim natural da função, join de if/while, bloco de propagação de EH no wasm)
+// atingia isso em qualquer função que devolvesse double/float — foi o que
+// impedia compilar math3d.Vec2 (double x/y) no alvo wasm, porque Length(),
+// Distance() e cia. caem no bloco de propagação sem `return` próprio.
+static const char* retZeroFor(const std::string& retTy) {
+  if (retTy == "double" || retTy == "float") return "0.0";
+  return "0";
+}
+
 void Irgen::genFunction(const HirFunction& hf) {
   std::string retType = llvmReturnType(hf.returnType);
   // M15.1: entry point vira `i32 @main` — `define void @main` deixava o CRT
@@ -1190,7 +1203,7 @@ void Irgen::genFunction(const HirFunction& hf) {
     } else if (retType == "ptr") {
       out_ << "  ret " << retType << " null\n";
     } else {
-      out_ << "  ret " << retType << " 0\n";
+      out_ << "  ret " << retType << " " << retZeroFor(retType) << "\n";
     }
   }
 
@@ -1207,7 +1220,7 @@ void Irgen::genFunction(const HirFunction& hf) {
     } else if (retType == "ptr") {
       out_ << "  ret ptr null\n";
     } else {
-      out_ << "  ret " << retType << " 0\n";
+      out_ << "  ret " << retType << " " << retZeroFor(retType) << "\n";
     }
   }
 
@@ -1820,9 +1833,29 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
     }
     std::string val = toI8Store(genHirExpr(vd->init.get()), vd->init.get(), vd->type);
     // struct: cópia por valor, exceto quando o init já é bloco fresco
-    // (new / chamada de ctor) — cópia na stack para variáveis locais
-    if (isStructType(vd->type) && !isFreshAlloc(vd->init.get()))
-      val = genStructStackCopy(vd->type, val);
+    // (new / chamada de ctor) — cópia na stack para variáveis locais.
+    //
+    // Init NULO em struct: em vez de copiar de um ponteiro nulo (o
+    // genStructStackCopy geraria llvm.memcpy com src = null e o processo
+    // morreria com ACCESS VIOLATION), aloca um bloco zerado. Foi o que
+    // quebrou `a = cond ? new C(...) : new C(...)`: o temp do ternário é
+    // declarado com hDefaultValue(struct), que é hNull, e o default
+    // "zerado" do HP-HL para struct é o valor zero.
+    if (isStructType(vd->type) &&
+        (!isFreshAlloc(vd->init.get()) || vd->init->kind == HirExprKind::NullLit)) {
+      if (vd->init->kind == HirExprKind::NullLit) {
+        std::string canon = canonClassName(vd->type.name);
+        size_t sz = sem_.classes().at(canon).size;
+        std::string slot = emitAllocaBytes(sz);
+        std::string zeroed = newTemp();
+        out_ << "  " << zeroed << " = call ptr @calloc(i64 1, i64 " << sz << ")\n";
+        out_ << "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 " << slot
+             << ", ptr align 8 " << zeroed << ", i64 " << sz << ", i1 false)\n";
+        val = slot;
+      } else {
+        val = genStructStackCopy(vd->type, val);
+      }
+    }
     std::string converted = convertForStore(val, actualTypeOf(vd->init.get()), llvmTy);
     std::string slotTy = (llvmTy == "ptr") ? "ptr" : (llvmTy + "*");
     out_ << "  store " << llvmTy << " " << converted << ", " << slotTy << " " << allocaName << ", align 8\n";
@@ -6228,14 +6261,14 @@ void Irgen::genPendingLambdas() {
       emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
-      else out_ << "  ret " << retTy << " 0\n";
+      else out_ << "  ret " << retTy << " " << retZeroFor(retTy) << "\n";
     }
     if (!returned_) {
       emitScopeReleases(""); // M33/v2 Fase 3
       emitGcPop(); // M33/v2 Fase 2
       if (retTy == "void") out_ << "  ret void\n";
       else if (retTy == "ptr") out_ << "  ret ptr null\n";
-      else out_ << "  ret " << retTy << " 0\n";
+      else out_ << "  ret " << retTy << " " << retZeroFor(retTy) << "\n";
     }
     out_ << "}\n";
     gcFrameEnd(); // M33/v2 Fase 2
