@@ -479,8 +479,10 @@ if (entry) emitText("xorl %eax, %eax");
 void Codegen::genHirStmt(HirStmt* s) {
   // Localização de erro: publica a linha corrente no global .Lhphl_err_line,
   // lido pelo runtime para anexar "arquivo:linha" às mensagens. Um store de
-  // 8 bytes por statement — sem call no caminho quente.
-  if (s->kind != HirStmtKind::Block && s->line > 0) {
+  // 8 bytes por statement - sem call no caminho quente. Só com null-checks
+  // ligado: em -O1+ nenhuma mensagem usa a linha, e o store seria puro
+  // custo (impede o otimizador de eliminar a instrução).
+  if (nullChecks_ && s->kind != HirStmtKind::Block && s->line > 0) {
     emitText("movq $" + std::to_string(s->line) + ", .Lhphl_err_line(%rip)");
   }
 

@@ -1316,8 +1316,12 @@ void Irgen::genHirStmt(const HirStmt* s) {
   if (!s) return;
   // Guarda a linha corrente para as mensagens de NullReferenceError.
   if (s->line > 0) curLine_ = s->line;
-  // Publica arquivo:linha para o runtime anexar às mensagens de erro.
-  if (s->line > 0 && s->kind != HirStmtKind::Block) {
+  // Publica arquivo:linha para o runtime anexar as mensagens de erro.
+  // So com null-checks ligado: em -O1+ nenhuma mensagem usa a linha, e os
+  // stores num global (um por statement) impedem o LLVM de eliminar uma
+  // faixa grande de codigo morto - chegou a inflar o -O2 de um projeto real
+  // de 10s para mais de 2 minutos.
+  if (nullChecks_ && s->line > 0 && s->kind != HirStmtKind::Block) {
     out_ << "  store i32 " << s->line << ", ptr @.hphl_err_line, align 4\n";
   }
   // F2.4 debug: trap por linha executável (0 = sintético; dedup por linha)
@@ -4304,15 +4308,14 @@ std::string Irgen::genHirBinary(const HirBinary* b) {
     // derived Eq/Ne: call equ_<canon>(a, b) -> bool (struct fieldwise comparison)
     if (b->op == BinOp::Eq || b->op == BinOp::Ne) {
       if (b->derivedEq) {
+        // Reaproveita lhs/rhs do topo (ver nota de duplicação em Add/concat).
         std::string fname = fnLabel(b->derivedEq);
-        std::string a = genHirExpr(b->lhs.get());
-        std::string b2 = genHirExpr(b->rhs.get());
         std::string aty = llvmType(b->lhs->type);
         std::string bty = llvmType(b->rhs->type);
          std::string tmp = newTemp();
         out_ << "  " << tmp << " = call i8 " << fname << "("
-             << llvmCallOperand(a, aty) << ", "
-             << llvmCallOperand(b2, bty) << ")\n";
+             << llvmCallOperand(lhs, aty) << ", "
+             << llvmCallOperand(rhs, bty) << ")\n";
         std::string i1res = newTemp();
         out_ << "  " << i1res << " = trunc i8 " << tmp << " to i1\n";
 if (b->op == BinOp::Ne) {
@@ -4326,15 +4329,14 @@ if (b->op == BinOp::Ne) {
     // derived Cmp (Comparable): cmp_<canon>(a, b) -> i64 (-1/0/1); o
     // resultado é comparado com 0 pelo predicado da operação
     if (b->derivedCmp) {
+      // Reaproveita lhs/rhs do topo (ver nota de duplicação em Add/concat).
       std::string fname = fnLabel(b->derivedCmp);
-      std::string a = genHirExpr(b->lhs.get());
-      std::string b2 = genHirExpr(b->rhs.get());
       std::string aty = llvmType(b->lhs->type);
       std::string bty = llvmType(b->rhs->type);
       std::string c = newTemp();
       out_ << "  " << c << " = call i64 " << fname << "("
-           << llvmCallOperand(a, aty) << ", "
-           << llvmCallOperand(b2, bty) << ")\n";
+           << llvmCallOperand(lhs, aty) << ", "
+           << llvmCallOperand(rhs, bty) << ")\n";
       std::string pred;
       switch (b->op) {
         case BinOp::Lt: pred = "slt"; break;
@@ -4415,13 +4417,17 @@ if (b->op == BinOp::Ne) {
     return tmp;
   }
 
-  // String concatenation: use runtime hphl_str_concat instead of add
+  // String concatenation: use runtime hphl_str_concat instead of add.
+  // Reaproveita lhs/rhs JÁ gerados no topo da função. Regerar aqui duplicava
+  // a emissão de cada operando; como o lado esquerdo de uma cadeia `a+b+c` é
+  // ele mesmo um nó de concatenação, a duplicação se repetia por nível e o
+  // IR crescia exponencialmente (2^n). Era por isso que um `content = a + b
+  // + ... ` de 8 termos virava centenas de milhares de linhas de IR e o -O2
+  // não terminava.
   if (b->op == BinOp::Add && (lhsT.kind == Type::Kind::String || rhsT.kind == Type::Kind::String ||
       t.kind == Type::Kind::String)) {
-    std::string a = genHirExpr(b->lhs.get());
-    std::string b2 = genHirExpr(b->rhs.get());
     std::string tmp = newTemp();
-    out_ << "  " << tmp << " = call ptr @hphl_str_concat(" << llvmCallOperand(a, "ptr") << ", " << llvmCallOperand(b2, "ptr") << ")\n";
+    out_ << "  " << tmp << " = call ptr @hphl_str_concat(" << llvmCallOperand(lhs, "ptr") << ", " << llvmCallOperand(rhs, "ptr") << ")\n";
     return tmp;
   }
 
