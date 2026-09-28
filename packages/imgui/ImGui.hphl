@@ -194,7 +194,9 @@ extern "cimgui" int  TextEditor_RenameSymbol(ptr handle, string oldName, string 
 
 // ==== Process Control & Profiling ====
 extern "cimgui" ptr    Hphl_ProcessStart(string cmd, string workingDir);
-extern "cimgui" bool   Hphl_ProcessIsRunning(ptr handle);
+// int, e nao bool: o shim devolve int (0/1) e declarar bool aqui leria
+// so o byte baixo do retorno.
+extern "cimgui" int    Hphl_ProcessIsRunning(ptr handle);
 extern "cimgui" int    Hphl_ProcessGetExitCode(ptr handle);
 extern "cimgui" int    Hphl_ProcessGetPid(ptr handle);
 extern "cimgui" double Hphl_ProcessGetCpuMs(ptr handle);
@@ -865,6 +867,75 @@ public string ImGuiOpenFileDialog() {
 
 public void ImGuiSetWindowFontScale(double scale) {
   Hphl_igSetWindowFontScale(scale);
+}
+
+// ===========================================================================
+// Processo alvo: profiling e ciclo de vida de um build/teste em execucao
+// ===========================================================================
+// O shim Hphl_Process* existia e estava documentado no README, mas nunca
+// ganhou wrapper publico. Esta classe embrulha o handle opaco no mesmo
+// estilo do CodeEditor.
+//
+// REGRA DE OURO: e um handle NAO GERENCIADO. Start aloca com new e Close
+// faz delete, entao:
+//   - chame Close() exatamente uma vez, e zere a referencia depois
+//     (Close() abaixo ja faz handle = null para reduzir o risco);
+//   - NAO copie o handle entre objetos: dois Close() no mesmo ponteiro e
+//     use-after-free;
+//   - a struct e destruida por Close, portanto qualquer acesso depois disso
+//     le memoria liberada.
+
+public class Hphl_Process {
+  public ptr handle;
+
+  // cmd e a linha de comando completa; workingDir pode ser "" para usar o
+  // diretorio de quem chama.
+  public Hphl_Process(string cmd, string workingDir) {
+    this.handle = Hphl_ProcessStart(cmd, workingDir);
+  }
+
+  public bool IsRunning() {
+    if (this.handle == null) return false;
+    return Hphl_ProcessIsRunning(this.handle) != 0;
+  }
+
+  public int ExitCode() {
+    if (this.handle == null) return -1;
+    return Hphl_ProcessGetExitCode(this.handle);
+  }
+
+  public int Pid() {
+    if (this.handle == null) return 0;
+    return Hphl_ProcessGetPid(this.handle);
+  }
+
+  public double CpuMs() {
+    if (this.handle == null) return 0.0;
+    return Hphl_ProcessGetCpuMs(this.handle);
+  }
+
+  public double MemKb() {
+    if (this.handle == null) return 0.0;
+    return Hphl_ProcessGetMemKb(this.handle);
+  }
+
+  public double ElapsedMs() {
+    if (this.handle == null) return 0.0;
+    return Hphl_ProcessGetElapsedMs(this.handle);
+  }
+
+  public void Terminate() {
+    if (this.handle != null) Hphl_ProcessTerminate(this.handle);
+  }
+
+  // Destroi o handle. Chame uma unica vez; a classe zera a referencia para
+  // reduzir a chance de um segundo Close liberar memoria ja liberada.
+  public void Close() {
+    if (this.handle != null) {
+      Hphl_ProcessClose(this.handle);
+      this.handle = null;
+    }
+  }
 }
 
 public class CodeEditor {

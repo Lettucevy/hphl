@@ -1146,7 +1146,7 @@ public class IdeViewModel {
     }
 
     if (this.isProfilingActive && this.targetProcessHandle != null) {
-      bool running = Hphl_ProcessIsRunning(this.targetProcessHandle);
+      bool running = Hphl_ProcessIsRunning(this.targetProcessHandle) != 0;
       double elapsed = Hphl_ProcessGetElapsedMs(this.targetProcessHandle);
       double mem = Hphl_ProcessGetMemKb(this.targetProcessHandle);
 
