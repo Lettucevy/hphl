@@ -4,6 +4,10 @@ import vulkan.VkTypes;
 import vulkan.VkCore;
 import vulkan.VkMem;
 
+// Kernel32, só para ler HPHL_VK_VALIDATION. A API real é
+// GetEnvironmentVariableA(name, buffer, size) — 3 argumentos.
+extern "kernel32" int GetEnvironmentVariableA(string name, ptr buffer, int size);
+
 public class VulkanContext {
   public ptr instance;
   public ptr surface;
@@ -34,9 +38,25 @@ public class VulkanContext {
     mem_poke_ptr(extArray, 0, "VK_KHR_surface");
     mem_poke_ptr(extArray, 8, "VK_KHR_win32_surface");
 
-    ptr pInstCI = VkAllocInstCI(pApp, 2, extArray);
+    // Khronos validation: habilitada por variavel de ambiente
+    // (HPHL_VK_VALIDATION=1) porque alguns drivers travam em vez de
+    // reportar, e o modo padrao do build precisa ser rapido.
+    int wantLayers = 0;
+    ptr layerArray = null;
+    ptr envBuf = mem_alloc(8);
+    int envLen = GetEnvironmentVariableA("HPHL_VK_VALIDATION", envBuf, 7);
+    if (envLen > 0) {
+      wantLayers = 1;
+      layerArray = mem_alloc(8);
+      mem_poke_ptr(layerArray, 0, "VK_LAYER_KHRONOS_validation");
+    }
+    mem_free(envBuf);
+    ptr pInstCI = VkAllocInstCILayers(pApp, 2, extArray, wantLayers, layerArray);
     ptr pInstOut = mem_alloc(8);
     int res = vkCreateInstance(pInstCI, null, pInstOut);
+    if (layerArray != null) {
+      mem_free(layerArray);
+    }
     if (res != VK_SUCCESS()) {
       return false;
     }

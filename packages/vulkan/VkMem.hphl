@@ -29,6 +29,23 @@ public ptr VkAllocInstCI(ptr appInfo, int extCount, ptr ppExt) {
   return p;
 }
 
+// Igual, mas com enabledLayerCount/ppEnabledLayerNames: o RenderCheck e o
+// PixelCheck abrem com a Khronos validation para traduzir erro de driver
+// em mensagem em vez de deadlock.
+public ptr VkAllocInstCILayers(ptr appInfo, int extCount, ptr ppExt, int layerCount, ptr ppLayers) {
+  ptr p = mem_alloc(64);
+  mem_zero(p, 64);
+  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO());
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, layerCount);
+  mem_poke_ptr(p, 24, appInfo);
+  mem_poke_u32(p, 32, 0);
+  mem_poke_ptr(p, 40, ppLayers);
+  mem_poke_u32(p, 48, extCount);
+  mem_poke_ptr(p, 56, ppExt);
+  return p;
+}
+
 public ptr VkAllocWin32SurfaceCI(ptr hinst, ptr hwnd) {
   ptr p = mem_alloc(40);
   mem_zero(p, 40);
@@ -529,6 +546,39 @@ public ptr VkAllocAttachDepthDesc() {
   return p;
 }
 
+// Variantes com finalLayout parametrizado, para render pass offscreen de
+// readback: a cor precisa de terminar em TRANSFER_SRC_OPTIMAL (7) para o
+// vkCmdCopyImageToBuffer rodar sem vkCmdPipelineBarrier.
+public ptr VkAllocAttachDescFinal(int fmt, int finalLayout) {
+  ptr p = mem_alloc(36);
+  mem_zero(p, 36);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, fmt);
+  mem_poke_u32(p, 8, 1);
+  mem_poke_u32(p, 12, 1);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 0);
+  mem_poke_u32(p, 32, finalLayout);
+  return p;
+}
+
+public ptr VkAllocAttachDepthDescFinal(int finalLayout) {
+  ptr p = mem_alloc(36);
+  mem_zero(p, 36);
+  mem_poke_u32(p, 0, 0);
+  mem_poke_u32(p, 4, 126);
+  mem_poke_u32(p, 8, 1);
+  mem_poke_u32(p, 12, 1);
+  mem_poke_u32(p, 16, 1);
+  mem_poke_u32(p, 20, 0);
+  mem_poke_u32(p, 24, 0);
+  mem_poke_u32(p, 28, 0);
+  mem_poke_u32(p, 32, finalLayout);
+  return p;
+}
+
 public ptr VkAllocAttachRef() {
   ptr p = mem_alloc(8);
   mem_zero(p, 8);
@@ -596,6 +646,33 @@ public ptr VkAllocFramebuffer2CI(ptr pass, ptr colorView, ptr depthView, int w, 
   return p;
 }
 
+// VkBufferImageCopy (56 bytes) para vkCmdCopyImageToBuffer: copia a cor
+// inteira de uma imagem 2D para um buffer linear. bufferRowLength e
+// bufferImageHeight em 0 = tightly packed (o driver assume w / h).
+//  0: bufferOffset i64 | 8: bufferRowLength u32 | 12: bufferImageHeight u32
+// 16: aspectMask | 20: mipLevel | 24: baseArrayLayer | 28: layerCount
+// 32: imageOffset i32[3] | 44: imageExtent u32[3]
+public ptr VkAllocBufferImageCopy(int w, int h) {
+  ptr p = mem_alloc(56);
+  mem_zero(p, 56);
+  mem_poke_i64(p, 0, 0);          // bufferOffset
+  // bufferRowLength/bufferImageHeight EXPLICITOS (packed = 0 tambem e valido,
+  // mas deixar o valor explicito evita ambiguidade de row pitch entre drivers).
+  mem_poke_u32(p, 8, w);          // bufferRowLength
+  mem_poke_u32(p, 12, h);         // bufferImageHeight
+  mem_poke_u32(p, 16, 1);         // aspectMask = COLOR
+  mem_poke_u32(p, 20, 0);         // mipLevel
+  mem_poke_u32(p, 24, 0);         // baseArrayLayer
+  mem_poke_u32(p, 28, 1);         // layerCount
+  mem_poke_i32(p, 32, 0);         // imageOffset.x
+  mem_poke_i32(p, 36, 0);         // imageOffset.y
+  mem_poke_i32(p, 40, 0);         // imageOffset.z
+  mem_poke_u32(p, 44, w);         // imageExtent.width
+  mem_poke_u32(p, 48, h);         // imageExtent.height
+  mem_poke_u32(p, 52, 1);         // imageExtent.depth
+  return p;
+}
+
 // VkCommandBufferBeginInfo + render-pass begin color+depth (2 clears)
 public ptr VkAllocPassBeginColorDepth(ptr pass, ptr fb, int w, int h) {
   ptr p = mem_alloc(96);
@@ -647,6 +724,24 @@ public ptr VkAllocSubmitInfo(ptr waitSem, ptr waitMask, ptr cmd, ptr sigSem) {
   mem_poke_ptr(p, 48, cmd);
   mem_poke_u32(p, 56, 1);
   mem_poke_ptr(p, 64, sigSem);
+  return p;
+}
+
+// Submit sem semaforos de espera nem de sinal: 1 comando, fence no lugar
+// do pSignalFence. Precisa das contagens em 0 — passar array null com
+// contagem 1 faz o driver desreferenciar NULL e o processo trava.
+public ptr VkAllocSubmitInfoNoSem(ptr cmd) {
+  ptr p = mem_alloc(72);
+  mem_zero(p, 72);
+  mem_poke_i32(p, 0, 4);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);       // waitSemaphoreCount = 0
+  mem_poke_ptr(p, 24, null);
+  mem_poke_ptr(p, 32, null);
+  mem_poke_u32(p, 40, 1);       // commandBufferCount = 1
+  mem_poke_ptr(p, 48, cmd);
+  mem_poke_u32(p, 56, 0);       // signalSemaphoreCount = 0
+  mem_poke_ptr(p, 64, null);
   return p;
 }
 

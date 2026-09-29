@@ -68,4 +68,13 @@ public int VK_PRESENT_MODE_MAILBOX_KHR() { return 1; }
 public int VK_IMAGE_LAYOUT_UNDEFINED() { return 0; }
 public int VK_IMAGE_LAYOUT_GENERAL() { return 1; }
 public int VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL() { return 2; }
+public int VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL() { return 3; }
+public int VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL() { return 7; }
 public int VK_IMAGE_LAYOUT_PRESENT_SRC_KHR() { return 1000001002; }
+
+// Image Usage
+public int VK_IMAGE_USAGE_TRANSFER_SRC_BIT() { return 1; }
+public int VK_IMAGE_USAGE_TRANSFER_DST_BIT() { return 2; }
+public int VK_IMAGE_USAGE_SAMPLED_BIT() { return 4; }
+public int VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT() { return 16; }
+public int VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT() { return 32; }

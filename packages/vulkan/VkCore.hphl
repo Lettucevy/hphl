@@ -72,6 +72,11 @@ extern "vulkan-1" int vkCmdDrawIndexed(ptr cmdBuffer, int indexCount, int instan
 extern "vulkan-1" int vkCmdBindVertexBuffers(ptr cmdBuffer, int firstBinding, int bindingCount, ptr pBuffers, ptr pOffsets);
 extern "vulkan-1" int vkCmdBindIndexBuffer(ptr cmdBuffer, ptr buffer, int<64> offset, int indexType);
 extern "vulkan-1" int vkCmdPushConstants(ptr cmdBuffer, ptr layout, int stageFlags, int offset, int size, ptr pValues);
+// A ordem REAL dos parametros e (cmd, srcImage, srcImageLayout, dstBuffer,
+// regionCount, pRegions) — pRegions por ULTIMO. Passar o region antes do
+// buffer faz o driver ler o ponteiro da region como VkBuffer e o buffer como
+// regionCount, o que trava a chamada.
+extern "vulkan-1" void vkCmdCopyImageToBuffer(ptr cmdBuffer, ptr srcImage, int srcImageLayout, ptr dstBuffer, int regionCount, ptr pRegions);
 
 // Buffers & Memory
 extern "vulkan-1" int vkCreateBuffer(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pBuffer);
