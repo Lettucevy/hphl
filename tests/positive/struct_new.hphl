@@ -1,0 +1,114 @@
+// struct_new.hphl - `new` materializa campos struct aninhados
+//
+// Regressao para o `new` com struct aninhado.
+//
+// `new R()` aloca o bloco zerado, mas um campo do tipo STRUCT e um PONTEIRO
+// para o bloco do struct. Zerado, ele ficava NULO, e o primeiro acesso —
+// leitura OU escrita — desreferenciava NULL:
+//
+//     struct Ctx { int a; int b; }
+//     class R { Ctx vk; }
+//     R r = new R();  r.vk.a = 5;   // ACCESS VIOLATION (x64)
+//
+// Era o que derrubava o RenderCheck no x64: `RenderVK` tem `public Ctx vk`.
+// No llvm o sintoma era NullReferenceError em vez de crash.
+//
+// O mesmo valia para `new Q()` com struct aninhado (struct, nao classe),
+// nos DOIS backends. E a mesma classe de bug que o global de struct
+// aninhado tinha — so que no caminho do `new`, nao no .data.
+
+public struct Ctx {
+  public int a;
+  public int b;
+}
+
+public struct P {
+  public int a;
+  public float b;
+}
+
+public struct Q {
+  public int x;
+  public P inner;
+}
+
+public struct Trio {
+  public int t0;
+  public Q mid;
+  public int t1;
+}
+
+public class R {
+  public Ctx vk;
+  public R() { }
+}
+
+public class R2 {
+  public Ctx vk;
+  public Ctx vk2;
+  public R2() { }
+}
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  // classe com um campo struct: escrita e leitura
+  R r = new R();
+  r.vk.a = 5;
+  r.vk.b = 6;
+  Check("r.vk.a", r.vk.a == 5);
+  Check("r.vk.b", r.vk.b == 6);
+
+  // classe com DOIS campos struct: os dois tem de sair independentes
+  R2 r2 = new R2();
+  r2.vk.a = 1;
+  r2.vk2.a = 2;
+  Check("r2.vk", r2.vk.a == 1);
+  Check("r2.vk2", r2.vk2.a == 2);
+
+  // struct com struct aninhado (nao e classe): mesmo tratamento
+  Q q = new Q();
+  q.x = 3;
+  q.inner.a = 7;
+  q.inner.b = 1.5;
+  Check("q.x", q.x == 3);
+  Check("q.inner.a", q.inner.a == 7);
+  Check("q.inner.b", q.inner.b == 1.5);
+
+  // tres niveis: Trio.mid.inner
+  Trio t = new Trio();
+  t.t0 = 11;
+  t.t1 = 13;
+  t.mid.x = 12;
+  t.mid.inner.a = 14;
+  Check("t.t0", t.t0 == 11);
+  Check("t.t1", t.t1 == 13);
+  Check("t.mid.x", t.mid.x == 12);
+  Check("t.mid.inner.a", t.mid.inner.a == 14);
+
+  // o objeto precisa sobreviver ao GC depois da materializacao
+  int i = 0;
+  list<int> lixo = new list<int>();
+  while (i < 4000) {
+    lixo.Add(i);
+    i = i + 1;
+  }
+  Check("gc: r.vk.a", r.vk.a == 5);
+  Check("gc: r2.vk2.a", r2.vk2.a == 2);
+  Check("gc: q.inner.a", q.inner.a == 7);
+  Check("gc: t.mid.inner.a", t.mid.inner.a == 14);
+
+  println("struct-new-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

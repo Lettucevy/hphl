@@ -398,6 +398,10 @@ private:
   // apontando para seus proprios blocos (recursivo, custo zero em runtime).
   void emitStructBlock(const std::string& blkLbl, const std::string& typeName,
                        int depth, std::string& out);
+  // M32: materializa campos struct de um objeto recem-alocado (objeto em %rax)
+  void emitStructFieldsInit(const std::string& typeName, int depth);
+  // M32: write barrier de store em campo (pula para struct, que nao tem vptr)
+  void emitHirWriteBarrier(int objSlot, const Type& objType);
   std::string internString(const std::string& value);
 
   void genCallMalloc(long long size);

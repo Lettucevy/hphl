@@ -1793,18 +1793,7 @@ void Codegen::genHirExpr(HirExpr* e) {
             emitText("movq " + slotRef(tb) + ", %rax");
             if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
             emitText("movq %rax, %r12");
-            std::string skip = ".Lwb_skip_" + std::to_string(wb_counter_hir++);
-            emitText("movq " + slotRef(tb) + ", %rax");
-            emitText("movq -8(%rax), %rcx");
-            emitText("bt $32, %rcx");
-            emitText("jnc " + skip);
-            emitText("bt $36, %rcx");
-            emitText("jc " + skip);
-            emitText("movq " + slotRef(tb) + ", %rcx");
-            emitText("movq %r12, %rdx");
-            emitRuntimeCall("hphl_write_barrier_slow");
-            emitText(skip + ":");
-            emitText("movq %r12, %rax");
+            emitHirWriteBarrier(tb, mem->object->type);
           } else {
             genHirAddr(ex->target.get());
           }
@@ -1961,23 +1950,12 @@ void Codegen::genHirExpr(HirExpr* e) {
             genHirExpr(mem->object.get());
             emitText("movq %rax, " + slotRef(tb));
             emitText("movq " + slotRef(tb) + ", %rax");
-            if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
-            emitText("movq %rax, %r12");
-            std::string skip = ".Lwb_skip_" + std::to_string(wb_counter_hir++);
-            emitText("movq " + slotRef(tb) + ", %rax");
-            emitText("movq -8(%rax), %rcx");
-            emitText("bt $32, %rcx");
-            emitText("jnc " + skip);
-            emitText("bt $36, %rcx");
-            emitText("jc " + skip);
-            emitText("movq " + slotRef(tb) + ", %rcx");
-            emitText("movq %r12, %rdx");
-            emitRuntimeCall("hphl_write_barrier_slow");
-            emitText(skip + ":");
-            emitText("movq %r12, %rax");
-          } else {
-            genHirAddr(ex->target.get());
-          }
+      if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
+      emitText("movq %rax, %r12");
+      emitHirWriteBarrier(tb, mem->object->type);
+    } else {
+      genHirAddr(ex->target.get());
+    }
           emitText("movq %rax, %r10");           // endereço preservado
           emitText("movq (%r10), %rcx");         // antigo
           emitText("movq " + slotRef(t) + ", %rdx"); // valor
@@ -2711,7 +2689,19 @@ void Codegen::genHirStdBuiltinCall(HirCall* c, const StdBuiltin& sb) {
     bool isPtr = sb.params[k] == SBType::Ptr;
     Type::Kind ak = c->args[i]->type.kind;
     bool argIsPtr = ak == Type::Kind::Ptr || ak == Type::Kind::String;
-    if (isPtr && !argIsPtr) {
+    // M32: inteiro para param `ptr` vai POR VALOR, nao por endereco.
+    //
+    // `mem_poke_ptr(p, 0, 999)` caia em `genHirAddr(999)`, que nao tem caso
+    // para literal e devolvia `xorl %eax` (= 0) pelo `default`. Resultado:
+    // `mem_peek_ptr` lia 0 no x64 e 999 no llvm. Era o que derrubava o
+    // RenderCheck no x64: `mem_peek_ptr(this.cmds, idx*8)` devolvia NULL e
+    // o `vkResetCommandBuffer(NULL)` matava o driver.
+    //
+    // Um inteiro para `ptr` e um endereco cru (mesma semantica do inttoptr
+    // que o llvm usa na fronteira), entao `genHirExpr` e o caminho certo.
+    // O `genHirAddr` continua valendo para variaveis e campos (mutex,
+    // condvar e afins precisam do endereco do slot).
+    if (isPtr && !argIsPtr && ak != Type::Kind::Int && ak != Type::Kind::UInt) {
       genHirAddr(c->args[i].get());
     } else {
       genHirExpr(c->args[i].get());
@@ -3368,6 +3358,90 @@ void Codegen::genHirCast(HirCast* c) {
   }
 }
 
+// M32: write barrier de store em campo.
+//
+// O codigo original lia a TAG WORD em -8 do objeto e decidia com `bt $32` /
+// `bt $36` (flags de "tem ponteiro" no bitmap da classe). Isso so e valido
+// para objeto COM vptr.
+//
+// Num bloco STRUCT o offset -8 e o ULTIMO CAMPO do struct, nao uma tag. A
+// leitura pegava dado arbitrario, os bits de decisao saiam do nada, e o store
+// podia ser pulado (perdendo a barreira) ou forcado a chamar
+// `hphl_write_barrier_slow` com um ponteiro que o GC nao conhece.
+//
+// Sintoma: `class R { Ctx vk; }` + `r.vk.a = 5` morria com ACCESS VIOLATION.
+// Era o que derrubava o RenderCheck no x64 — `RenderVK` tem `public Ctx vk` e
+// o `Frame` escreve em `this.vk.*`. O llvm nao emite esse barrier, por isso o
+// llvm passava e o x64 nao.
+//
+// Struct nao tem vtable e nao entra no tracing por bitmap, logo nao tem
+// write barrier.
+//
+// Entrada: %r12 = endereco do campo, objSlot = slot com o objeto.
+void Codegen::emitHirWriteBarrier(int objSlot, const Type& objType) {
+  if (objType.kind == Type::Kind::Class) {
+    emitText("movq %r12, %rax");
+    return;
+  }
+  std::string skip = ".Lwb_skip_" + std::to_string(wb_counter_hir++);
+  emitText("movq " + slotRef(objSlot) + ", %rax");
+  emitText("movq -8(%rax), %rcx");
+  emitText("bt $32, %rcx");
+  emitText("jnc " + skip);
+  emitText("bt $36, %rcx");
+  emitText("jc " + skip);
+  emitText("movq " + slotRef(objSlot) + ", %rcx");
+  emitText("movq %r12, %rdx");
+  emitRuntimeCall("hphl_write_barrier_slow");
+  emitText(skip + ":");
+  emitText("movq %r12, %rax");
+}
+
+// M32: materializa recursivamente os campos struct de um objeto recem-alocado.
+// O objeto esta em %rax. Para cada campo cujo tipo e struct, aloca o bloco do
+// filho (hphl_struct_alloc) e grava o ponteiro no offset do campo.
+//
+// O objeto precisa sobreviver as chamadas de alocacao (que usam %rcx/%rdx e o
+// shadow space), por isso ele fica num slot de frame.
+void Codegen::emitStructFieldsInit(const std::string& typeName, int depth) {
+  if (depth > 8) return; // ciclo de structs: nao materializa adiante
+  auto cit = sem_.classes().find(typeName);
+  if (cit == sem_.classes().end()) return;
+  const ClassInfo& ci = cit->second;
+  bool anyNested = false;
+  for (const auto& [fname, fmeta] : ci.fields)
+    if (isStructType(fmeta.first)) { anyNested = true; break; }
+  if (!anyNested) return;
+
+  int objSlot = nextSlot_++;
+  emitText("movq %rax, " + slotRef(objSlot));
+  for (const auto& [fname, fmeta] : ci.fields) {
+    const Type& ft = fmeta.first;
+    if (!isStructType(ft)) continue;
+    // M32: o bloco do FILHO precisa sair do MESMO allocator do pai.
+    //
+    // O pai aqui e uma CLASSE, alocada por `hphl_shared_alloc_typed` (slab
+    // do GC, com bitmap). Se o filho saísse de `hphl_struct_alloc` (outro
+    // slab, sem registro no GC), o sweep do GC liberaria o filho enquanto o
+    // pai ainda o referencia — e o proximo acesso a `r.vk.a` era um
+    // use-after-free. Era por isso que `class R { Ctx vk; }` + `r.vk.a`
+    // crashava mesmo com o codigo de materializacao correto.
+    //
+    // `hphl_shared_alloc` e o caminho sem tipo: mesmo slab do pai, sem
+    // bitmap, que e o que um struct quer (struct nao tem vtable e nao
+    // participa do tracing).
+    emitText("movq $" + std::to_string(classSize(ft.name)) + ", %rcx");
+    emitRuntimeCall("hphl_shared_alloc");
+    // %rax = bloco do filho; grava no offset do campo dentro do pai
+    emitText("movq " + slotRef(objSlot) + ", %rcx");
+    emitText("movq %rax, " + std::to_string(fmeta.second) + "(%rcx)");
+    // recursao: materializa os struct dentro do filho (rax = filho)
+    emitStructFieldsInit(ft.name, depth + 1);
+  }
+  // devolve o OBJETO em %rax, nao o ultimo filho: quem chama precisa do pai
+  emitText("movq " + slotRef(objSlot) + ", %rax");
+}
+
 void Codegen::genHirNew(HirNew* n) {
   if (n->isChannel) {
     emitText("movq $" + std::to_string(n->channelCapacity) + ", %rcx");
@@ -3430,6 +3504,33 @@ void Codegen::genHirNew(HirNew* n) {
       emitText("leaq .Lvt_" + n->className + "(%rip), %r10");
       emitText("movq %r10, (%rax)"); // M10: vptr
   }
+  // M32: materializa os campos struct do objeto recem-alocado.
+  //
+  // `new R()` aloca o bloco zerado, mas um campo do tipo STRUCT e um
+  // PONTEIRO para o bloco do struct. Zerado, ele fica NULO, e o primeiro
+  // acesso — leitura ou escrita — desreferencia NULL:
+  //
+  //     struct Ctx { int a; int b; }
+  //     class R { Ctx vk; }
+  //     R r = new R();  r.vk.a = 5;   // ACCESS VIOLATION
+  //
+  // Isso e a MESMA classe de bug que o global de struct aninhado tinha (e
+  // que acabei de corrigir no .data), e explica o crash do RenderCheck no
+  // x64: `RenderVK` tem `public Ctx vk`, e o `Frame` le `this.vk.device`.
+  // No llvm o caminho de `new` ja materializava, por isso o llvm passava —
+  // divergencia entre backends que so aparece em runtime.
+  //
+  // O objeto esta em %rax. A recursao aloca o bloco do filho e grava o
+  // ponteiro no offset do campo.
+  //
+  // `emitStructFieldsInit` DEPOIS de recursar deixa %rax apontando para o
+  // ultimo filho, nao para o objeto. E o 0(%rsp) daqui e o slot de `this`
+  // do construtor, que tem de ser o objeto. O helper devolve o objeto em
+  // %r10 justamente para isso.
+  int selfSlot = nextSlot_++;
+  emitText("movq %rax, " + slotRef(selfSlot));
+  emitStructFieldsInit(n->className, 0);
+  emitText("movq " + slotRef(selfSlot) + ", %rax");
   emitText("movq %rax, 0(%rsp)");
 
   for (size_t i = 0; i < args.size(); i++) {

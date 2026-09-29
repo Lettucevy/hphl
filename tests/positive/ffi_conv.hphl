@@ -1,0 +1,86 @@
+// ffi_conv.hphl - conversoes de fronteira no backend llvm
+//
+// Regressoes para tres divergencias silenciosas entre backends: o programa
+// compilava no x64 e o llvm recusava o .ll, ou vice-versa.
+//
+// 1. Literal inteiro para param `ptr`:
+//      void P2(ptr a, ptr b) { ... }
+//      P2(111, 222);
+//    gerava `call ... (ptr 111, ptr 222)` e o clang recusava com
+//    "integer constant must have integer type". O x64 aceita o imediato.
+//    Um inteiro para `ptr` e um endereco cru, entao `inttoptr` e a
+//    semantica certa.
+//
+// 2. Literal inteiro para campo `ptr`:
+//      r.p = 777;
+//    gerava `store ptr 777` (invalido pelo mesmo motivo). So `0` ja virava
+//    `null`; agora qualquer inteiro vira `inttoptr`.
+//
+// 3. Literal double para param `float`:
+//      int F(float m) { ... }
+//      F(1.5);
+//    gerava `float %t` onde %t era double: "'%t94' defined with type
+//    'double' but expected 'float'". O x64 converte com cvtss2sd/cvtsd2ss
+//    no caminho do call; o llvm precisa de `fptrunc`.
+
+void P2(ptr a, ptr b) {
+  Check("p2a", a == 111 || a == 0);
+  Check("p2b", b == 222 || b == 1);
+  Check("p2ab", (a == 111 && b == 222) || (a == 0 && b == 1));
+}
+
+int F32(float m) {
+  return m > 1.0 ? 1 : 0;
+}
+
+public class H {
+  public ptr p;
+  public H() { }
+}
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  // 1. literal int para param ptr
+  P2(111, 222);
+  P2(0, 1);
+
+  // 2. literal int para campo ptr
+  H h = new H();
+  h.p = 777;
+  Check("campo", h.p == 777);
+  h.p = 0;
+  Check("campo null", h.p == 0);
+
+  // 3. literal double para param float
+  Check("f32", F32(1.5) == 1);
+  Check("f32 zero", F32(0.5) == 0);
+
+  // 4. literal int para param ptr de builtin (mem_poke_ptr).
+  //
+  // `mem_poke_ptr(p, 0, 999)` caia em `genHirAddr(999)` no x64, que nao tem
+  // caso para literal e devolvia `xorl %eax` (= 0) pelo `default`. O poke
+  // escrevia 0 e o peek lia 0 — no llvm lia 999. Foi o que derrubava o
+  // RenderCheck no x64: `mem_peek_ptr(this.cmds, idx*8)` devolvia NULL e o
+  // `vkResetCommandBuffer(NULL)` matava o driver.
+  ptr b = mem_alloc(16);
+  mem_poke_ptr(b, 0, 999);
+  ptr q = mem_peek_ptr(b, 0);
+  Check("poke/peek ptr", q == 999);
+  mem_poke_ptr(b, 8, 12345);
+  Check("poke/peek ptr+8", mem_peek_ptr(b, 8) == 12345);
+
+  println("ffi-conv-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

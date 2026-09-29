@@ -4263,10 +4263,17 @@ std::string Irgen::genHirCall(const HirCall* c) {
               isStructType(c->resolved->params[p]->type) &&
               !isFreshAlloc(c->args[i].get()))
             arg = genStructStackCopy(c->resolved->params[p]->type, arg);
-          // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param
+          // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param.
+          // M32: tambem quando os DOIS sao float mas com largura diferente
+          // (`1.5` e double, param `float` e float32). Sem isto o call saia
+          // com `float %t` onde %t era double: "'%t94' defined with type
+          // 'double' but expected 'float'". O x64 converte com
+          // cvtss2sd/cvtsd2ss no caminho do call, entao de novo so o llvm
+          // quebrava.
           if (c->resolved && p < c->resolved->params.size() &&
               c->resolved->params[p]->type.kind == Type::Kind::Float &&
-              c->args[i]->type.kind != Type::Kind::Float)
+              (c->args[i]->type.kind != Type::Kind::Float ||
+               llvmType(c->args[i]->type) != llvmType(c->resolved->params[p]->type)))
             arg = convertForStore(arg, c->args[i]->type,
                                   llvmType(c->resolved->params[p]->type));
         }
@@ -4280,16 +4287,47 @@ std::string Irgen::genHirCall(const HirCall* c) {
           argType = llvmType(c->args[i]->type);
         }
         std::string wantTy = argIsRef ? ptrTo(argType) : argType;
-        // FFI: builtin da std que DEVOLVE ponteiro cru (mem_peek_ptr) chega
-        // aqui como i64, porque o HIR tipa a chamada como int. Passar esse
-        // i64 direto num param `ptr` gerava IR invalido — o erro só aparecia
-        // no uso INLINE (lstrlenA(mem_peek_ptr(b, 0))); com atribuição a um
-        // local o inttoptr do store mascareva o bug. Converte na fronteira.
-        if (wantTy == "ptr" && !argIsRef && runtimeCallReturnsRawPtr(c->args[i].get())) {
-          std::string raw = newTemp();
-          out_ << "  " << raw << " = " << toRawPtr(arg) << "\n";
-          arg = raw;
+    // FFI: builtin da std que DEVOLVE ponteiro cru (mem_peek_ptr) chega
+    // aqui como i64, porque o HIR tipa a chamada como int. Passar esse
+    // i64 direto num param `ptr` gerava IR invalido - o erro so aparecia
+    // no uso INLINE (lstrlenA(mem_peek_ptr(b, 0))); com atribuicao a um
+    // local o inttoptr do store mascareva o bug. Converte na fronteira.
+    if (wantTy == "ptr" && !argIsRef && runtimeCallReturnsRawPtr(c->args[i].get())) {
+      std::string raw = newTemp();
+      out_ << "  " << raw << " = " << toRawPtr(arg) << "\n";
+      arg = raw;
+    }
+    // M32: literal/variavel inteira passada para param `ptr`.
+    //
+    // `P2(111, 222)` com `void P2(ptr a, ptr b)` gerava `call ... (ptr 111,
+    // ptr 222)` e o clang recusava com "integer constant must have integer
+    // type". O x64 aceita (move o imediato), entao o programa compilava num
+    // backend e quebrava no outro — divergencia silenciosa que so aparecia
+    // em runtime de compilacao do backend.
+    //
+    // Um inteiro para `ptr` e um endereco cru (caso de uso: handles e
+    // literais de FFI, indices de teste), entao `inttoptr` e a semantica
+    // certa. Literal nu vira constante inline; SSA passa por inttoptr com
+    // extensao a partir do seu tipo llvm real.
+    if (wantTy == "ptr" && !argIsRef && !runtimeCallReturnsRawPtr(c->args[i].get()) &&
+        c->args[i]->type.kind == Type::Kind::Int) {
+      if (!arg.empty() && arg[0] != '%' && arg[0] != '@') {
+        arg = "inttoptr (i64 " + arg + " to ptr)";
+      } else {
+        std::string srcTy = llvmType(c->args[i]->type);
+        std::string i64v = arg;
+        if (srcTy != "i64") {
+          std::string ext = newTemp();
+          bool sign = c->args[i]->type.kind == Type::Kind::Int;
+          out_ << "  " << ext << " = " << (sign ? "sext" : "zext") << " "
+               << srcTy << " " << arg << " to i64\n";
+          i64v = ext;
         }
+        std::string raw = newTemp();
+        out_ << "  " << raw << " = " << toRawPtr(i64v) << "\n";
+        arg = raw;
+      }
+    }
         args += llvmCallOperand(arg, wantTy);
       }
       if (c->type.kind == Type::Kind::Void) {
@@ -4603,8 +4641,35 @@ if (b->op == BinOp::Ne) {
       case BinOp::Ge: pred = isFloatCmp ? "oge" : (isUnsigned ? "uge" : "sge"); break;
       default: pred = isFloatCmp ? "oeq" : "eq"; break;
     }
-    std::string cmpInst = isFloatCmp ? "fcmp" : "icmp";
-    out_ << "  " << tmp << " = " << cmpInst << " " << pred << " " << lhsTy << " " << lhs << ", " << rhs << "\n";
+std::string cmpInst = isFloatCmp ? "fcmp" : "icmp";
+// M32: comparacao ptr==int (ex.: `a == 111` com `ptr a`).
+// O icmp exige os dois operandos do mesmo tipo; `icmp eq ptr %t, 111` e
+// invalido ("integer constant must have integer type"). Converte o lado
+// inteiro para ptr com inttoptr — mesma semantica do x64, que compara os
+// 8 bytes crus. Vale para literal e para SSA.
+if (!isFloatCmp && ((lhsTy == "ptr") != (rhsTy == "ptr")) &&
+    rhs != "null" && lhs != "null") {
+  if (lhsTy == "ptr") {
+    std::string conv = newTemp();
+    if (!rhs.empty() && rhs[0] != '%' && rhs[0] != '@')
+      rhs = "inttoptr (i64 " + rhs + " to ptr)";
+    else {
+      out_ << "  " << conv << " = inttoptr " << rhsTy << " " << rhs << " to ptr\n";
+      rhs = conv;
+    }
+    rhsTy = "ptr";
+  } else {
+    std::string conv = newTemp();
+    if (!lhs.empty() && lhs[0] != '%' && lhs[0] != '@')
+      lhs = "inttoptr (i64 " + lhs + " to ptr)";
+    else {
+      out_ << "  " << conv << " = inttoptr " << lhsTy << " " << lhs << " to ptr\n";
+      lhs = conv;
+    }
+    lhsTy = "ptr";
+  }
+}
+out_ << "  " << tmp << " = " << cmpInst << " " << pred << " " << lhsTy << " " << lhs << ", " << rhs << "\n";
     // return i1 directly (the if/while code will use it as branch condition)
     return tmp;
   }
@@ -5327,9 +5392,26 @@ std::string srcTy = llvmType(srcT);
     if (v.find(' ') != std::string::npos) {
       std::string num = v.substr(v.find(' ') + 1);
       if (isPtrDst && (num == "0" || num == "-0")) return "null";
+      // M32: inteiro nao-nulo para destino `ptr` (ex.: `r.p = 777`).
+      // `store ptr 777` e invalido ("integer constant must have integer
+      // type"); o endereco cru vira `inttoptr`. O x64 aceita o imediato,
+      // entao sem isto o programa compilava la e quebrava aqui.
+      // So vale para literal numerico: `null`, SSA ou valor ja tipado
+      // passam direto, senao `inttoptr (i64 null to ptr)` quebrava o resto
+      // da suite ("null must be a pointer type").
+      if (isPtrDst && !num.empty() &&
+          (isdigit((unsigned char)num[0]) ||
+           ((num[0] == '-' || num[0] == '+') && num.size() > 1 &&
+            isdigit((unsigned char)num[1]))))
+        return "inttoptr (i64 " + num + " to ptr)";
       return num;
     }
     if (isPtrDst && (v == "0" || v == "-0")) return "null";
+    if (isPtrDst && !v.empty() &&
+        (isdigit((unsigned char)v[0]) ||
+         ((v[0] == '-' || v[0] == '+') && v.size() > 1 &&
+          isdigit((unsigned char)v[1]))))
+      return "inttoptr (i64 " + v + " to ptr)";
     return v;
   }
   if (srcTy == dstTy) return v;
@@ -5507,6 +5589,13 @@ std::string Irgen::genHirNew(const HirNew* n) {
   }
   if (ci.hasVptr && !sem_.vslots().empty())
     out_ << "  store ptr @\"Lvt_" << n->className << "\", ptr " << raw << ", align 8\n"; // M10: vptr
+  // M32: materializa os campos struct do objeto recem-alocado.
+  //
+  // `new R()` aloca o bloco zerado, mas um campo do tipo STRUCT e um PONTEIRO
+  // para o bloco do struct. Zerado, ele fica NULO. Mesma classe de bug que o
+  // x64 tinha (corrigido em genHirNew la): `class R { Ctx vk; }` + `r.vk.a`
+  // dava NullReferenceError no llvm e ACCESS VIOLATION no x64.
+  emitStructFieldsInitIr(raw, n->className, 0);
   std::string obj = newTemp();
     out_ << "  " << obj << " = bitcast ptr " << raw << " to ptr\n";
   if (n->ctor) {
@@ -6792,6 +6881,59 @@ std::string Irgen::emitStructBlockIr(const std::string& blkName,
   for (size_t i = 0; i < childTypeNames.size(); i++)
     o << emitStructBlockIr(childNames[i], childTypeNames[i], depth + 1);
   return o.str();
+}
+
+// M32: materializa recursivamente os campos struct de um objeto recem-alocado.
+//
+// Espelha emitStructFieldsInit do x64. Para cada campo struct: aloca o bloco
+// do filho no mesmo heap do pai (`hphl_shared_alloc`, rastreado pelo GC) e
+// grava o ponteiro no offset do campo, via GEP numa instrucao separada (GEP
+// inline no store nao compila — ver o comentario em ensureClassDescs).
+void Irgen::emitStructFieldsInitIr(const std::string& raw, const std::string& typeName,
+                                   int depth) {
+  if (depth > 8) return; // ciclo de structs: nao materializa adiante
+  auto cit = sem_.classes().find(typeName);
+  if (cit == sem_.classes().end()) return;
+  const ClassInfo& ci = cit->second;
+
+  struct Fld { int off; const Type* type; std::string name; };
+  std::vector<Fld> fields;
+  std::string base = ci.base;
+  std::vector<std::string> baseChain;
+  while (!base.empty()) {
+    auto bit = sem_.classes().find(base);
+    if (bit == sem_.classes().end()) break;
+    baseChain.push_back(base);
+    base = bit->second.base;
+  }
+  auto addFields = [&](const ClassInfo& c) {
+    for (const auto& [fname, fmeta] : c.fields)
+      fields.push_back({fmeta.second, &fmeta.first, fname});
+  };
+  for (auto rit = baseChain.rbegin(); rit != baseChain.rend(); ++rit)
+    addFields(sem_.classes().at(*rit));
+  addFields(ci);
+  std::stable_sort(fields.begin(), fields.end(),
+                   [](const Fld& a, const Fld& b) { return a.off < b.off; });
+  fields.erase(std::unique(fields.begin(), fields.end(),
+                           [](const Fld& a, const Fld& b) { return a.off == b.off; }),
+               fields.end());
+
+  static int gepTmp = 1000;
+  for (const Fld& f : fields) {
+    if (!isStructType(*f.type)) continue;
+    auto fit = sem_.classes().find(f.type->name);
+    long long fsize = (fit != sem_.classes().end()) ? fit->second.size : 8;
+    if (fsize <= 0) fsize = 8;
+    std::string child = newTemp();
+    out_ << "  " << child << " = call noalias ptr @hphl_shared_alloc(i64 "
+         << fsize << ")\n";
+    std::string gep = "%gsf" + std::to_string(gepTmp++);
+    out_ << "  " << gep << " = getelementptr inbounds [" << ci.size << " x i8], ptr "
+         << raw << ", i64 0, i64 " << f.off << "\n";
+    out_ << "  store ptr " << child << ", ptr " << gep << ", align 8\n";
+    emitStructFieldsInitIr(child, f.type->name, depth + 1);
+  }
 }
 
 } // namespace hphl

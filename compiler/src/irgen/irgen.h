@@ -184,6 +184,9 @@ private:
   // M32: bloco de struct global com campos struct aninhados materializados
   std::string emitStructBlockIr(const std::string& blkName, const std::string& typeName,
                                 int depth);
+  // M32: materializa campos struct de um objeto recem-alocado (`new`)
+  void emitStructFieldsInitIr(const std::string& raw, const std::string& typeName,
+                              int depth);
   // M32: (bloco filho, offset do campo no bloco pai) — gravados no prologue
   // do main, porque `ptr` nao pode ser elemento de um `[N x i8]`.
   std::vector<std::pair<std::string, long long>> globalStructFieldPatches_;
