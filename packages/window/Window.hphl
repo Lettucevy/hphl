@@ -2,19 +2,44 @@ module window.Window;
 
 import window.Events;
 import window.Input;
-import window.Win32;
+import window.Glfw;
+
+// ==========================================================================
+// Janela sobre GLFW 3.x.
+//
+// MIGRAÇÃO: antes isto falava direto com Win32 (CreateWindowExA, PeekMessage,
+// GetClientRect). Trocar por GLFW resolve uma classe de bug: DPI awareness,
+// eventos de resize, cursor capture, e o vscode de geometria de janela — o
+// CreateWindowExA recebia a dimensão EXTERNA e dava client area 1264x681
+// para um pedido de 1280x720 (corrigido na mesma sessão com AdjustWindowRect,
+// mas o problema é estrutural: quem tem que fazer isso é a lib, não o app).
+//
+// FALLBACK: em ambiente sem plataforma gráfica (CI, sandbox, container),
+// glfwCreateWindow devolve GLFW_PLATFORM_ERROR e a janela nao abre. Nesse
+// caso o objeto fica "headless": PollEvents vira no-op, ShouldClose fica
+// falso, e um programa headless (RenderCheck, PixelCheck) continua rodando
+// em vez de crashar. Quem tem desktop ve a janela de verdade.
+//
+// ARITMÉTICA: o FFI nao tem `&` nem referencia, entao out-param do GLFW vai
+// por mem_alloc.
+// ==========================================================================
 
 public class Window {
-  public ptr handle;
+  public ptr handle;        // glfwCreateWindow
+  public ptr native;        // HWND (glfwGetWin32Window) para a surface Vulkan
   public int width;
   public int height;
   public string title;
   public bool shouldClose;
   public InputState input;
-  public ptr msgBuf;
-  public ptr pointBuf;
-  public ptr rectBuf;
   public bool mouseCaptured;
+  public bool headless;
+  public string lastError;
+
+  // buffers de out-param, alocados uma vez e reaproveitados por frame
+  public ptr bufI;
+  public ptr bufD;
+  public ptr bufI2;
 
   public Window(string title, int width, int height) {
     this.title = title;
@@ -22,19 +47,61 @@ public class Window {
     this.height = height;
     this.shouldClose = false;
     this.mouseCaptured = false;
+    this.headless = false;
+    this.lastError = "";
     this.input = new InputState();
-    this.msgBuf = mem_alloc(48);
-    this.pointBuf = mem_alloc(8);
-    this.rectBuf = mem_alloc(16);
+    this.bufI = mem_alloc(8);
+    this.bufD = mem_alloc(16);
+    this.bufI2 = mem_alloc(8);
+    this.handle = null;
+    this.native = null;
 
-    this.handle = Win32CreateWindow(title, width, height);
-    if (this.handle == null) {
-      this.shouldClose = true;
+    if (glfwInit() == 0) {
+      this.headless = true;
+      this.lastError = "glfwInit falhou";
+      return;
     }
+    // Vulkan puro: sem contexto GL/OpenGL, o que evita arrastar opengl32.dll.
+    glfwWindowHint(GLFW_CLIENT_API(), GLFW_VULKAN());
+    glfwWindowHint(GLFW_RESIZABLE(), 1);
+    glfwWindowHint(GLFW_VISIBLE(), 1);
+    this.handle = glfwCreateWindow(width, height, title, null, null);
+    if (this.handle == null) {
+      this.headless = true;
+      this.lastError = this.ErrorString();
+      glfwTerminate();
+      return;
+    }
+    // O HWND que a VkContext usa para a surface Win32. A lib e' compilada
+    // com -D_GLFW_WIN32, entao o simbolo existe.
+    this.native = glfwGetWin32Window(this.handle);
+    // O InputState consulta o GLFW direto: glfwGetKey e' state-based, entao
+    // nao ha buffer de estado para sincronizar. Passar o handle evita uma
+    // tabela de teclas que quebraria silenciosamente quando uma tecla nova
+    // fosse consultada sem estar na lista.
+    this.input.winHandle = this.handle;
   }
 
   public static Window Create(string title, int width, int height) {
     return new Window(title, width, height);
+  }
+
+  // Descrição do ultimo erro do GLFW, ou "" se nao houver. O FFI nao
+  // converte ptr->string, entao o codigo do erro e o que interessa; a
+  // string vem de glfw_error_name-like via o proprio codigo.
+  public string ErrorString() {
+    int code = 0;
+    if (this.handle == null) {
+      ptr buf = mem_alloc(256);
+      code = glfwGetError(buf);
+      mem_free(buf);
+    }
+    if (code == 0x00010001) return "GLFW_PLATFORM_ERROR";
+    if (code == 0x00010002) return "GLFW_PLATFORM_UNAVAILABLE";
+    if (code == 0x00010003) return "GLFW_API_UNAVAILABLE";
+    if (code == 0x00010004) return "GLFW_VERSION_ERROR";
+    if (code == 0x00010005) return "GLFW_NO_ERROR_CONTEXT";
+    return "erro GLFW " + toString(code);
   }
 
   public bool ShouldClose() {
@@ -44,129 +111,99 @@ public class Window {
   public void Close() {
     this.shouldClose = true;
     if (this.handle != null) {
-      Win32DestroyWindow(this.handle);
+      glfwDestroyWindow(this.handle);
       this.handle = null;
+      this.native = null;
+      glfwTerminate();
     }
   }
 
   public void SetTitle(string newTitle) {
     this.title = newTitle;
     if (this.handle != null) {
-      SetWindowTextA(this.handle, newTitle);
+      glfwSetWindowTitle(this.handle, newTitle);
     }
   }
 
   public void PollEvents() {
     this.input.ResetFrame();
-
-    // Pump Win32 messages
-    if (this.handle != null) {
-      int has = PeekMessageA(this.msgBuf, null, 0, 0, 1);
-      while (has != 0) {
-        int msg = mem_peek_u32(this.msgBuf, 8);
-        if (msg == 16 || msg == 18 || msg == 2) { // WM_CLOSE (16) | WM_QUIT (18) | WM_DESTROY (2)
-          this.shouldClose = true;
-        } else if (msg == 5) { // WM_SIZE (0x0005)
-          int lparam = mem_peek_i32(this.msgBuf, 24);
-          int w = lparam & 65535;
-          int h = (lparam >> 16) & 65535;
-          if (w > 0 && h > 0) {
-            this.width = w;
-            this.height = h;
-          }
-        } else if (msg == 522) { // WM_MOUSEWHEEL (0x020A)
-          int wp = mem_peek_i32(this.msgBuf, 16);
-          int delta = (wp >> 16);
-          if (delta > 32767) delta = delta - 65536;
-          if (delta == 0) {
-            int hi = mem_peek_i32(this.msgBuf, 20);
-            delta = (hi >> 16);
-            if (delta > 32767) delta = delta - 65536;
-          }
-          this.input.scrollDelta = (double)delta / 120.0;
-        } else if (msg == 258) { // WM_CHAR (0x0102)
-          int charCode = mem_peek_i32(this.msgBuf, 16);
-          this.input.OnChar(charCode);
-        } else if (msg == 256) { // WM_KEYDOWN (0x0100)
-          int vk = mem_peek_i32(this.msgBuf, 16);
-          this.input.OnKeyDown(vk);
-        } else if (msg == 257) { // WM_KEYUP (0x0101)
-          int vk = mem_peek_i32(this.msgBuf, 16);
-          this.input.SetKeyDown(vk, false);
-        }
-        TranslateMessage(this.msgBuf);
-        DispatchMessageA(this.msgBuf);
-        has = PeekMessageA(this.msgBuf, null, 0, 0, 1);
-      }
-
-      // Atualiza posição do mouse convertida para coordenadas de cliente
-      GetCursorPos(this.pointBuf);
-      ScreenToClient(this.handle, this.pointBuf);
-      int mx = mem_peek_i32(this.pointBuf, 0);
-      int my = mem_peek_i32(this.pointBuf, 4);
-      this.input.OnMouseMove(mx, my);
-
-      // Atualiza botões do mouse
-      this.input.mouseLeft = (GetAsyncKeyState(1) & 32768) != 0;
-      this.input.mouseRight = (GetAsyncKeyState(2) & 32768) != 0;
-      this.input.mouseMiddle = (GetAsyncKeyState(4) & 32768) != 0;
-
-      // Teclas comuns de controle
-      this.input.SetKeyDown(KEY_ESCAPE(), (GetAsyncKeyState(27) & 32768) != 0);
-      this.input.SetKeyDown(KEY_SPACE(),  (GetAsyncKeyState(32) & 32768) != 0);
-      this.input.SetKeyDown(KEY_W(),      (GetAsyncKeyState(87) & 32768) != 0);
-      this.input.SetKeyDown(KEY_A(),      (GetAsyncKeyState(65) & 32768) != 0);
-      this.input.SetKeyDown(KEY_S(),      (GetAsyncKeyState(83) & 32768) != 0);
-      this.input.SetKeyDown(KEY_D(),      (GetAsyncKeyState(68) & 32768) != 0);
-      this.input.SetKeyDown(KEY_LEFT(),   (GetAsyncKeyState(37) & 32768) != 0);
-      this.input.SetKeyDown(KEY_UP(),     (GetAsyncKeyState(38) & 32768) != 0);
-      this.input.SetKeyDown(KEY_RIGHT(),  (GetAsyncKeyState(39) & 32768) != 0);
-      this.input.SetKeyDown(KEY_DOWN(),   (GetAsyncKeyState(40) & 32768) != 0);
+    if (this.handle == null) {
+      // headless: nada a fazer, mas o estado zerado permite que testes
+      // headless rodem sem window system.
+      return;
     }
+    glfwPollEvents();
+    if (glfwWindowShouldClose(this.handle) != 0) {
+      this.shouldClose = true;
+    }
+
+    // tamanho real do framebuffer (o do Vulkan, nao o da janela)
+    mem_zero(this.bufI, 8);
+    glfwGetFramebufferSize(this.handle, this.bufI, this.bufI2);
+    int fw = mem_peek_i32(this.bufI, 0);
+    int fh = mem_peek_i32(this.bufI2, 0);
+    if (fw > 0 && fh > 0) {
+      this.width = fw;
+      this.height = fh;
+    }
+
+    // cursor: posicao absoluta e delta. Com o cursor capturado o GLFW
+    // entrega delta de hardware (cursor virtual), entao usamos xpos/ypos.
+    // glfwGetCursorPos escreve DOIS doubles (8 bytes cada), nao dois int —
+    // por isso o buffer e separado e lido com peek_f64.
+    mem_zero(this.bufD, 16);
+    glfwGetCursorPos(this.handle, this.bufD, this.bufI2);
+    int cx = (int)mem_peek_f64(this.bufD, 0);
+    int cy = (int)mem_peek_f64(this.bufD, 8);
+    this.input.OnMouseMove(cx, cy);
+
+    // scroll: o GLFW entrega a roda do mouse via CALLBACK de scroll, e
+    // register esse callback exige passar um ponteiro-de-funcao para a FFI
+    // — que o HP-HL nao tem tipo para isso. Fica sempre 0 ate existir
+    // function-pointer na linguagem. (Afeta so o zoom por scroll da Demo.)
+    this.input.scrollDelta = 0.0;
+
+    // botoes
+    this.input.mouseLeft = glfwGetMouseButton(this.handle, MOUSE_LEFT()) != 0;
+    this.input.mouseRight = glfwGetMouseButton(this.handle, MOUSE_RIGHT()) != 0;
+    this.input.mouseMiddle = glfwGetMouseButton(this.handle, MOUSE_MIDDLE()) != 0;
   }
 
   public void CaptureMouse(bool enable) {
+    if (this.handle == null) return;
     if (enable) {
-      if (!this.mouseCaptured) {
-        ShowCursor(0);
-        this.mouseCaptured = true;
-      }
+      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_DISABLED());
+      this.mouseCaptured = true;
     } else {
-      if (this.mouseCaptured) {
-        ShowCursor(1);
-        this.mouseCaptured = false;
-      }
+      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_ENABLED());
+      this.mouseCaptured = false;
     }
   }
 
   public void CenterMouse() {
     if (this.handle == null) return;
-    GetClientRect(this.handle, this.rectBuf);
-    int right = mem_peek_i32(this.rectBuf, 8);
-    int bottom = mem_peek_i32(this.rectBuf, 12);
-    int cx = right / 2;
-    int cy = bottom / 2;
-    mem_poke_i32(this.pointBuf, 0, cx);
-    mem_poke_i32(this.pointBuf, 4, cy);
-    ClientToScreen(this.handle, this.pointBuf);
-    int sx = mem_peek_i32(this.pointBuf, 0);
-    int sy = mem_peek_i32(this.pointBuf, 4);
-    SetCursorPos(sx, sy);
+    glfwSetCursorPos(this.handle, (double)(this.width / 2), (double)(this.height / 2));
   }
 
   public int GetWidth() {
     if (this.handle == null) return this.width;
-    GetClientRect(this.handle, this.rectBuf);
-    return mem_peek_i32(this.rectBuf, 8);
+    mem_zero(this.bufI, 8);
+    glfwGetFramebufferSize(this.handle, this.bufI, this.bufI2);
+    return mem_peek_i32(this.bufI, 0);
   }
 
   public int GetHeight() {
     if (this.handle == null) return this.height;
-    GetClientRect(this.handle, this.rectBuf);
-    return mem_peek_i32(this.rectBuf, 12);
+    mem_zero(this.bufI2, 8);
+    glfwGetFramebufferSize(this.handle, this.bufI, this.bufI2);
+    return mem_peek_i32(this.bufI2, 0);
   }
 
+  // Handle nativo para a surface Vulkan. No Windows e' o HWND; em
+  // Linux/macOS o VkContext precisa do XID/Window correspondente, que
+  // vem de glfwGetX11Window/glfwGetCocoaWindow. Aqui devolvemos o que
+  // temos, e o VkContext decide.
   public ptr GetNativeHandle() {
-    return this.handle;
+    return this.native;
   }
 }

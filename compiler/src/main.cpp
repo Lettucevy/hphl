@@ -899,6 +899,16 @@ int compileTask(BuildTask& t, const Options& baseOpts, const std::string& objRoo
   return 0;
 }
 
+// Uma lib nativa vendorizada pode puxar libs de sistema do Windows
+// (a libglfw3 do package window usa GDI/WGL/shell/ole). Sem estas, o link
+// falha com "__imp_CreateDCW" e companhia.
+static bool hasWin32SysLibs(const std::vector<std::string>& libs) {
+  for (auto& l : libs) {
+    if (l == "glfw3" || l == "glfw" || l == "cimgui") return true;
+  }
+  return false;
+}
+
 // FFI v2: diretórios -L extras para bibliotecas nativas.
 // - HPHL_LIBDIR: lista de diretórios separados por ';' (ou ':' no Unix)
 // - VULKAN_SDK: auto-adiciona $VULKAN_SDK/Lib quando 'vulkan-1' é linkada
@@ -906,8 +916,10 @@ int compileTask(BuildTask& t, const Options& baseOpts, const std::string& objRoo
 //   nativa (imgui com libcimgui.a, window com libglfw3.a) guarda o .a no
 //   próprio diretório; sem ele no -L, `extern "glfw3"` falhava com
 //   "cannot find -lglfw3" a menos que o usuario definisse HPHL_LIBDIR na mao.
-static std::string nativeLibDirFlags(const std::vector<std::string>& libs,
-                                    const std::vector<std::string>& depDirs) {
+static std::string nativeLibDirFlags(
+    const std::vector<std::string>& libs,
+    const std::vector<std::string>& depDirs,
+    const std::vector<std::pair<std::string, std::string>>& modules) {
   std::string flags;
   auto addDir = [&](const std::string& d) {
     if (d.empty()) return;
@@ -938,6 +950,14 @@ static std::string nativeLibDirFlags(const std::vector<std::string>& libs,
   // Diretórios de import (-I): um .a vendorizado no package é resolvido
   // daqui sem configuração do usuário.
   for (const auto& d : depDirs) addDir(d);
+  // Diretórios dos PACKAGES que o programa importou. Com `-I packages`, o
+  // depDir é `packages`, mas a lib vendorizada mora em `packages/window/`.
+  // Derivar do arquivo de cada módulo importado cobre o caso real.
+  for (const auto& m : modules) {
+    std::string p = m.second;
+    size_t slash = p.find_last_of("/\\");
+    if (slash != std::string::npos) addDir(p.substr(0, slash));
+  }
   bool needVulkan = false;
   for (auto& l : libs)
     if (l == "vulkan-1") { needVulkan = true; break; }
@@ -948,6 +968,19 @@ static std::string nativeLibDirFlags(const std::vector<std::string>& libs,
         addDir(d);
     }
   }
+  // Libs de sistema que uma lib NATIVA vendorizada pode puxar. A libglfw3
+  // do package window, por exemplo, usa Win32 de verdade (GDI, WGL, shell,
+  // ole) e sem essas flags o link falha com "__imp_CreateDCW" etc.
+  // Só entram quando a lib pedida precisa — `extern "glfw3"` traz essas,
+  // um programa sem FFI nativo não paga nada.
+  bool needsWin32Sys = false;
+  for (auto& l : libs) {
+    if (l == "glfw3" || l == "glfw" || l == "cimgui") { needsWin32Sys = true; break; }
+  }
+  // NÃO devolvemos estas flags aqui: o linker GNU resolve -l na ordem da
+  // linha, e a lib do GLFW (-lglfw3) precisa vir ANTES das libs de sistema
+  // que ela usa (gdi32 etc.). nativeLibDirFlags devolve só -L; quem
+  // acrescenta os -l de sistema é quem já conhece a ordem do link.
   return flags;
 }
 
@@ -956,7 +989,8 @@ static std::string nativeLibDirFlags(const std::vector<std::string>& libs,
 int linkObjects(const std::vector<std::string>& objs, const std::string& out,
                 const std::string& gcc, const std::string& runtime, std::string& errOut,
                 const std::vector<std::string>& extraLibs = {},
-                const std::vector<std::string>& depDirs = {}) {
+                const std::vector<std::string>& depDirs = {},
+                const std::vector<std::pair<std::string, std::string>>& modules = {}) {
   errOut.clear();
   if (objs.empty()) { errOut = hphl::messages().get("cli_no_objects_to_link"); return 1; }
   std::string cmd = "\"" + gcc + "\" -O2 -Wl,--stack,8388608 -o \"" + out + "\"";
@@ -967,7 +1001,7 @@ int linkObjects(const std::vector<std::string>& objs, const std::string& out,
 #ifdef _WIN32
   cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
 #endif
-  cmd += nativeLibDirFlags(extraLibs, depDirs);
+  cmd += nativeLibDirFlags(extraLibs, depDirs, modules);
   for (auto& lib : extraLibs) cmd += " -l" + lib;
   int rc = run(cmd);
   if (rc != 0) { errOut = hphl::messages().get("cli_linker_returned_code", {std::to_string(rc)}); return rc; }
@@ -1569,8 +1603,14 @@ int main(int argc, char** argv) {
         if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
         else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
         cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
-        cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs);
+        cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
         for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
+        // libs de sistema DEPOIS das do package: o linker resolve na ordem
+        // da linha, e a lib vendorizada (glfw3) referencia gdi32/wgl/etc.
+        if (hasWin32SysLibs(semantic.externLibs()))
+          cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
+        if (hasWin32SysLibs(semantic.externLibs()))
+          cmd += " -lcomdlg32 -lwinmm -ldwmapi";
         int rc = run(cmd);
         if (rc != 0) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
@@ -1619,8 +1659,12 @@ int main(int argc, char** argv) {
     if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
     else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
     cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
-    cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs);
+    cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
     for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
+    if (hasWin32SysLibs(semantic.externLibs()))
+      cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
+    if (hasWin32SysLibs(semantic.externLibs()))
+      cmd += " -lcomdlg32 -lwinmm -ldwmapi";
     int rc = run(cmd);
     if (rc != 0) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";

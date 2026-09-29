@@ -1,8 +1,8 @@
 module window;
 
 import window.Events;
+import window.Glfw;
 import window.Input;
-import window.Win32;
 import window.Window;
 
 public Window OpenWindow(string title, int width, int height) {
