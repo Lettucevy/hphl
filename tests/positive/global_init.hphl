@@ -50,6 +50,19 @@ public map<string, int> gm;
 public P gp;
 public Q gq;
 
+// global cujo init e uma CHAMADA de funcao do usuario
+int initCount = 0;
+int Helper() { return 9; }
+int Counting() { initCount = initCount + 1; return 5; }
+public int gcall = Helper();
+public int gcount = Counting();
+
+// global cujo init e um BUILTIN da std (mem_alloc). Regressao: o
+// caminho HIR re-emitia o init pelo AST cru (genExpr), e um builtin nao
+// tem FunctionDecl -- genCall caia em genCallInternal(nullptr) e
+// dereferenciava fn->params, matando o hphlc com ACCESS VIOLATION.
+public ptr gmem = mem_alloc(64);
+
 // escalares continuam resolvedos em tempo de link
 public int gi = 42;
 public float gf = 1.5;
@@ -99,12 +112,25 @@ void Main() {
   Check("gq.inner.a", gq.inner.a == 5);
   Check("gq.inner.b", gq.inner.b == 2.5);
 
+  // init com chamada de funcao: rodou, e rodou UMA vez
+  Check("gcall", gcall == 9);
+  Check("gcount", gcount == 5);
+
+  // init com builtin da std: o ponteiro tem que estar utilizavel
+  mem_poke_u32(gmem, 0, 77);
+  Check("gmem", mem_peek_u32(gmem, 0) == 77);
+
   // escalares preservados
   Check("gi", gi == 42);
   Check("gf", gf == 1.5);
   Check("gt", gt == "oi");
   Check("gb", gb);
   Check("gc2", gc2 == 'z');
+
+  // o init de global roda UMA vez so. O backend x64 chegou a emitir o
+  // init duas vezes (re-walk do AST no prologue + statements HIR no
+  // corpo), o que dobrava qualquer efeito colateral.
+  Check("contador de init", initCount == 1);
 
   // o global nao pode ser coletado pelo GC: aloca bastante
   int i = 0;

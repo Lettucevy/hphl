@@ -348,20 +348,17 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
         emitText("movq %rax, " + lbl + "(%rip)");
       }
     }
-    // M32: inicializador de global que exige runtime (`new K()`, etc).
-    // Sem isso o genGlobal caia em `.quad 0` e o inicializador nunca rodava.
-    for (auto* g : sem_.globals()) {
-      if (g->storage == StoragePolicy::ThreadLocal) continue;
-      if (!g->init) continue;
-      if (g->type.kind == Type::Kind::Array) continue;
-      if (isConstGlobalInit(g->init.get())) continue;
-      genExpr(g->init.get());
-      std::string lbl = ".Lg_" + g->name;
-      if (isFloatType(g->type))
-        emitText("movsd %xmm0, " + lbl + "(%rip)");
-      else
-        emitText("movq %rax, " + lbl + "(%rip)");
-    }
+    // M32: inicializador de global que exige runtime NAO e emitido aqui.
+    // `HirLowering::emitGlobalInitInto` (hir.cpp) ja lowered esse init para
+    // atribuicoes HIR no inicio do corpo do Main, e essas statements sao
+    // emitidas em bodyAsm logo abaixo. Re-emitir aqui duplicava a execucao
+    // (o inicializador rodava DUAS vezes) e, pior, o re-walk usava genExpr
+    // no AST cru em vez do HIR: para um builtin da std (mem_alloc, etc) o
+    // CallExpr nao tem FunctionDecl, entao genCall caia em
+    // genCallInternal(c->resolved == nullptr) e dereferenciava fn->params,
+    // matando o hphlc com ACCESS VIOLATION. O caminho HIR
+    // (HirCallKind::Runtime + runtimeName -> genHirStdBuiltinCall) trata
+    // builtins corretamente.
   }
   text_ << bodyAsm;
 
