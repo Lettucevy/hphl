@@ -1,0 +1,73 @@
+// peephole_p4.hphl - P4 nao pode recarregar global de slot -1 (x64)
+//
+// Regressão para o reload do P4 no caminho de binária com call no rhs.
+//
+// Quando o lhs é Var e o rhs tem call, o codegen guarda o lhs no shadow
+// 8(%rsp) mas prefere recarregar do slot do local. Para GLOBAL o slot é
+// -1 — e `slotRef(-1)` vira `-0(%rbp)`, que lê o RBP salvo (lixo nonzero)
+// em vez do valor:
+//
+//     public int K = 64;
+//     f & (K | Get())   // Get() tem call: P4 recarregava K de -0(%rbp)
+//
+// O OR ganhava bits espúrios do RBP salvo, o AND seguinte dava diferente
+// de zero, e um branch que deveria ser pulado executava. Era o que
+// corrompia `hasVel` no ApplyDelta do netcode (o `fmask & MASCARA` com os
+// consts do módulo, que são globais): o RBP salvo quase sempre tem o bit
+// 11 ligado, então parecia determinístico, mas mudava com layout de frame
+// e GC — por isso o sintoma ia e voltava com o valor dos doubles.
+
+public int K = 64;
+public int M = 128;
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+int GetM() {
+  return M;
+}
+
+int GetZ() {
+  return 0;
+}
+
+void Main() {
+  int fmask = 2048;
+  // lhs global + rhs com call: o caminho do P4
+  int m = K | GetM();
+  Check("or-global", m == 192);
+  int r = fmask & (K | GetM());
+  Check("and-or-global", r == 0);
+  // com zero: continua zero
+  int z = fmask & (K | GetZ());
+  Check("and-or-zero", z == 0);
+  // global dos dois lados, sem call (caminho comum, não pode regredir)
+  int g = K | M;
+  Check("or-globais", g == 192);
+  int a = fmask & g;
+  Check("and-global", a == 0);
+  // local continua pelo P4 normal
+  int loc = 64;
+  int lr = fmask & (loc | GetM());
+  Check("and-or-local", lr == 0);
+
+  // aloca para embaralhar stack/GC: o lixo do RBP salvo muda, o resultado
+  // não pode mudar
+  string warm = toString(777);
+  int r2 = fmask & (K | GetM());
+  Check("pos-aloc", r2 == 0);
+  Check("warm", warm == "777");
+
+  println("peephole-p4-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

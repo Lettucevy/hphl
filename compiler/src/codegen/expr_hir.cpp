@@ -3127,9 +3127,23 @@ void Codegen::genHirBinary(HirBinary* b) {
     // vamos apenas manter o shadow existente mas usar reload direto do slot.
     // Na verdade, para P4 simples: quando rhs tem call e lhs é Var,
     // recarrega lhs do slot após rhs em vez de usar shadow na stack.
+    //
+    // M32: o reload do slot só vale para LOCAL de verdade. Global tem
+    // slot -1 (slotRef(-1) = `-0(%rbp)`, que lê o RBP salvo = lixo), e
+    // o lixo entrava na expressão: `(fmask & (D_VX|D_VY|D_VZ))` com os
+    // consts do módulo (globais!) lia o RBP salvo no lugar de D_VX, o OR
+    // ganhava bits espúrios, o AND com fmask dava diferente de zero e o
+    // branch de velocidade executava à toa — `hasVel` virava true e o
+    // ApplyDelta divergia do baseline SÓ quando o RBP salvo tinha o bit
+    // 11 ligado (dependia de layout de frame e GC, por isso parecia
+    // não-determinístico e sensível ao valor dos doubles). Para global,
+    // cai no shadow 8(%rsp), que sempre tem o valor certo.
     auto* vt = static_cast<HirVar*>(b->lhs.get());
     auto* l = findLocal(vt->name);
-    std::string reloadSlot = l ? std::string(slotRef(l->slot)) : std::string("");
+    std::string reloadSlot;
+    if (l && !l->isGlobal && l->slot >= 0 && !isRegSlot(l->slot)) {
+      reloadSlot = slotRef(l->slot);
+    }
     emitText("subq $16, %rsp");
     emitText("movq %rax, 8(%rsp)");
     genHirExpr(b->rhs.get());
