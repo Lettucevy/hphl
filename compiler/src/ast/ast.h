@@ -517,6 +517,10 @@ struct CallExpr : Expr {
   bool isStrCmp = false; // __hphl_str_cmp(a, b) — ordem lexicográfica (v0.25.0)
   bool isToStr = false;  // __hphl_to_str(x) / toString(x) — escalar → string (M5)
   bool isAddrOf = false; // FFI v2: addr_of(x) — endereço do lvalue como ptr (void*)
+  bool isAddrOfFunc = false; // `&fn` — endereço do CÓDIGO de uma função (fnptr, ABI C).
+                            // Não e' lvalue: nao ha box {code,env} nem env como
+                            // 1o arg, então o alvo C pode chamar com ABI C normal.
+  FunctionDecl* addrOfTarget = nullptr; // função de `isAddrOfFunc`
   bool isFuncCall = false; // v0.95: callee é valor `func` (call indireto)
   Type funcType;           // v0.95: assinatura do callee quando isFuncCall
   CallExpr() : Expr(ExprKind::Call) {}

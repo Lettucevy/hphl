@@ -31,9 +31,9 @@ instead of 27. See `Input.hphl` for the full table.
 
 - `PollEvents()` reports live resize; read `win.width`/`win.height` after
   polling to resize framebuffers.
-- `glfwGetMouseWheelDelta` does not exist in GLFW (scroll arrives via a
-  callback, and HP-HL has no function-pointer type yet), so
-  `input.scrollDelta` is always 0. Affects only scroll-based zoom.
+- `input.scrollDelta` accumulates real wheel events, delivered through a
+  registered GLFW callback. The handler is HP-HL code (`&fn` → `fnptr`),
+  so the C library calls into the program directly.
 - For 60 FPS apps, avoid building strings per frame from input state; see
   `docs/performance_guide.md` sections 4–5.
 

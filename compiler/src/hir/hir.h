@@ -34,7 +34,7 @@ enum class HirStmtKind {
 enum class HirCallKind {
   Normal, Print, ClockNs, ListAdd, ListPop, ListNew, MapPut, MapGet, MapContains, MapRemove, MapClear, MapLen, Wait, TaskCancel, ActorCall,
   ChannelSend, ChannelReceive, PrimOp, Async, ModuleCall,
-  EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, Runtime, ArenaReset, Sqrt,
+  EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, AddrOfFunc, Runtime, ArenaReset, Sqrt,
   ResultIsOk, ResultIsErr, ResultUnwrap, ResultUnwrapErr, ResultUnwrapOr,
   OptionIsSome, OptionIsNone, OptionUnwrap, OptionUnwrapOr, Indirect,
 };
@@ -145,6 +145,7 @@ struct HirTupleLit : HirExpr {
 struct HirCall : HirExpr {
   HirCallKind kind = HirCallKind::Normal;
   FunctionDecl* resolved = nullptr;  // Normal/Async/ModuleCall
+  FunctionDecl* addrOfTarget = nullptr; // AddrOfFunc: `&fn` → rótulo do código
   std::string runtimeName;           // Runtime: hphl_list_len etc.
   bool isBaseCall = false;           // M10: `base.M()` — estático na base
   std::string enumCanon;             // EnumCtor/FromInt/Serialize

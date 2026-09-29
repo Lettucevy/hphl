@@ -26,7 +26,7 @@ enum class TokenType {
   KwExtern,
 
   // primitive types
-  KwInt, KwFloat, KwDouble, KwBool, KwChar, KwString, KwPtr,
+  KwInt, KwFloat, KwDouble, KwBool, KwChar, KwString, KwPtr, KwFnPtr,
   KwU8, KwU16, KwU32, KwU64, KwVoid,
 
   // punctuation & operators
@@ -96,6 +96,9 @@ inline const std::unordered_map<std::string, TokenType>& keywordMap() {
     {"double", TokenType::KwDouble}, {"bool", TokenType::KwBool},
     {"char", TokenType::KwChar}, {"string", TokenType::KwString},
     {"ptr", TokenType::KwPtr},
+    // Ponteiro-de-função CRU com ABI C. Diferente de `Kind::Func`/lambda,
+    // que é uma box {code, env} com convenção própria da linguagem.
+    {"fnptr", TokenType::KwFnPtr},
     {"u8", TokenType::KwU8}, {"u16", TokenType::KwU16},
     {"u32", TokenType::KwU32}, {"u64", TokenType::KwU64},
     {"void", TokenType::KwVoid},

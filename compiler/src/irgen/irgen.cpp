@@ -3689,6 +3689,12 @@ std::string Irgen::genHirCall(const HirCall* c) {
       // FFI v2: addr_of(x) — endereço do lvalue como `ptr` (void*)
       return genLValueAddress(c->args[0].get());
     }
+    case HirCallKind::AddrOfFunc: {
+      // `&fn` — rótulo do código, cru. O símbolo `@_hphl_fn_N` é o que a
+      // FFI (glfwSetScrollCallback, etc.) chama; sem box {code,env} e sem
+      // env como 1o arg, o ABI e' o da C.
+      return fnLabel(c->addrOfTarget);
+    }
     case HirCallKind::ListAdd: {
       if (c->args[1]->kind == HirExprKind::Var) {
         const HirVar* sv = static_cast<const HirVar*>(c->args[1].get());

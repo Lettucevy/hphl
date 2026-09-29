@@ -237,6 +237,9 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
   FunctionDecl* findMethod(ClassInfo& ci, const std::string& name, size_t argc,
                            int line = 0, const std::vector<Type>* explicitArgs = nullptr);
   FunctionDecl* findFunction(const std::string& name, size_t argc, int line);
+  // `&fn`: procura por nome sem filtro de aridade (o ponteiro é para a
+  // função inteira). Ambíguo se houver overloads visíveis.
+  FunctionDecl* findFuncByNameAnyArity(const std::string& name, int line);
   // aridade com parâmetros opcionais: `argc` entre obrigatórios e total
   bool arityMatches(const FunctionDecl* fn, size_t argc) const;
   size_t requiredParams(const FunctionDecl* fn) const;

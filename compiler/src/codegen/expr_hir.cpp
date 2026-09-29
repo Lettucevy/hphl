@@ -2248,6 +2248,13 @@ void Codegen::genHirCall(HirCall* c) {
       genHirAddr(c->args[0].get());
       return;
     }
+    case HirCallKind::AddrOfFunc: {
+      // `&fn` — endereço do código em %rax. `leaq label(%rip)` é o mesmo
+      // truque que o closure de lambda usa (mesmo arquivo, genHirLambda),
+      // mas sem a box {code,env}: aqui o símbolo é chamável pela C direto.
+      emitText("leaq " + fnLabel(c->addrOfTarget) + "(%rip), %rax");
+      return;
+    }
     case HirCallKind::ListAdd: {
       Type et = *c->args[0]->type.elem;
       emitText("subq $16, %rsp");

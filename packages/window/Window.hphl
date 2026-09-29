@@ -20,9 +20,30 @@ import window.Glfw;
 // falso, e um programa headless (RenderCheck, PixelCheck) continua rodando
 // em vez de crashar. Quem tem desktop ve a janela de verdade.
 //
-// ARITMÉTICA: o FFI nao tem `&` nem referencia, entao out-param do GLFW vai
-// por mem_alloc.
+// ARITMÉTICA: o FFI não tem referência, então out-param do GLFW vai por
+// mem_alloc.
+//
+// CALLBACKS: o `&fn` da linguagem (fnptr com ABI C) é o que permite
+// registrar callbacks do GLFW direto no código HP-HL. O callback é uma
+// função de módulo — não tem captura — então ele localiza a janela dona do
+// handle por este registro.
 // ==========================================================================
+
+// Registro de janelas vivas. O callback do GLFW recebe o GLFWwindow* como
+// primeiro argumento, e é por ele que a dona é encontrada. O package já é
+// single-window por Natureza (glfwTerminate no Close), mas o registro
+// mantém o comportamento correto mesmo assim.
+list<Window> gWindows;
+
+// void (*)(GLFWwindow*, double xoffset, double yoffset)
+void OnScrollRaw(ptr win, double xoff, double yoff) {
+  for (int i = 0; i < gWindows.Length; i++) {
+    if (gWindows[i].handle == win) {
+      gWindows[i].input.scrollDelta = gWindows[i].input.scrollDelta + yoff;
+      return;
+    }
+  }
+}
 
 public class Window {
   public ptr handle;        // glfwCreateWindow
@@ -80,6 +101,9 @@ public class Window {
     // tabela de teclas que quebraria silenciosamente quando uma tecla nova
     // fosse consultada sem estar na lista.
     this.input.winHandle = this.handle;
+    gWindows.Add(this);
+    // scroll: precisa de callback, e o `&fn` torna isso possível
+    glfwSetScrollCallback(this.handle, &OnScrollRaw);
   }
 
   public static Window Create(string title, int width, int height) {
@@ -157,11 +181,10 @@ public class Window {
     int cy = (int)mem_peek_f64(this.bufD, 8);
     this.input.OnMouseMove(cx, cy);
 
-    // scroll: o GLFW entrega a roda do mouse via CALLBACK de scroll, e
-    // register esse callback exige passar um ponteiro-de-funcao para a FFI
-    // — que o HP-HL nao tem tipo para isso. Fica sempre 0 ate existir
-    // function-pointer na linguagem. (Afeta so o zoom por scroll da Demo.)
-    this.input.scrollDelta = 0.0;
+    // scroll: NÃO é zerado aqui. O callback (OnScrollRaw) accumulates em
+    // input.scrollDelta durante o glfwPollEvents acima; ResetFrame() no
+    // início do PollEvents é que limpa o frame anterior. Zerar aqui
+    // apagaria o valor que o callback acabou de entregar.
 
     // botoes
     this.input.mouseLeft = glfwGetMouseButton(this.handle, MOUSE_LEFT()) != 0;

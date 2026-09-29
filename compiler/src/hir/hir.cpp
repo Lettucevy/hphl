@@ -1646,6 +1646,10 @@ private:
       call->kind = HirCallKind::ToStr;
     } else if (c->isAddrOf) {
       call->kind = HirCallKind::AddrOf; // FFI v2: endereço do lvalue (ptr)
+    } else if (c->isAddrOfFunc) {
+      // `&fn`: rótulo da função cru, ABI C (não é box {code,env})
+      call->kind = HirCallKind::AddrOfFunc;
+      call->addrOfTarget = c->addrOfTarget;
     } else if (c->isResultIsOk) {
       call->kind = HirCallKind::ResultIsOk;
     } else if (c->isResultIsErr) {

@@ -924,7 +924,7 @@ bool Parser::isTypeStart() const {
   switch (current().type) {
     case TokenType::KwInt: case TokenType::KwFloat: case TokenType::KwDouble:
     case TokenType::KwBool: case TokenType::KwChar: case TokenType::KwString:
-    case TokenType::KwPtr:
+    case TokenType::KwPtr: case TokenType::KwFnPtr:
     case TokenType::KwU8: case TokenType::KwU16: case TokenType::KwU32:
     case TokenType::KwU64: case TokenType::KwVoid:
     case TokenType::KwTask: case TokenType::KwChannel:
@@ -1008,7 +1008,7 @@ bool Parser::identGenericDeclAhead() const {
     switch (t) {
       case TokenType::Identifier: case TokenType::Comma: case TokenType::Dot:
       case TokenType::KwInt: case TokenType::KwFloat: case TokenType::KwBool:
-      case TokenType::KwChar: case TokenType::KwString: case TokenType::KwPtr: case TokenType::KwConst:
+      case TokenType::KwChar: case TokenType::KwString: case TokenType::KwPtr: case TokenType::KwFnPtr: case TokenType::KwConst:
       case TokenType::KwTask: case TokenType::KwChannel: case TokenType::KwMutex:
       case TokenType::KwSemaphore: case TokenType::KwEvent:
       case TokenType::KwBarrier: case TokenType::IntLiteral:
@@ -1037,6 +1037,7 @@ Type Parser::parsePrimitiveType(TokenType tt) {
     case TokenType::KwBool: return Type::makeBool();
     case TokenType::KwChar: return Type::makeChar();
     case TokenType::KwString: return Type::makeString();
+    case TokenType::KwFnPtr: return Type::makeRawPtr(); // ponteiro-de-funcao cru: 8 bytes, ABI C
     case TokenType::KwPtr: return Type::makeRawPtr(); // FFI v2: ponteiro opaco (void*)
     case TokenType::KwU8: return Type::makeUInt(8);
     case TokenType::KwU16: return Type::makeUInt(16);
@@ -1066,7 +1067,7 @@ Type Parser::parseType() {
   }
   if (check(TokenType::KwInt) || check(TokenType::KwFloat) || check(TokenType::KwDouble) ||
       check(TokenType::KwBool) || check(TokenType::KwChar) || check(TokenType::KwString) ||
-      check(TokenType::KwPtr) ||
+      check(TokenType::KwPtr) || check(TokenType::KwFnPtr) ||
       check(TokenType::KwU8) || check(TokenType::KwU16) || check(TokenType::KwU32) ||
       check(TokenType::KwU64) || check(TokenType::KwVoid)) {
     t = parsePrimitiveType(current().type);
@@ -1458,7 +1459,7 @@ bool poolDeclContinues(TokenType t) {
     case TokenType::Identifier:
     case TokenType::KwInt: case TokenType::KwFloat: case TokenType::KwDouble:
     case TokenType::KwBool: case TokenType::KwChar: case TokenType::KwString:
-    case TokenType::KwPtr:
+    case TokenType::KwPtr: case TokenType::KwFnPtr:
     case TokenType::KwU8: case TokenType::KwU16: case TokenType::KwU32:
     case TokenType::KwU64: case TokenType::KwVoid:
     case TokenType::KwTask: case TokenType::KwChannel:
@@ -2070,6 +2071,21 @@ std::unique_ptr<Expr> Parser::parseUnary() {
     a->line = current().line;
     pos_++;
     a->operand = parseUnary();
+    return a;
+  }
+  if (check(TokenType::Amp)) {
+    // `&fn` — endereço do código de uma função, cru, com ABI C.
+    // Diferente de lambda/Kind::Func (box {code, env}), que tem convenção
+    // própria da linguagem e não pode ser passada para uma FFI.
+    // Produz addr_of(fn) e o semântico marca isAddrOfFunc.
+    auto a = std::make_unique<CallExpr>();
+    a->line = current().line;
+    auto callee = std::make_unique<IdentExpr>();
+    callee->line = current().line;
+    callee->name = "addr_of";
+    a->callee = std::move(callee);
+    pos_++;
+    a->args.push_back(parseUnary());
     return a;
   }
   if (check(TokenType::Minus) || check(TokenType::Bang) || check(TokenType::Tilde) ||

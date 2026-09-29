@@ -3699,8 +3699,22 @@ Type Semantic::checkCall(CallExpr* c) {
       // FFI v2: addr_of(x) — endereço do lvalue x como `ptr` (void*) para
       // interop com C/Vulkan (passar buffers/structs p/ extern). Aceita
       // variável local/global/parâmetro, campo e elemento de array.
+      // `&fn` (sintaxe do prefixo &) cai aqui com isAddrOfFunc: endereço
+      // do CÓDIGO, com ABI C — é o que uma FFI de callback espera.
       if (c->args.size() != 1)
         error(c->line, "addr_of() espera exatamente 1 argumento");
+      // `&fn`: o argumento nomeia uma função, não é lvalue
+      Expr* a0 = c->args[0].get();
+      if (a0->kind == ExprKind::Ident) {
+        std::string fname = static_cast<IdentExpr*>(a0)->name;
+        FunctionDecl* fd = findFuncByNameAnyArity(fname, a0->line);
+        if (fd) {
+          c->isAddrOfFunc = true;
+          c->addrOfTarget = fd;
+          c->exprType = Type::makeRawPtr(); // fnptr: 8 bytes, ABI C
+          return c->exprType;
+        }
+      }
       checkExpr(c->args[0].get());
       requireLvalue(c->args[0].get(), "'addr_of'");
       c->isAddrOf = true;
@@ -5729,6 +5743,24 @@ FunctionDecl* Semantic::findMethod(ClassInfo& ci, const std::string& name, size_
     if (bit != classes_.end()) return findMethod(bit->second, name, argc, line, explicitArgs);
   }
   return nullptr;
+}
+
+FunctionDecl* Semantic::findFuncByNameAnyArity(const std::string& name, int line) {
+  // `&fn` não passa aridade: o ponteiro é para a função inteira. Se houver
+  // overloads, é ambíguo — a aridade não pode desambiguar aqui.
+  std::vector<FunctionDecl*> cands;
+  for (auto& fi : functions_) {
+    auto* fn = fi.decl;
+    if (fn->name == name && !fn->isMethod) cands.push_back(fn);
+  }
+  std::vector<FunctionDecl*> vis;
+  for (auto* fn : cands)
+    if (visibleFrom(fn->moduleName, fn->filePath, fn->access)) vis.push_back(fn);
+  if (vis.empty()) return nullptr;
+  if (vis.size() > 1)
+    error(line, "'&" + name + "' é ambíguo (existe em" +
+                    std::to_string(vis.size()) + " overloads); use nome qualificado");
+  return vis[0];
 }
 
 FunctionDecl* Semantic::findFunction(const std::string& name, size_t argc, int line) {

@@ -74,6 +74,19 @@ extern "glfw3" int  glfwGetKeyScancode(int key);
 extern "glfw3" int  glfwGetMouseButton(ptr window, int button);
 extern "glfw3" int  glfwGetWindowAttrib(ptr window, int attrib);
 
+// --- callbacks ------------------------------------------------------------
+// Só são registráveis porque a linguagem tem `&fn` (fnptr com ABI C). Sem
+// ele, o GLFW não aceitaria callback e scroll/chars nunca chegavam ao HP-HL.
+// Assinaturas C puras — o C chama o código HP-HL direto.
+extern "glfw3" ptr glfwSetScrollCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetKeyCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetCharCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetCursorPosCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetMouseButtonCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetFramebufferSizeCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetWindowSizeCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetWindowFocusCallback(ptr window, ptr cb);
+
 // --- Vulkan --------------------------------------------------------------
 // Retorna a lista de extensões que a surface do GLFW exige do instance.
 // Chame com count=0 para descobrir o tamanho; de novo com um buffer.
