@@ -37,6 +37,13 @@ public int VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO() { return 43; }
 public int VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR() { return 1000001000; }
 public int VK_STRUCTURE_TYPE_PRESENT_INFO_KHR() { return 1000001001; }
 public int VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR() { return 1000009000; }
+// Superfícies das outras plataformas. Só a da plataforma atual é usada em
+// tempo de execução, mas todas precisam estar aqui para o
+// VkContextSurface montar a struct certa sem `if` por plataforma espalhado.
+public int VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR()  { return 1000009001; }
+public int VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR()   { return 1000009002; }
+public int VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR() { return 1000009003; }
+public int VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT() { return 1000217000; }
 
 // Buffer Usage Flags
 public int VK_BUFFER_USAGE_TRANSFER_SRC_BIT() { return 1; }

@@ -1,0 +1,42 @@
+module vulkan.VkSurfaceMetal;
+
+// ==========================================================================
+// Superfície Vulkan no macOS (VK_EXT_metal_surface).
+//
+// Ver VkSurfaceWin32 para POR QUE existe um módulo por plataforma: os
+// getters do GLFW só existem no .a do backend do seu SO.
+//
+// NÃO IMPLEMENTADO DE PROPÓSITO — e a diferença entre as plataformas é
+// exatamente esta:
+//
+// O macOS não tem "handle de janela" para a Vulkan. VK_EXT_metal_surface
+// pede o CAMetalLayer*, e o que o GLFW devolve (glfwGetCocoaWindow) é o
+// NSView*, que é só o CONTAINER. O layer sai de [view layer], e passar o
+// NSView* no lugar do layer não dá erro de compilação nem erro da Vulkan
+// numa primeira leitura: cria a surface, e a apresentação fica preta.
+//
+// Fazer [obj layer] é Objective-C, e o HP-HL não tem FFI para isso. Duas
+// saídas, ambas deixadas explícitas aqui em vez de um stub que parece
+// funcionar:
+//   1. um .mm no package (ou no shim) que faz
+//      `[view layer]` sob demanda e devolve o CAMetalLayer*
+//   2. VK_EXT_metal_surface via glfwMetalSurfaceContext (GLFW 3.4 expõe o
+//      CAMetalLayer pronto por essa via, em ObjC ainda)
+//
+// Qualquer uma delas entra AQUI, neste único ponto. As outras três
+// plataformas estão completas; só esta depende da ponte ObjC.
+//
+// Até lá, VkSurfaceCreateMetal devolve 0 (falha limpa e honesta) em vez de
+// criar uma surface que renderiza preto — que é o pior sintoma possível,
+// porque parece que funciona.
+// ==========================================================================
+
+import window.Glfw;
+import vulkan.VkMem;
+
+extern "glfw3" ptr glfwGetCocoaWindow(ptr window);
+
+public int VkSurfaceCreateMetal(ptr instance, ptr glfwWindow, ptr outSurface) {
+  // Ver o cabeçalho: falta a ponte Objective-C NSView -> CAMetalLayer.
+  return 0;
+}

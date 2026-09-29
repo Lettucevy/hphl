@@ -108,3 +108,27 @@ public int GLFW_PLATFORM_UNAVAILABLE() { return 0x00010002; }
 // win32_*.c compilam VAZIOS e nao ha backend nenhum). A funcao em si e'
 // incondicional no fonte do GLFW.
 extern "glfw3" ptr glfwGetWin32Window(ptr window);
+
+// --- handles nativos por plataforma --------------------------------------
+// A surface Vulkan precisa do par (display, handle) da plataforma em que a
+// janela esta. O GLFW e' quem tem essa informacao.
+//
+// ATENCAO — isto custa um dia se descoberta tarde: glfwGetX11Window,
+// glfwGetWaylandWindow e glfwGetCocoaWindow NAO sao multiplataforma dentro da
+// lib. Cada uma vive no arquivo do SEU backend (src/x11_window.c,
+// src/wayland_window.c, src/cocoa_window.m), compilado so com a macro
+// daquele SO. Numa libglfw3 so-Windows esses simbolos NAO EXISTEM no .a, e o
+// link falha com "undefined reference to glfwGetX11Window" — mesmo o codigo
+// nunca sendo executado nesse caminho.
+//
+// Por isso NAO sao declarados aqui. Cada plataforma tem seu proprio modulo
+// em vulkan (VkSurfaceWin32/X11/Wayland/Metal), que referencia so o getter
+// do seu SO. Um build de uma plataforma traz so o modulo dela.
+//
+// GLFW_PLATFORM_* — qual backend esta ativo nesta build. glfwGetPlatform já
+// era declarado acima (L17); aqui é só a tabela de valores.
+public int GLFW_PLATFORM_WIN32()   { return 0x00060001; }
+public int GLFW_PLATFORM_COCOA()   { return 0x00060002; }
+public int GLFW_PLATFORM_WAYLAND() { return 0x00060003; }
+public int GLFW_PLATFORM_X11()     { return 0x00060004; }
+public int GLFW_PLATFORM_NULL()    { return 0x00060005; }

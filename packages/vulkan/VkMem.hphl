@@ -63,6 +63,24 @@ public ptr VkAllocWin32SurfaceCI(ptr hinst, ptr hwnd) {
   return p;
 }
 
+// As três de Linux/macOS. Todas têm a mesma forma de VkSurfaceCreateInfoKHR
+// (sType, pNext, flags) e 48 bytes no total; o que muda é o par
+// (display, handle) que a plataforma exige no lugar do (hinst, hwnd).
+// group=0 é X11, 1 é Wayland, 2 é Metal.
+public ptr VkAllocPlatformSurfaceCI(int group, ptr display, ptr handle) {
+  int st = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR();
+  if (group == 1) st = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR();
+  if (group == 2) st = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT();
+  ptr p = mem_alloc(48);
+  mem_zero(p, 48);
+  mem_poke_i32(p, 0, st);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, 0);
+  mem_poke_ptr(p, 24, display);
+  mem_poke_ptr(p, 32, handle);
+  return p;
+}
+
 public ptr VkAllocDevQueueCI(int qfi, ptr pPriority) {
   ptr p = mem_alloc(40);
   mem_zero(p, 40);

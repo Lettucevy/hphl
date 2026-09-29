@@ -1,0 +1,40 @@
+module vulkan.VkSurfaceX11;
+
+// ==========================================================================
+// Superfície Vulkan no X11 (VK_KHR_xlib_surface).
+//
+// Ver VkSurfaceWin32 para POR QUE existe um módulo por plataforma: os
+// getters do GLFW só existem no .a do backend do seu SO, e referenciar o
+// getter de outra plataforma quebraria o link de qualquer programa.
+//
+// O Display* NÃO é um detalhe: a spec da VK_KHR_xlib_surface exige que seja
+// o mesmo display com que a janela X11 foi criada. Abrir uma segunda
+// conexão e usá-la cria uma surface que existe mas nunca apresenta — o
+// sintoma é "renderiza, mas a janela fica preta". Por isso pegamos o
+// display do próprio GLFW (glfwGetX11Display), que é quem abriu a janela.
+//
+// Este módulo só é linkável num build com backend X11. Num build Windows,
+// importar este módulo falha no link (e corretamente: ele não tem o que
+// usar).
+// ==========================================================================
+
+import window.Glfw;
+import vulkan.VkMem;
+
+// Só existem se a libglfw3 foi compilada com o backend X11.
+extern "glfw3" ptr glfwGetX11Window(ptr window);
+extern "glfw3" ptr glfwGetX11Display();
+
+public int VkSurfaceCreateX11(ptr instance, ptr glfwWindow, ptr outSurface) {
+  if (instance == null || glfwWindow == null) return 0;
+  ptr xid = glfwGetX11Window(glfwWindow);
+  // O XID 0 não é uma janela válida; o GLFW devolve 0 se não for X11.
+  if (xid == null || xid == (ptr)0) return 0;
+  ptr display = glfwGetX11Display();
+  if (display == null) return 0;
+  ptr ci = VkAllocPlatformSurfaceCI(0, display, xid);
+  int res = vkCreateXlibSurfaceKHR(instance, ci, null, outSurface);
+  mem_free(ci);
+  if (res != 0) return 0;
+  return 1;
+}

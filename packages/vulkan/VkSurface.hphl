@@ -1,0 +1,76 @@
+module vulkan.VkSurface;
+
+// ==========================================================================
+// Superfície Vulkan multiplataforma.
+//
+// A superfície não é "a Win32 com if": é a mesma VkSurfaceCreateInfoKHR com
+// o par (display, handle) que a PLATAFORMA ATUAL usa.
+//
+//   Windows  VK_KHR_win32_surface      (hInstance, HWND)
+//   X11      VK_KHR_xlib_surface       (Display*, Window/XID)
+//   Wayland  VK_KHR_wayland_surface    (wl_display*, wl_surface*)
+//   macOS    VK_EXT_metal_surface      (NSView* → CAMetalLayer)
+//
+// As extensões que a instância PRECISA vêm do GLFW, por
+// glfwGetRequiredInstanceExtensions. Pedir a lista errada é o erro clássico:
+// a instance cria, e a vkCreate<plataforma>SurfaceKHR falha com
+// VK_ERROR_EXTENSION_NOT_PRESENT — ou pior, a surface nasce e a
+// apresentação não funciona.
+//
+// Este módulo é o DISPATCHER: pergunta a plataforma ao GLFW e chama o
+// módulo daquela. A criação de cada uma mora em VkSurfaceWin32 /
+// VkSurfaceX11 / VkSurfaceWayland / VkSurfaceMetal — separados porque os
+// getters do GLFW de cada SO só existem no .a daquele backend (ver
+// VkSurfaceWin32 para o porquê completo).
+//
+// ESTE ARQUIVO NÃO REFERENCIA NENHUM GETTER DE PLATAFORMA. Essa é a razão
+// de ele existir separado: um único módulo com os quatro causaria "undefined
+// reference to glfwGetX11Window" no link de um build Windows, mesmo sem o
+// caminho X11 nunca ser executado.
+// ==========================================================================
+
+// Este arquivo NÃO referencia getter de plataforma nenhum, e não importa os
+// módulos de plataforma. Ele só PERGUNTA qual é a plataforma e qual
+// extensão ela exige. Quem CRIA a surface é o módulo daquele SO
+// (VkSurfaceWin32.CreateSurface, VkSurfaceX11.CreateSurface, ...), que o app
+// importa — um build por plataforma importa só o seu.
+//
+// A alternativa (um dispatcher que importa os quatro) soa melhor e não
+// funciona: ela arrastaria os quatro getters para o link de todo build,
+// e três deles não existem numa libglfw3 de SO único. Foi exatamente o erro
+// que o primeiro rascunho cometeu.
+import window.Glfw;
+
+// glfwGetPlatform e glfwGetRequiredInstanceExtensions já vêm por
+// window.Glfw; redeclarar com a mesma aridade é erro de compilador.
+
+// Grupos de struct (VkMem.VkAllocPlatformSurfaceCI)
+public int SURF_X11()     { return 0; }
+public int SURF_WAYLAND() { return 1; }
+public int SURF_METAL()   { return 2; }
+
+// Glosa de plataforma: qual SO o GLFW está usando, e que extensão de
+// surface a instância vai precisar. Sem tocar em getter nenhum — ler o
+// handle nativo é responsabilidade do módulo daquela plataforma.
+public int VkSurfacePlatform() {
+  return glfwGetPlatform();
+}
+
+// Extensões de instance que a superfície vai exigir, prontas para a struct
+// VkInstanceCreateInfo. O GLFW devolve a lista correta da plataforma atual
+// (VK_KHR_surface + a de surface específica); devolver 0 extensões e um
+// count negativo marca "ainda sem janela do GLFW", e o VkContext cai no
+// caminho legado com o handle nativo.
+public int VkSurfaceRequiredExtensions(ptr outArray, int maxCount, ptr outCount) {
+  int count = 0;
+  ptr list = glfwGetRequiredInstanceExtensions(addr_of(count));
+  if (outCount != null) mem_poke_i32(outCount, 0, count);
+  if (list == null || count <= 0) return 0;
+  if (outArray != null) {
+    int n = count < maxCount ? count : maxCount;
+    for (int i = 0; i < n; i++) {
+      mem_poke_ptr(outArray, i * 8, mem_peek_ptr(list, i * 8));
+    }
+  }
+  return count;
+}

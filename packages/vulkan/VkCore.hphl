@@ -24,6 +24,12 @@ extern "vulkan-1" int vkDeviceWaitIdle(ptr device);
 // Surface (WSI)
 extern "vulkan-1" int vkCreateWin32SurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
 extern "vulkan-1" int vkDestroySurfaceKHR(ptr instance, ptr surface, ptr pAllocator);
+// Uma entrada por plataforma. Só a da plataforma atual entra na lista de
+// extensões pedida ao instance, então carregar as quatro é inofensivo e
+// dispensa dlopen condicional por plataforma.
+extern "vulkan-1" int vkCreateXlibSurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+extern "vulkan-1" int vkCreateWaylandSurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+extern "vulkan-1" int vkCreateMetalSurfaceEXT(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
 
 // Swapchain
 extern "vulkan-1" int vkCreateSwapchainKHR(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSwapchain);
