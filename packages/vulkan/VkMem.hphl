@@ -243,6 +243,14 @@ public ptr VkAllocImageViewAspectCI(ptr image, int fmt, int aspect) {
 
 // VkImageCreateInfo 2D (sType 14)
 public ptr VkAllocImage2DCI(int fmt, int w, int h, int usage) {
+  return VkAllocImage2DCI2(fmt, w, h, usage, 0);
+}
+
+// Igual, com tiling parametrizado: 0 = OPTIMAL (default, com tiles de
+// memoria), 1 = LINEAR (rows contiguas). Usado no diagnostico do reticulo —
+// um clear que so grava 1/8 dos pixels num padrao de tile 8x8 e' assinatura
+// de tiling OPTIMAL, e forcar LINEAR deve resolver.
+public ptr VkAllocImage2DCI2(int fmt, int w, int h, int usage, int tiling) {
   ptr p = mem_alloc(88);
   mem_zero(p, 88);
   mem_poke_i32(p, 0, 14);
@@ -256,7 +264,7 @@ public ptr VkAllocImage2DCI(int fmt, int w, int h, int usage) {
   mem_poke_u32(p, 40, 1);
   mem_poke_u32(p, 44, 1);
   mem_poke_u32(p, 48, 1);
-  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 52, tiling);
   mem_poke_u32(p, 56, usage);
   mem_poke_u32(p, 60, 0);
   mem_poke_u32(p, 64, 0);
