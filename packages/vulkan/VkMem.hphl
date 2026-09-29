@@ -37,9 +37,15 @@ public ptr VkAllocInstCILayers(ptr appInfo, int extCount, ptr ppExt, int layerCo
   mem_zero(p, 64);
   mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO());
   mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, layerCount);
+  // flags@16 = 0. Antes aqui ia layerCount, e 1 = ENUMERATE_PORTABILITY_BIT_KHR
+  // sem VK_KHR_portability_enumeration — a validation layer apontava
+  // VUID-VkInstanceCreateInfo-flags-06559.
+  mem_poke_u32(p, 16, 0);
   mem_poke_ptr(p, 24, appInfo);
-  mem_poke_u32(p, 32, 0);
+  // enabledLayerCount@32 e enabledLayerNames@40: e' AQUI que a layer entra.
+  // Antes ficavam 0/null, entao a layer nunca era habilitada pela struct e so
+  // funcionava com VK_INSTANCE_LAYERS na env var.
+  mem_poke_u32(p, 32, layerCount);
   mem_poke_ptr(p, 40, ppLayers);
   mem_poke_u32(p, 48, extCount);
   mem_poke_ptr(p, 56, ppExt);
