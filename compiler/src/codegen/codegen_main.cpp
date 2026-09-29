@@ -208,9 +208,43 @@ void Codegen::genFunction(FunctionDecl* fn) {
     emitText("subq $32, %rsp");
     emitRuntimeCall("hphl_panic");
     emitText(okLbl + ":");
-    if (!classInitText_.str().empty()) {
-      emitText(classInitText_.str());
+  if (!classInitText_.str().empty()) {
+    emitText(classInitText_.str());
+  }
+  // Inicializadores de global que exigem RUNTIME.
+  //
+  // O genGlobal só sabe emitir literal constante no .data; qualquer outra
+  // coisa caía no `default: .quad 0` e o inicializador nunca rodava.
+  // `public K gk = new K();` deixava gk nulo (NullReferenceError ao
+  // ler, honesto mas errado) e `public list<int> gl;` deixava gl nulo
+  // (ACCESS VIOLATION no primeiro Length, porque o global é um ponteiro
+  // para HphlList e não havia init). Aqui ambos são materializados antes
+  // do Main.
+  if (entry) {
+    // Roots ANTES da init: registrar o slot e registrar o valor sao coisas
+    // diferentes, e so o slot precisa existir antes. Se a init alocar (e
+    // `new` aloca), o GC durante a init ja precisa enxergar o global.
+    emitGlobalRefRoots();
+    emitGlobalInitRuntime();
+    // M32: main global e list/map de init no caminho AST tambem.
+    for (auto* g : sem_.globals()) {
+      if (g->storage == StoragePolicy::ThreadLocal) continue;
+      if (g->type.kind == Type::Kind::Array) continue;
+      std::string lbl = ".Lg_" + g->name;
+      if (g->type.kind == Type::Kind::List) {
+        emitRuntimeCall("hphl_list_new");
+        emitText("movq %rax, " + lbl + "(%rip)");
+      } else if (g->type.kind == Type::Kind::Map) {
+        int tag = 0;
+        if (g->type.elem && g->type.elem->kind == Type::Kind::String) tag = 1;
+        else if (g->type.elem && g->type.elem->kind == Type::Kind::Bool) tag = 2;
+        else if (g->type.elem && g->type.elem->kind == Type::Kind::Char) tag = 3;
+        emitText("movq $" + std::to_string(tag) + ", %rcx");
+        emitRuntimeCall("hphl_map_new");
+        emitText("movq %rax, " + lbl + "(%rip)");
+      }
     }
+  }
   }
   // M17 Fase 1: registra heapSlots como roots para GC tracing
   // M29 FIX: batch via hphl_gc_register_slots (endereços via %rbp+off).
@@ -480,7 +514,251 @@ void Codegen::markListEscape(const Expr* e) {
   }
 }
 
+// M32: um tipo pode conter referencia a memoria de heap?
+//
+// Se sim, o global tem de ser root do GC. Antes so `string` e array de
+// string eram roots (emitGlobalStringRoots), o que significava que um
+// global de classe, list, map, tuple ou struct NAO era rastreado: o GC
+// podia coletar o objeto e o global virava dangling. Isso era inofensivo
+// enquanto global so podia ser constante de link-time, mas a passagem de
+// init de runtime (emitGlobalInitRuntime) permite `public K gk = new K();`,
+// que precisa deste tratamento ou quebra no primeiro GC.
+bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
+  if (depth > 8) return true; // ciclo: assumir que referencia
+  switch (t.kind) {
+  case Type::Kind::String:
+  case Type::Kind::Class:   // instancia E struct (struct e Class + flag)
+  case Type::Kind::List:
+  case Type::Kind::Map:
+  case Type::Kind::Channel:
+  case Type::Kind::Task:
+  case Type::Kind::Func:
+    return true;
+  case Type::Kind::Array:
+    return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+  case Type::Kind::Tuple:
+    for (const auto& el : t.tupleElems)
+      if (typeMayHoldRef(el, depth + 1)) return true;
+    return false;
+  case Type::Kind::Option:
+  case Type::Kind::Result:
+    return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+  default:
+    return false; // Int/UInt/Float/Bool/Char/Enum/Void/Ptr/escalares
+  }
+}
+
+// M32: o inicializador resolve em tempo de link?
+//
+// Espelha EXATAMENTE os casos que genGlobal sabe emitir no .data. Se
+// eu tratar como constante algo que genGlobal nao emite, o .data fica
+// errado; se eu tratar como runtime algo que genGlobal ja emitiu, o
+// valor estatico e sobrescrito sem necessidade (inofensivo, por isso o
+// default e conservador e nao o inverso).
+bool Codegen::isConstGlobalInit(const Expr* e) const {
+  if (!e) return true;
+  switch (e->kind) {
+  case ExprKind::IntLit:
+  case ExprKind::CharLit:
+  case ExprKind::BoolLit:
+  case ExprKind::FloatLit:
+  case ExprKind::StringLit:
+  case ExprKind::ArrayLit:
+    return true;
+  case ExprKind::Member: {
+    auto* me = static_cast<const MemberExpr*>(e);
+    return me->isEnumConst || me->isArrayLength;
+  }
+  case ExprKind::Unary: {
+    auto* ue = static_cast<const UnaryExpr*>(e);
+    return (ue->op == UnOp::Neg || ue->op == UnOp::BitNot) &&
+           ue->operand->kind == ExprKind::IntLit;
+  }
+  default:
+    return false;
+  }
+}
+
+// M32: bloco de struct global, com campos struct aninhados materializados.
+//
+// `emitStructBlock` no genGlobal resolvia o caso de UM nivel: o global
+// apontava para um `.zero <size>` estatico. Mas se o struct tem um campo
+// que e outro struct, esse `.zero` deixava o ponteiro aninhado NULO, e
+// `gq.inner.x = 1.0` desreferenciava NULL — o mesmo segfault cru do
+// nivel externo, agora um nivel abaixo.
+//
+// Aqui eu emito o bloco campo a campo, respeitando o offset exato de cada
+// campo, e para cada campo struct emisso o bloco filho com um `.quad`
+// apontando para ele. Recursao resolve qualquer profundidade sem custo em
+// runtime. Gap entre campos e preenchido com `.zero`.
+void Codegen::emitStructBlock(const std::string& blkLbl, const std::string& typeName,
+                              int depth, std::string& out) {
+  auto it = sem_.classes().find(typeName);
+  if (it == sem_.classes().end()) {
+    out += blkLbl + ": .zero " + std::to_string(classSize(typeName)) + "\n";
+    return;
+  }
+  const ClassInfo& ci = it->second;
+
+  // Campos da base primeiro (offset menor), depois os proprios, por offset.
+  // Guardamos (offset, tipo, nome) porque o nome e preciso para dar um label
+  // unico ao bloco filho.
+  struct Fld { int off; const Type* type; std::string name; };
+  std::vector<Fld> fields;
+  std::string base = ci.base;
+  std::vector<std::string> baseChain;
+  while (!base.empty()) {
+    auto bit = sem_.classes().find(base);
+    if (bit == sem_.classes().end()) break;
+    baseChain.push_back(base);
+    base = bit->second.base;
+  }
+  auto addFields = [&](const ClassInfo& c) {
+    for (const auto& [fname, fmeta] : c.fields)
+      fields.push_back({fmeta.second, &fmeta.first, fname});
+  };
+  for (auto rit = baseChain.rbegin(); rit != baseChain.rend(); ++rit)
+    addFields(sem_.classes().at(*rit));
+  addFields(ci);
+  std::stable_sort(fields.begin(), fields.end(),
+                   [](const Fld& a, const Fld& b) { return a.off < b.off; });
+
+  // Campos duplicados: a base e a derivada podem declarar o MESMO nome. O
+  // `checkNew`/layout da linguagem trata a redeclaracao como layout do
+  // derivado, mas `classes_` mantem a tabela da base tambem, e sem esta
+  // deduplicacao o mesmo campo era emitido duas vezes — o codigo gerava
+  // `.quad` a mais do que o tamanho do bloco, e o layout do codegen
+  // deixava de bater com `classSize`. Deduplica por offset, mantendo o
+  // ultimo (derivado tem precedencia sobre a base, como no layout).
+  fields.erase(std::unique(fields.begin(), fields.end(),
+                           [](const Fld& a, const Fld& b) { return a.off == b.off; }),
+               fields.end());
+  // `std::unique` remove o PRIMEIRO de cada par duplicado, e como
+  // `addFields` percorre base-depois-derivada, quem sobra e a entrada da
+  // classe derivada — que e a que manda no layout. A ordem esta estavel
+  // por causa do stable_sort, entao isso e deterministico.
+
+  int size = ci.size;
+  int cur = 0;
+  // O bloco pai precisa sair CONTIGUO. Se eu emitisse o bloco filho na
+  // hora (emitStructBlock recursivo), os bytes do filho seriam
+  // intercalados no meio dos campos do pai e o layout do codegen deixaria
+  // de bater com `classSize` — o pai ficaria maior que o espaco reservado,
+  // e um campo posterior acabaria lido do offset errado. Foi exatamente o
+  // que aconteceu na primeira tentativa: `inner` aparecia no offset 24 em
+  // vez de 8, e o acesso crashava.
+  //
+  // Entao: pai no buffer local (so ponteiros de 8 bytes, sempre), filhos
+  // num buffer separado, e no fim parent + filhos. Os blocos ficam
+  // sequenciais no .data em vez de aninhados, o que nao importa: so o
+  // ponteiro importa.
+  // `data_` e um std::ostringstream membro. Nao da para trocar o rdbuf dele
+  // de forma utilizavel (exigiria mutable e um stream de entrada), entao em
+  // vez de redirecionar eu escrevo direto em strings e concateno no fim —
+  // `emitData` aqui e uma concatexacao simples.
+  std::string parentAsm, childAsm;
+  for (const Fld& f : fields) {
+    if (f.off < cur) continue; // campo sobreposto: ignora
+    if (f.off > cur) {
+      parentAsm += "  .zero " + std::to_string(f.off - cur) + "\n";
+      cur = f.off;
+    }
+    if (isStructType(*f.type) && depth < 16) {
+      // filho: capturado no buffer separado, aqui so o ponteiro
+      emitStructBlock(blkLbl + "_" + f.name, f.type->name, depth + 1, childAsm);
+      parentAsm += "  .quad " + blkLbl + "_" + f.name + "\n";
+    } else {
+      parentAsm += "  .quad 0\n";
+    }
+    cur += 8;
+  }
+  // O campo struct aninhado e um PONTEIRO de 8 bytes; o bloco filho ocupa o
+  // proprio espaco em `childAsm`. Por isso `cur` anda sempre 8, e o resto do
+  // tamanho do struct e padding.
+  if (cur < size) parentAsm += "  .zero " + std::to_string(size - cur) + "\n";
+  out += blkLbl + ":\n";
+  out += parentAsm;
+  out += childAsm;
+}
+
+// M32: inicializadores de global que exigem RUNTIME.
+//
+// O genGlobal resolve constantes de link-time no .data. Tudo que nao e
+// constante caia em `default: .quad 0` e o inicializador NUNCA rodava —
+// sem aviso, sem erro de compilacao. Dois casos:
+//
+//   public K gk = new K();   -> gk nulo; NullReferenceError ao ler
+//   public list<int> gl;     -> gl nulo; o global e um ponteiro para
+//                                HphlList, entao `gl.Length` desreferencia
+//                                NULL e o processo morre com ACCESS
+//                                VIOLATION, sem nem passar pelo check
+//                                de nulo que a leitura de classe tem.
+//
+// Emite aqui, no prologue do Main, a avaliacao de cada inicializador que
+// precisa de runtime. E o mesmo ponto onde classInitText_ ja roda, entao
+// construtor de classe e init de global veem na ordem certa: as classes
+// precisam dos descritores registrados antes de `new K()`.
+//
+// Globais list/map sem inicializador sao materializados no chamador
+// (o loop ao lado deste), pelo mesmo motivo: `.quad 0` deixaria o ponteiro
+// nulo e `gl.Length` desreferenciaria NULL.
+void Codegen::emitGlobalInitRuntime() {
+  for (auto* g : sem_.globals()) {
+    if (g->storage == StoragePolicy::ThreadLocal) continue;
+    if (g->type.kind == Type::Kind::Array) continue; // .zero no .data
+    if (!g->init) continue;                          // list/map no chamador
+    if (isConstGlobalInit(g->init.get())) continue;  // ja esta no .data
+    genExpr(g->init.get());
+    std::string lbl = ".Lg_" + g->name;
+    if (isFloatType(g->type))
+      emitText("movsd %xmm0, " + lbl + "(%rip)");
+    else
+      emitText("movq %rax, " + lbl + "(%rip)");
+  }
+}
+
+// M32: roots do GC para todo global que pode conter referencia.
+//
+// emitGlobalStringRoots (M31) so cobria `string` e array de string.
+// Qualquer outro global com referencia — classe, list, map, tuple, struct —
+// nao era rastreado, e o GC podia coletar o objeto deixando o global
+// dangling. Era inofensivo enquanto global so aceitasse constante de
+// link-time, mas a passagem de init de runtime permite `new K()` como
+// global, e ai isso passa a ser um UAF.
+//
+// hphl_gc_add_roots_batch recebe ENDERECOS absolutos, entao a tabela e
+// Montada com `leaq` de cada label — uma unica chamada, como o M31 ja
+// fazia.
+void Codegen::emitGlobalRefRoots() {
+  struct Item { std::string lbl; int count; };
+  std::vector<Item> items;
+  for (auto* g : sem_.globals()) {
+    if (g->storage == StoragePolicy::ThreadLocal) continue;
+    std::string lbl = ".Lg_" + g->name;
+    if (!typeMayHoldRef(g->type)) continue;
+    if (g->type.kind == Type::Kind::Array && g->type.elem &&
+        g->type.arraySize > 0 && g->type.arraySize <= 1000000) {
+      // array inline: um root por elemento
+      items.push_back({lbl, g->type.arraySize});
+    } else {
+      items.push_back({lbl, 1});
+    }
+  }
+  if (items.empty()) return;
+  int total = 0;
+  for (auto& it : items) total += it.count;
+  std::string tbl = ".LgcRefRoots_" + std::to_string(labelCounter_++);
+  emitData(tbl + ":");
+  for (auto& it : items)
+    for (int i = 0; i < it.count; i++)
+      emitData("  .quad " + it.lbl + "+" + std::to_string(8 * i));
+  emitText("leaq " + tbl + "(%rip), %rcx");
+  emitText("movq $" + std::to_string(total) + ", %rdx");
+  emitRuntimeCall("hphl_gc_add_roots_batch");
+}
+
 void Codegen::genGlobal(VarDecl* v) {
+
   std::string lbl = ".Lg_" + v->name;
   if (v->storage == StoragePolicy::ThreadLocal) return; // sem slot em .data
   // M20-A 4.4: registrar global no debug metadata
@@ -496,7 +774,9 @@ void Codegen::genGlobal(VarDecl* v) {
       // Materializa o bloco em .data (endereço resolvido na linkagem, sem
       // init em runtime) e o global aponta para ele.
       std::string blk = lbl + "_blk";
-      emitData(blk + ": .zero " + std::to_string(classSize(v->type.name)));
+      std::string blkAsm;
+      emitStructBlock(blk, v->type.name, 0, blkAsm);
+      emitData(blkAsm);
       emitData(lbl + ": .quad " + blk);
     } else {
       emitData(lbl + ": .quad 0");

@@ -329,6 +329,9 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   }
   // M_RV1 A5: inicializa globais list/map no Main (caminho HIR).
   if (fn->isEntryPoint) {
+    // Roots ANTES da init: `new` aloca, e o GC durante a init precisa
+    // enxergar o global que esta sendo preenchido.
+    emitGlobalRefRoots();
     for (auto* g : sem_.globals()) {
       if (g->storage == StoragePolicy::ThreadLocal) continue;
       std::string lbl = ".Lg_" + g->name;
@@ -345,8 +348,20 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
         emitText("movq %rax, " + lbl + "(%rip)");
       }
     }
-    // M31: globals string (escalar + arrays) como roots permanentes do GC.
-    emitGlobalStringRoots();
+    // M32: inicializador de global que exige runtime (`new K()`, etc).
+    // Sem isso o genGlobal caia em `.quad 0` e o inicializador nunca rodava.
+    for (auto* g : sem_.globals()) {
+      if (g->storage == StoragePolicy::ThreadLocal) continue;
+      if (!g->init) continue;
+      if (g->type.kind == Type::Kind::Array) continue;
+      if (isConstGlobalInit(g->init.get())) continue;
+      genExpr(g->init.get());
+      std::string lbl = ".Lg_" + g->name;
+      if (isFloatType(g->type))
+        emitText("movsd %xmm0, " + lbl + "(%rip)");
+      else
+        emitText("movq %rax, " + lbl + "(%rip)");
+    }
   }
   text_ << bodyAsm;
 

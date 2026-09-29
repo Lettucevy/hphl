@@ -368,6 +368,7 @@ private:
   // M31: registra globals string (escalar + arrays) como roots permanentes
   // do GC no Main (strings são GC-gerenciadas; .bss é invisível ao mark).
   void emitGlobalStringRoots();
+  void emitGlobalRefRoots();
   void genMatch(MatchExpr* m);
   // casamento recursivo de padr├╡es do match: emite compares/binds do padr├úo `p`
   // contra o sujeito cujo VALOR (8 bytes: escalar, ponteiro de c├⌐lula/struct/
@@ -387,6 +388,16 @@ private:
   void genCond(Expr* e, const std::string& falseLabel);
   void genCondTrue(Expr* e, const std::string& trueLabel);
   void genGlobal(VarDecl* v);
+  // M32: inicializadores de global que exigem runtime (new, list, etc).
+  void emitGlobalInitRuntime();
+  // M32: tipo pode conter referencia a heap? (decide se o global e root do GC)
+  bool typeMayHoldRef(const Type& t, int depth = 0) const;
+  // M32: o inicializador do global e constante de link-time? (ja vai no .data)
+  bool isConstGlobalInit(const Expr* e) const;
+  // M32: emite o bloco de um struct global, com campos struct aninhados ja
+  // apontando para seus proprios blocos (recursivo, custo zero em runtime).
+  void emitStructBlock(const std::string& blkLbl, const std::string& typeName,
+                       int depth, std::string& out);
   std::string internString(const std::string& value);
 
   void genCallMalloc(long long size);

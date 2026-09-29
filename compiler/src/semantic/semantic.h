@@ -112,6 +112,10 @@ private:
   std::map<std::string, EnumDecl*> enums_;
   std::vector<FunctionInfo> functions_;
   std::vector<VarDecl*> globals_;
+  // M32: globais com inicializador, checados depois do layout de classes
+  // (ver registerDeclarations): antes disso, `ci.ctors` estava vazio e
+  // `new K(args)` em global era recusado por engano.
+  std::vector<VarDecl*> globalsPendingInit_;
   std::vector<std::string> externLibs_; // FFI: libs acumuladas de `extern "lib"`
 
   // --- módulos e visibilidade ---

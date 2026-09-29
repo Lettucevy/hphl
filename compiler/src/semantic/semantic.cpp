@@ -927,20 +927,14 @@ void Semantic::registerDeclarations() {
       topScope().policies[v->name] = v->storage;
       topScope().isConst[v->name] = v->isConst;
       globals_.push_back(v);
-      if (v->init) {
-        checkExpr(v->init.get());
-        if (v->isConst && v->type.isInteger()) {
-          std::map<std::string, long long> ctEnv;
-          auto ctVal = evalCtExpr(v->init.get(), ctEnv, nullptr, 0);
-          if (ctVal) {
-            auto lit = std::make_unique<IntLitExpr>();
-            lit->line = v->init->line;
-            lit->exprType = v->type;
-            lit->value = *ctVal;
-            v->init = std::move(lit);
-          }
-        }
-      }
+      // M32: a checagem do inicializador de global NAO pode acontecer aqui.
+      // Este loop de declaracoes roda antes do layout de classes (L947+),
+      // que e quem popula `ci.ctors`. Então `public K gk = new K(11);` era
+      // rejeitado com "'K' não possui construtor com argumentos" — a tabela
+      // de ctors ainda estava vazia. O mesmo `new K(11)` dentro de uma
+      // função passava, o que fazia o bug parecer dependente do contexto.
+      // Adiado para depois do layout (final de registerDeclarations).
+      if (v->init) globalsPendingInit_.push_back(v);
     }
   }
   // layout das classes (campos + base já podem ser resolvidos com tudo registrado)
@@ -1262,6 +1256,26 @@ void Semantic::registerDeclarations() {
         error(en->line, "'derive Comparable' exige enum de valores simples");
     }
     en->payloadBytes = maxBytes;
+  }
+  // M32: inicializadores de global, agora que `ci.ctors` esta populado
+  // (o layout de classes acima e quem preenche). Ver o comentário no
+  // registro do global para a ordem original.
+  for (auto* v : globalsPendingInit_) {
+    curModule_ = v->moduleName;
+    curFile_ = v->filePath;
+    if (!v->init) continue;
+    checkExpr(v->init.get());
+    if (v->isConst && v->type.isInteger()) {
+      std::map<std::string, long long> ctEnv;
+      auto ctVal = evalCtExpr(v->init.get(), ctEnv, nullptr, 0);
+      if (ctVal) {
+        auto lit = std::make_unique<IntLitExpr>();
+        lit->line = v->init->line;
+        lit->exprType = v->type;
+        lit->value = *ctVal;
+        v->init = std::move(lit);
+      }
+    }
   }
 }
 

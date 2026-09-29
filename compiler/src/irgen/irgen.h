@@ -181,6 +181,14 @@ private:
   // declara o slot E emite o `alloca` no PRÓLOGO (bloco de entrada da função)
   // — nunca no ponto de declaração (loops: stack cresce por iteração)
   std::string emitAllocaSlot(const std::string& name, const Type& type);
+  // M32: bloco de struct global com campos struct aninhados materializados
+  std::string emitStructBlockIr(const std::string& blkName, const std::string& typeName,
+                                int depth);
+  // M32: (bloco filho, offset do campo no bloco pai) — gravados no prologue
+  // do main, porque `ptr` nao pode ser elemento de um `[N x i8]`.
+  std::vector<std::pair<std::string, long long>> globalStructFieldPatches_;
+  // M32: tamanho de cada bloco de struct global emitido, para o GEP do store
+  std::map<std::string, long long> structBlockSizes_;
   std::string emitAllocaBytes(size_t bytes);
   // slot para ESCRITA: devolve o slot corrente (parâmetros com slot de spill do
   // prólogo entram aqui; idêntico ao findLocalSlot — mantido para documentar

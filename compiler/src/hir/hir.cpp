@@ -273,6 +273,83 @@ private:
     }
   }
 
+  // M32: emite a inicializacao de runtime dos globais como atribuicoes no
+  // inicio do Main.
+  //
+  // `list`/`map` sem inicializador viram `new list<T>()` / `new map<..>()`,
+  // e um inicializador que nao e constante de link-time (`new K(...)`,
+  // `1 + 2`, ...) e avaliado aqui. O que ja e constante (literal, enum
+  // const, `arr.Length`, negacao de literal, array literal) fica no .data
+  // e e ignorado aqui — reatribuir seria correto mas nao necessario.
+  void emitGlobalInitInto(std::vector<std::unique_ptr<HirStmt>>* body) {
+    for (auto* g : sem_.globals()) {
+      if (g->storage == StoragePolicy::ThreadLocal) continue;
+      if (g->type.kind == Type::Kind::Array) continue; // .zero no .data
+      std::unique_ptr<HirExpr> value;
+      if (!g->init) {
+        // list sem init: materializa a colecao. Monta um `NewExpr` da AST e
+        // passa pelo lowerExpr de sempre, em vez de montar o HIR na mao:
+        // `HirNew` nao carrega o elemento da list, e o caminho do lowering
+        // ja sabe preencher isso.
+        //
+        // map NAO tem `new map<T>()` na linguagem — nao existe no HIR. Por
+        // isso a map global nao e inicializada aqui: os dois backends ja
+        // fazem `hphl_map_new` direto no prologue do main (ver
+        // Codegen::genFunction e o irgen). Se eu montasse um `NewExpr`
+        // artificial, o lowering cairia em `isList` falso e className
+        // "map" nao registrada, e o compilador morria com
+        // std::out_of_range("map::at") dentro do proprio hphlc.
+        if (g->type.kind != Type::Kind::List) continue;
+        auto ne = std::make_unique<NewExpr>();
+        ne->line = g->line;
+        ne->exprType = g->type;
+        ne->isList = true;
+        ne->genericArgs.push_back(g->type.elem ? *g->type.elem : Type::makeInt(64));
+        ne->resolved = true; // ja passou pelo checkNew; nao rechecar
+        value = lowerExpr(ne.get());
+      } else {
+        if (isConstGlobalInitExpr(g->init.get())) continue; // ja no .data
+        value = lowerExpr(g->init.get());
+      }
+      auto target = std::make_unique<HirVar>();
+      target->name = g->name;
+      target->type = g->type;
+      target->isGlobal = true;
+      target->label = ".Lg_" + g->name;
+      target->atomic = g->atomic;
+      auto as = hAssign(std::move(target), std::move(value), g->type);
+      auto st = hExpr(std::move(as));
+      static_cast<HirExprStmt*>(st.get())->line = g->line;
+      body->push_back(std::move(st));
+    }
+  }
+
+  // M32: o inicializador resolve em tempo de link? Espelha os casos que os
+  // backends sabem emitir no .data, para nao reavaliar o que ja e estatico.
+  static bool isConstGlobalInitExpr(const Expr* e) {
+    if (!e) return true;
+    switch (e->kind) {
+    case ExprKind::IntLit:
+    case ExprKind::CharLit:
+    case ExprKind::BoolLit:
+    case ExprKind::FloatLit:
+    case ExprKind::StringLit:
+    case ExprKind::ArrayLit:
+      return true;
+    case ExprKind::Member: {
+      auto* me = static_cast<const MemberExpr*>(e);
+      return me->isEnumConst || me->isArrayLength;
+    }
+    case ExprKind::Unary: {
+      auto* ue = static_cast<const UnaryExpr*>(e);
+      return (ue->op == UnOp::Neg || ue->op == UnOp::BitNot) &&
+             ue->operand->kind == ExprKind::IntLit;
+    }
+    default:
+      return false;
+    }
+  }
+
   void lowerFunction(FunctionDecl* fn) {
     if (lowered_.count(fn)) return;
     lowered_.insert(fn);
@@ -294,6 +371,19 @@ private:
     temp_ = 0;
     loopDepth_ = 0;
     switchStack_.clear();
+    // M32: inicializacao de global no Main, no nivel do HIR.
+    //
+    // Este e o ponto certo para gerar isso: tanto o x64 (que consome HIR)
+    // quanto o irgen/llvm passam a receber a inicializacao sem duplicar
+    // codigo. Antes, cada backend resolvia por conta propria — e o llvm
+    // nao resolvia: `public K gk = new K();` e `public list<int> gl;`
+    // ficavam com o global NULO e quebravam com NullReferenceError, porque
+    // so constantes de link-time eram emitidas no global.
+    //
+    // As referencias a globais viram `HirVar` com `isGlobalRef` +
+    // `resolvedGlobal`, que e exatamente o que o codegen ja sabe resolver
+    // para leitura/escrita normal de global.
+    if (fn->isEntryPoint) emitGlobalInitInto(&bodyList);
     // A4: preconditions primeiro (out_ ativo p/ temps de desugar)
     for (auto& r : fn->requires) {
       auto a = std::make_unique<HirAssert>();

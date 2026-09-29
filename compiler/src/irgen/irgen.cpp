@@ -543,11 +543,12 @@ std::string Irgen::generate() {
       // Struct = pointer para bloco. Sem init, `zeroinitializer` deixava
       // o global nulo e escrever em campo dereferenciava NULL (segfault
       // cru). Materializa o bloco e aponta o global para ele.
-      auto it = sem_.classes().find(g->type.name);
-      long long sz = (it != sem_.classes().end()) ? it->second.size : 8;
-      if (sz <= 0) sz = 8;
-      out_ << "@.Lgblk_" << g->name << " = global [" << sz
-           << " x i8] zeroinitializer\n";
+      //
+      // M32: o bloco tambem materializa os campos struct ANINHADOS (um
+      // global separado por nivel, o campo guarda o ponteiro no offset do
+      // layout). Sem isso `gq.inner.a = 5` lia NULL e quebrava com
+      // NullReferenceError no llvm, mesmo com o x64 ja verde.
+      out_ << emitStructBlockIr("@.Lgblk_" + g->name, g->type.name, 0);
       out_ << gname << " = global ptr @.Lgblk_" << g->name << "\n";
     } else {
       std::string initVal = "zeroinitializer";
@@ -555,9 +556,53 @@ std::string Irgen::generate() {
         if (auto* il = dynamic_cast<IntLitExpr*>(g->init.get()))
           initVal = std::to_string(il->value);
         else if (auto* bl = dynamic_cast<BoolLitExpr*>(g->init.get()))
-          initVal = bl->value ? "true" : "false";
+          // bool em HP-HL e i8 (0/1), nao i1. Emitir `true` produzia
+          // "constant expression type mismatch: got type 'i1' but expected
+          // 'i8'" e derrubava o build do llvm inteiro por causa de um
+          // `public bool gb = true;`.
+          initVal = bl->value ? "1" : "0";
+        else if (auto* cl = dynamic_cast<CharLitExpr*>(g->init.get()))
+          // Sem isto, `public char gc = 'z';` ficava com o zeroinitializer e
+          // lia 0 — o x64 resolvia, o llvm nao. Divergencia silenciosa
+          // entre backends.
+          initVal = std::to_string(static_cast<long long>(cl->value));
         else if (auto* fl = dynamic_cast<FloatLitExpr*>(g->init.get()))
           initVal = std::to_string(fl->value);
+        else if (auto* sl = dynamic_cast<StringLitExpr*>(g->init.get())) {
+          // string global e `ptr` para um literal no .rdata; sem isto ficava
+          // nulo e a comparacao com o literal falhava (o x64 resolvia via
+          // internString, o llvm nao).
+          std::string lit = sl->value;
+          auto sit = stringLiterals_.find(lit);
+          if (sit == stringLiterals_.end()) {
+            // mesmo escape de genHirStringLit, para nao divergir
+            std::string escaped;
+            for (char ch : lit) {
+              switch (ch) {
+              case '\n': escaped += "\\0a"; break;
+              case '\r': escaped += "\\0d"; break;
+              case '\t': escaped += "\\09"; break;
+              case '\"': escaped += "\\22"; break;
+              case '\\': escaped += "\\\\"; break;
+              default:
+                if ((unsigned char)ch < 0x20 || (unsigned char)ch >= 0x7f) {
+                  char buf[5];
+                  snprintf(buf, sizeof(buf), "\\%02x", (unsigned char)ch);
+                  escaped += buf;
+                } else {
+                  escaped += ch;
+                }
+              }
+            }
+            std::string gname2 = "@.Lgstr_" + g->name;
+            stringLiterals_[lit] = gname2 + " = private unnamed_addr constant [" +
+                                   std::to_string(lit.size() + 1) + " x i8] c\"" +
+                                   escaped + "\\00\"";
+            sit = stringLiterals_.find(lit);
+          }
+          std::string label = sit->second.substr(0, sit->second.find(' '));
+          initVal = "bitcast (ptr " + label + " to ptr)";
+        }
       }
       out_ << gname << " = global " << llvmType(g->type) << " " << initVal << "\n";
     }
@@ -5595,7 +5640,68 @@ void Irgen::emitClassDescInit(std::ostringstream& out) {
       arg = g;
     }
     out << "  %cds" << cid << " = call i32 @hphl_set_class_desc(i32 " << sz
-        << ", i32 " << nbytes << ", ptr " << arg << ")\n";
+         << ", i32 " << nbytes << ", ptr " << arg << ")\n";
+  }
+  // M32: ponteiros dos campos struct aninhados dos globais.
+  //
+  // O bloco do struct global e `[N x i8] zeroinitializer`, e `ptr` nao pode
+  // ser elemento de um array de i8. Como o codigo le o campo com
+  // `getelementptr inbounds i8, ptr <bloco>, i64 <offset>` seguido de
+  // `load ptr`, o ponteiro do filho precisa estar nos 8 bytes daquele
+  // offset — entao o store acontece aqui, no prologue do main, antes de
+  // qualquer acesso. Sem isso `gq.inner.a = 5` lia NULL.
+  for (const auto& [childBlk, off] : globalStructFieldPatches_) {
+    // descobre o tamanho do bloco pai a partir do proprio label do filho
+    std::string parentBlk = childBlk;
+    size_t us = childBlk.rfind('_');
+    if (us != std::string::npos) parentBlk = childBlk.substr(0, us);
+    long long nbytes = 8;
+    {
+      // o pai foi emitido antes do filho; procura o tamanho na tabela de
+      // blocos ja gerada
+      auto pit = structBlockSizes_.find(parentBlk);
+      if (pit != structBlockSizes_.end()) nbytes = pit->second;
+    }
+    // M32: a inicializacao de runtime dos globais nao e feita aqui. Ela e
+    // emitida no lowering HIR (emitGlobalInitInto, hir.cpp) como atribuicoes
+    // no inicio do Main, entao chega ate aqui como HIR normal. Fazer
+    // tambem no irgen duplicaria a avaliacao — e `new K(...)` no prologue
+    // do main precisa happen depois dos descritores de classe, que so
+    // existem depois do `ensureClassDescs`.
+
+    // M32: `map` global sem init. O HIR nao tem `new map<T>()`, entao o
+    // lowering nao consegue materializar esse global — o x64 faz
+    // `hphl_map_new` direto no prologue do main, e o irgen precisa fazer o
+    // mesmo. Sem isso, `gm.Put(...)` quebrava com
+    // "NullReferenceError: map nulo em map.Put()".
+    //
+    // `list` global NAO e tratada aqui: o lowering HIR emite `new list<T>()`
+    // como atribuicao no inicio do Main, e os dois backends executam.
+    for (auto* g : sem_.globals()) {
+      if (g->storage == StoragePolicy::ThreadLocal) continue;
+      if (g->init) continue;                 // tem inicializador: ja tratado
+      if (g->type.kind != Type::Kind::Map) continue;
+      int tag = 0;
+      if (g->type.elem && g->type.elem->kind == Type::Kind::String) tag = 1;
+      else if (g->type.elem && g->type.elem->kind == Type::Kind::Bool) tag = 2;
+      else if (g->type.elem && g->type.elem->kind == Type::Kind::Char) tag = 3;
+      std::string nt = newTemp();
+      out << "  " << nt << " = call noalias ptr @hphl_map_new(i32 " << tag << ")\n";
+      out << "  store ptr " << nt << ", ptr @.Lg_" << g->name << ", align 8\n";
+    }
+
+    // childBlk/parentBlk ja vem com o "@" do nome global do irgen.
+    //
+    // O GEP precisa ser uma instrucao SEPARADA. Inline no store
+    // (`store ptr X, ptr getelementptr inbounds [N x i8], ptr @g, i64 0,
+    // i64 8`) o clang rejeita com "expected '(' in constantexpr" — confirmei
+    // isolado, sem dependencia do resto do modulo. Atribuindo o GEP a um
+    // %% temporario e passando o temporario ao store, compila.
+    static int gepTmp = 0;
+    std::string tmp = "%gsl" + std::to_string(gepTmp++);
+    out << "  " << tmp << " = getelementptr inbounds [" << nbytes << " x i8], ptr "
+        << parentBlk << ", i64 0, i64 " << off << "\n";
+    out << "  store ptr " << childBlk << ", ptr " << tmp << ", align 8\n";
   }
 }
 
@@ -6595,6 +6701,97 @@ bool Irgen::isFreshAlloc(const HirExpr* e) const {
     if (isStructType(e->type)) return true;
   }
   return false;
+}
+
+// M32: bloco de struct global, com campos struct aninhados ja apontando
+// para os proprios blocos.
+//
+// Espelha o emitStructBlock do x64. Sem isso, `zeroinitializer` no bloco do
+// struct deixava o ponteiro do campo aninhado NULO e `gq.inner.a = 5`
+// quebrava com NullReferenceError no llvm, mesmo com o x64 verde — a
+// correcao anterior (materializar so o bloco externo) resolvia um nivel e
+// deixava o seguinte de fora.
+//
+// Como no x64: o pai sai contiguo, cada filho e um global separado, e o
+// campo struct ocupa 8 bytes (o ponteiro) no layout do pai. Gaps entre
+// campos e padding final viram `i8 0`.
+std::string Irgen::emitStructBlockIr(const std::string& blkName,
+                                     const std::string& typeName, int depth) {
+  auto it = sem_.classes().find(typeName);
+  if (it == sem_.classes().end()) {
+    std::ostringstream o;
+    o << blkName << " = global [8 x i8] zeroinitializer\n";
+    return o.str();
+  }
+  const ClassInfo& ci = it->second;
+
+  struct Fld { int off; const Type* type; std::string name; };
+  std::vector<Fld> fields;
+  std::string base = ci.base;
+  std::vector<std::string> baseChain;
+  while (!base.empty()) {
+    auto bit = sem_.classes().find(base);
+    if (bit == sem_.classes().end()) break;
+    baseChain.push_back(base);
+    base = bit->second.base;
+  }
+  auto addFields = [&](const ClassInfo& c) {
+    for (const auto& [fname, fmeta] : c.fields)
+      fields.push_back({fmeta.second, &fmeta.first, fname});
+  };
+  for (auto rit = baseChain.rbegin(); rit != baseChain.rend(); ++rit)
+    addFields(sem_.classes().at(*rit));
+  addFields(ci);
+  std::stable_sort(fields.begin(), fields.end(),
+                   [](const Fld& a, const Fld& b) { return a.off < b.off; });
+  // base e derivada podem declarar o mesmo campo; no layout manda a
+  // derivada, entao dedup por offset mantendo a ultima (mesma regra do x64)
+  fields.erase(std::unique(fields.begin(), fields.end(),
+                           [](const Fld& a, const Fld& b) { return a.off == b.off; }),
+               fields.end());
+
+  // bytes[i] == 1 marca um ponteiro para filho (o label vai em childNames)
+  std::vector<int> bytes;
+  std::vector<std::string> childNames;
+  std::vector<std::string> childTypeNames;
+  std::vector<int> childOffsets; // offset do campo dentro do bloco pai
+  int cur = 0;
+  auto padTo = [&](int off) {
+    while (cur < off) { bytes.push_back(0); cur++; }
+  };
+  for (const Fld& f : fields) {
+    if (f.off < cur) continue; // campo sobreposto
+    padTo(f.off);
+    bool nested = isStructType(*f.type) && depth < 16;
+    if (nested) {
+      childNames.push_back(blkName + "_" + f.name);
+      childTypeNames.push_back(f.type->name);
+      childOffsets.push_back(cur);
+    }
+    bytes.push_back(nested ? 1 : 0);
+    cur++;
+  }
+  if (bytes.empty()) bytes.push_back(0);
+  while (cur < ci.size) { bytes.push_back(0); cur++; }
+
+  // O bloco e `[N x i8]`, entao todo elemento tem de ser i8 — um `ptr`
+  // dentro de `[N x i8]` da erro ("array element #8 is not of type 'i8'"),
+  // e mudar o global para `[N x ptr]` quebraria o alinhamento com o layout
+  // em bytes que o resto do codegen assume para struct.
+  //
+  // Entao o bloco sai como `zeroinitializer` e os ponteiros dos campos
+  // aninhados sao gravados no prologue do main, com `store ptr` no offset
+  // exato do campo. Ver globalStructFieldPatches().
+  std::ostringstream o;
+  o << blkName << " = global [" << bytes.size() << " x i8] zeroinitializer\n";
+  structBlockSizes_[blkName] = (long long)bytes.size();
+  // ponteiro do filho -> offset do campo no bloco pai, para o store do prologue
+  for (size_t i = 0; i < childNames.size(); i++)
+    globalStructFieldPatches_.emplace_back(childNames[i], (long long)childOffsets[i]);
+  // filhos: layout completo acima, recursao pode emitir depois
+  for (size_t i = 0; i < childTypeNames.size(); i++)
+    o << emitStructBlockIr(childNames[i], childTypeNames[i], depth + 1);
+  return o.str();
 }
 
 } // namespace hphl
