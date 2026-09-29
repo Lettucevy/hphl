@@ -177,6 +177,12 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"img_ppm_save", {SBType::Str, SBType::List, SBType::Int, SBType::Int}, SBType::Bool, "hphl_img_ppm_save"},
       {"img_ppm_load", {SBType::Str}, SBType::ListInt, "hphl_img_ppm_load"},
       {"img_png_save", {SBType::Str, SBType::List, SBType::Int, SBType::Int}, SBType::Bool, "hphl_img_png_save"},
+      // ---- Khronos validation layer (shim em C, ver runtime/debug/vkdebug.c) ----
+      // O shim existe porque a layer só imprime diagnostics se a instância
+      // criar um VkDebugUtilsMessengerEXT, e o HP-HL não tem tipo de
+      // ponteiro-de-função para passar o callback. HPHL_VK_VALIDATION=1 liga.
+      {"vk_debug_enable", {}, SBType::Bool, "hphl_vkdebug_enable"},
+      {"vk_debug_attach", {SBType::Ptr}, SBType::Bool, "hphl_vkdebug_attach"},
       // ---- FFI v2: memória raw p/ interop C/Vulkan (montar structs byte a byte) ----
       // Ponteiros NÃO são gerenciados pelo GC: alloc/free manuais.
       {"mem_alloc", {SBType::Int}, SBType::Ptr, "hphl_mem_alloc"},

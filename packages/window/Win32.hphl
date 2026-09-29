@@ -17,6 +17,8 @@ extern "user32" int GetCursorPos(ptr point);
 extern "user32" int SetCursorPos(int x, int y);
 extern "user32" int ShowCursor(int show);
 extern "user32" int GetClientRect(ptr hwnd, ptr rect);
+extern "user32" int AdjustWindowRect(ptr rect, int style, int menu, int dwFlags);
+extern "user32" int GetWindowRect(ptr hwnd, ptr rect);
 extern "user32" int ClientToScreen(ptr hwnd, ptr point);
 extern "user32" int ScreenToClient(ptr hwnd, ptr point);
 extern "user32" int SetWindowTextA(ptr hwnd, string title);
@@ -49,7 +51,27 @@ public ptr Win32CreateWindow(string title, int width, int height) {
   // WS_OVERLAPPEDWINDOW (0x00CF0000 = 13565952) | WS_VISIBLE (0x10000000 = 268435456) = 282001408
   // Estilo padrão completo: arrastar pela legenda, redimensionar em todas as bordas, minimizar, maximizar (WS_MAXIMIZEBOX) e fechar
   int style = 282001408; // 0x10CF0000
-  ptr hwnd = CreateWindowExA(0, "HPHL_WINDOW", title, style, -2147483648, -2147483648, width, height, null, null, hinst, null);
+  //
+  // `width`/`height` são a CLIENT AREA desejada, não a janela inteira.
+  // Com WS_OVERLAPPEDWINDOW o CreateWindowExA recebe a dimensão EXTERNA, que
+  // inclui as bordas e a barra de título: pedir 1280x720 dava uma client area
+  // de 1264x681 (16px a menos na largura, 39px na altura). Um renderer que
+  // cria a swapchain com o valor pedido apresentava uma imagem 1280x720 numa
+  // superfície 1264x681 — o present escala, e sobrava uma faixa sem
+  // renderizar. AdjustWindowRect converte antes de criar.
+  ptr rect = mem_alloc(16);
+  mem_zero(rect, 16);
+  mem_poke_i32(rect, 0, 0);
+  mem_poke_i32(rect, 4, 0);
+  mem_poke_i32(rect, 8, width);
+  mem_poke_i32(rect, 12, height);
+  // 0 = sem ajuste para DPI (falso). O processo nao é DPI-aware, entao
+  // AJUSTOS não são necessários aqui.
+  AdjustWindowRect(rect, style, 0, 0);
+  int outerW = mem_peek_i32(rect, 8) - mem_peek_i32(rect, 0);
+  int outerH = mem_peek_i32(rect, 12) - mem_peek_i32(rect, 4);
+  mem_free(rect);
+  ptr hwnd = CreateWindowExA(0, "HPHL_WINDOW", title, style, -2147483648, -2147483648, outerW, outerH, null, null, hinst, null);
   if (hwnd != null) {
     ShowWindow(hwnd, 5); // SW_SHOW
     UpdateWindow(hwnd);

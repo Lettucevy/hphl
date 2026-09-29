@@ -10,6 +10,7 @@
 #include "concurrency/concurrency.c"
 #include "collections/collections.c"
 #include "debug/debug.c"
+#include "debug/vkdebug.c"
 #include "alloc/alloc.c"
 #include "gc/gc.c"
 #include "img/img.c"

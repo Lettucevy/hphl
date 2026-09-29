@@ -656,10 +656,13 @@ public ptr VkAllocBufferImageCopy(int w, int h) {
   ptr p = mem_alloc(56);
   mem_zero(p, 56);
   mem_poke_i64(p, 0, 0);          // bufferOffset
-  // bufferRowLength/bufferImageHeight EXPLICITOS (packed = 0 tambem e valido,
-  // mas deixar o valor explicito evita ambiguidade de row pitch entre drivers).
+  // Forma CANONICA para copiar uma imagem 2D para um buffer: bufferRowLength
+  // = largura da imagem e bufferImageHeight = 1 (uma linha de buffer por
+  // linha da imagem). Com 0 nos dois a spec define "tightly packed", mas
+  // neste driver isso saia com pitch errado a partir de 16x16: so 2x4 pixels
+  // de cada tile 8x8 vinham preenchidos.
   mem_poke_u32(p, 8, w);          // bufferRowLength
-  mem_poke_u32(p, 12, h);         // bufferImageHeight
+  mem_poke_u32(p, 12, 1);         // bufferImageHeight
   mem_poke_u32(p, 16, 1);         // aspectMask = COLOR
   mem_poke_u32(p, 20, 0);         // mipLevel
   mem_poke_u32(p, 24, 0);         // baseArrayLayer

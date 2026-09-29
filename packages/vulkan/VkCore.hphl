@@ -12,6 +12,7 @@ extern "vulkan-1" int vkGetPhysicalDeviceSurfaceSupportKHR(ptr physDev, int qfi,
 extern "vulkan-1" int vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ptr physDev, ptr surface, ptr pCaps);
 extern "vulkan-1" int vkGetPhysicalDeviceSurfaceFormatsKHR(ptr physDev, ptr surface, ptr pCount, ptr pFormats);
 extern "vulkan-1" int vkGetPhysicalDeviceSurfacePresentModesKHR(ptr physDev, ptr surface, ptr pCount, ptr pModes);
+extern "vulkan-1" int vkGetPhysicalDeviceImageFormatProperties(ptr physDev, int format, int type, int tiling, int usage, int flags, ptr pProps);
 extern "vulkan-1" int vkGetPhysicalDeviceMemoryProperties(ptr physDev, ptr pMemProps);
 
 // Logical Device
@@ -37,6 +38,7 @@ extern "vulkan-1" int vkDestroyImageView(ptr device, ptr view, ptr pAllocator);
 extern "vulkan-1" int vkCreateImage(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pImage);
 extern "vulkan-1" int vkDestroyImage(ptr device, ptr image, ptr pAllocator);
 extern "vulkan-1" int vkGetImageMemoryRequirements(ptr device, ptr image, ptr pMemoryRequirements);
+extern "vulkan-1" void vkGetImageSubresourceLayout(ptr device, ptr image, ptr pSubresource, ptr pLayout);
 extern "vulkan-1" int vkBindImageMemory(ptr device, ptr image, ptr memory, int<64> offset);
 
 // Shaders & Pipeline

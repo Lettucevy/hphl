@@ -34,7 +34,7 @@ public class VulkanContext {
   public bool Init(ptr hwnd, string appName) {
     // 1. Instância Vulkan 1.3
     ptr pApp = VkAllocAppInfo(appName, 4202496); // 1.3.0
-    ptr extArray = mem_alloc(16);
+    ptr extArray = mem_alloc(24);
     mem_poke_ptr(extArray, 0, "VK_KHR_surface");
     mem_poke_ptr(extArray, 8, "VK_KHR_win32_surface");
 
@@ -45,13 +45,17 @@ public class VulkanContext {
     ptr layerArray = null;
     ptr envBuf = mem_alloc(8);
     int envLen = GetEnvironmentVariableA("HPHL_VK_VALIDATION", envBuf, 7);
+    int extCount = 2;
     if (envLen > 0) {
+      // o shim localiza a DLL da layer e seta VK_LAYER_PATH antes da
+      // criação da instância
+      vk_debug_enable();
       wantLayers = 1;
       layerArray = mem_alloc(8);
       mem_poke_ptr(layerArray, 0, "VK_LAYER_KHRONOS_validation");
     }
     mem_free(envBuf);
-    ptr pInstCI = VkAllocInstCILayers(pApp, 2, extArray, wantLayers, layerArray);
+    ptr pInstCI = VkAllocInstCILayers(pApp, extCount, extArray, wantLayers, layerArray);
     ptr pInstOut = mem_alloc(8);
     int res = vkCreateInstance(pInstCI, null, pInstOut);
     if (layerArray != null) {
@@ -61,6 +65,10 @@ public class VulkanContext {
       return false;
     }
     this.instance = mem_peek_ptr(pInstOut, 0);
+    // registra o messenger (imprime os diagnostics em stderr)
+    if (wantLayers == 1) {
+      vk_debug_attach(this.instance);
+    }
 
     // 2. Surface Win32
     if (hwnd != null) {
