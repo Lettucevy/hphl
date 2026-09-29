@@ -1,0 +1,85 @@
+// policy_store.hphl - store escalar tem que respeitar a storage policy
+//
+// Regressao para o fast-path de store escalar do x64 (F1/F2). Ele escrevia
+// direto no slot, o que e certo para `stack` e ERRADO para as politicas
+// baseadas em ponteiro: com `heap`/`arena`/`pool`/`shared` o slot NAO contem
+// o valor, contem o ponteiro para o bloco.
+//
+// O gerado era:
+//
+//     movq %rax, -8(%rbp)        ; calloc -> ponteiro no slot
+//     movsd %xmm0, (%rcx)         ; carga: usa a indirecao (correto)
+//     ...
+//     movsd %xmm1, -8(%rbp)       ; store: NAO usa a indirecao
+//
+// O store sobrescrevia o ponteiro com os 8 bytes do double. A leitura
+// seguinte carregava esses bits como endereco e desreferenciava.
+//
+//     heap float f = 2.5;
+//     f = f * 2;    // escrevia 5.0 no lugar do ponteiro
+//     print(f);     // ACCESS VIOLATION
+//
+// Passava no llvm, que faz a indirecao nos dois lados. As duas politicas
+// foram corrigidas (store simples e compound assign).
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  // heap float: o caso que crashava
+  heap float f = 2.5;
+  f = f * 2;
+  Check("heap = ", f == 5.0);
+  f += 1.5;
+  Check("heap += ", f == 6.5);
+
+  // arena float
+  arena float g = 1.0;
+  g = g + 2.0;
+  Check("arena = ", g == 3.0);
+  g += 0.5;
+  Check("arena += ", g == 3.5);
+
+  // pool int
+  pool int n = 7;
+  n = n * 2;
+  Check("pool = ", n == 14);
+  n += 1;
+  Check("pool += ", n == 15);
+
+  // shared int
+  shared int m = 3;
+  m = m + 4;
+  Check("shared = ", m == 7);
+  m += 5;
+  Check("shared += ", m == 12);
+
+  // stack nao pode ter regredido
+  stack float sf = 2.5;
+  sf = sf * 2;
+  Check("stack = ", sf == 5.0);
+  sf += 0.5;
+  Check("stack += ", sf == 5.5);
+
+  // leitura apos alocacao, para pegar corrupcao de frame
+  string warm = toString(99);
+  Check("heap vivo", f == 6.5);
+  Check("arena vivo", g == 3.5);
+  Check("pool vivo", n == 15);
+  Check("shared vivo", m == 12);
+  Check("stack vivo", sf == 5.5);
+  Check("warm", warm == "99");
+
+  println("policy-store-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

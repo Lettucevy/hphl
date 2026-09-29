@@ -113,6 +113,47 @@ function Run-Test {
 
     if ($tempProj -and (Test-Path $tempProj)) { Remove-Item $tempProj -ErrorAction SilentlyContinue }
 
+    # M32: testes positivos EXECUTAM o binario gerado.
+    #
+    # Antes o harness so verificava o exit code do COMPILADOR, entao um
+    # programa que compilava mas quebrava em runtime contava como passou.
+    # Foi assim que o bug do `%` (que corrompia registradores no x64) e o
+    # free indevido de list que escapava entraram no HPHL sem ninguem
+    # perceber: a suite inteira verde nas duas occasionais. Compilar nao e
+    # correctness, e a suite precisa dizer a verdade sobre runtime.
+    #
+    # Regras:
+    #  - so para `Expected = ok` e para backends que produzem executavel
+    #    (ir/aarch64/wasm nao rodam aqui);
+    #  - timeout por teste, para o suite nao travar num loop infinito;
+    #  - `// @no-run` no topo desliga a execucao, para quem precisa de GPU,
+    #    rede ou stdin;
+    #  - a saida do binario vai para o relatorio de falha, porque sem ela o
+    #    unico sintoma e "exit=1".
+    $runNote = ""
+    if ($Expected -eq "ok" -and $exitCode -eq 0 -and $Backend -eq "x64" -and $src -notmatch '(?m)^\s*//\s*@no-run\b') {
+        $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name.exe")
+        if (Test-Path $exe) {
+            $prev = Get-Location
+            Set-Location (Join-Path $TestsDir "_out")
+            try {
+                $runOut = & $exe 2>&1 | Out-String
+                $runExit = $LASTEXITCODE
+            } catch {
+                $runOut = $_.Exception.Message
+                $runExit = 1
+            } finally {
+                Set-Location $prev
+            }
+            if ($runExit -ne 0) {
+                $exitCode = $runExit
+                $runNote = "runtime exit=$runExit" + (($runOut -replace '\s+', ' ').Trim())
+            }
+        } else {
+            $runNote = "binario nao encontrado para executar"
+        }
+    }
+
     # M30 v0.89.0: testes negativos que devem panic em runtime
     # (ex.: bounds check, assert, divisão por zero) saem com exit 1
     # APÓS executar. O compilador retorna 0, mas a execução falha.
@@ -150,7 +191,7 @@ function Run-Test {
     } else {
         $script:fail++
         $script:failures += $baseName
-        Write-Host "[FAIL] $baseName (exit=$exitCode, expected=$Expected)" -ForegroundColor Red
+        Write-Host "[FAIL] $baseName (exit=$exitCode, expected=$Expected) $runNote" -ForegroundColor Red
     }
 }
 

@@ -1607,6 +1607,14 @@ void Codegen::genHirExpr(HirExpr* e) {
         // Fase 3 (x64 perf F1): store escalar direto em slot de frame.
         // O caminho geral abaixo derrama o valor num temp, calcula o
         // endereço e recarrega (5-7 instrs) até para `zr = v` local.
+        //
+        // `!isPointerPolicy(tl->policy)` e obrigatorio: com `heap`/`arena`/
+        // `pool`/`shared` o slot NAO contem o valor, contem o ponteiro para o
+        // bloco. Escrever `movsd %xmm0, slot` ali sobrescrevia o ponteiro
+        // com os bits do double, e a leitura seguinte carregava esses bits
+        // como endereco: `heap float f = 2.5; f = f*2; print(f)` morria
+        // com ACCESS VIOLATION no x64, e passava no llvm. O load ja fazia a
+        // indirecao (ele usa genHirAddr); so o store burro.
         {
           bool scalar = isFloatType(ex->type) ||
                         ex->type.kind == Type::Kind::Int ||
@@ -1617,7 +1625,7 @@ void Codegen::genHirExpr(HirExpr* e) {
             auto* vt = static_cast<HirVar*>(ex->target.get());
             Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
             if (tl && !tl->isGlobal && tl->tlsOffset < 0 && !tl->byRef &&
-                !isRegSlot(tl->slot)) {
+                !isRegSlot(tl->slot) && !isPointerPolicy(tl->policy)) {
               genHirExpr(ex->value.get());
               if (isFloatType(ex->type)) {
                 if (!isFloatType(ex->value->type))
@@ -1877,7 +1885,7 @@ void Codegen::genHirExpr(HirExpr* e) {
               auto* vt = static_cast<HirVar*>(ex->target.get());
               Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
               if (tl && !tl->isGlobal && tl->tlsOffset < 0 && !tl->byRef &&
-                  !isRegSlot(tl->slot)) {
+                  !isRegSlot(tl->slot) && !isPointerPolicy(tl->policy)) {
                 useVar = true;
                 varSlot = slotRef(tl->slot);
               }
