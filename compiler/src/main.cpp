@@ -902,7 +902,12 @@ int compileTask(BuildTask& t, const Options& baseOpts, const std::string& objRoo
 // FFI v2: diretórios -L extras para bibliotecas nativas.
 // - HPHL_LIBDIR: lista de diretórios separados por ';' (ou ':' no Unix)
 // - VULKAN_SDK: auto-adiciona $VULKAN_SDK/Lib quando 'vulkan-1' é linkada
-static std::string nativeLibDirFlags(const std::vector<std::string>& libs) {
+// - depDirs: os mesmos diretórios de -I. Um package que vendoriza uma lib
+//   nativa (imgui com libcimgui.a, window com libglfw3.a) guarda o .a no
+//   próprio diretório; sem ele no -L, `extern "glfw3"` falhava com
+//   "cannot find -lglfw3" a menos que o usuario definisse HPHL_LIBDIR na mao.
+static std::string nativeLibDirFlags(const std::vector<std::string>& libs,
+                                    const std::vector<std::string>& depDirs) {
   std::string flags;
   auto addDir = [&](const std::string& d) {
     if (d.empty()) return;
@@ -930,6 +935,9 @@ static std::string nativeLibDirFlags(const std::vector<std::string>& libs) {
       i = j + 1;
     }
   }
+  // Diretórios de import (-I): um .a vendorizado no package é resolvido
+  // daqui sem configuração do usuário.
+  for (const auto& d : depDirs) addDir(d);
   bool needVulkan = false;
   for (auto& l : libs)
     if (l == "vulkan-1") { needVulkan = true; break; }
@@ -947,7 +955,8 @@ static std::string nativeLibDirFlags(const std::vector<std::string>& libs) {
 // gera .a (archive estática) — mas M26 14.5 foca em entry.
 int linkObjects(const std::vector<std::string>& objs, const std::string& out,
                 const std::string& gcc, const std::string& runtime, std::string& errOut,
-                const std::vector<std::string>& extraLibs = {}) {
+                const std::vector<std::string>& extraLibs = {},
+                const std::vector<std::string>& depDirs = {}) {
   errOut.clear();
   if (objs.empty()) { errOut = hphl::messages().get("cli_no_objects_to_link"); return 1; }
   std::string cmd = "\"" + gcc + "\" -O2 -Wl,--stack,8388608 -o \"" + out + "\"";
@@ -958,7 +967,7 @@ int linkObjects(const std::vector<std::string>& objs, const std::string& out,
 #ifdef _WIN32
   cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
 #endif
-  cmd += nativeLibDirFlags(extraLibs);
+  cmd += nativeLibDirFlags(extraLibs, depDirs);
   for (auto& lib : extraLibs) cmd += " -l" + lib;
   int rc = run(cmd);
   if (rc != 0) { errOut = hphl::messages().get("cli_linker_returned_code", {std::to_string(rc)}); return rc; }
@@ -1142,7 +1151,7 @@ int runBuildProject(const Options& cliOpts) {
         allExternLibs.push_back(lib);
     }
   }
-  int lrc = linkObjects(allObjs, outPath, gcc, runtime, linkErr, allExternLibs);
+  int lrc = linkObjects(allObjs, outPath, gcc, runtime, linkErr, allExternLibs, cliOpts.depDirs);
   if (lrc != 0) {
     std::cerr << "hphlc: " << hphl::messages().get("cli_project_link_error", {entryName, outPath, linkErr}) << "\n";
     return lrc;
@@ -1560,7 +1569,7 @@ int main(int argc, char** argv) {
         if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
         else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
         cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
-        cmd += nativeLibDirFlags(semantic.externLibs());
+        cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs);
         for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
         int rc = run(cmd);
         if (rc != 0) {
@@ -1610,7 +1619,7 @@ int main(int argc, char** argv) {
     if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
     else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
     cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
-    cmd += nativeLibDirFlags(semantic.externLibs());
+    cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs);
     for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
     int rc = run(cmd);
     if (rc != 0) {
