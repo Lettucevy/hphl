@@ -1,0 +1,72 @@
+// Regressão x64: campo `list` preenchido no CONSTRUTOR.
+//
+// O x64 emitia a init de campos (que aloca uma list/map nova em cada campo
+// desses tipos) DEPOIS da chamada do construtor. A lista que o construtor tinha
+// montado era substituída por uma vazia: o ponteiro sobrevivia, o count não.
+// O sintoma era `Length() == 0` lido de outro método, em silêncio.
+//
+// Este padrão é o esqueleto de todo store do ECS (denso, pré-alocado no
+// construtor), então a regressão não aparecia em teste pequeno: só onde a
+// classe monta a lista no ctor e outro método a lê.
+
+class Store {
+    list<int> data;
+
+    public Store() {
+        this.data = new list<int>();
+        this.data.Add(7);
+        this.data.Add(8);
+    }
+
+    public void Fill() {
+        this.data.Add(9);
+    }
+
+    public int Len() {
+        return this.data.Length;
+    }
+
+    public int At(int i) {
+        return this.data[i];
+    }
+}
+
+class Text {
+    list<string> names;
+
+    public Text() {
+        this.names = new list<string>();
+        this.names.Add("ana");
+    }
+
+    public string First() {
+        return this.names[0];
+    }
+}
+
+Main() {
+    Store s = new Store();
+    if (s.Len() != 2) {
+        print("FAIL ctor_preenche: len=");
+        print(s.Len());
+        print(" esperado 2\n");
+        exit_prog(1);
+    }
+    if (s.At(0) != 7 || s.At(1) != 8) {
+        print("FAIL ctor_conteudo\n");
+        exit_prog(1);
+    }
+    s.Fill();
+    if (s.Len() != 3) {
+        print("FAIL metodo_depois: len=");
+        print(s.Len());
+        print(" esperado 3\n");
+        exit_prog(1);
+    }
+    Text t = new Text();
+    if (t.First() != "ana") {
+        print("FAIL lista_de_string\n");
+        exit_prog(1);
+    }
+    print("ok\n");
+}

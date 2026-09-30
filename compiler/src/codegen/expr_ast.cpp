@@ -1597,6 +1597,24 @@ void Codegen::genNew(NewExpr* n) {
     }
   }
 
+  // Inicializa list/map ANTES do construtor, nunca depois.
+  //
+  // genInitClassFields aloca uma list/map NOVA em cada campo desses tipos.
+  // Rodando depois do ctor, ela substituía a lista que o construtor tinha
+  // montado: `this.v = new list<int>(); this.v.Add(7);` no construtor
+  // terminava com o campo apontando para uma lista vazia, e o sintoma era
+  // `Length() == 0` lido de outro método (o ponteiro sobrevivia, o count
+  // não) — classes que pré-alocam store no construtor, que é o padrão do
+  // ECS do ProkionEngine, perdiam o conteúdo em silêncio.
+  //
+  // Ordem correta: objeto -> defaults dos campos -> construtor. Os args do
+  // ctor já estão no shadow (0(%rsp) é o this, 8*pos(%rsp) os argumentos),
+  // então a init de campos pode clobberar registradores à vontade: eles são
+  // recarregados do shadow logo abaixo.
+  emitText("movq 0(%rsp), %r10"); // object in %r10 for field init
+  genInitClassFields(n->className);
+  emitText("movq 0(%rsp), %r10");
+
   emitText("movq 0(%rsp), %rcx");
   const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
   for (size_t i = 0; i < args.size(); i++) {
@@ -1616,9 +1634,8 @@ void Codegen::genNew(NewExpr* n) {
   if (n->ctor) {
     emitText("call " + fnLabel(n->ctor));
   }
-  emitText("movq 0(%rsp), %r10"); // object in %r10 for field init
-  genInitClassFields(n->className);
-  emitText("movq %r10, %rax"); // restore object pointer
+  emitText("movq 0(%rsp), %r10");
+  emitText("movq %r10, %rax"); // object pointer como resultado de `new`
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

@@ -250,6 +250,40 @@ bool Codegen::hirHasCall(HirExpr* e) const {
       auto* ix = static_cast<HirIndex*>(e);
       return hirHasCall(ix->object.get()) || hirHasCall(ix->index.get());
     }
+    case HirExprKind::Cast: {
+      // `a == (u64)f(x)` esconde a chamada dentro do cast. Sem este caso o
+      // comparador achava o rhs "sem call", estagiava o lhs em %r10 e a
+      // chamada destruia %r10 (volatile na ABI x64-64) — a comparação virava
+      // lixo silenciosamente.
+      auto* c = static_cast<HirCast*>(e);
+      return hirHasCall(c->operand.get());
+    }
+    case HirExprKind::LoadAt: {
+      auto* l = static_cast<HirLoadAt*>(e);
+      return hirHasCall(l->subject.get());
+    }
+    case HirExprKind::CellTag: {
+      auto* c = static_cast<HirCellTag*>(e);
+      return hirHasCall(c->subject.get());
+    }
+    case HirExprKind::ArrayLit: {
+      auto* a = static_cast<HirArrayLit*>(e);
+      for (auto& el : a->elements)
+        if (hirHasCall(el.get())) return true;
+      return false;
+    }
+    case HirExprKind::TupleLit: {
+      auto* t = static_cast<HirTupleLit*>(e);
+      for (auto& el : t->elements)
+        if (hirHasCall(el.get())) return true;
+      return false;
+    }
+    case HirExprKind::New:
+      // `new C(...)` chama o construtor
+      return true;
+    case HirExprKind::OptCtor:
+      // aloca e pode chamar
+      return true;
     case HirExprKind::Call: {
       auto* c = static_cast<HirCall*>(e);
       for (auto &arg : c->args) if (hirHasCall(arg.get())) return true;
@@ -262,6 +296,7 @@ bool Codegen::hirHasCall(HirExpr* e) const {
     case HirExprKind::Lambda:
       // v0.95: criação de closure chama malloc — mesmo tratamento
       return true;
+    // folhas sem call: literais, Var, This
     default: return false;
   }
 }

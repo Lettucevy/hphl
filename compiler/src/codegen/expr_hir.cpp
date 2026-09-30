@@ -3581,6 +3581,13 @@ void Codegen::genHirNew(HirNew* n) {
     }
   }
 
+  // Inicializa list/map ANTES do construtor, nunca depois. Ver o comentário
+  // longo em expr_ast.cpp (genNewExprHir): rodar depois fazia a init de
+  // campos substituir a lista que o construtor tinha montado.
+  emitText("movq 0(%rsp), %r10");
+  genInitClassFields(n->className);
+  emitText("movq 0(%rsp), %r10");
+
   emitText("movq 0(%rsp), %rcx");
   const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
   for (size_t i = 0; i < args.size(); i++) {
@@ -3600,9 +3607,8 @@ void Codegen::genHirNew(HirNew* n) {
   if (n->ctor) {
     emitText("call " + fnLabel(n->ctor));
   }
-  emitText("movq 0(%rsp), %r10"); // object in %r10 for field init
-  genInitClassFields(n->className);
-  emitText("movq %r10, %rax"); // restore object pointer
+  emitText("movq 0(%rsp), %r10");
+  emitText("movq %r10, %rax"); // objeto como resultado de `new`
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

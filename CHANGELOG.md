@@ -72,6 +72,8 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Fixed
 
+- **x64: `list`/`map` field filled in the constructor was discarded.** `genInitClassFields` — which allocates a fresh `list`/`map` for each field of those types — ran AFTER the constructor call, replacing the list the constructor had built. The pointer survived, the `count` didn't: `Length()` read from another method returned 0, silently. It's the skeleton of every pre-allocated store (ProkionEngine's ECS), which is why it escaped small tests. Order fixed on both paths (`expr_ast.cpp` and `expr_hir.cpp`): object → field defaults → constructor. Test: `tests/positive/ctor_list_field.hphl`.
+- **x64: call hidden inside a cast broke comparison.** The comparator stages the left operand in `%r10` when it thinks the right side has no call — but `%r10` is volatile in the x64-64 ABI, so `a == (u64)f(x)` compared garbage with no panic. `hirHasCall` didn't look through `Cast` (nor `LoadAt`, `CellTag`, `ArrayLit`, `TupleLit`); `New`/`OptCtor` now count as calls. Test: `tests/positive/call_under_cast_cmp.hphl`.
 - **Divisão inteira estilo C em todos os divisores**: peephole M13.3 (`sar`/`and` p/ potência de 2) fazia floor enquanto `idiv`/`sdiv` truncavam (x64 discordava do LLVM); bias branchless restaura truncamento com a otimização mantida.
 - **`linkObjects` (build `--project`)** repassa `-lwsock32 -lbcrypt -lz` como o path single-file (link quebrava por falta de zlib).
 - **`test_sat.hphl`** movido para positivos: passava pelo motivo errado (usava `chr` inexistente); `saturate` fixa sem erro por definição.

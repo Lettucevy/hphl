@@ -1,0 +1,47 @@
+// Regressão x64: chamada escondida dentro de cast no lado direito de uma
+// comparação.
+//
+// O comparador do x64 estagia o operando esquerdo em %r10 quando achava que o
+// lado direito era "sem call". %r10 é volatile na ABI x64-64 (caller-saved):
+// qualquer `call` no rhs o destruía, e a comparação comparava lixo. O pior
+// caso é silencioso — o resultado é simplesmente errado, sem panic.
+//
+// `hirHasCall` não olhava através de Cast, então `a == (u64)f(x)` passava pelo
+// caminho rápido. Aqui a mesma forma é comparada de quatro maneiras: com cast,
+// sem cast, com a chamada no lhs e com a chamada dentro de um `&&`.
+
+const u64 BASIS = 0 - 3750763034362895579;   // FNV-1a 64 offset basis
+const u64 PRIME = 1099511628211;
+
+u64 Mix(u64 h, int c) {
+    u64 b = (u64)(c & 255);
+    u64 x = h ^ b;
+    return x * PRIME;
+}
+
+u64 HashOf(string s) {
+    u64 h = BASIS;
+    int n = str_len(s);
+    for (int i = 0; i < n; i++) {
+        h = Mix(h, ord(s, i));
+    }
+    return h;
+}
+
+Main() {
+    u64 a = HashOf("abc");
+    int bits = 0;
+    if (a == (u64)HashOf("abc")) { bits = bits + 1; }   // cast sobre a chamada
+    if (a == HashOf("abc")) { bits = bits + 2; }        // chamada nua
+    if (HashOf("abc") == a) { bits = bits + 4; }        // chamada no lhs
+    if (a == (u64)HashOf("abc") && a == HashOf("abc")) { bits = bits + 8; }
+    if (a == (u64)HashOf("xyz")) { bits = bits + 1000; }  // tem de ser falso
+    if (bits == 15) {
+        print("ok\n");
+        return;
+    }
+    print("FAIL bits=");
+    print(bits);
+    print(" esperado 15\n");
+    exit_prog(1);
+}
