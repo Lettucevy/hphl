@@ -97,6 +97,10 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       // FNV-1a 64 dos bytes crus: `string` para no primeiro NUL, entao
       // hashear conteudo binario (png/spv/mesh) so funciona no runtime.
       {"file_hash", {SBType::Str}, SBType::Int, "hphl_file_hash"},
+      // Leitura binaria crua para buffer do chamador (mem_alloc): devolve
+      // bytes lidos, -1 em erro. `read_file` nao serve (trunca no NUL).
+      {"read_bytes", {SBType::Str, SBType::Ptr, SBType::Int}, SBType::Int,
+       "hphl_read_bytes"},
       // M27 file:
       {"mkdir", {SBType::Str}, SBType::Bool, "hphl_mkdir"},
       {"list_dir", {SBType::Str}, SBType::List, "hphl_list_dir"},

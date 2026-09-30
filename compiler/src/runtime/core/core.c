@@ -253,6 +253,22 @@ int64_t hphl_file_hash(const char* path) {
     if (bad) return 0;
     return (int64_t)h;
 }
+/* Leitura binaria: ate `cap` bytes crus de `path` para `dst`, SEM passar por
+   string (que e NUL-terminada e truncaria). Devolve bytes lidos, 0 se cap<=0
+   ou arquivo vazio, e -1 se nao abre / dst e nulo / erro de leitura. O -1
+   existe para distinguir "vazio" de "inexistente": quem chama dimensiona com
+   stat+json_get("size") + mem_alloc, le, e confere o retorno contra o size.
+   Leitura curta (ret < cap sem erro) e legal: EOF antes do cap. */
+int64_t hphl_read_bytes(const char* path, void* dst, int64_t cap) {
+    if (!dst || cap <= 0) return 0;
+    FILE* f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t n = fread(dst, 1, (size_t)cap, f);
+    int bad = ferror(f) ? 1 : 0;
+    fclose(f);
+    if (bad) return -1;
+    return (int64_t)n;
+}
 /* M27 file: mkdir, listDir, stat, readLines, writeLines */
 int64_t hphl_mkdir(const char* path) {
 #ifdef _WIN32

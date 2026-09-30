@@ -10,6 +10,7 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Added
 
+- **`read_bytes(path, dst, cap) -> int`**: raw binary read into the caller's buffer (`mem_alloc`), returning bytes read and -1 on error. `read_file` truncates at the first NUL (HP-HL strings are NUL-terminated), so no HPHL code could ever see a byte past it — which blocked every binary format (glTF buffers, SPIR-V parsing, PNG decode) at the language level. Sizing goes through the existing `stat` + `json_get("size")` path, and -1 (not 0) on missing/unreadable keeps "not found" distinct from "empty". Test: `tests/positive/read_bytes.hphl` with a committed 32-byte fixture (`byte[i] = (i*17)%256`, NUL-first so `read_file` returns `""`), since no HPHL code can author NUL bytes.
 - **`file_hash(path) -> int`**: FNV-1a 64 over the raw file bytes, without materializing the content. Exists because HP-HL `string` is NUL-terminated: `read_file` returns only the chunk before the first zero byte, useless for png/spv/mesh (which start with fixed headers — nearly every PNG in the project would collide on the same hash). Same FNV-1a 64 the hand-written HP-HL code implements over strings, and both sides must agree bit for bit.
 - **Selfhost Modularization & Parity Milestones**:
   - Selfhost compiler modularized under `selfhost/src/` (`ast/ast.hphl`, `frontend/token.hphl`, `frontend/lexer.hphl`, `frontend/parser.hphl`, `semantic/semantic.hphl`, `codegen/codegen.hphl`, `main.hphl`).
