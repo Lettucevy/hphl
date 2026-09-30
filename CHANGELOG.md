@@ -6,26 +6,26 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ---
 
-## [Unreleased] — 2026-09-08
+## [Unreleased] — 2026-09-30
 
 ### Added
 
 - **Selfhost Modularization & Parity Milestones**:
-  - Compilador selfhost modularizado sob `selfhost/src/` (`ast/ast.hphl`, `frontend/token.hphl`, `frontend/lexer.hphl`, `frontend/parser.hphl`, `semantic/semantic.hphl`, `codegen/codegen.hphl`, `main.hphl`).
-  - Coleções dinâmicas no selfhost com 100% de paridade byte-a-byte contra `hphlc.exe`: `list<T>` (`add`, `len`, `cap`, `list[i] = v`, `foreach`) e `map<K, V>` nativo.
-  - Genéricos avançados no selfhost com monomorfização: constraints `where T : supports +` (int, float, string concat), interfaces genéricas com vtable (`generic_interface_full`), herança genérica e variância.
-  - Testes de bootstrap e E2E consolidados: `tests/scripts/test_bootstrap.ps1` e `tests/scripts/test_selfhost_e2e.ps1` (5/5 PASS).
+  - Selfhost compiler modularized under `selfhost/src/` (`ast/ast.hphl`, `frontend/token.hphl`, `frontend/lexer.hphl`, `frontend/parser.hphl`, `semantic/semantic.hphl`, `codegen/codegen.hphl`, `main.hphl`).
+  - Dynamic collections in selfhost with 100% byte-for-byte parity against `hphlc.exe`: `list<T>` (`add`, `len`, `cap`, `list[i] = v`, `foreach`) and native `map<K, V>`.
+  - Advanced generics in selfhost with monomorphization: `where T : supports +` constraints (int, float, string concat), generic interfaces with vtable (`generic_interface_full`), generic inheritance and variance.
+  - Consolidated bootstrap and E2E tests: `tests/scripts/test_bootstrap.ps1` and `tests/scripts/test_selfhost_e2e.ps1` (5/5 PASS).
 - **FFI v2 (`ptr`, `addr_of`, `mem_*`)**:
-  - Opaque pointer type `ptr` (void*) para interop C/Vulkan; `addr_of(x)` do lvalue; 17 builtins `mem_alloc/free/peek/poke/copy/fill/zero`.
-  - `extern "lib"` repassa `-l<lib>` com `-L` de `HPHL_LIBDIR` e `$VULKAN_SDK/Lib` (CLI single-file, `--project` e DAP).
-- **`match` com padrões string e char**:
-  - Literais `"texto"` (comparação por conteúdo), literais `'c'` e faixas `'a'..'z'`; sujeito string/char exige `'_'` final; backends x64 e LLVM/HIR.
-- **`ord(s[, i])` / `chr(c)`**, **`mem_zero(dst, n)`** (zera sem ambiguidade de offset).
-- **`foreach (x in xs)` sem tipo** (infere do elemento, como `var`).
-- **`tools/fuzz.ps1`**: fuzzer do frontend/backends (mutação do corpus, classifica OK/DIAG/CRASH/HANG; 800 casos limpos na estreia).
-- **`pool`/`base` contextuais** como identificadores (política `pool T x` e chamada `base.M()` intactos).
-- **IDE: Ctrl+Enter compila `.hpproj`** (procura na pasta/acima); árvore com data binding (`FileNode`); extensões `.lvl`/shaders; pasta via CLI.
-- **ProkionEngine FPS jogável** validando o ecossistema (menu/waves/boss, 6 pipelines Vulkan, HUD bitmap, SFX, editor visual standalone, `levels/*.lvl`).
+  - Opaque pointer type `ptr` (void*) for C/Vulkan interop; `addr_of(x)` of lvalues; 17 builtins `mem_alloc/free/peek/poke/copy/fill/zero`.
+  - `extern "lib"` forwards `-l<lib>` with `-L` from `HPHL_LIBDIR` and `$VULKAN_SDK/Lib` (single-file CLI, `--project`, and DAP).
+- **`match` with string and char patterns**:
+  - `"text"` literals (content comparison), `'c'` literals and `'a'..'z'` ranges; string/char subjects require a trailing `'_'`; x64 and LLVM/HIR backends.
+- **`ord(s[, i])` / `chr(c)`**, **`mem_zero(dst, n)`** (zeroes with no offset ambiguity).
+- **`foreach (x in xs)` without type** (infers from the element, like `var`).
+- **`tools/fuzz.ps1`**: frontend/backend fuzzer (corpus mutation, classifies OK/DIAG/CRASH/HANG; 800 clean cases on debut).
+- **Contextual `pool`/`base`** as identifiers (`pool T x` policy and `base.M()` calls intact).
+- **IDE: Ctrl+Enter compiles `.hpproj`** (searches current/parent folders); tree with data binding (`FileNode`); `.lvl`/shader extensions; folder via CLI.
+- **Playable ProkionEngine FPS** validating the ecosystem (menu/waves/boss, 6 Vulkan pipelines, bitmap HUD, SFX, standalone visual editor, `levels/*.lvl`).
 
 - **Bit-Parametrized Primitive Types (`int<N>`, `float<N>`, `char<N>`, `bool<N>`, `string<N>`)**:
   - Parametrization in bits (`<N>`): `int<1>` up to `int<1024>` (default: `int<32>` / 4 bytes), `float<16>` (half), `float<32>` (single), `float<64>` (double), `float<128>` (quad/fp128) up to `float<1024>`, `char<8>` (UTF-8), `char<16>` (UTF-16), `char<32>` (UTF-32), `bool<1>`, `bool<8>`, and `string<N>`.
@@ -76,9 +76,9 @@ All notable changes to the HP-HL project are documented here. The format follows
 - **llvm: global `double`/`float` literal was truncated.** irgen emitted global initializers with `std::to_string(double)`, which is `%g` — 6 significant digits. `float f = 1.0e-7;` became `0` and the program ran with a different value, silently. The initializer now emits the IEEE-754 bits (`0x%016llX` for `double`, `0x%08X` for `float`), which is exact and backend-independent; `float` goes through `double` to avoid literal narrowing. Test: `tests/positive/float_global_literal.hphl`.
 - **x64: `list`/`map` field filled in the constructor was discarded.** `genInitClassFields` — which allocates a fresh `list`/`map` for each field of those types — ran AFTER the constructor call, replacing the list the constructor had built. The pointer survived, the `count` didn't: `Length()` read from another method returned 0, silently. It's the skeleton of every pre-allocated store (ProkionEngine's ECS), which is why it escaped small tests. Order fixed on both paths (`expr_ast.cpp` and `expr_hir.cpp`): object → field defaults → constructor. Test: `tests/positive/ctor_list_field.hphl`.
 - **x64: call hidden inside a cast broke comparison.** The comparator stages the left operand in `%r10` when it thinks the right side has no call — but `%r10` is volatile in the x64-64 ABI, so `a == (u64)f(x)` compared garbage with no panic. `hirHasCall` didn't look through `Cast` (nor `LoadAt`, `CellTag`, `ArrayLit`, `TupleLit`); `New`/`OptCtor` now count as calls. Test: `tests/positive/call_under_cast_cmp.hphl`.
-- **Divisão inteira estilo C em todos os divisores**: peephole M13.3 (`sar`/`and` p/ potência de 2) fazia floor enquanto `idiv`/`sdiv` truncavam (x64 discordava do LLVM); bias branchless restaura truncamento com a otimização mantida.
-- **`linkObjects` (build `--project`)** repassa `-lwsock32 -lbcrypt -lz` como o path single-file (link quebrava por falta de zlib).
-- **`test_sat.hphl`** movido para positivos: passava pelo motivo errado (usava `chr` inexistente); `saturate` fixa sem erro por definição.
+- **C-style integer division on all divisors**: peephole M13.3 (`sar`/`and` for powers of 2) did floor while `idiv`/`sdiv` truncate (x64 disagreed with LLVM); branchless bias restores truncation with the optimization kept.
+- **`linkObjects` (`--project` build)** forwards `-lwsock32 -lbcrypt -lz` like the single-file path (link broke on missing zlib).
+- **`test_sat.hphl`** moved to positives: it passed for the wrong reason (used nonexistent `chr`); fixed `saturate` passes by definition.
 
 - **Autocomplete UX**: Fixed bug where typing additional characters during active completion reset the item selection back to index 0. Preserved open completion window and added immediate prefix selection via `cw.CompletionList.SelectItem(currentWord)`.
 - **CLI & Loader Localization**: Localized module loader errors and CLI task logs in `loader.cpp` and `message_loader.cpp`.
@@ -87,15 +87,15 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ## [v0.94.0] — 2026-09-05 — hotfix: bugs 1.1–1.10
 
-- **1.1 [P0]** `gc_pressure()` não causa mais ACCESS_VIOLATION: o conservative stack scan agora é limitado ao `StackBase` real da thread (`NT_TIB` no Windows).
-- **1.2/1.10 [P0/P2]** GC não perde mais referências em linked lists grandes (`gc_stress_100k` → `cnt=100000 PASS`): (a) derefere slots de raiz (`*(void**)rv`), (b) registra descritores de classe no início de `main`, (c) adiciona objetos promovidos ao remembered set (old→young).
-- **1.3 [P1]** adicionado `Codegen::slotRefMem()` (referência de memória) e aplicado nos 14 pontos de `leaq`. Reativação do regalloc **adiada** (requer análise de liveness própria; `cnt++` em loop `while` quebra).
-- **1.4 [P1]** `new list<T>()` e `new map<K,V>()` suportados (parser + semantic + codegen HIR/AST).
-- **1.5 [P1]** `message_loader` resolve `messages/ptbr.json` relativo ao executável (Windows/Linux/macOS).
-- **1.6 [P1]** builtins que retornam inteiro (ex.: `str_len`, `parse_int`) agora são compatíveis com variáveis `int`.
-- **1.7 [P2]** `new int[N]` (array heap) e `new int(...)`/primitivos na heap suportados.
-- **1.8 [P2]** indexação de string `s[i]` retorna `char` (nova runtime `hphl_str_char_index`).
-- **1.9 [P2]** operador `??` aceita referências nuláveis (classe/string/list/map), não só `Option<T>`.
+- **1.1 [P0]** `gc_pressure()` no longer causes ACCESS_VIOLATION: the conservative stack scan is now bounded by the thread's real `StackBase` (`NT_TIB` on Windows).
+- **1.2/1.10 [P0/P2]** GC no longer loses references in large linked lists (`gc_stress_100k` → `cnt=100000 PASS`): (a) dereferences root slots (`*(void**)rv`), (b) registers class descriptors at the start of `main`, (c) adds promoted objects to the remembered set (old→young).
+- **1.3 [P1]** added `Codegen::slotRefMem()` (memory reference) and applied it at all 14 `leaq` sites. Regalloc reactivation **deferred** (needs its own liveness analysis; `cnt++` in a `while` loop breaks).
+- **1.4 [P1]** `new list<T>()` and `new map<K,V>()` supported (parser + semantic + HIR/AST codegen).
+- **1.5 [P1]** `message_loader` resolves `messages/ptbr.json` relative to the executable (Windows/Linux/macOS).
+- **1.6 [P1]** builtins returning integers (e.g. `str_len`, `parse_int`) are now compatible with `int` variables.
+- **1.7 [P2]** `new int[N]` (heap array) and `new int(...)`/primitives on the heap supported.
+- **1.8 [P2]** string indexing `s[i]` returns `char` (new `hphl_str_char_index` runtime).
+- **1.9 [P2]** `??` operator accepts nullable references (class/string/list/map), not just `Option<T>`.
 
 ---
 
@@ -251,7 +251,7 @@ All notable changes to the HP-HL project are documented here. The format follows
 ## [v0.20.x — v0.54.x] — M18-M20
 
 - M20: GC final + parser + codegen + self-host + rebuild E2E.
-- M19: GC definitive (arena física + tri-color incremental + trigger só Main).
+- M19: definitive GC (physical arena + incremental tri-color + Main-only trigger).
 - M18: GC generational complete (6 sub-fases).
 - M17: package fetch remote real (WinHTTP + SHA-256 + lockfile).
 
