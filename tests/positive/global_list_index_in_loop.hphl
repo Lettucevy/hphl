@@ -1,0 +1,94 @@
+// tests/positive/global_list_index_in_loop.hphl
+//
+// Regressao: LICM de lista indexada em loop sobre variavel GLOBAL.
+//
+// O pre-carregamento (LICM) de `count`/`items` no preheader do loop procurava o
+// endereco da variavel com findLocalSlot, que e' correto para local mas NAO
+// para global: sem slot no stack, findLocalSlot devolve o fallback "%.<nome>",
+// um local que ninguem define. O IR saia com `load ptr, ptr %.g` e o backend
+// llvm recusava o modulo INTEIRO com
+//
+//     use of undefined value '%.g'
+//
+// sem numero de linha e sem pista de qual construto. O x64 nao era afetado
+// (nao passa pelo irgen), o que explica o bug ter passado tanto tempo: so o
+// llvm quebrava, e so quando a list global era INDEXADA dentro do corpo do
+// loop (usar so .Length no for nao dispara o LICM de lista).
+//
+// Este e' o callback de scroll do package window do ProkionEngine, que por
+// isso impedia o render de ser validado no segundo backend.
+//
+// Cobre: list global + index por variavel de loop + comparacao + return
+// antecipado, e confere que o resultado independe do backend e do -O.
+
+module main;
+
+list<int> gNums;
+
+int Find(int v) {
+  for (int i = 0; i < gNums.Length; i++) {
+    if (gNums[i] == v) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// mesma forma em `while`, que tem uma copia do LICM
+int FindWhile(int v) {
+  int i = 0;
+  while (i < gNums.Length) {
+    if (gNums[i] == v) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+int checks = 0;
+int fails = 0;
+
+void Check(string label, int got, int want) {
+  checks = checks + 1;
+  if (got != want) {
+    fails = fails + 1;
+    print("FAIL ");
+    print(label);
+    print(": got=");
+    print(got);
+    print(" want=");
+    print(want);
+    print("\n");
+  }
+}
+
+void Main() {
+  gNums = new list<int>();
+  gNums.Add(7);
+  gNums.Add(9);
+  gNums.Add(11);
+
+  Check("Find(7)", Find(7), 0);
+  Check("Find(9)", Find(9), 1);
+  Check("Find(11)", Find(11), 2);
+  Check("Find(99)", Find(99), -1);
+  Check("FindWhile(9)", FindWhile(9), 1);
+  Check("FindWhile(99)", FindWhile(99), -1);
+
+  // a list cresce DEPOIS do primeiro uso: o LICM pre-carrega no preheader, e
+  // um pre-carregamento stale daria -1 aqui
+  gNums.Add(13);
+  Check("Find(13) apos Add", Find(13), 3);
+
+  print("checks=");
+  print(checks);
+  print(" fails=");
+  print(fails);
+  print("\n");
+  if (fails == 0) {
+    print("OK\n");
+  } else {
+    print("FAIL\n");
+  }
+}

@@ -185,6 +185,31 @@ std::string Irgen::fnLabel(FunctionDecl* fn) {
   return mangled;
 }
 
+// Literal de ponto flutuante para o IR, em hex dos bits.
+//
+// `std::to_string(double)` tem 6 casas DECIMAIS: 3.141592653589793 saía
+// "3.141593" e 1.0e-7 saía "0.000000" — o literal com expoente sumia. Só o
+// inicializador de GLOBAL usava essa forma (o literal de HIR já ia por
+// union+bitcast, ver genHirFloatLit), então `const double PI = 3.14159...;`
+// ficava 8 dígitos errado no llvm e certo no x64, em silêncio: nenhuma suite
+// tinha constante double com mais de 6 dígitos, e nenhuma mede ângulo.
+//
+// Divergência dessa natureza é pior que erro: ela quebra promessa de
+// determinismo (mesmo fonte, mesmo arquivo de saída) e ninguém vê, porque o
+// número continua plausível.
+//
+// A forma 0x<16 hex> é o bit pattern, que round-tripa qualquer double. Para
+// constante do tipo `float` o IR também espera 16 dígitos (o valor promovido a
+// double, que é o que a promotion float->double produz exatamente): emitir
+// 0x%08X de float gera "floating point constant invalid for type".
+static std::string doubleIrLit(double v) {
+  union { double d; uint64_t i; } u;
+  u.d = v;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "0x%016llX", (unsigned long long)u.i);
+  return std::string(buf);
+}
+
 bool Irgen::isPointerType(const Type& t) {
   return t.isPointer() ||
          t.kind == Type::Kind::List ||
@@ -513,6 +538,7 @@ std::string Irgen::generate() {
   {
     int off = 0;
     for (auto* g : sem_.globals()) {
+      globalNames_.insert(g->name);
       if (g->storage == StoragePolicy::ThreadLocal) {
         tlsOffsets_[".Lg_" + g->name] = off;
         off += 8;
@@ -567,7 +593,8 @@ std::string Irgen::generate() {
           // entre backends.
           initVal = std::to_string(static_cast<long long>(cl->value));
         else if (auto* fl = dynamic_cast<FloatLitExpr*>(g->init.get()))
-          initVal = std::to_string(fl->value);
+          initVal = doubleIrLit(llvmType(g->type) == "float" ? (double)(float)fl->value
+                                                             : fl->value);
         else if (auto* sl = dynamic_cast<StringLitExpr*>(g->init.get())) {
           // string global e `ptr` para um literal no .rdata; sem isto ficava
           // nulo e a comparacao com o literal falhava (o x64 resolvia via
@@ -1466,6 +1493,31 @@ std::string Irgen::findLocalSlot(const std::string& name) {
   return "%." + name;
 }
 
+// Endereço de uma variável de list para o LICM pré-carregar (count/items) no
+// preheader do loop.
+//
+// Antes isto chamava findLocalSlot direto, o que é errado para GLOBAL: sem
+// slot no slotStack_, findLocalSlot devolve o fallback "%.<nome>" — um local
+// que NUNCA é definido. O IR saía com `load ptr, ptr %.g`, e o LLVM recusava
+// o módulo inteiro com "use of undefined value" (sem linha, sem pista de qual
+// constructo). Era o que impedia compilar no backend llvm qualquer programa
+// com `for (...) { if (g[i] == v) ... }` sobre uma list/map global — que é
+// exatamente o callback de scroll do package window.
+//
+// Um global de list/map/struct vive em .data como um slot ptr, então o
+// endereço é o próprio símbolo (o conteúdo é lido pelo load ptr do chamador,
+// igual ao caminho de genHirVar).
+std::string Irgen::listVarAddress(const std::string& name) {
+  if (globalNames_.count(name)) {
+    std::string gname = ".Lg_" + name;
+    if (tlsOffsets_.count(gname)) return tlsAddr(gname);
+    return "@" + gname;
+  }
+  auto it = slotStack_.find(name);
+  if (it != slotStack_.end() && !it->second.empty()) return it->second.back().first;
+  return "";
+}
+
 std::string Irgen::ensureLocalSlot(const std::string& name, const Type& type) {
   (void)type;
   auto it = slotStack_.find(name);
@@ -2116,7 +2168,7 @@ void Irgen::genHirWhile(const HirWhile* w) {
   for (const auto& listVar : indexedLists) {
     if (!isVarModifiedInStmt(w->body.get(), listVar) &&
         (!w->cond || !isVarModifiedInExpr(w->cond.get(), listVar))) {
-      std::string slot = findLocalSlot(listVar);
+      std::string slot = this->listVarAddress(listVar);
       if (!slot.empty()) {
         std::string lval = newTemp();
         out_ << "  " << lval << " = load ptr, ptr " << slot << ", align 8\n";
@@ -2220,7 +2272,7 @@ void Irgen::genHirFor(const HirFor* f) {
     if (!isVarModifiedInStmt(f->body.get(), listVar) &&
         (!f->step || !isVarModifiedInExpr(f->step.get(), listVar)) &&
         (!f->cond || !isVarModifiedInExpr(f->cond.get(), listVar))) {
-      std::string slot = findLocalSlot(listVar);
+      std::string slot = this->listVarAddress(listVar);
       if (!slot.empty()) {
         std::string lval = newTemp();
         out_ << "  " << lval << " = load ptr, ptr " << slot << ", align 8\n";

@@ -1,0 +1,91 @@
+// Regressão: literal double/float de alta precisão em variável GLOBAL.
+//
+// O irgen do llvm emitia o inicializador de global float com
+// `std::to_string(double)`, que tem 6 casas DECIMAIS. O IR resultante era
+// re-parseado, então:
+//   3.14159265358979323846  ->  "3.141593"   (8 dígitos errados)
+//   1.0e-7                  ->  "0.000000"  (o literal some)
+//
+// O caminho de literal de HIR já ia por union+bitcast (exato), e o x64 também,
+// então a divergência era só do llvm em variável global — e nenhuma suite tinha
+// constante double com mais de 6 dígitos, então nada pegava.
+//
+// Por que isso é pior que um crash: a resposta continua sendo um número
+// plausível. `const double PI = 3.14159...` dava 3.141593 no llvm e π no x64,
+// sem erro e sem aviso. Qualquer constante de alta precisão (pi, e, constante
+// física, raio da Terra) entrava silenciosamente errada em metade dos builds.
+//
+// O teste compara por TOLERÂNCIA estreita, não por igualdade de double: o
+// caminho feliz é "o valor bate com o que a matemática diz", e não "o bit
+// conferiu" (o bit é conferido pelo próprio irgen agora, via a forma 0x hex).
+
+const double PI20 = 3.14159265358979323846;   // 20 digitos
+const double SMALL = 1.0e-7;                  // expoente: virava 0
+const double TINY = 2.2250738585072014e-308;  // menor normal
+const float F32 = 1.2345678e-5;               // float32
+const double E20 = 2.71828182845904523536;     // e
+
+void Main() {
+    // 1) literal com expoente sobrevive (antes: 0)
+    if (SMALL * 10000000.0 != 1.0) {
+        print("FAIL expoente: ");
+        print(SMALL * 10000000.0);
+        print(" esperado 1\n");
+        exit_prog(1);
+    }
+
+    // 2) 20 digitos batem com pi dentro de 1e-13.
+    //    (PI20 - 3.14159265) = 3.58979e-9. Antes do fix valia 3.5e-7, que e
+    //    100x fora — a janela de 1e-13 separa as duas sem depender do backend.
+    double d = PI20 - 3.14159265;
+    if (d < 0.0000000035897 || d > 0.0000000035899) {
+        print("FAIL pi: ");
+        print(d * 1000000000.0);
+        print(" esperado ~3.58979\n");
+        exit_prog(1);
+    }
+
+    // 3) e com 20 digitos: (E20 - 2.71828182) = 8.459e-9
+    double e = E20 - 2.71828182;
+    if (e < 0.00000000845 || e > 0.00000000847) {
+        print("FAIL e: ");
+        print(e * 1000000000000.0);
+        print(" esperado ~8459\n");
+        exit_prog(1);
+    }
+
+    // 4) float32 com expoente
+    double f = (double)F32 * 100000.0;
+    if (f < 1.2345 || f > 1.2346) {
+        print("FAIL f32: ");
+        print(f);
+        print(" esperado ~1.23456\n");
+        exit_prog(1);
+    }
+
+    // 5) denormal sobrevive a soma (nao vira 0 nem inf)
+    if (TINY <= 0.0) {
+        print("FAIL denormal virou ");
+        print(TINY);
+        print("\n");
+        exit_prog(1);
+    }
+    double t2 = TINY + TINY;
+    if (t2 <= TINY) {
+        print("FAIL denormal nao somou\n");
+        exit_prog(1);
+    }
+
+    // 6) o mesmo valor como LOCAL tem de bater com o global: antes, so o
+    //    global estava quebrado, e essa divergencia era invisivel.
+    double local = 3.14159265358979323846;
+    double diff = PI20 - local;
+    if (diff > 0.0000000001 || diff < -0.0000000001) {
+        print("FAIL local vs global: ");
+        print(diff);
+        print("\n");
+        exit_prog(1);
+    }
+
+    print("ok\n");
+}

@@ -176,6 +176,11 @@ private:
   std::unordered_set<std::string> definedFns_;  // funções já emitidas (evita redefinição)
   // devolve o slot corrente do local (fallback: "%.nome" ou "@nome" para global)
   std::string findLocalSlot(const std::string& name);
+  // endereço (operando) de uma variável de list/map/struct para o LICM:
+  // local -> slot, global -> "@.Lg_nome" (ou o slot TLS). Vazio se não for
+  // nenhum dos dois - NUNCA devolver o fallback "%.nome", que é um local
+  // inexistente e gera "use of undefined value" no LLVM.
+  std::string listVarAddress(const std::string& name);
   // registra um slot novo para o local e devolve o nome
   std::string declareLocalSlot(const std::string& name, const Type& type = Type::makeInt(64));
   // declara o slot E emite o `alloca` no PRÓLOGO (bloco de entrada da função)
