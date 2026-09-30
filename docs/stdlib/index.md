@@ -3,7 +3,7 @@
 > **Auto-generated** from `compiler/src/stdlib/stdbuiltins.cpp` by `tools/gen_stdlib_doc.py`.
 > Do not edit by hand; re-run the script after changing the table.
 
-Total: **135** builtins across **7** categories.
+Total: **136** builtins across **7** categories.
 
 ## Table of Contents
 
@@ -165,6 +165,7 @@ Total: **135** builtins across **7** categories.
 |------|-----------|---------|---------|
 | `read_line` | `read_line()` | `Str` | [`hphl_read_line`](runtime.md#hphl_read_line) |
 | `read_file` | `read_file(Str)` | `Str` | [`hphl_read_file`](runtime.md#hphl_read_file) |
+| `file_hash` | `file_hash(Str)` | `int` | [`hphl_file_hash`](runtime.md#hphl_file_hash) |
 | `mkdir` | `mkdir(Str)` | `bool` | [`hphl_mkdir`](runtime.md#hphl_mkdir) |
 
 ### System

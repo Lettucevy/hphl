@@ -229,6 +229,30 @@ int64_t hphl_file_exists(const char* path) {
 int64_t hphl_remove_file(const char* path) {
     return remove(path) == 0 ? 1 : 0;
 }
+/* FNV-1a 64 sobre os bytes crus do arquivo, sem materializar o conteudo.
+   Por que no runtime e nao em HP-HL: `string` e NUL-terminada, entao
+   read_file devolve so o pedaco antes do primeiro NUL — inutil para png,
+   spv e mesh, que comecam com cabecalho fixo. O algoritmo e o MESMO FNV-1a 64
+   que o codigo HP-HL implementa a mao sobre string, e os dois lados tem de
+   concordar bit a bit (o AssetCheck do ProkionEngine verifica isso).
+   Retorna 0 se o arquivo nao abre ou da erro de leitura. */
+int64_t hphl_file_hash(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 0;
+    uint64_t h = 14695981039346656037ULL;
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            h ^= (uint64_t)buf[i];
+            h *= 1099511628211ULL;
+        }
+    }
+    int bad = ferror(f) ? 1 : 0;
+    fclose(f);
+    if (bad) return 0;
+    return (int64_t)h;
+}
 /* M27 file: mkdir, listDir, stat, readLines, writeLines */
 int64_t hphl_mkdir(const char* path) {
 #ifdef _WIN32

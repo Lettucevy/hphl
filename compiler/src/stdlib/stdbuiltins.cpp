@@ -94,6 +94,9 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
        "hphl_append_file"},
       {"file_exists", {SBType::Str}, SBType::Bool, "hphl_file_exists"},
       {"remove_file", {SBType::Str}, SBType::Bool, "hphl_remove_file"},
+      // FNV-1a 64 dos bytes crus: `string` para no primeiro NUL, entao
+      // hashear conteudo binario (png/spv/mesh) so funciona no runtime.
+      {"file_hash", {SBType::Str}, SBType::Int, "hphl_file_hash"},
       // M27 file:
       {"mkdir", {SBType::Str}, SBType::Bool, "hphl_mkdir"},
       {"list_dir", {SBType::Str}, SBType::List, "hphl_list_dir"},
