@@ -190,7 +190,7 @@ public ptr VkAllocMemoryAI(int<64> sizeBytes, int memTypeIndex) {
 // Layout deste SDK (1.4.313.1) e' o "field order" novo: preTransform@80,
 // compositeAlpha@84, presentMode@88 (enum unico, sem array), clipped@92,
 // oldSwapchain@96. sizeof = 104.
-public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present) {
+public ptr VkAllocSwapchainCI2(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage) {
   ptr p = mem_alloc(104);
   mem_zero(p, 104);
   mem_poke_i32(p, 0, 1000001000);
@@ -203,7 +203,7 @@ public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w,
   mem_poke_u32(p, 44, w);
   mem_poke_u32(p, 48, h);
   mem_poke_u32(p, 52, 1);
-  mem_poke_u32(p, 56, 16);
+  mem_poke_u32(p, 56, imageUsage);
   mem_poke_u32(p, 60, 0);
   mem_poke_u32(p, 64, 0);
   mem_poke_ptr(p, 72, null);
@@ -213,6 +213,13 @@ public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w,
   mem_poke_u32(p, 92, 1);
   mem_poke_ptr(p, 96, null);
   return p;
+}
+
+// Swapchain com imageUsage implicito COLOR_ATTACHMENT (16) — o caminho
+// normal. Quem precisa copiar a imagem da swapchain (diagnostico do
+// reticulo) usa a CI2 com 16|1.
+public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present) {
+  return VkAllocSwapchainCI2(surface, imgCount, fmt, cs, w, h, present, 16);
 }
 
 // VkImageViewCreateInfo color 2D (sType 15)
@@ -561,7 +568,7 @@ public ptr VkAllocAttachDesc(int fmt) {
   mem_poke_u32(p, 4, fmt);     // format
   mem_poke_u32(p, 8, 1);       // samples = 1_BIT
   mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) ΓÇö DONT_CARE (1) = reticulo
+  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — DONT_CARE (1) = reticulo
   mem_poke_u32(p, 20, 1);      // stencilLoadOp = DONT_CARE (formato nao tem stencil)
   mem_poke_u32(p, 24, 1);      // stencilStoreOp = DONT_CARE
   mem_poke_u32(p, 28, 0);      // initialLayout = UNDEFINED
@@ -579,7 +586,7 @@ public ptr VkAllocAttachDepthDesc() {
   mem_poke_u32(p, 4, 126);
   mem_poke_u32(p, 8, 1);
   mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) ΓÇö ver VkAllocAttachDesc
+  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — ver VkAllocAttachDesc
   mem_poke_u32(p, 20, 1);      // stencilLoadOp = DONT_CARE (D32 nao tem stencil)
   mem_poke_u32(p, 24, 1);      // stencilStoreOp = DONT_CARE
   mem_poke_u32(p, 28, 0);
@@ -590,7 +597,7 @@ public ptr VkAllocAttachDepthDesc() {
 // Variantes com finalLayout parametrizado, para render pass offscreen de
 // readback: a cor precisa de terminar em TRANSFER_SRC_OPTIMAL (**6**, nao 7:
 // 7 e' TRANSFER_*DST*_OPTIMAL) para o vkCmdCopyImageToBuffer rodar sem
-// vkCmdPipelineBarrier ΓÇö e sem grid 8x8 silencioso. DST como src do copy
+// vkCmdPipelineBarrier — e sem grid 8x8 silencioso. DST como src do copy
 // viola a VUID (src tem de ser SRC/GENERAL) e o driver le compressao/tiling
 // errado em imagem >= 16x16. Ver docs/render-reticle.md na ProkionEngine.
 public ptr VkAllocAttachDescFinal(int fmt, int finalLayout) {
@@ -600,7 +607,7 @@ public ptr VkAllocAttachDescFinal(int fmt, int finalLayout) {
   mem_poke_u32(p, 4, fmt);
   mem_poke_u32(p, 8, 1);
   mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) ΓÇö ver VkAllocAttachDesc
+  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — ver VkAllocAttachDesc
   mem_poke_u32(p, 20, 1);
   mem_poke_u32(p, 24, 1);
   mem_poke_u32(p, 28, 0);
@@ -703,9 +710,9 @@ public ptr VkAllocBufferImageCopy(int w, int h) {
   // Tightly packed (0, 0) e' a forma canonica e a unica legal alem de
   // (w, h) explicito: a spec exige bufferImageHeight 0 ou >= height do
   // extent. A forma anterior (rowLength = w, imageHeight = 1) violava isso
-  // com h > 1 ΓÇö comportamento indefinido. (O comentario antigo dizia que 0/0
+  // com h > 1 — comportamento indefinido. (O comentario antigo dizia que 0/0
   // "saia com pitch errado a partir de 16x16", mas essa observacao era de
-  // quando o copy lia de DST_OPTIMAL ΓÇö ver o reticulo. Com SRC_OPTIMAL, 0/0
+  // quando o copy lia de DST_OPTIMAL — ver o reticulo. Com SRC_OPTIMAL, 0/0
   // e' exato.)
   mem_poke_u32(p, 8, 0);           // bufferRowLength (0 = tight)
   mem_poke_u32(p, 12, 0);          // bufferImageHeight (0 = tight)
@@ -719,6 +726,32 @@ public ptr VkAllocBufferImageCopy(int w, int h) {
   mem_poke_u32(p, 44, w);         // imageExtent.width
   mem_poke_u32(p, 48, h);         // imageExtent.height
   mem_poke_u32(p, 52, 1);         // imageExtent.depth
+  return p;
+}
+
+// VkImageMemoryBarrier (sType 45, 72 bytes — medido no SDK 1.4.313.1 via
+// offsetof, nao chutado) para vkCmdPipelineBarrier. Caso de uso: transicao
+// PRESENT_SRC_KHR (1000001002) -> TRANSFER_SRC_OPTIMAL (6) antes de copiar a
+// imagem apresentada da swapchain para um buffer de readback.
+// srcQ/dstQ usam VK_QUEUE_FAMILY_IGNORED (-1) quando nao ha transferencia de
+// fila. subresource cobre a imagem 2D inteira (aspect COLOR, 1 mip, 1 layer).
+public ptr VkAllocImageBarrier(ptr image, int oldLayout, int newLayout, int srcAccess, int dstAccess) {
+  ptr p = mem_alloc(72);
+  mem_zero(p, 72);
+  mem_poke_i32(p, 0, 45);
+  mem_poke_ptr(p, 8, null);
+  mem_poke_u32(p, 16, srcAccess);
+  mem_poke_u32(p, 20, dstAccess);
+  mem_poke_u32(p, 24, oldLayout);
+  mem_poke_u32(p, 28, newLayout);
+  mem_poke_u32(p, 32, -1);
+  mem_poke_u32(p, 36, -1);
+  mem_poke_ptr(p, 40, image);
+  mem_poke_u32(p, 48, 1);
+  mem_poke_u32(p, 52, 0);
+  mem_poke_u32(p, 56, 1);
+  mem_poke_u32(p, 60, 0);
+  mem_poke_u32(p, 64, 1);
   return p;
 }
 
