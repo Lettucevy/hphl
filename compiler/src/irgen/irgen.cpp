@@ -4569,8 +4569,11 @@ std::string Irgen::genHirBinary(const HirBinary* b) {
     }
     std::string rhsL = newLabel("logic.rhs");
     std::string mergeL = newLabel("logic.merge");
+    // Slot no PROLOGO (nunca inline): alloca no bloco corrente dentro de um
+    // loop cresce a stack por iteracao no codegen -O0 (mesma regra de
+    // emitAllocaSlot) — `&&`/`||` em loop quente estourava a stack (chkstk).
     std::string slot = newTemp();
-    out_ << "  " << slot << " = alloca i8, align 1\n";
+    prologue_ << "  " << slot << " = alloca i8, align 1\n";
     out_ << "  store i8 " << (isAnd ? "0" : "1") << ", ptr " << slot << ", align 1\n";
     // lhs true → rhs (And) / merge (Or); lhs false → merge (And) / rhs (Or)
     emitCondBranch(b->lhs.get(), isAnd ? rhsL : mergeL, isAnd ? mergeL : rhsL);
