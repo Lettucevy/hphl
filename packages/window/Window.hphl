@@ -59,7 +59,8 @@ public class Window {
 
   // buffers de out-param, alocados uma vez e reaproveitados por frame
   public ptr bufI;
-  public ptr bufD;
+  public ptr bufCX;
+  public ptr bufCY;
   public ptr bufI2;
 
   public Window(string title, int width, int height) {
@@ -72,7 +73,8 @@ public class Window {
     this.lastError = "";
     this.input = new InputState();
     this.bufI = mem_alloc(8);
-    this.bufD = mem_alloc(16);
+    this.bufCX = mem_alloc(8);
+    this.bufCY = mem_alloc(8);
     this.bufI2 = mem_alloc(8);
     this.handle = null;
     this.native = null;
@@ -173,12 +175,15 @@ public class Window {
 
     // cursor: posicao absoluta e delta. Com o cursor capturado o GLFW
     // entrega delta de hardware (cursor virtual), entao usamos xpos/ypos.
-    // glfwGetCursorPos escreve DOIS doubles (8 bytes cada), nao dois int —
-    // por isso o buffer e separado e lido com peek_f64.
-    mem_zero(this.bufD, 16);
-    glfwGetCursorPos(this.handle, this.bufD, this.bufI2);
-    int cx = (int)mem_peek_f64(this.bufD, 0);
-    int cy = (int)mem_peek_f64(this.bufD, 8);
+    // glfwGetCursorPos escreve DOIS doubles (8 bytes cada). O FFI nao tem
+    // aritmetica de ponteiro, entao cada out-param tem seu proprio buffer
+    // de 8 bytes (bufCX/bufCY), lido com peek_f64. bufI/bufI2 seguem
+    // reservados ao framebuffer (int).
+    mem_zero(this.bufCX, 8);
+    mem_zero(this.bufCY, 8);
+    glfwGetCursorPos(this.handle, this.bufCX, this.bufCY);
+    int cx = (int)mem_peek_f64(this.bufCX, 0);
+    int cy = (int)mem_peek_f64(this.bufCY, 0);
     this.input.OnMouseMove(cx, cy);
 
     // scroll: NÃO é zerado aqui. O callback (OnScrollRaw) accumulates em
