@@ -58,7 +58,7 @@ static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPAR
             int h = (int)HIWORD(lParam);
             Hphl_ImGui_Resize(w, h);
         }
-        return 0;
+        break;
     case WM_SYSCOMMAND:
         if ((wParam & 0xfff0) == SC_KEYMENU)
             return 0;
@@ -492,6 +492,9 @@ __declspec(dllexport) void Hphl_ImGui_NewFrame() {
             int w = rect.right - rect.left;
             int h = rect.bottom - rect.top;
             if (w > 0 && h > 0) {
+                if (g_VkDevice != VK_NULL_HANDLE) {
+                    vkDeviceWaitIdle(g_VkDevice);
+                }
                 ImGui_ImplVulkanH_CreateOrResizeWindow(g_VkInstance, g_VkPhysicalDevice, g_VkDevice, &g_VkMainWindowData, g_VkQueueFamily, g_VkAllocator, w, h, g_VkMinImageCount, 0);
                 g_VkMainWindowData.FrameIndex = 0;
                 g_VkSwapChainRebuild = false;
