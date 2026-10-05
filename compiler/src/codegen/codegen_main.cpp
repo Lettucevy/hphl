@@ -191,6 +191,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
   emitText("pushq %rbp");
   emitText("movq %rsp, %rbp");
   if (frame > 0) emitText("subq $" + std::to_string(frame) + ", %rsp");
+  emitStackProbe(frame);
   /* M27: init runtime args for args() builtin */
   if (entry) {
     emitText("movq 24(%rbp), %rcx");

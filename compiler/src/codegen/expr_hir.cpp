@@ -221,6 +221,7 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   emitText("pushq %rbp");
   emitText("movq %rsp, %rbp");
   if (frame > 0) emitText("subq $" + std::to_string(frame) + ", %rsp");
+  emitStackProbe(frame);
   /* M27: init runtime args for args() builtin */
   if (entry) {
     // Registra o global de linha de erro: o runtime usa para anexar

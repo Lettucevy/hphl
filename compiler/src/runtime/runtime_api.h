@@ -11,6 +11,10 @@
 void hphl_panic(const char* msg);
 void hphl_dbg_exc_report(int cod, const char* msg);
 void hphl_install_crash_handler(void);
+/* Fase 1.4: reserva stack para o handler rodar mesmo sob STACK_OVERFLOW
+ * (SetThreadStackGuarantee no Windows; no-op nas demais plataformas).
+ * Deve ser chamada em toda thread que rode código HP-HL. */
+void hphl_reserve_handler_stack(void);
 
 /* ==== Localização de erro em runtime ====
  * O codegen publica a linha corrente e o runtime a anexa às mensagens de

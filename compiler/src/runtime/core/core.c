@@ -836,34 +836,66 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
   unsigned long long rip = (unsigned long long)ep->ContextRecord->Rip;
   unsigned char* p = (unsigned char*)ep->ContextRecord->Rip;
   MEMORY_BASIC_INFORMATION mbiRip, mbiRdi, mbiRsp;
-  VirtualQuery((LPCVOID)ep->ContextRecord->Rip, &mbiRip, sizeof(mbiRip));
-  VirtualQuery((LPCVOID)ep->ContextRecord->Rdi, &mbiRdi, sizeof(mbiRdi));
-  VirtualQuery((LPCVOID)ep->ContextRecord->Rsp, &mbiRsp, sizeof(mbiRsp));
-  fprintf(stderr, "[CRASH] code=0x%lx nparams=%lu info0=0x%llx addr=0x%p rip_off=0x%llx rdi=0x%llx rdi_off=0x%llx rax=0x%llx rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx rsp_off=0x%llx bytes=%02x %02x %02x %02x %02x %02x %02x %02x-protx rip=%lx rdi=%lx rsp=%lx\n",
-          (unsigned long)ep->ExceptionRecord->ExceptionCode,
-          (unsigned long)ep->ExceptionRecord->NumberParameters,
-          (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0],
-          (void*)ep->ExceptionRecord->ExceptionAddress,
-          (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self),
-          (unsigned long long)ep->ContextRecord->Rdi,
-          (unsigned long long)((char*)ep->ContextRecord->Rdi - (char*)self),
-          (unsigned long long)ep->ContextRecord->Rax,
-          (unsigned long long)ep->ContextRecord->Rcx,
-          (unsigned long long)ep->ContextRecord->Rdx,
-          (unsigned long long)ep->ContextRecord->R8,
-          (unsigned long long)ep->ContextRecord->R9,
-          p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
-          (unsigned long)mbiRip.Protect, (unsigned long)mbiRdi.Protect, (unsigned long)mbiRsp.Protect);
-  fflush(stderr);
+  /* Fase 1.4: este fprintf cru tem ~30 args e é o maior consumidor de stack
+   * do handler. Sob STACK_OVERFLOW ele mesmo causa nested fault — pular. */
+  int noStackTop = ((unsigned long)ep->ExceptionRecord->ExceptionCode == 0xC00000FD);
+  if (!noStackTop) {
+    VirtualQuery((LPCVOID)ep->ContextRecord->Rip, &mbiRip, sizeof(mbiRip));
+    VirtualQuery((LPCVOID)ep->ContextRecord->Rdi, &mbiRdi, sizeof(mbiRdi));
+    VirtualQuery((LPCVOID)ep->ContextRecord->Rsp, &mbiRsp, sizeof(mbiRsp));
+    fprintf(stderr, "[CRASH] code=0x%lx nparams=%lu info0=0x%llx addr=0x%p rip_off=0x%llx rdi=0x%llx rdi_off=0x%llx rax=0x%llx rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx rsp_off=0x%llx bytes=%02x %02x %02x %02x %02x %02x %02x %02x-protx rip=%lx rdi=%lx rsp=%lx\n",
+            (unsigned long)ep->ExceptionRecord->ExceptionCode,
+            (unsigned long)ep->ExceptionRecord->NumberParameters,
+            (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0],
+            (void*)ep->ExceptionRecord->ExceptionAddress,
+            (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self),
+            (unsigned long long)ep->ContextRecord->Rdi,
+            (unsigned long long)((char*)ep->ContextRecord->Rdi - (char*)self),
+            (unsigned long long)ep->ContextRecord->Rax,
+            (unsigned long long)ep->ContextRecord->Rcx,
+            (unsigned long long)ep->ContextRecord->Rdx,
+            (unsigned long long)ep->ContextRecord->R8,
+            (unsigned long long)ep->ContextRecord->R9,
+            p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
+            (unsigned long)mbiRip.Protect, (unsigned long)mbiRdi.Protect, (unsigned long)mbiRsp.Protect);
+    fflush(stderr);
+  } else {
+    memset(&mbiRip, 0, sizeof mbiRip);
+    memset(&mbiRdi, 0, sizeof mbiRdi);
+    memset(&mbiRsp, 0, sizeof mbiRsp);
+  }
 
   // Resumo legível: o dump cru de registradores abaixo é útil para quem
   // depura o runtime, mas o programador HP-HL precisa saber o que aconteceu
   // e onde. Usa a linha corrente publicada pelo codegen.
-  {
+  // Fase 1.1 (null-check implícito): sem branch no fast-path — o trap do OS
+  // vira NullDereference preciso aqui no handler (estilo HotSpot/V8).
+  unsigned long ecode_early = (unsigned long)ep->ExceptionRecord->ExceptionCode;
+  unsigned long long fault_early = 0;
+  const char* access_early = "-";
+  if (ep->ExceptionRecord->NumberParameters >= 1) {
+    unsigned long long i0 = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0];
+    if (i0 == 0) access_early = "leitura";
+    else if (i0 == 1) access_early = "escrita";
+    else if (i0 == 8) access_early = "execucao";
+  }
+  if (ep->ExceptionRecord->NumberParameters >= 2)
+    fault_early = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1];
+  /* Fase 1.4: sob STACK_OVERFLOW a stack está esgotada — qualquer fprintf
+   * verboso no stderr pode sofrer nested fault antes do crash.log existir.
+   * Nesse caso pula o resumo (o log tem tudo) e vai direto ao arquivo. */
+  int noStack = (ecode_early == 0xC00000FD);
+  if (!noStack) {
     const char* where = hphl_err_where();
     const char* kind = "erro fatal";
-    switch (ep->ExceptionRecord->ExceptionCode) {
-      case 0xC0000005: kind = "acesso invalido de memoria (ACCESS VIOLATION)"; break;
+    switch (ecode_early) {
+      case 0xC0000005:
+        if (fault_early < 0x10000ULL)
+          kind = "NullDereference (ponteiro nulo)";
+        else
+          kind = "acesso invalido de memoria (ACCESS VIOLATION)";
+        break;
+      case 0xC00000FD: kind = "estouro de pilha (STACK OVERFLOW)"; break;
       case 0xC000001D: kind = "instrucao ilegal (falha de float/overflow)"; break;
       case 0xC0000135: kind = "STATUS_DLL_NOT_FOUND"; break;
       case 0xC0000139: kind = "ponto de entrada nao encontrado"; break;
@@ -873,12 +905,20 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
       case 0xC0000006: kind = "STATUS_IN_PAGE_ERROR"; break;
       default: break;
     }
-    fprintf(stderr,
-            "hphl: %s%s\n"
-            "     Se for 'acesso invalido de memoria', a causa quase sempre e um\n"
-            "     ponteiro nulo ou indice fora do intervalo checado em codigo nativo\n"
-            "     (FFI/codegen). Use -O0 ou --null-checks para ver a linha exata.\n",
-            kind, where);
+    if (ecode_early == 0xC0000005 && fault_early < 0x10000ULL) {
+      fprintf(stderr,
+              "hphl: NullDereference%s: tentativa de %s no endereco 0x%llx\n"
+              "     Cheque FFI retornando null, lista/mapa vazio ou campo nao inicializado.\n"
+              "     Detalhes em crash.log (rode tools/symbolize.ps1).\n",
+              where, access_early, fault_early);
+    } else {
+      fprintf(stderr,
+              "hphl: %s%s\n"
+              "     Se for 'acesso invalido de memoria', a causa quase sempre e um\n"
+              "     ponteiro nulo ou indice fora do intervalo checado em codigo nativo\n"
+              "     (FFI/codegen). Use -O0 ou --null-checks para ver a linha exata.\n",
+              kind, where);
+    }
     fflush(stderr);
   }
 
@@ -886,17 +926,16 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
   FILE* flog = fopen("crash.log", "w");
   if (!flog) flog = fopen("hphl_crash.log", "w");
   if (flog) {
-    unsigned long ecode = (unsigned long)ep->ExceptionRecord->ExceptionCode;
-    unsigned long long fault = 0, ripOff = (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self);
+    /* Fase 1.4: unbuffered — se o dump da stack sofrer nested fault
+     * (stack já esgotada), o cabeçalho classificável sobrevive mesmo
+     * sem fclose. */
+    setvbuf(flog, NULL, _IONBF, 0);
+    unsigned long ecode = ecode_early;
+    unsigned long long fault = fault_early, ripOff = (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self);
     const char* access = "-";
-    if (ep->ExceptionRecord->NumberParameters >= 1) {
-      unsigned long long i0 = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0];
-      if (i0 == 0) access = "read";
-      else if (i0 == 1) access = "write";
-      else if (i0 == 8) access = "dep-exec";
-    }
-    if (ep->ExceptionRecord->NumberParameters >= 2)
-      fault = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1];
+    if (!strcmp(access_early, "leitura")) access = "read";
+    else if (!strcmp(access_early, "escrita")) access = "write";
+    else if (!strcmp(access_early, "execucao")) access = "dep-exec";
     MEMORY_BASIC_INFORMATION mbiFault;
     int faultCommitted = 0;
     const char *faultState = "?", *faultType = "-", *faultProt = "?";
@@ -914,8 +953,11 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
     char modPath[260]; modPath[0] = '\0';
     if (self) GetModuleFileNameA(self, modPath, sizeof modPath - 1);
     fprintf(flog, "=== HP-HL CRASH REPORT v2 ===\n");
-    fprintf(flog, "SourceLocation:   %s\n",
-            (hphl_err_where()[0] ? hphl_err_where() + 2 : "(desconhecida)"));
+    if (noStack)
+      fprintf(flog, "SourceLocation:   (stack esgotada — usar RIP Offset + symbolize.ps1)\n");
+    else
+      fprintf(flog, "SourceLocation:   %s\n",
+              (hphl_err_where()[0] ? hphl_err_where() + 2 : "(desconhecida)"));
     fprintf(flog, "Classification:   %s\n", cls);
     fprintf(flog, "ExceptionCode:    0x%08lx\n", ecode);
     fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
@@ -1020,8 +1062,21 @@ static void hphl_posix_crash_handler(int sig, siginfo_t* info, void* ucontext) {
 }
 #endif
 
+/* Fase 1.4: garante stack para o handler rodar mesmo com a stack do programa
+ * esgotada (sem isso, 0xC00000FD morre silencioso sem crash.log — confirmado
+ * em teste sintético). Custo zero em execução normal: só reserva garantia. */
+void hphl_reserve_handler_stack(void) {
+#ifdef _WIN32
+  ULONG sz = 64 * 1024;
+  SetThreadStackGuarantee(&sz);
+#else
+  (void)0;
+#endif
+}
+
 void hphl_install_crash_handler(void) {
 #ifdef _WIN32
+  hphl_reserve_handler_stack();
   SetUnhandledExceptionFilter(hphl_crash_handler);
 #else
   struct sigaction sa;

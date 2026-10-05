@@ -1,0 +1,14 @@
+// tests/scripts/licm_audit.hphl — fixture da auditoria tools/check_licm.ps1.
+// Laco canonico sobre lista invariante: o IR deve ter o buffer items/cupom
+// pre-carregado no preheader (LICM), com o check frio fora do hot path.
+void Main() {
+  list<int> xs = new list<int>();
+  xs.Add(1);
+  xs.Add(2);
+  xs.Add(3);
+  int sum = 0;
+  for (int i = 0; i < 3; i++) {
+    sum = sum + xs[i];
+  }
+  print(sum);
+}

@@ -185,6 +185,19 @@ private:
   std::string newLabel(const std::string& base);
   void emit(std::ostringstream& out, const std::string& line);
   void emitText(const std::string& line) { emit(text_, line); }
+  // Fase 1.3 (contenção de crashes): stack probe estilo __chkstk.
+  // Um `subq $frame, %rsp` com frame > 1 página pode saltar a guard page do
+  // Windows e corromper em vez de crescer a stack. Lendo cada página de 4KB
+  // entre o rsp novo e o antigo, o OS comete as páginas uma a uma (custo zero
+  // para frames pequenos: nenhum probe abaixo de 4096).
+  // READ probe (nunca write): escrever zeraria os slots de locais do frame.
+  // %rax é scratch seguro aqui (volátil na ABI, sem valor vivo no prólogo).
+  void emitStackProbe(int frame) {
+    if (frame < 4096) return;
+    emitText("# stack probe (Fase 1.3, read-only): toca cada pagina do frame");
+    for (int off = 0; off < frame; off += 4096)
+      emitText("movq " + std::to_string(off) + "(%rsp), %rax");
+  }
   void emitData(const std::string& line) { emit(data_, line); }
   void emitRodata(const std::string& line) { emit(rodata_, line); }
   void emitBss(const std::string& line) { emit(bss_, line); }

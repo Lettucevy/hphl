@@ -221,6 +221,7 @@ static void hphl_task_run(HphlTask* t) {
 
 static DWORD WINAPI hphl_worker_proc(LPVOID param) {
   (void)param;
+  hphl_reserve_handler_stack(); /* Fase 1.4: workers também ganham garantia */
   for (;;) {
     EnterCriticalSection(&hphl_q_cs);
     while (hphl_q_count == 0)
