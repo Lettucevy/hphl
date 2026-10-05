@@ -779,6 +779,57 @@ int64_t hphl_str_cmp(const char* a, const char* b) {
 }
 
 #ifdef _WIN32
+/* Fase 0 (contenção de crashes): classificação barata, sem syscall no fast-path.
+ * Só executa dentro do handler (processo já morrendo), então VirtualQuery é ok. */
+static const char* hphl_mem_state_str(DWORD s) {
+  switch (s) {
+    case MEM_COMMIT: return "COMMIT";
+    case MEM_RESERVE: return "RESERVE";
+    case MEM_FREE: return "FREE";
+    default: return "?";
+  }
+}
+static const char* hphl_mem_type_str(DWORD t) {
+  switch (t) {
+    case MEM_IMAGE: return "IMAGE";
+    case MEM_MAPPED: return "MAPPED";
+    case MEM_PRIVATE: return "PRIVATE";
+    default: return "-";
+  }
+}
+static const char* hphl_page_prot_str(DWORD p) {
+  DWORD b = p & 0xFF;
+  switch (b) {
+    case PAGE_NOACCESS: return "NOACCESS";
+    case PAGE_READONLY: return "READONLY";
+    case PAGE_READWRITE: return "READWRITE";
+    case PAGE_WRITECOPY: return "WRITECOPY";
+    case PAGE_EXECUTE: return "EXECUTE";
+    case PAGE_EXECUTE_READ: return "EXECUTE_READ";
+    case PAGE_EXECUTE_READWRITE: return "EXECUTE_READWRITE";
+    case PAGE_EXECUTE_WRITECOPY: return "EXECUTE_WRITECOPY";
+    default: return "?";
+  }
+}
+/* Classifica o crash em categorias acionáveis. Não toca em heap, só registradores. */
+static const char* hphl_classify_crash(unsigned long code,
+    unsigned long long fault, unsigned long long rsp,
+    int faultCommitted, int stackCommitted) {
+  if (code == 0xC00000FD) return "STACK_OVERFLOW";
+  if (code == 0xC0000374) return "HEAP_CORRUPTION";
+  if (code == 0xC000001D || code == 0xC0000090 || code == 0xC0000091) return "BAD_INSTRUCTION";
+  if (code == 0xC0000005) {
+    if (fault < 0x10000ULL) return "NULL_DEREF";
+    if (!faultCommitted) {
+      /* Fault perto da stack = estourou guard page; longe = OOB em gap não-comprometido */
+      unsigned long long d = fault > rsp ? fault - rsp : rsp - fault;
+      if (d < 256 * 1024ULL || !stackCommitted) return "STACK_GUARD_OR_OOB";
+      return "HEAP_OOB_UNCOMMITTED";
+    }
+    return "ACCESS_VIOLATION";
+  }
+  return "UNKNOWN";
+}
 LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
   HMODULE self = NULL;
   GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &self);
@@ -831,16 +882,55 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
     fflush(stderr);
   }
 
-  // M34: Grava arquivo de log no disco para diagnóstico persistente mesmo após fechamento da janela
+  // M34 + Fase 0 (crash.log v2): diagnóstico persistente com classificação acionável.
   FILE* flog = fopen("crash.log", "w");
   if (!flog) flog = fopen("hphl_crash.log", "w");
   if (flog) {
-    fprintf(flog, "=== HP-HL CRASH REPORT ===\n");
+    unsigned long ecode = (unsigned long)ep->ExceptionRecord->ExceptionCode;
+    unsigned long long fault = 0, ripOff = (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self);
+    const char* access = "-";
+    if (ep->ExceptionRecord->NumberParameters >= 1) {
+      unsigned long long i0 = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0];
+      if (i0 == 0) access = "read";
+      else if (i0 == 1) access = "write";
+      else if (i0 == 8) access = "dep-exec";
+    }
+    if (ep->ExceptionRecord->NumberParameters >= 2)
+      fault = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1];
+    MEMORY_BASIC_INFORMATION mbiFault;
+    int faultCommitted = 0;
+    const char *faultState = "?", *faultType = "-", *faultProt = "?";
+    if (ecode == 0xC0000005 && fault) {
+      if (VirtualQuery((LPCVOID)fault, &mbiFault, sizeof(mbiFault))) {
+        faultCommitted = (mbiFault.State == MEM_COMMIT);
+        faultState = hphl_mem_state_str(mbiFault.State);
+        faultType = hphl_mem_type_str(mbiFault.Type);
+        faultProt = hphl_page_prot_str(mbiFault.Protect);
+      }
+    }
+    int stackCommitted = (mbiRsp.State == MEM_COMMIT);
+    const char* cls = hphl_classify_crash(ecode, fault,
+        (unsigned long long)ep->ContextRecord->Rsp, faultCommitted, stackCommitted);
+    char modPath[260]; modPath[0] = '\0';
+    if (self) GetModuleFileNameA(self, modPath, sizeof modPath - 1);
+    fprintf(flog, "=== HP-HL CRASH REPORT v2 ===\n");
     fprintf(flog, "SourceLocation:   %s\n",
             (hphl_err_where()[0] ? hphl_err_where() + 2 : "(desconhecida)"));
-    fprintf(flog, "ExceptionCode:    0x%08lx\n", (unsigned long)ep->ExceptionRecord->ExceptionCode);
+    fprintf(flog, "Classification:   %s\n", cls);
+    fprintf(flog, "ExceptionCode:    0x%08lx\n", ecode);
     fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
-    fprintf(flog, "RIP Offset:       0x%llx\n", (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self));
+    fprintf(flog, "FaultAddress:     0x%llx\n", fault);
+    fprintf(flog, "AccessType:       %s\n", access);
+    fprintf(flog, "FaultPage:        %s/%s/%s\n", faultState, faultProt, faultType);
+    fprintf(flog, "Module:           %s\n", modPath[0] ? modPath : "(?)");
+    fprintf(flog, "RuntimeTag:       hphl-rt-1.0.0\n");
+    {
+      const char* e;
+      e = getenv("HPHL_SAFE"); fprintf(flog, "Env HPHL_SAFE=%s\n", e ? e : "(unset)");
+      e = getenv("HPHL_GC_PRESSURE"); fprintf(flog, "Env HPHL_GC_PRESSURE=%s\n", e ? e : "(unset)");
+      e = getenv("HPHL_UNBUFFERED"); fprintf(flog, "Env HPHL_UNBUFFERED=%s\n", e ? e : "(unset)");
+    }
+    fprintf(flog, "RIP Offset:       0x%llx\n", ripOff);
     fprintf(flog, "RAX: 0x%016llx  RBX: 0x%016llx  RCX: 0x%016llx  RDX: 0x%016llx\n",
             (unsigned long long)ep->ContextRecord->Rax, (unsigned long long)ep->ContextRecord->Rbx,
             (unsigned long long)ep->ContextRecord->Rcx, (unsigned long long)ep->ContextRecord->Rdx);
@@ -863,6 +953,17 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
         fprintf(flog, "[RSP+%03x] 0x%016llx\n", i * 8, sp[i]);
       }
     }
+    /* Dica acionável por classe (espelha docs/CRASH_CONTAINMENT.md Fase 0). */
+    if (!strcmp(cls, "NULL_DEREF"))
+      fprintf(flog, "Hint: fault < 64KB = deref de nulo. Rode com HPHL_SAFE=1 ou -O0 para linha exata; cheque FFI retornando null.\n");
+    else if (!strcmp(cls, "STACK_OVERFLOW"))
+      fprintf(flog, "Hint: 0xC00000FD = stack esgotada. Procure recursao sem base ou alloca em loop; isole frame em funcao Step()/DrawFrame(). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
+    else if (!strcmp(cls, "HEAP_OOB_UNCOMMITTED"))
+      fprintf(flog, "Hint: fault em gap nao-comprometido (GC scan ou OOB). Suspeitos: hasGCHdr sem VirtualQuery, thread-cache com hdr[1] do bin, indice negativo (RDI pequeno/negativo). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
+    else if (!strcmp(cls, "STACK_GUARD_OR_OOB"))
+      fprintf(flog, "Hint: fault perto da stack. Pode ser overflow de guard page ou OOB com indice proximo ao RSP. Verifique alloca > 4KB sem probe e arrays na stack.\n");
+    else
+      fprintf(flog, "Hint: rode powershell -File tools/symbolize.ps1 crash.log para interpretar este log.\n");
     fflush(flog);
     fclose(flog);
   }
