@@ -130,3 +130,22 @@ trap de hardware + tabela de PC para linha + modo estrito opcional para dev.
 - Binário de teste contém `CRASH REPORT v2` (confirmado via strings no `.exe`).
 - Descoberta: em `0xC00000FD` real nenhum log é escrito (handler sem stack) —
   motiva o item 4 da Fase 1.
+
+## 6. Resultado da Fase 1 (05/10/2026)
+- **1.1 Null-check implícito**: `hphl: NullDereference (arquivo:linha): tentativa de
+  leitura/escrita no endereco 0x...` direto no stderr, sem branch no fast-path.
+- **1.2 Auditoria LICM**: `tools/check_licm.ps1` + fixture
+  `tests/scripts/licm_audit.hphl` — falha se `hphl_list_check` sair do cold path
+  ou se o buffer items for recarregado no corpo do laço. Validado OK.
+- **1.3 Stack probe x64**: `emitStackProbe()` em `codegen.h`, aplicado nos dois
+  prólogos (`codegen_main.cpp`, `expr_hir.cpp`); só acima de 4KB, read-only
+  (write zeraria locais — pego e corrigido em teste com frame de 600 ints,
+  soma 179700 exata, exit 0).
+- **1.4 Stack reservada p/ handler**: `SetThreadStackGuarantee(64KB)` na thread main
+  (construtor) e nas workers, log unbuffered, caminho `noStack` sem `fprintf`
+  pesado nem `hphl_err_where`. Mecanismo provado em C puro (`sotest0.exe -O0`:
+  `code=0xc00000fd` logado). **Pendente**: log SO end-to-end no binário HP-HL —
+  probe via kernel provou que o filter não é alcançado nesse caso (PE tem reserve
+  de 8MB vs 2MB do teste C; dispatch falha antes do filter). Próximo passo:
+  investigar interplay link flags/CPU-dispatch nesse caminho.
+- Suites: **134/134 positive, 134/134 llvm**. Commit `Fase 1`.
