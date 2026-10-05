@@ -1296,11 +1296,12 @@ void hphl_panic(const char* msg) {
   exit(1);
 }
 
-/* assert(cond) â€” invariante de desenvolvimento; falha fatal */
+/* assert(cond) — invariante de desenvolvimento; falha fatal.
+ * Fase 2: anexa arquivo:linha publicados pelo codegen. */
 void hphl_assert(long long cond, const char* msg) {
   if (!cond) {
     char m[512];
-    snprintf(m, sizeof m, "assert falhou: %s", msg ? msg : "(sem mensagem)");
+    snprintf(m, sizeof m, "assert falhou: %s%s", msg ? msg : "(sem mensagem)", hphl_err_where());
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(8, m);
     exit(1);

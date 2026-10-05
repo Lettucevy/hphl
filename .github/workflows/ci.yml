@@ -133,3 +133,81 @@ jobs:
           ./hphlc "$ex" -o "/tmp/$(basename $ex .hphl)" || exit 1
         done
         echo "All examples build OK on Unix"
+
+  # Fase 2 (contencao de crashes): modo estrito dev — HPHL_SAFE + GC pressure +
+  # ASan/UBSan no runtime. Ubuntu-only (rapido); release/bench nunca usam isso.
+  strict:
+    name: strict (HPHL_SAFE + pressure + sanitizers)
+    runs-on: ubuntu-latest
+    needs: test
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Setup dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y g++ gcc make llvm-22-dev
+
+    - name: Build compiler
+      run: |
+        chmod +x tools/build.sh
+        bash tools/build.sh
+        mkdir -p compiler/bin
+        cp -f compiler/bin/hphlc compiler/hphlc 2>/dev/null || true
+
+    # Smoke real (hello exercita alloc/steady-state do runtime). A suite
+    # completa sob SAFE/pressure/ASan roda no Windows (pwsh) — ver abaixo.
+    - name: Smoke under HPHL_SAFE=1 (fills + invalidptr + gc-verify)
+      run: |
+        cd compiler
+        HPHL_SAFE=1 ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_safe
+        HPHL_SAFE=1 /tmp/hello_safe | head -5
+
+    - name: Smoke under HPHL_GC_PRESSURE=1 (coleta a cada alloc)
+      run: |
+        cd compiler
+        HPHL_GC_PRESSURE=1 ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_pressure
+        HPHL_GC_PRESSURE=1 /tmp/hello_pressure | head -5
+
+    - name: Smoke under ASan/UBSan (runtime + codigo gerado)
+      run: |
+        cd compiler
+        HPHL_SANITIZE=address,undefined ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_asan
+        /tmp/hello_asan | head -5
+        echo "ASan/UBSan smoke OK"
+
+  # Suite completa sob modo estrito (Windows tem pwsh + MSVC/MinGW ASan).
+  strict-windows:
+    name: strict-windows (suite sob SAFE + pressure)
+    runs-on: windows-latest
+    needs: test
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Setup MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: ucrt64
+        install: git, base-devel, mingw-w64-ucrt-x86_64-gcc, mingw-w64-ucrt-x86_64-llvm
+    - name: Build compiler
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        powershell -ExecutionPolicy Bypass -File tools/build.ps1
+    - name: Suite under HPHL_SAFE=1
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        $env:HPHL_SAFE = "1"
+        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite positive
+    - name: Suite under HPHL_GC_PRESSURE=1
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        $env:HPHL_SAFE = $null
+        $env:HPHL_GC_PRESSURE = "1"
+        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite positive

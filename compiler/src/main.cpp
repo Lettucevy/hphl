@@ -347,13 +347,22 @@ std::string findRuntime() {
 }
 
 int run(const std::string& cmd);
+// Fase 2.3: HPHL_SANITIZE=1 (ex: "address" ou "address,undefined") recompila o
+// runtime e linka com -fsanitize — só para dev/CI, nunca no release/bench.
+static std::string hphlSanitizeFlags() {
+  const char* e = std::getenv("HPHL_SANITIZE");
+  if (e && e[0]) return std::string(" -fsanitize=") + e;
+  return "";
+}
 
 // runtime.o pré-compilado: a parte cara do link (recompilar o runtime.c com
 // todo o <windows.h> leva ~1.5s de cada 2.4s do ciclo). O objeto é colocado ao
 // lado do runtime.c e invalidado por mtime (se runtime.c ou o gcc mudarem).
 std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime) {
   if (runtime.empty()) return "";
-  std::string obj = runtime.substr(0, runtime.size() - 2) + ".o"; // runtime.c → runtime.o
+  // Sufixo por sanitizer: runtime.o (release) vs runtime_asan.o (dev) — nunca misturar.
+  std::string suffix = hphlSanitizeFlags().empty() ? ".o" : "_asan.o";
+  std::string obj = runtime.substr(0, runtime.size() - 2) + suffix; // runtime.c → runtime.o
   long long mObj = fileMtime(obj);
   std::string runtimeDir = dirOf(runtime);
   std::vector<std::string> runtimeDeps = {
@@ -375,7 +384,7 @@ std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime)
   bool runtimeChanged = mObj < 0 || fileMtime(runtime) > mObj || fileMtime(gcc) > mObj;
   for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mObj;
   if (runtimeChanged) {
-    std::string cmd = "\"" + gcc + "\" -O3 -march=native -mavx2 -c \"" + runtime + "\" -o \"" + obj + "\"";
+    std::string cmd = "\"" + gcc + "\" -O3 -march=native -mavx2" + hphlSanitizeFlags() + " -c \"" + runtime + "\" -o \"" + obj + "\"";
     if (run(cmd) != 0) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {obj}) << "\n";
       return "";
@@ -995,7 +1004,7 @@ int linkObjects(const std::vector<std::string>& objs, const std::string& out,
                 const std::vector<std::pair<std::string, std::string>>& modules = {}) {
   errOut.clear();
   if (objs.empty()) { errOut = hphl::messages().get("cli_no_objects_to_link"); return 1; }
-  std::string cmd = "\"" + gcc + "\" -O2 -Wl,--stack,8388608 -o \"" + out + "\"";
+  std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + out + "\"";
   for (auto& o : objs) cmd += " \"" + o + "\"";
   std::string ro = ensureRuntimeObj(gcc, runtime);
   if (!ro.empty()) cmd += " \"" + ro + "\"";
@@ -1656,7 +1665,7 @@ int main(int argc, char** argv) {
     std::string gcc = findGcc(opts.gcc);
     std::string runtime = findRuntime();
 
-    std::string cmd = "\"" + gcc + "\" -O2 -Wl,--stack,8388608 -o \"" + outBase + "\" \"" + asmPath + "\"";
+    std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"" + asmPath + "\"";
     std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
     if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
     else if (!runtime.empty()) cmd += " \"" + runtime + "\"";

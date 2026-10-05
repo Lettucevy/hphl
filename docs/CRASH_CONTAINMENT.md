@@ -94,9 +94,20 @@ trap de hardware + tabela de PC para linha + modo estrito opcional para dev.
    Reservar stack para o handler (equivalente a `_resetstkoflw`).
 5. Critério de saída: benchmarks `01–05` variam menos que 2%, suites verdes.
 
-### Fase 2 — Modo estrito para dev (`HPHL_SAFE=1`, nunca no benchmark oficial)
-1. Bounds check completo, fill `0xCD`/`0xDD` em alloc/free, check tipo GC `invalidptr`-like.
-2. ASAN/UBSAN no CI para o runtime C, fuzzing de parser + `HPHL_GC_PRESSURE=1` no CI.
+### Fase 2 — Modo estrito para dev [IMPLEMENTADA em 05/10/2026]
+- `HPHL_SAFE=1`: fills `0xCD` (alloc) / `0xDD` (free) no thread-cache, check
+  double-free O(len) no `tc_free`, invalidptr-like no scan preciso (só dispara
+  dentro do heap range — vtable/código fora do heap passam), `gc-verify` ligado
+  por implicação, asserts com arquivo:linha. Release tem custo zero (lido 1x).
+- Achado real: `gc_map` é infra morta (zero chamadas a `gc_map_add`) — o check
+  `young-sem-mapa` era falso-positivo estrutural em 66 testes. Verify agora checa
+  o que o design garante (NULL, dup, magic, gen-bits). Falso-positivo do invalidptr
+  com vtable refinado via `isPlausibleGC`.
+- `HPHL_SANITIZE=address,undefined`: recompila runtime (`runtime_asan.o` separado,
+  sem misturar) e linka com sanitizers. **Só Ubuntu/CI**: MinGW Windows não tem
+  `libasan`/`libubsan`. CI: job `strict` (smoke SAFE+pressure+ASan, ubuntu) e
+  `strict-windows` (suites sob SAFE e PRESSURE).
+- Validação: normal 134/134 ×2, SAFE 134/134 ×2, PRESSURE 134/134.
 
 ### Fase 3 — Isolamento (editor nunca morre por causa da cena)
 1. **Viewport em processo separado**: `ProkionEditor.exe` (ImGui) e `ProkionViewport.exe`

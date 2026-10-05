@@ -325,6 +325,7 @@ static void fwd_patch_all(void);
 
 /* Forward decls de helpers de header (definidos mais abaixo) — necessários
  * aqui porque gc_scan_obj e hasGCHdr já os usam. */
+static inline int hphl_safe_env(void); /* Fase 2: definido junto ao tc_alloc */
 static inline unsigned long long hphl_hdr_size(unsigned long long* hdr);
 static inline int                hphl_hdr_mark(unsigned long long* hdr);
 static inline void               hphl_hdr_set_mark(unsigned long long* hdr, int v);
@@ -362,6 +363,15 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
             if (byte < nbytes) {
                 if (!(cd->bitmap[byte] & (1u << (s % 8)))) continue;
                 void* cand = (void*)(uintptr_t)fields[s];
+                /* Fase 2 invalidptr-like (só dev): slot marcado como ponteiro
+                 * cujo valor cai DENTRO do heap mas sem header válido = stale
+                 * ou corrupção. Fora do heap (vtable, código, stack) é legítimo
+                 * e passa. Em release segue para visit(), que valida anyway. */
+                if (cand && hphl_safe_env() && isPlausibleGC(cand) && !hasGCHdr(cand)) {
+                    fprintf(stderr, "hphl: HPHL_SAFE invalidptr obj=%p slot=%zu val=0x%llx\n",
+                            p, s, (unsigned long long)(uintptr_t)cand);
+                    hphl_panic("HPHL_SAFE: slot de ponteiro com valor nao-gerenciado");
+                }
                 visit(cand, ud);
             } else {
                 /* M32: além da bitmap emitida (layout cresceu depois do
@@ -562,13 +572,25 @@ static void tc_refill_bin(int b) {
     }
 }
 
+/* Fase 2 (modo estrito dev): HPHL_SAFE=1 liga fills, invalidptr-like,
+ * double-free check e gc-verify. Lido uma vez (getenv é lento no Windows).
+ * Release (unset) tem custo exatamente zero: branches previsíveis, sem syscall. */
+static int gc_safe_env_cached = -1;
+static inline int hphl_safe_env(void) {
+    if (gc_safe_env_cached < 0)
+        gc_safe_env_cached = getenv("HPHL_SAFE") ? 1 : 0;
+    return gc_safe_env_cached;
+}
+
 void* hphl_tc_alloc(size_t n) {
     int b = tc_bin_for(n);
     if (b < 0) return NULL;
     if (tc_len[b] == 0) {
         tc_refill_bin(b);
     }
-    return (tc_len[b] > 0 && tc_bins[b]) ? tc_bins[b][--tc_len[b]] : NULL;
+    void* p = (tc_len[b] > 0 && tc_bins[b]) ? tc_bins[b][--tc_len[b]] : NULL;
+    if (p && hphl_safe_env()) memset(p, 0xCD, n); /* fresco = lixo visível */
+    return p;
 }
 /* M31 FIX: getenv por objeto no sweep era o gargalo real (getenv é lento
  * no Windows). Cache em static int lidos uma vez. */
@@ -591,6 +613,16 @@ void hphl_tc_free(void* payload, size_t n) {
         return;
     }
     tc_ensure_bin(b);
+    if (hphl_safe_env() && tc_bins[b]) {
+        /* Double-free: O(len) só em dev. Em release este loop nem existe. */
+        for (size_t i = 0; i < tc_len[b]; i++) {
+            if (tc_bins[b][i] == payload) {
+                fprintf(stderr, "hphl: HPHL_SAFE double-free em %p (bin %d)\n", payload, b);
+                hphl_panic("HPHL_SAFE: double-free detectado");
+            }
+        }
+        memset(payload, 0xDD, n); /* liberado = lixo visível (use-after-free grita) */
+    }
     if (tc_bins[b] && tc_len[b] < HPHL_TC_CAP_PER_BIN) {
         tc_bins[b][tc_len[b]++] = payload;
     } else {
@@ -1265,7 +1297,7 @@ void hphl_gc_cleanup_rem(void) {
  * gen obsoleto, idx fora de alcance) — mira no crash flaky ciclos+promoção. */
 static int gc_verify_env(void) {
     static int v = -1;
-    if (v < 0) { const char* e = getenv("HPHL_GC_VERIFY"); v = (e && *e && e[0] != '0') ? 1 : 0; }
+    if (v < 0) { const char* e = getenv("HPHL_GC_VERIFY"); v = (e && *e && e[0] != '0') ? 1 : (hphl_safe_env() ? 1 : 0); }
     return v;
 }
 static void gc_verify_fail(const char* what, void* p, size_t i, size_t idx, int gen, int hgen) {
@@ -1294,10 +1326,11 @@ static void hphl_gc_verify_tables(void) {
         sset[h] = p;
     }
     free(sset);
-    /* M33/v2 P0c: direcao reversa — toda entrada OCCUP do mapa deve resolver
-     * para exatamente um slot de tabela com idx/gen conferindo. Entrada
-     * obsoleta (objeto liberado sem remove) vira push de lixo no seed/visit
-     * e leitura de memoria liberada no scan. */
+    /* M33/v2 P0c: direcao reversa — SE o mapa estiver populado, toda entrada
+     * OCCUP deve resolver para exatamente um slot de tabela com idx/gen
+     * conferindo. NOTA Fase 2: desde a migracao para sweep O(N), nada mais
+     * popula gc_map (zero chamadas a gc_map_add fora dele mesmo) — mapa vazio
+     * passa vacuamente. Não apagar: volta a valer se o mapa for religado. */
     if (gc_map) {
         for (size_t mi = 0; mi < gc_map_cap; mi++) {
             if (gc_map[mi].state != GC_MAP_OCCUP) continue;
@@ -1315,25 +1348,25 @@ static void hphl_gc_verify_tables(void) {
             }
         }
     }
+    /* Fase 2: checa o que o design atual garante — headers e gen-bits reais.
+     * (Membership no gc_map foi removida: nada popula o mapa desde o sweep
+     * O(N), então "sem-mapa" era falso-positivo estrutural em todo programa
+     * com minor GC. Ver comentário P0c acima.) */
     for (size_t i = 0; i < gc_count_young; i++) {
         void* p = gc_registered_young[i];
         if (!p) { gc_verify_fail("young-NULL", p, i, 0, -1, -1); return; }
-        if (!gc_map_get(p, &idx, &gen)) { gc_verify_fail("young-sem-mapa", p, i, 0, -1, -1); return; }
-        if (gen != 0) { gc_verify_fail("young-com-gen-map-1", p, i, idx, gen, -1); return; }
-        if (idx != i) { gc_verify_fail("young-idx-diverge", p, i, idx, gen, -1); return; }
+        if (!is_address_readable((unsigned long long*)p - 2)) { gc_verify_fail("young-hdr-ilegivel", p, i, 0, -1, -1); return; }
         unsigned long long* hdr = (unsigned long long*)p - 2;
-        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("young-sem-magic", p, i, idx, gen, -1); return; }
-        if (hphl_hdr_gen(hdr) != 0) { gc_verify_fail("young-com-hdr-gen-1", p, i, idx, gen, 1); return; }
+        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("young-sem-magic", p, i, 0, -1, -1); return; }
+        if (hphl_hdr_gen(hdr) != 0) { gc_verify_fail("young-com-hdr-gen-1", p, i, 0, -1, 1); return; }
     }
     for (size_t i = 0; i < gc_count_old; i++) {
         void* p = gc_registered_old[i];
         if (!p) { gc_verify_fail("old-NULL", p, i, 0, -1, -1); return; }
-        if (!gc_map_get(p, &idx, &gen)) { gc_verify_fail("old-sem-mapa", p, i, 0, -1, -1); return; }
-        if (gen != 1) { gc_verify_fail("old-com-gen-map-0", p, i, idx, gen, -1); return; }
-        if (idx != i) { gc_verify_fail("old-idx-diverge", p, i, idx, gen, -1); return; }
+        if (!is_address_readable((unsigned long long*)p - 2)) { gc_verify_fail("old-hdr-ilegivel", p, i, 0, -1, -1); return; }
         unsigned long long* hdr = (unsigned long long*)p - 2;
-        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("old-sem-magic", p, i, idx, gen, -1); return; }
-        if (hphl_hdr_gen(hdr) != 1) { gc_verify_fail("old-com-hdr-gen-0", p, i, idx, gen, 0); return; }
+        if ((hdr[1] & HPHL_HDR_MAGIC_BIT) == 0) { gc_verify_fail("old-sem-magic", p, i, 0, -1, -1); return; }
+        if (hphl_hdr_gen(hdr) != 1) { gc_verify_fail("old-com-hdr-gen-0", p, i, 0, -1, 0); return; }
     }
 }
 long long hphl_gc_minor(void) {
