@@ -1074,9 +1074,62 @@ void hphl_reserve_handler_stack(void) {
 #endif
 }
 
+/* Fase 1.4: o unhandled filter NUNCA é alcançado sob STACK_OVERFLOW no binário
+ * HP-HL (provado via probe: VEH roda, filter não — o dispatch morre na travessia
+ * SEH com a stack esgotada). Solução: o VEH (primeiro da cadeia) grava direto o
+ * crash.log mínimo de SO. Só trata 0xC00000FD; o resto segue para o filter. */
+#ifdef _WIN32
+static LONG WINAPI hphl_veh_solog(EXCEPTION_POINTERS* ep) {
+  if ((unsigned long)ep->ExceptionRecord->ExceptionCode != 0xC00000FD)
+    return EXCEPTION_CONTINUE_SEARCH;
+  HMODULE self = NULL;
+  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                     (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &self);
+  FILE* flog = fopen("crash.log", "w");
+  if (!flog) flog = fopen("hphl_crash.log", "w");
+  if (flog) {
+    setvbuf(flog, NULL, _IONBF, 0);
+    char modPath[260]; modPath[0] = '\0';
+    if (self) GetModuleFileNameA(self, modPath, sizeof modPath - 1);
+    fprintf(flog, "=== HP-HL CRASH REPORT v2 ===\n");
+    fprintf(flog, "SourceLocation:   (stack esgotada — usar RIP Offset + symbolize.ps1)\n");
+    fprintf(flog, "Classification:   STACK_OVERFLOW\n");
+    fprintf(flog, "ExceptionCode:    0xC00000FD\n");
+    fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
+    fprintf(flog, "FaultAddress:     0x0\n");
+    fprintf(flog, "AccessType:       overflow\n");
+    fprintf(flog, "FaultPage:        GUARD/-/- \n");
+    fprintf(flog, "Module:           %s\n", modPath[0] ? modPath : "(?)");
+    fprintf(flog, "RuntimeTag:       hphl-rt-"
+#ifdef HPHL_VERSION
+            HPHL_VERSION
+#else
+            "1.4.0-dev"
+#endif
+            "\n");
+    fprintf(flog, "RIP Offset:       0x%llx\n",
+            (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self));
+    fprintf(flog, "RSP at fault:     0x%llx\n", (unsigned long long)ep->ContextRecord->Rsp);
+    fprintf(flog, "RIP Bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+            ((unsigned char*)ep->ContextRecord->Rip)[0],
+            ((unsigned char*)ep->ContextRecord->Rip)[1],
+            ((unsigned char*)ep->ContextRecord->Rip)[2],
+            ((unsigned char*)ep->ContextRecord->Rip)[3],
+            ((unsigned char*)ep->ContextRecord->Rip)[4],
+            ((unsigned char*)ep->ContextRecord->Rip)[5],
+            ((unsigned char*)ep->ContextRecord->Rip)[6],
+            ((unsigned char*)ep->ContextRecord->Rip)[7]);
+    fprintf(flog, "Hint: 0xC00000FD = stack esgotada. Procure recursao sem base ou alloca em loop; isole frame em funcao Step()/DrawFrame(). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
+    fclose(flog);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 void hphl_install_crash_handler(void) {
 #ifdef _WIN32
   hphl_reserve_handler_stack();
+  AddVectoredExceptionHandler(1, hphl_veh_solog);
   SetUnhandledExceptionFilter(hphl_crash_handler);
 #else
   struct sigaction sa;

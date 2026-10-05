@@ -141,11 +141,12 @@ trap de hardware + tabela de PC para linha + modo estrito opcional para dev.
   prólogos (`codegen_main.cpp`, `expr_hir.cpp`); só acima de 4KB, read-only
   (write zeraria locais — pego e corrigido em teste com frame de 600 ints,
   soma 179700 exata, exit 0).
-- **1.4 Stack reservada p/ handler**: `SetThreadStackGuarantee(64KB)` na thread main
-  (construtor) e nas workers, log unbuffered, caminho `noStack` sem `fprintf`
-  pesado nem `hphl_err_where`. Mecanismo provado em C puro (`sotest0.exe -O0`:
-  `code=0xc00000fd` logado). **Pendente**: log SO end-to-end no binário HP-HL —
-  probe via kernel provou que o filter não é alcançado nesse caso (PE tem reserve
-  de 8MB vs 2MB do teste C; dispatch falha antes do filter). Próximo passo:
-  investigar interplay link flags/CPU-dispatch nesse caminho.
+- **1.4 Stack reservada p/ handler + log de SO via VEH (RESOLVIDO)**:
+  `SetThreadStackGuarantee(64KB)` na main e workers, log unbuffered, caminho
+  `noStack` sem `fprintf` pesado. Investigação provou via probe que o unhandled
+  filter **nunca é alcançado** sob SO no binário HP-HL (o VEH roda, o filter não —
+  o dispatch morre na travessia SEH; reserve 8MB vs 2MB descartado como causa).
+  Solução: `hphl_veh_solog` (primeiro da cadeia) grava direto o `crash.log` v2
+  mínimo de `STACK_OVERFLOW` (RIP Offset, RSP, RuntimeTag, hint). Validado
+  end-to-end em binário HP-HL real (`Boom` recursivo → `Classification: STACK_OVERFLOW`).
 - Suites: **134/134 positive, 134/134 llvm**. Commit `Fase 1`.
