@@ -4,6 +4,10 @@
  */
 #include "runtime_api.h"
 
+/* Fonte única de versão: compiler/src/version.h (ex: "1.4.0-dev").
+ * core.c usa HPHL_VERSION no RuntimeTag do crash.log; fallback abaixo se ausente. */
+#include "../version.h"
+
 #include "net/socket.c"
 #include "core/core.c"
 #include "strings/strings.c"

@@ -923,7 +923,13 @@ LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
     fprintf(flog, "AccessType:       %s\n", access);
     fprintf(flog, "FaultPage:        %s/%s/%s\n", faultState, faultProt, faultType);
     fprintf(flog, "Module:           %s\n", modPath[0] ? modPath : "(?)");
-    fprintf(flog, "RuntimeTag:       hphl-rt-1.0.0\n");
+    fprintf(flog, "RuntimeTag:       hphl-rt-%s\n",
+#ifdef HPHL_VERSION
+            HPHL_VERSION
+#else
+            "1.4.0-dev"
+#endif
+            );
     {
       const char* e;
       e = getenv("HPHL_SAFE"); fprintf(flog, "Env HPHL_SAFE=%s\n", e ? e : "(unset)");

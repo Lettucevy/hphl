@@ -6,7 +6,16 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ---
 
-## [Unreleased] — 2026-09-30
+## [Unreleased] — rumo à v1.4.0-dev
+
+### Changed
+
+- **Versão da linguagem em `1.4.0-dev`** (`compiler/src/version.h`, fonte única): `--version`,
+  LSP `serverInfo` e `RuntimeTag` do `crash.log` passam a reportar `1.4.0-dev` em vez de
+  `1.0.0`. O runtime (`main.c`) inclui `version.h`, então `RuntimeTag` acompanha o
+  compilador automaticamente; `version.h` entrou nas dependências de invalidação do
+  `runtime.o`/`runtime.bc`. ("v2" no cabeçalho do `crash.log` é só o schema do log,
+  não a versão da linguagem.)
 
 ### Added
 

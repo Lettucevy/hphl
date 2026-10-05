@@ -359,6 +359,7 @@ std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime)
   std::vector<std::string> runtimeDeps = {
       runtimeDir + hphl::pathSep() + "runtime_api.h",
       runtimeDir + hphl::pathSep() + "runtime.h",
+      runtimeDir + hphl::pathSep() + ".." + hphl::pathSep() + "version.h",
       runtimeDir + hphl::pathSep() + "core" + hphl::pathSep() + "core.c",
       runtimeDir + hphl::pathSep() + "strings" + hphl::pathSep() + "strings.c",
       runtimeDir + hphl::pathSep() + "concurrency" + hphl::pathSep() + "concurrency.c",
@@ -396,6 +397,7 @@ std::string ensureRuntimeBc(const std::string& clang, const std::string& runtime
   std::vector<std::string> runtimeDeps = {
       runtimeDir + hphl::pathSep() + "runtime_api.h",
       runtimeDir + hphl::pathSep() + "runtime.h",
+      runtimeDir + hphl::pathSep() + ".." + hphl::pathSep() + "version.h",
       runtimeDir + hphl::pathSep() + "core" + hphl::pathSep() + "core.c",
       runtimeDir + hphl::pathSep() + "strings" + hphl::pathSep() + "strings.c",
       runtimeDir + hphl::pathSep() + "concurrency" + hphl::pathSep() + "concurrency.c",
