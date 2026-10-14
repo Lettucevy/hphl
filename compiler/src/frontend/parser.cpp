@@ -2576,7 +2576,26 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
       if (auto lam = tryParseLambda(tok)) return lam;
       pos_++;
       // cast? (tipo) expr
-      if (isTypeStart()) {
+      bool maybeCast = isTypeStart();
+      if (maybeCast && current().type == TokenType::Identifier && peek(1).type == TokenType::Lt) {
+        int depth = 0;
+        bool foundClosingParen = false;
+        for (size_t k = pos_ + 1; k < tokens_.size(); k++) {
+          if (tokens_[k].type == TokenType::Lt) depth++;
+          else if (tokens_[k].type == TokenType::Gt) {
+            depth--;
+            if (depth == 0) {
+              foundClosingParen = (k + 1 < tokens_.size() && tokens_[k + 1].type == TokenType::RParen);
+              break;
+            }
+          } else if (tokens_[k].type == TokenType::Semicolon || tokens_[k].type == TokenType::LBrace ||
+                     (tokens_[k].type == TokenType::RParen && depth > 0)) {
+            break;
+          }
+        }
+        if (!foundClosingParen) maybeCast = false;
+      }
+      if (maybeCast) {
         size_t save = pos_;
         Type t = parseType();
         if (check(TokenType::RParen)) {

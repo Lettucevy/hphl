@@ -37,9 +37,25 @@ public class VulkanContext {
     return this.InitWin(hwnd, appName);
   }
 
+  public bool InitFromExisting(ptr instance, ptr physicalDevice, ptr device, ptr queue, int queueFamily) {
+    this.instance = instance;
+    this.physicalDevice = physicalDevice;
+    this.device = device;
+    this.graphicsQueue = queue;
+    this.graphicsQueueFamily = queueFamily;
+    this.surface = null;
+    this.commandPool = null;
+    this.commandBuffer = null;
+    this.initialized = (this.device != null);
+    return this.initialized;
+  }
+
   public bool InitWin(ptr hwnd, string appName) {
-    // 1. Instância Vulkan 1.3
-    ptr pApp = VkAllocAppInfo(appName, 4202496); // 1.3.0
+    // 1. Instancia Vulkan 1.3. Atencao: VK_MAKE_API_VERSION(0,1,3,0) =
+    // (1<<22)|(3<<12) = 4194304+12288 = 4206592. O valor antigo 4202496
+    // e 1.2.0 (minor 2<<12=8192) e capava os shaders em SPIR-V 1.5 sob
+    // validacao ("Vulkan 1.2 semantics"), quebrando buffer_reference.
+    ptr pApp = VkAllocAppInfo(appName, 4206592); // 1.3.0
     // As extensões vêm do GLFW (glfwGetRequiredInstanceExtensions): ele sabe
     // a plataforma e devolve exatamente o que a instance precisa. Hard-code
     // "VK_KHR_win32_surface" aqui é o que faz o build funcionar no Windows e

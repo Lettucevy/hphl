@@ -70,6 +70,12 @@ void Codegen::genAsyncCall(CallExpr* c) {
 }
 
 void Codegen::genCall(CallExpr* c) {
+  if (c->isRawFnCall) {
+    // FFI de funcao crua: `p(args)` com p ptr/fnptr (ex.: ponteiro de
+    // extensao Vulkan via vkGetDeviceProcAddr). ABI C, sem box/env.
+    genRawFnCall(c);
+    return;
+  }
   if (c->isPrint) {
     genPrint(c);
     return;
@@ -547,6 +553,48 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   } else {
     emitText("call " + label);
   }
+  emitText("addq $" + std::to_string(bytes) + ", %rsp");
+}
+
+// FFI de funcao crua: `p(args)` com p variavel/parametro/global ptr/fnptr.
+// ABI C puro (sem box {code,env}): o endereco do codigo e spilhado num slot
+// de frame antes de avaliar os args (genExpr pode clamar rax), e os args
+// seguem o ABI pelo SEU proprio tipo (float em xmmN, resto em reg. inteiro).
+// Retorno: rax (inteiro/ptr) ou xmm0 (float), conforme o exprType da chamada.
+void Codegen::genRawFnCall(CallExpr* c) {
+  int total = (int)c->args.size();
+  int stackArgs = total > 4 ? total - 4 : 0;
+  int bytes = (32 + stackArgs * 8 + 15) & ~15;
+  emitText("subq $" + std::to_string(bytes) + ", %rsp");
+
+  int fnSlot = nextSlot_++;
+  genExpr(c->callee.get()); // ponteiro da funcao em rax
+  emitText("movq %rax, " + slotRef(fnSlot));
+
+  for (size_t i = 0; i < c->args.size(); i++) {
+    bool fp = isFloatType(c->args[i]->exprType);
+    int k = (int)i;
+    genExpr(c->args[i].get());
+    if (fp) {
+      if (k < 4) emitText("movsd %xmm0, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movsd %xmm0, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    } else {
+      if (k < 4) emitText("movq %rax, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movq %rax, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    }
+  }
+  const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
+  for (size_t i = 0; i < c->args.size(); i++) {
+    int k = (int)i;
+    if (k >= 4) continue;
+    if (isFloatType(c->args[i]->exprType)) {
+      emitText("movsd " + std::to_string(8 * k) + "(%rsp), %xmm" + std::to_string(k));
+    } else {
+      emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
+    }
+  }
+  emitText("movq " + slotRef(fnSlot) + ", %r11");
+  emitText("call *%r11");
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

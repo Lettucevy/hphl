@@ -7,6 +7,11 @@ extern "vulkan-1" int vkDestroyInstance(ptr instance, ptr pAllocator);
 
 // Physical Device
 extern "vulkan-1" int vkEnumeratePhysicalDevices(ptr instance, ptr pCount, ptr pDevices);
+extern "vulkan-1" void vkGetPhysicalDeviceProperties(ptr physicalDevice, ptr pProperties);
+extern "vulkan-1" void vkGetPhysicalDeviceFeatures(ptr physicalDevice, ptr pFeatures);
+extern "vulkan-1" void vkGetPhysicalDeviceFormatProperties(ptr physicalDevice, int format, ptr pFormatProperties);
+extern "vulkan-1" int vkEnumerateDeviceExtensionProperties(ptr physicalDevice, ptr pLayerName, ptr pCount, ptr pProperties);
+extern "vulkan-1" void vkGetPhysicalDeviceMemoryProperties2(ptr physicalDevice, ptr pMemoryProperties);
 extern "vulkan-1" int vkGetPhysicalDeviceQueueFamilyProperties(ptr physDev, ptr pCount, ptr pProps);
 extern "vulkan-1" int vkGetPhysicalDeviceSurfaceSupportKHR(ptr physDev, int qfi, ptr surface, ptr pSupported);
 extern "vulkan-1" int vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ptr physDev, ptr surface, ptr pCaps);
@@ -53,7 +58,9 @@ extern "vulkan-1" int vkDestroyShaderModule(ptr device, ptr mod, ptr pAllocator)
 extern "vulkan-1" int vkCreatePipelineLayout(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pLayout);
 extern "vulkan-1" int vkDestroyPipelineLayout(ptr device, ptr layout, ptr pAllocator);
 extern "vulkan-1" int vkCreateGraphicsPipelines(ptr device, ptr cache, int count, ptr pInfos, ptr pAllocator, ptr pPipelines);
+extern "vulkan-1" int vkCreateComputePipelines(ptr device, ptr cache, int count, ptr pInfos, ptr pAllocator, ptr pPipelines);
 extern "vulkan-1" int vkDestroyPipeline(ptr device, ptr pipeline, ptr pAllocator);
+extern "vulkan-1" void vkCmdDispatch(ptr cmdBuffer, int groupCountX, int groupCountY, int groupCountZ);
 
 // Render Pass & Framebuffers
 extern "vulkan-1" int vkCreateRenderPass(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPass);
@@ -101,6 +108,31 @@ extern "vulkan-1" int vkBindBufferMemory(ptr device, ptr buffer, ptr memory, int
 extern "vulkan-1" int vkMapMemory(ptr device, ptr memory, int<64> offset, int<64> size, int flags, ptr ppData);
 extern "vulkan-1" int vkUnmapMemory(ptr device, ptr memory);
 
+// Copy Buffer to Image
+extern "vulkan-1" void vkCmdCopyBufferToImage(ptr cmdBuffer, ptr srcBuffer, ptr dstImage, int dstImageLayout, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdCopyBuffer(ptr cmdBuffer, ptr srcBuffer, ptr dstBuffer, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdFillBuffer(ptr cmdBuffer, ptr dstBuffer, int<64> dstOffset, int<64> size, int data);
+
+// Samplers
+extern "vulkan-1" int vkCreateSampler(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSampler);
+extern "vulkan-1" int vkDestroySampler(ptr device, ptr sampler, ptr pAllocator);
+
+// Query pools (compacted-size das BLAS, Fase 4)
+extern "vulkan-1" int vkCreateQueryPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pQueryPool);
+extern "vulkan-1" int vkGetQueryPoolResults(ptr device, ptr queryPool, int firstQuery, int queryCount, int<64> dataSize, ptr pData, int<64> stride, int flags);
+extern "vulkan-1" void vkDestroyQueryPool(ptr device, ptr queryPool, ptr pAllocator);
+extern "vulkan-1" void vkCmdResetQueryPool(ptr cmd, ptr queryPool, int firstQuery, int queryCount);
+
+// Descriptors
+extern "vulkan-1" int vkCreateDescriptorSetLayout(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSetLayout);
+extern "vulkan-1" int vkDestroyDescriptorSetLayout(ptr device, ptr layout, ptr pAllocator);
+extern "vulkan-1" int vkCreateDescriptorPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPool);
+extern "vulkan-1" int vkDestroyDescriptorPool(ptr device, ptr pool, ptr pAllocator);
+extern "vulkan-1" int vkAllocateDescriptorSets(ptr device, ptr pAllocateInfo, ptr pDescriptorSets);
+extern "vulkan-1" int vkFreeDescriptorSets(ptr device, ptr descriptorPool, int count, ptr pDescriptorSets);
+extern "vulkan-1" void vkUpdateDescriptorSets(ptr device, int descriptorWriteCount, ptr pDescriptorWrites, int descriptorCopyCount, ptr pDescriptorCopies);
+extern "vulkan-1" void vkCmdBindDescriptorSets(ptr cmdBuffer, int pipelineBindPoint, ptr layout, int firstSet, int descriptorSetCount, ptr pDescriptorSets, int dynamicOffsetCount, ptr pDynamicOffsets);
+
 // Synchronization
 extern "vulkan-1" int vkCreateSemaphore(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSemaphore);
 extern "vulkan-1" int vkDestroySemaphore(ptr device, ptr sem, ptr pAllocator);
@@ -109,3 +141,4 @@ extern "vulkan-1" int vkDestroyFence(ptr device, ptr fence, ptr pAllocator);
 extern "vulkan-1" int vkWaitForFences(ptr device, int count, ptr pFences, int waitAll, int<64> timeout);
 extern "vulkan-1" int vkResetFences(ptr device, int count, ptr pFences);
 extern "vulkan-1" int vkQueueSubmit(ptr queue, int submitCount, ptr pSubmits, ptr fence);
+

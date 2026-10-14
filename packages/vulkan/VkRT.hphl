@@ -1,0 +1,159 @@
+module vulkan.VkRT;
+
+// vulkan.VkRT — binds das extensões que o pipeline híbrido de renderização
+// (engine/render/hybrid) exige e que a VkCore (Vulkan clássico) não cobre:
+// dynamic rendering, synchronization2, buffer device address, draw indirect
+// count e o conjunto de acceleration structures / ray query.
+//
+// DOIS CAMINHOS, DE PROPÓSITO:
+//   1. Funções PROMOVIDAS a core no Vulkan 1.3 (dynamic rendering, sync2,
+//      BDA, indirect count, features2) são entry points do loader: entram
+//      como `extern "vulkan-1"` igual à VkCore.
+//   2. Funções de EXTENSÃO de verdade (VK_KHR_acceleration_structure) não
+//      estão na vulkan-1.dll: são carregadas por vkGetDeviceProcAddr para
+//      globais `pfn*` e chamadas pelos wrappers abaixo. A chamada indireta
+//      `pfn(args)` usa a feature rawcall da linguagem (ptr/fnptr chamável
+//      com ABI C) — ver tests/positive/rawcall.hphl.
+//
+// Um pfn* nulo depois de VkRTLoadDevice = extensão ausente na máquina. O
+// caller DEVE checar (ou usar VkRTHasRayQuery) antes de usar as Fases 4-7.
+
+// ---------------------------------------------------------------------------
+// Carregamento de entry points de extensão
+// ---------------------------------------------------------------------------
+extern "vulkan-1" ptr vkGetInstanceProcAddr(ptr instance, string name);
+extern "vulkan-1" ptr vkGetDeviceProcAddr(ptr device, string name);
+
+// ---------------------------------------------------------------------------
+// Core Vulkan 1.3 — entry points do loader (ausentes na VkCore 1.0/1.1)
+// ---------------------------------------------------------------------------
+extern "vulkan-1" void vkCmdBeginRendering(ptr cmd, ptr pRenderingInfo);
+extern "vulkan-1" void vkCmdEndRendering(ptr cmd);
+extern "vulkan-1" void vkCmdPipelineBarrier2(ptr cmd, ptr pDependencyInfo);
+extern "vulkan-1" void vkCmdDrawIndexedIndirectCount(ptr cmd, ptr buffer, int<64> offset, ptr countBuffer, int<64> countOffset, int maxDrawCount, int stride);
+// VkDeviceAddress (uint64) devolvido em rax — int<64> carrega os 64 bits.
+extern "vulkan-1" int<64> vkGetBufferDeviceAddress(ptr device, ptr pInfo);
+// Cadeia pNext de features/propriedades (VkPhysicalDeviceFeatures2 etc.)
+extern "vulkan-1" void vkGetPhysicalDeviceFeatures2(ptr physicalDevice, ptr pFeatures);
+
+// ---------------------------------------------------------------------------
+// VK_KHR_acceleration_structure — ponteiros carregados por device
+// ---------------------------------------------------------------------------
+public ptr pfnCreateAccelerationStructureKHR;
+public ptr pfnDestroyAccelerationStructureKHR;
+public ptr pfnGetAccelerationStructureBuildSizesKHR;
+public ptr pfnCmdBuildAccelerationStructuresKHR;
+public ptr pfnGetAccelerationStructureDeviceAddressKHR;
+public ptr pfnCmdWriteAccelerationStructuresPropertiesKHR;
+public ptr pfnCmdCopyAccelerationStructureKHR;
+
+// Carrega os pfn* do device. Devolve true se o conjunto mínimo (build)
+// carregou; AS ausente = GPU sem ray tracing (Fases 4-7 ficam em preset
+// fallback nas máquinas de dev sem RT).
+public bool VkRTLoadDevice(ptr device) {
+  if (device == null) return false;
+  pfnCreateAccelerationStructureKHR = vkGetDeviceProcAddr(device, "vkCreateAccelerationStructureKHR");
+  pfnDestroyAccelerationStructureKHR = vkGetDeviceProcAddr(device, "vkDestroyAccelerationStructureKHR");
+  pfnGetAccelerationStructureBuildSizesKHR = vkGetDeviceProcAddr(device, "vkGetAccelerationStructureBuildSizesKHR");
+  pfnCmdBuildAccelerationStructuresKHR = vkGetDeviceProcAddr(device, "vkCmdBuildAccelerationStructuresKHR");
+  pfnGetAccelerationStructureDeviceAddressKHR = vkGetDeviceProcAddr(device, "vkGetAccelerationStructureDeviceAddressKHR");
+  pfnCmdWriteAccelerationStructuresPropertiesKHR = vkGetDeviceProcAddr(device, "vkCmdWriteAccelerationStructuresPropertiesKHR");
+  pfnCmdCopyAccelerationStructureKHR = vkGetDeviceProcAddr(device, "vkCmdCopyAccelerationStructureKHR");
+  if (pfnCmdBuildAccelerationStructuresKHR != null &&
+      pfnCreateAccelerationStructureKHR != null) {
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Wrappers ABI C (mesmo nome/semântica das funções Vulkan)
+// ---------------------------------------------------------------------------
+public int VkCreateAccelerationStructureKHR(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pOut) {
+  return pfnCreateAccelerationStructureKHR(device, pCreateInfo, pAllocator, pOut);
+}
+
+public void VkDestroyAccelerationStructureKHR(ptr device, ptr accel, ptr pAllocator) {
+  pfnDestroyAccelerationStructureKHR(device, accel, pAllocator);
+}
+
+// pSizesInfo: VkAccelerationStructureBuildSizesInfoKHR (saída, pré-alocado)
+public void VkGetAccelerationStructureBuildSizesKHR(ptr device, int buildType, ptr pBuildGeometry, ptr pMaxPrimitiveCounts, ptr pSizesInfo) {
+  pfnGetAccelerationStructureBuildSizesKHR(device, buildType, pBuildGeometry, pMaxPrimitiveCounts, pSizesInfo);
+}
+
+// pInfos: vetor de VkAccelerationStructureBuildGeometryInfoKHR (count vezes)
+public void VkCmdBuildAccelerationStructuresKHR(ptr cmd, int count, ptr pInfos, ptr ppBuildRangeInfos) {
+  pfnCmdBuildAccelerationStructuresKHR(cmd, count, pInfos, ppBuildRangeInfos);
+}
+
+public int<64> VkGetAccelerationStructureDeviceAddressKHR(ptr device, ptr pInfo) {
+  return pfnGetAccelerationStructureDeviceAddressKHR(device, pInfo);
+}
+
+// pQueryPool + firstQuery: resultado COMPACTED_SIZE por AS
+// (VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR = 1000150000).
+public void VkCmdWriteAccelerationStructuresPropertiesKHR(ptr cmd, int count, ptr pStructures, int queryType, ptr queryPool, int firstQuery) {
+  pfnCmdWriteAccelerationStructuresPropertiesKHR(cmd, count, pStructures, queryType, queryPool, firstQuery);
+}
+
+// mode: VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR = 1
+public void VkCmdCopyAccelerationStructureKHR(ptr cmd, ptr pInfo) {
+  pfnCmdCopyAccelerationStructureKHR(cmd, pInfo);
+}
+
+// ---------------------------------------------------------------------------
+// Consulta de features (cadeia pNext) — ray query / AS / BDA
+// ---------------------------------------------------------------------------
+// VkPhysicalDeviceFeatures2 = { sType, pNext, features }. Cada campo de
+// VkPhysicalDeviceFeatures é VkBool32 (4 bytes); são 55 campos = 220 bytes.
+// Em vez de fixar 220 (frágil contra header novo), o helper abaixo reserva
+// 256 bytes de folga antes do próximo elo da cadeia — o driver escreve os
+// 220 e o nosso próximo struct fica intacto.
+public int PAD_FEATURES_2 = 256;
+
+// Aloca [FEATURES_2 header (312B no total até o 1o elo) + RQ features (16B)]
+// e devolve o bloco. rayQuery lido em VkRTRayQuerySupported.
+public ptr VkAllocFeatures2RayQuery() {
+  ptr p = mem_alloc(512);
+  mem_zero(p, 512);
+  // VkPhysicalDeviceFeatures2 @0
+  mem_poke_i32(p, 0, 1000059000);   // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
+  // pNext @8 -> 56 + PAD_FEATURES_2 (depois do bloco de features)
+  int<64> base = p;
+  mem_poke_i64(p, 8, base + 56 + PAD_FEATURES_2);
+  // VkPhysicalDeviceRayQueryFeaturesKHR @312
+  int rq = 56 + PAD_FEATURES_2;
+  mem_poke_i32(p, rq + 0, 1000348013); // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
+  mem_poke_i64(p, rq + 8, 0);          // pNext = fim da cadeia
+  mem_poke_i32(p, rq + 16, 0);         // rayQuery = VK_FALSE até o driver escrever
+  return p;
+}
+
+// true se o physical device suporta rayQuery (VkBool32 em +16 do 1o elo).
+public bool VkRTRayQuerySupported(ptr physicalDevice, ptr pFeatures2) {
+  vkGetPhysicalDeviceFeatures2(physicalDevice, pFeatures2);
+  int rq = 56 + PAD_FEATURES_2;
+  return mem_peek_i32(pFeatures2, rq + 16) != 0;
+}
+
+// ---------------------------------------------------------------------------
+// Builder: VkBufferDeviceAddressInfo (sType 1000244001, 24B)
+// ---------------------------------------------------------------------------
+public ptr VkAllocBufferDeviceAddressInfo(ptr buffer) {
+  ptr p = mem_alloc(24);
+  mem_zero(p, 24);
+  mem_poke_i32(p, 0, 1000244001); // VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO
+  mem_poke_ptr(p, 8, null);       // pNext
+  mem_poke_ptr(p, 16, buffer);    // buffer
+  return p;
+}
+
+// Endereço físico de 64 bits de um buffer (exige o feature
+// bufferDeviceAddress habilitado no device — Fase 1).
+public int<64> VkBufferAddressOf(ptr device, ptr buffer) {
+  ptr pInfo = VkAllocBufferDeviceAddressInfo(buffer);
+  int<64> addr = vkGetBufferDeviceAddress(device, pInfo);
+  mem_free(pInfo);
+  return addr;
+}

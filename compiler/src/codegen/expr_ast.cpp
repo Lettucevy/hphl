@@ -799,6 +799,24 @@ void Codegen::collectArrayValues(Expr* el, std::vector<std::string>& vals) {
     case ExprKind::BoolLit:
       vals.push_back(static_cast<BoolLitExpr*>(el)->value ? "1" : "0");
       break;
+    case ExprKind::Unary: {
+      // Literais negativos (-11, -1082130432): sem este caso caiam no
+      // default "0" e qualquer array embarcado (ex.: SPIR-V) corrompia.
+      auto ue = static_cast<UnaryExpr*>(el);
+      if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::IntLit) {
+        vals.push_back(std::to_string(-static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
+        vals.push_back(std::to_string(~static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::FloatLit) {
+        double vd = -static_cast<FloatLitExpr*>(ue->operand.get())->value;
+        uint64_t bits;
+        std::memcpy(&bits, &vd, 8);
+        vals.push_back(std::to_string((long long)bits));
+      } else {
+        vals.push_back("0");
+      }
+      break;
+    }
     case ExprKind::FloatLit: {
       double vd = static_cast<FloatLitExpr*>(el)->value;
       uint64_t bits;

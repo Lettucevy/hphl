@@ -214,9 +214,13 @@ public class InputState {
     this.deltaX = 0;
     this.deltaY = 0;
     this.scrollDelta = 0.0;
-    list<int> emptyC;
-    this.typedChars = emptyC;
-    list<int> emptyK;
-    this.pressedKeys = emptyK;
+    if (this.typedChars.Length > 0) {
+      list<int> emptyC;
+      this.typedChars = emptyC;
+    }
+    if (this.pressedKeys.Length > 0) {
+      list<int> emptyK;
+      this.pressedKeys = emptyK;
+    }
   }
 }

@@ -138,6 +138,7 @@ int64_t hphl_str_last_index_of(const char* s, const char* needle) {
 
 
 int64_t hphl_str_contains(const char* s, const char* needle) {
+    if (!s || !needle) return 0;
     return strstr(s, needle) ? 1 : 0;
 }
 int64_t hphl_str_starts(const char* s, const char* pre) {

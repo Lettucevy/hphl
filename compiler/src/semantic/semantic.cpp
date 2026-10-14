@@ -2920,7 +2920,7 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       error(e->line, "acesso a membro em tipo não-classe");
     }
     case ExprKind::Call:
-      return checkCall(static_cast<CallExpr*>(e));
+      return checkCall(static_cast<CallExpr*>(e), expected);
     case ExprKind::Binary: {
       auto ex = static_cast<BinaryExpr*>(e);
       Type lt = checkExpr(ex->lhs.get());
@@ -3633,7 +3633,7 @@ Type Semantic::checkLambda(LambdaExpr* l, const Type& expected) {
   return ft;
 }
 
-Type Semantic::checkCall(CallExpr* c) {
+Type Semantic::checkCall(CallExpr* c, const Type& expected) {
   // v0.95 (lambdas): callee é valor `func` — `f(args)` ou `((x) => ...)(args)`.
   // Ident resolvido p/ local/parâmetro de tipo func, ou lambda direta.
   if (c->callee->kind == ExprKind::Lambda) {
@@ -3652,6 +3652,36 @@ Type Semantic::checkCall(CallExpr* c) {
         t0.kind == Type::Kind::Func) {
       checkExpr(c->callee.get());
       return checkFuncCall(c, t0);
+    }
+  }
+  // FFI de função crua: `p(args)` com p variável/parâmetro/global/campo de
+  // tipo ptr/fnptr — o caso real é um ponteiro de extensão Vulkan carregado
+  // por vkGetDeviceProcAddr. Não há assinatura estática: os argumentos passam
+  // pelo ABI C e o tipo de retorno vem do contexto (default int).
+  if (c->callee->kind == ExprKind::Ident) {
+    auto id1 = static_cast<IdentExpr*>(c->callee.get());
+    SymbolInfo si1;
+    Type t1;
+    size_t fs1 = 0;
+    if (lookup(id1->name, si1, t1, nullptr, nullptr, &fs1) &&
+        (si1.kind == SymbolKind::LocalVar || si1.kind == SymbolKind::Param ||
+         si1.kind == SymbolKind::GlobalVar || si1.kind == SymbolKind::Field) &&
+        t1.isRawPtr()) {
+      checkExpr(c->callee.get());
+      for (auto& a : c->args) {
+        Type at = checkExpr(a.get());
+        if (at.kind == Type::Kind::Void)
+          error(a->line, "argumento void em chamada de ponteiro de funcao");
+      }
+      c->isRawFnCall = true;
+      if (expected.kind == Type::Kind::Int || expected.kind == Type::Kind::UInt ||
+          expected.kind == Type::Kind::Float || expected.kind == Type::Kind::Bool ||
+          expected.kind == Type::Kind::Ptr || expected.kind == Type::Kind::Enum) {
+        c->exprType = expected;
+      } else {
+        c->exprType = Type::makeInt(64);
+      }
+      return c->exprType;
     }
   }
 // print builtin

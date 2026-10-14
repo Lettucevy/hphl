@@ -66,6 +66,16 @@ typedef void  (*fn_sk_path_close)(void*);
 typedef void* (*fn_sk_font_new)();
 typedef void  (*fn_sk_font_delete)(void*);
 typedef void  (*fn_sk_font_set_size)(void*, float);
+typedef float (*fn_sk_font_measure_text)(const void*, const void*, size_t, int, sk_rect_t*, const void*);
+
+typedef void* (*fn_sk_image_new_raster_copy)(const sk_imageinfo_t*, const void*, size_t);
+typedef void  (*fn_sk_canvas_draw_image_rect)(void*, const void*, const sk_rect_t*, const sk_rect_t*, const void*);
+typedef void  (*fn_sk_canvas_clip_rect_with_operation)(void*, const sk_rect_t*, int, bool);
+typedef void  (*fn_sk_image_unref)(void*);
+typedef void* (*fn_sk_image_encode)(const void*);
+typedef const void* (*fn_sk_data_get_data)(const void*);
+typedef size_t (*fn_sk_data_get_size)(const void*);
+typedef void  (*fn_sk_data_unref)(void*);
 
 // Global Function Pointers
 static fn_sk_surface_new_raster_direct g_sk_surface_new_raster_direct = NULL;
@@ -83,6 +93,8 @@ static fn_sk_canvas_restore            g_sk_canvas_restore = NULL;
 static fn_sk_canvas_translate          g_sk_canvas_translate = NULL;
 static fn_sk_canvas_scale              g_sk_canvas_scale = NULL;
 static fn_sk_canvas_rotate_degrees     g_sk_canvas_rotate_degrees = NULL;
+static fn_sk_canvas_draw_image_rect    g_sk_canvas_draw_image_rect = NULL;
+static fn_sk_canvas_clip_rect_with_operation g_sk_canvas_clip_rect_with_operation = NULL;
 
 static fn_sk_paint_new                 g_sk_paint_new = NULL;
 static fn_sk_paint_delete              g_sk_paint_delete = NULL;
@@ -108,6 +120,14 @@ static fn_sk_path_close                g_sk_path_close = NULL;
 static fn_sk_font_new                  g_sk_font_new = NULL;
 static fn_sk_font_delete               g_sk_font_delete = NULL;
 static fn_sk_font_set_size             g_sk_font_set_size = NULL;
+static fn_sk_font_measure_text         g_sk_font_measure_text = NULL;
+
+static fn_sk_image_new_raster_copy     g_sk_image_new_raster_copy = NULL;
+static fn_sk_image_unref               g_sk_image_unref = NULL;
+static fn_sk_image_encode              g_sk_image_encode = NULL;
+static fn_sk_data_get_data             g_sk_data_get_data = NULL;
+static fn_sk_data_get_size             g_sk_data_get_size = NULL;
+static fn_sk_data_unref                g_sk_data_unref = NULL;
 
 // Rendering State
 static HMODULE g_hSkia = NULL;
@@ -172,6 +192,17 @@ static bool LoadSkiaSharp() {
     LOAD_PROC(sk_font_new);
     LOAD_PROC(sk_font_delete);
     LOAD_PROC(sk_font_set_size);
+    LOAD_PROC(sk_font_measure_text);
+
+    LOAD_PROC(sk_canvas_draw_image_rect);
+    LOAD_PROC(sk_canvas_clip_rect_with_operation);
+
+    LOAD_PROC(sk_image_new_raster_copy);
+    LOAD_PROC(sk_image_unref);
+    LOAD_PROC(sk_image_encode);
+    LOAD_PROC(sk_data_get_data);
+    LOAD_PROC(sk_data_get_size);
+    LOAD_PROC(sk_data_unref);
     #undef LOAD_PROC
 
     return true;
@@ -209,7 +240,7 @@ static void RecreateSurface(int w, int h) {
     info.colorspace = NULL;
     info.width = w;
     info.height = h;
-    info.colorType = 5; // BGRA_8888
+    info.colorType = 6; // BGRA_8888 (matches Windows DIB)
     info.alphaType = 2; // PREMUL
 
     g_surface = g_sk_surface_new_raster_direct(&info, g_pixels, (size_t)w * 4, NULL, NULL, NULL);
@@ -411,6 +442,64 @@ __declspec(dllexport) void Hphl_Skia_PathCubicTo(void* path, double c0x, double 
 
 __declspec(dllexport) void Hphl_Skia_PathClose(void* path) {
     if (path && g_sk_path_close) g_sk_path_close(path);
+}
+
+__declspec(dllexport) void Hphl_Skia_DrawPixels(const uint32_t* pixels, int srcW, int srcH, double dstX, double dstY, double dstW, double dstH) {
+    if (!g_canvas || !pixels || srcW <= 0 || srcH <= 0 || !g_sk_image_new_raster_copy || !g_sk_canvas_draw_image_rect) return;
+    sk_imageinfo_t info;
+    memset(&info, 0, sizeof(info));
+    info.colorspace = NULL;
+    info.width = srcW;
+    info.height = srcH;
+    info.colorType = 4; // RGBA_8888
+    info.alphaType = 3; // UNPREMUL
+    void* img = g_sk_image_new_raster_copy(&info, pixels, (size_t)srcW * 4);
+    if (img) {
+        sk_rect_t srcRect = { 0.0f, 0.0f, (float)srcW, (float)srcH };
+        sk_rect_t dstRect = { (float)dstX, (float)dstY, (float)(dstX + dstW), (float)(dstY + dstH) };
+        g_sk_canvas_draw_image_rect(g_canvas, img, &srcRect, &dstRect, NULL);
+        if (g_sk_image_unref) g_sk_image_unref(img);
+    }
+}
+
+__declspec(dllexport) void Hphl_Skia_ClipRect(double x, double y, double w, double h) {
+    if (!g_canvas || !g_sk_canvas_clip_rect_with_operation) return;
+    sk_rect_t r = { (float)x, (float)y, (float)(x + w), (float)(y + h) };
+    g_sk_canvas_clip_rect_with_operation(g_canvas, &r, 1 /* Intersect */, true);
+}
+
+__declspec(dllexport) double Hphl_Skia_MeasureText(const char* text, double fontSize) {
+    if (!text) return 0.0;
+    if (!g_defaultFont || !g_sk_font_measure_text) return (double)(strlen(text) * fontSize * 0.55);
+    g_sk_font_set_size(g_defaultFont, (float)fontSize);
+    return (double)g_sk_font_measure_text(g_defaultFont, text, strlen(text), 0 /* UTF-8 */, NULL, NULL);
+}
+
+__declspec(dllexport) bool Hphl_Skia_SaveImagePng(const uint32_t* pixels, int w, int h, const char* filePath) {
+    if (!LoadSkiaSharp()) return false;
+    if (!pixels || w <= 0 || h <= 0 || !filePath || !g_sk_image_new_raster_copy || !g_sk_image_encode || !g_sk_data_get_data || !g_sk_data_get_size) return false;
+    sk_imageinfo_t info;
+    memset(&info, 0, sizeof(info));
+    info.colorspace = NULL;
+    info.width = w;
+    info.height = h;
+    info.colorType = 4; // RGBA_8888
+    info.alphaType = 3; // UNPREMUL
+    void* img = g_sk_image_new_raster_copy(&info, pixels, (size_t)w * 4);
+    if (!img) return false;
+    void* data = g_sk_image_encode(img);
+    if (g_sk_image_unref) g_sk_image_unref(img);
+    if (!data) return false;
+    const void* bytes = g_sk_data_get_data(data);
+    size_t size = g_sk_data_get_size(data);
+    bool ok = false;
+    FILE* f = fopen(filePath, "wb");
+    if (f) {
+        if (fwrite(bytes, 1, size, f) == size) ok = true;
+        fclose(f);
+    }
+    if (g_sk_data_unref) g_sk_data_unref(data);
+    return ok;
 }
 
 __declspec(dllexport) void Hphl_Skia_Present(void* hwnd) {

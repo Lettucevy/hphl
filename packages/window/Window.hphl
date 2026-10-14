@@ -29,19 +29,13 @@ import window.Glfw;
 // handle por este registro.
 // ==========================================================================
 
-// Registro de janelas vivas. O callback do GLFW recebe o GLFWwindow* como
-// primeiro argumento, e é por ele que a dona é encontrada. O package já é
-// single-window por Natureza (glfwTerminate no Close), mas o registro
-// mantém o comportamento correto mesmo assim.
-list<Window> gWindows;
-
 // void (*)(GLFWwindow*, double xoffset, double yoffset)
 void OnScrollRaw(ptr win, double xoff, double yoff) {
-  for (int i = 0; i < gWindows.Length; i++) {
-    if (gWindows[i].handle == win) {
-      gWindows[i].input.scrollDelta = gWindows[i].input.scrollDelta + yoff;
-      return;
-    }
+  if (win == null) return;
+  ptr buf = glfwGetWindowUserPointer(win);
+  if (buf != null) {
+    double prev = mem_peek_f64(buf, 0);
+    mem_poke_f64(buf, 0, prev + yoff);
   }
 }
 
@@ -62,6 +56,7 @@ public class Window {
   public ptr bufCX;
   public ptr bufCY;
   public ptr bufI2;
+  public ptr bufScroll;
 
   public Window(string title, int width, int height) {
     this.title = title;
@@ -76,6 +71,8 @@ public class Window {
     this.bufCX = mem_alloc(8);
     this.bufCY = mem_alloc(8);
     this.bufI2 = mem_alloc(8);
+    this.bufScroll = mem_alloc(8);
+    mem_poke_f64(this.bufScroll, 0, 0.0);
     this.handle = null;
     this.native = null;
 
@@ -103,7 +100,7 @@ public class Window {
     // tabela de teclas que quebraria silenciosamente quando uma tecla nova
     // fosse consultada sem estar na lista.
     this.input.winHandle = this.handle;
-    gWindows.Add(this);
+    glfwSetWindowUserPointer(this.handle, this.bufScroll);
     // scroll: precisa de callback, e o `&fn` torna isso possível
     glfwSetScrollCallback(this.handle, &OnScrollRaw);
   }
@@ -137,10 +134,15 @@ public class Window {
   public void Close() {
     this.shouldClose = true;
     if (this.handle != null) {
+      glfwSetWindowUserPointer(this.handle, null);
       glfwDestroyWindow(this.handle);
       this.handle = null;
       this.native = null;
       glfwTerminate();
+    }
+    if (this.bufScroll != null) {
+      mem_free(this.bufScroll);
+      this.bufScroll = null;
     }
   }
 
@@ -161,6 +163,14 @@ public class Window {
     glfwPollEvents();
     if (glfwWindowShouldClose(this.handle) != 0) {
       this.shouldClose = true;
+    }
+
+    if (this.bufScroll != null) {
+      double delta = mem_peek_f64(this.bufScroll, 0);
+      if (delta != 0.0) {
+        this.input.scrollDelta = this.input.scrollDelta + delta;
+        mem_poke_f64(this.bufScroll, 0, 0.0);
+      }
     }
 
     // tamanho real do framebuffer (o do Vulkan, nao o da janela)

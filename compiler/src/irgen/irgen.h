@@ -385,6 +385,7 @@ std::string genHirTupleLit(const HirTupleLit* a);
   void genPendingLambdas();
   std::string genHirLambda(const HirLambda* l);
   std::string genHirIndirectCall(const HirCall* c);
+  std::string genHirRawIndirectCall(const HirCall* c); // FFI: ptr/fnptr cru, ABI C
 
   // utilities
   std::string convertForStore(const std::string& v, const Type& srcT, const std::string& dstTy);

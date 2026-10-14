@@ -523,6 +523,10 @@ struct CallExpr : Expr {
   FunctionDecl* addrOfTarget = nullptr; // função de `isAddrOfFunc`
   bool isFuncCall = false; // v0.95: callee é valor `func` (call indireto)
   Type funcType;           // v0.95: assinatura do callee quando isFuncCall
+  // FFI de função crua: `p(args)` com p variável/parâmetro de tipo ptr/fnptr
+  // (ex.: ponteiro de extensão Vulkan vindo de vkGetDeviceProcAddr). Sem
+  // assinatura: args passam pelo ABI C e o tipo de retorno vem do contexto.
+  bool isRawFnCall = false;
   CallExpr() : Expr(ExprKind::Call) {}
 };
 

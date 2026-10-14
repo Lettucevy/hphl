@@ -1505,10 +1505,21 @@ private:
   std::unique_ptr<HirExpr> lowerCall(CallExpr* c) {
     // `e?.M(args)` — chamada condicional
     if (c->callee->kind == ExprKind::OptMember) return lowerOptCall(c);
-    // v0.95 (lambdas): `f(args)` com f valor `func` — call indireto
+    // v0.95 (lambdas): `f(args)` com f valor `func` - call indireto
     if (c->isFuncCall) {
       auto call = std::make_unique<HirCall>();
       call->kind = HirCallKind::Indirect;
+      call->funcValue = lowerExpr(c->callee.get());
+      call->type = c->exprType;
+      for (auto& a : c->args) call->args.push_back(lowerExpr(a.get()));
+      return call;
+    }
+    // FFI de função crua: `p(args)` com p ptr/fnptr (extensão Vulkan via
+    // vkGetDeviceProcAddr). Igual ao Indirect, mas SEM box {code,env}: o
+    // valor do callee É o endereço do código, ABI C puro.
+    if (c->isRawFnCall) {
+      auto call = std::make_unique<HirCall>();
+      call->kind = HirCallKind::RawIndirect;
       call->funcValue = lowerExpr(c->callee.get());
       call->type = c->exprType;
       for (auto& a : c->args) call->args.push_back(lowerExpr(a.get()));

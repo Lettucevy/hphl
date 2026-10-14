@@ -30,6 +30,10 @@ extern "hphl_skia" void Hphl_Skia_PathLineTo(ptr path, double x, double y);
 extern "hphl_skia" void Hphl_Skia_PathQuadTo(ptr path, double cx, double cy, double x, double y);
 extern "hphl_skia" void Hphl_Skia_PathCubicTo(ptr path, double c0x, double c0y, double c1x, double c1y, double x, double y);
 extern "hphl_skia" void Hphl_Skia_PathClose(ptr path);
+extern "hphl_skia" void Hphl_Skia_DrawPixels(ptr pixels, int srcW, int srcH, double dstX, double dstY, double dstW, double dstH);
+extern "hphl_skia" void Hphl_Skia_ClipRect(double x, double y, double w, double h);
+extern "hphl_skia" double Hphl_Skia_MeasureText(string text, double fontSize);
+extern "hphl_skia" bool Hphl_Skia_SaveImagePng(ptr pixels, int w, int h, string filePath);
 extern "hphl_skia" void Hphl_Skia_Present(ptr hwnd);
 extern "hphl_skia" void Hphl_Skia_Shutdown();
 
@@ -195,6 +199,24 @@ public class SkiaCanvas {
 
   public void Scale(double sx, double sy) {
     Hphl_Skia_Scale(sx, sy);
+  }
+
+  public void DrawPixels(ptr pixels, int srcW, int srcH, double dstX, double dstY, double dstW, double dstH) {
+    if (pixels != null && srcW > 0 && srcH > 0) {
+      Hphl_Skia_DrawPixels(pixels, srcW, srcH, dstX, dstY, dstW, dstH);
+    }
+  }
+
+  public void ClipRect(double x, double y, double w, double h) {
+    Hphl_Skia_ClipRect(x, y, w, h);
+  }
+
+  public double MeasureText(string text, double fontSize) {
+    return Hphl_Skia_MeasureText(text, fontSize);
+  }
+
+  public bool SaveImagePng(ptr pixels, int w, int h, string filePath) {
+    return Hphl_Skia_SaveImagePng(pixels, w, h, filePath);
   }
 
   public void Present() {

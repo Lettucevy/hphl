@@ -2632,6 +2632,9 @@ void Codegen::genHirCall(HirCall* c) {
     case HirCallKind::Indirect:
       genHirIndirectCall(c);
       return;
+    case HirCallKind::RawIndirect:
+      genHirRawIndirectCall(c);
+      return;
     case HirCallKind::Normal:
     case HirCallKind::ModuleCall: {
       if (!c->resolved) { emitText("xorl %eax, %eax"); return; }
@@ -3816,6 +3819,42 @@ void Codegen::genHirIndirectCall(HirCall* c) {
     }
   }
   emitText("call *%r10");
+  emitText("addq $" + std::to_string(bytes) + ", %rsp");
+}
+
+// FFI de funcao crua (HIR): `p(args)` com p ptr/fnptr — sem box/env, ABI C.
+void Codegen::genHirRawIndirectCall(HirCall* c) {
+  int total = (int)c->args.size();
+  int stackArgs = total > 4 ? total - 4 : 0;
+  int bytes = (32 + stackArgs * 8 + 15) & ~15;
+  emitText("subq $" + std::to_string(bytes) + ", %rsp");
+  int fnSlot = nextSlot_++;
+  genHirExpr(c->funcValue.get());
+  emitText("movq %rax, " + slotRef(fnSlot));
+  for (size_t i = 0; i < c->args.size(); i++) {
+    bool fp = isFloatType(c->args[i]->type);
+    int k = (int)i;
+    genHirExpr(c->args[i].get());
+    if (fp) {
+      if (k < 4) emitText("movsd %xmm0, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movsd %xmm0, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    } else {
+      if (k < 4) emitText("movq %rax, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movq %rax, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    }
+  }
+  const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
+  for (size_t i = 0; i < c->args.size(); i++) {
+    int k = (int)i;
+    if (k >= 4) continue;
+    if (isFloatType(c->args[i]->type)) {
+      emitText("movsd " + std::to_string(8 * k) + "(%rsp), %xmm" + std::to_string(k));
+    } else {
+      emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
+    }
+  }
+  emitText("movq " + slotRef(fnSlot) + ", %r11");
+  emitText("call *%r11");
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

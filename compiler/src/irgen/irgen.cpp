@@ -235,6 +235,7 @@ std::string Irgen::llvmBinOp(BinOp op, const Type& t) {
       if (isFloat) return "fdiv nnan ninf nsz contract";
       return isUnsigned ? "udiv" : "sdiv";
     case BinOp::Mod:
+      if (isFloat) return "frem nnan ninf nsz contract";
       return isUnsigned ? "urem" : "srem";
     case BinOp::BitAnd: return "and";
     case BinOp::BitOr:  return "or";
@@ -649,7 +650,7 @@ std::string Irgen::generate() {
 
   // FFI nativo: `declare` para cada extern (sem corpo no HIR)
   {
-    std::set<std::string> declared;
+    std::set<std::string> declared = {"hphl_struct_save", "hphl_struct_restore"};
     for (const auto& hf : hir.functions) {
       if (!hf.decl || !hf.decl->isExtern) continue;
       if (!declared.insert(hf.decl->name).second) continue;
@@ -4311,10 +4312,24 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         } else {
           arg = genHirExpr(c->args[i].get());
-          if (exprProducesI1(c->args[i].get())) {
-            std::string ext = newTemp();
-            out_ << "  " << ext << " = zext i1 " << arg << " to i8\n";
-            arg = ext;
+          if (exprProducesI1(c->args[i].get()) ||
+              c->args[i]->type.kind == Type::Kind::Bool) {
+            // M??: bool (i1 de comparacao ou i8 guardado) passado direto p/
+            // param int (i64): estende para a largura do param. Antes ia
+            // i1->i8 fixo e a call quebrava no LLVM ("defined with type
+            // 'i8' but expected 'i64'") — ex.: Check(l, X[k]==v, got).
+            std::string srcTy = exprProducesI1(c->args[i].get()) ? "i1" : "i8";
+            std::string target = "i8";
+            if (c->resolved && p < c->resolved->params.size()) {
+              std::string pty = llvmType(c->resolved->params[p]->type);
+              if (pty == "i64" || pty == "i32" || pty == "i16") target = pty;
+            }
+            if (srcTy != target) {
+              std::string ext = newTemp();
+              out_ << "  " << ext << " = zext " << srcTy << " " << arg
+                   << " to " << target << "\n";
+              arg = ext;
+            }
           }
           // struct por valor: cópia independente na callee se não for bloco fresco
           if (c->resolved && p < c->resolved->params.size() &&
@@ -4541,6 +4556,8 @@ std::string Irgen::genHirCall(const HirCall* c) {
     }
     case HirCallKind::Indirect:
       return genHirIndirectCall(c);
+    case HirCallKind::RawIndirect:
+      return genHirRawIndirectCall(c);
     default:
       return "0";
   }
@@ -6392,6 +6409,32 @@ std::string Irgen::genHirIndirectCall(const HirCall* c) {
   return tmp;
 }
 
+std::string Irgen::genHirRawIndirectCall(const HirCall* c) {
+  // FFI de funcao crua: `p(args)` com p ptr/fnptr (ex.: ponteiro de extensao
+  // Vulkan carregado por vkGetDeviceProcAddr). Sem box {code,env}: o valor
+  // do callee E' o endereco do codigo. Args convertidos pelo proprio tipo.
+  std::string fn = genHirExpr(c->funcValue.get());
+  std::string args;
+  for (size_t i = 0; i < c->args.size(); i++) {
+    std::string v = genHirExpr(c->args[i].get());
+    Type pt = c->args[i]->type;
+    if (pt.kind == Type::Kind::Void)
+      pt = Type::makeInt(64); // arg void nao existe; nao deve chegar aqui
+    v = convertForStore(v, c->args[i]->type, llvmType(pt));
+    if (!args.empty()) args += ", ";
+    args += llvmCallOperand(v, llvmType(pt));
+  }
+  std::string retTy = "void";
+  if (c->type.kind != Type::Kind::Void) retTy = llvmReturnType(c->type);
+  if (retTy == "void") {
+    out_ << "  call void " << fn << "(" << args << ")\n";
+    return "";
+  }
+  std::string tmp = newTemp();
+  out_ << "  " << tmp << " = call " << retTy << " " << fn << "(" << args << ")\n";
+  return tmp;
+}
+
 // ---------------------------------------------------------------------------
 // Tarefas sintéticas (`spawn` / `parallel`): corpo adiado (genPendingTasks)
 // ---------------------------------------------------------------------------
@@ -6511,6 +6554,26 @@ void Irgen::collectArrayBytes(Expr* el, const Type& arrayType, std::vector<uint8
     uint8_t v = static_cast<BoolLitExpr*>(el)->value ? 1 : 0;
     bytes.push_back(v);
     for (int i = 1; i < 8; i++) bytes.push_back(0);
+  } else if (el->kind == ExprKind::Unary) {
+    // Literais negativos em inicializador de array (mesmo fix do x64).
+    auto ue = static_cast<UnaryExpr*>(el);
+    long long val = 0;
+    bool known = false;
+    if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::IntLit) {
+      val = -static_cast<IntLitExpr*>(ue->operand.get())->value;
+      known = true;
+    } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
+      val = ~static_cast<IntLitExpr*>(ue->operand.get())->value;
+      known = true;
+    }
+    if (known) {
+      for (int i = 0; i < 8; i++) {
+        bytes.push_back(static_cast<uint8_t>(val & 0xFF));
+        val >>= 8;
+      }
+    } else {
+      for (int i = 0; i < 8; i++) bytes.push_back(0);
+    }
   } else if (el->kind == ExprKind::CharLit) {
     uint8_t v = static_cast<uint8_t>(static_cast<CharLitExpr*>(el)->value);
     bytes.push_back(v);

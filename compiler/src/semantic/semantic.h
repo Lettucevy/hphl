@@ -166,7 +166,7 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
   void checkStatement(Stmt* s, const Type& returnType);
   void checkBlock(BlockStmt* b, const Type& returnType);
   Type checkExpr(Expr* e, const Type& expected = Type());
-  Type checkCall(CallExpr* c);
+  Type checkCall(CallExpr* c, const Type& expected);
   Type checkFuncCall(CallExpr* c, const Type& funcType); // v0.95: callee é valor func
   Type checkLambda(LambdaExpr* l, const Type& expected); // v0.95: `(p) => corpo`
   // v0.95: coleta restrições de tipo p/ inferência de parâmetros (retorna por

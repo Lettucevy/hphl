@@ -9,7 +9,8 @@
     "VkTypes.hphl",
     "VkCore.hphl",
     "VkMem.hphl",
-    "VkContext.hphl"
+    "VkContext.hphl",
+    "VkRT.hphl"
   ],
   "dependencies": []
 }

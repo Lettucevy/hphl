@@ -13,6 +13,13 @@ extern "cimgui" void Hphl_ImGui_Render(double r, double g, double b, double a);
 extern "cimgui" void Hphl_ImGui_Present(int vsync);
 extern "cimgui" void Hphl_ImGui_Shutdown();
 extern "cimgui" void Hphl_ImGui_SetTheme(int themeId);
+extern "cimgui" ptr  Hphl_ImGui_GetVkInstance();
+extern "cimgui" ptr  Hphl_ImGui_GetVkPhysicalDevice();
+extern "cimgui" ptr  Hphl_ImGui_GetVkDevice();
+extern "cimgui" ptr  Hphl_ImGui_GetVkQueue();
+extern "cimgui" int  Hphl_ImGui_GetVkQueueFamily();
+extern "cimgui" ptr  Hphl_ImGui_CreateTextureDescriptor(ptr sampler, ptr image_view, int image_layout);
+extern "cimgui" void Hphl_ImGui_DestroyTextureDescriptor(ptr descriptor_set);
 
 // ==== ImGui Core Widgets ====
 extern "cimgui" bool Hphl_igBegin(string name, int flags);
@@ -147,6 +154,50 @@ extern "cimgui" void   Hphl_igSetWindowFontScale(double scale);
 extern "cimgui" void   igSetClipboardText(string text);
 extern "cimgui" string igGetClipboardText();
 
+// ==== ImDrawList & Canvas ====
+extern "cimgui" double Hphl_igGetCursorScreenPosX();
+extern "cimgui" double Hphl_igGetCursorScreenPosY();
+extern "cimgui" double Hphl_igGetMousePosX();
+extern "cimgui" double Hphl_igGetMousePosY();
+extern "cimgui" double Hphl_igGetMouseDeltaX();
+extern "cimgui" double Hphl_igGetMouseDeltaY();
+extern "cimgui" double Hphl_igGetMouseWheel();
+extern "cimgui" bool   Hphl_igIsMouseDown(int button);
+extern "cimgui" bool   Hphl_igInvisibleButton(string id, double w, double h);
+extern "cimgui" void   Hphl_igDrawList_AddLine(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double thickness);
+extern "cimgui" void   Hphl_igDrawList_AddRect(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding, double thickness);
+extern "cimgui" void   Hphl_igDrawList_AddRectFilled(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding);
+extern "cimgui" void   Hphl_igDrawList_AddTriangleFilled(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a);
+extern "cimgui" void   Hphl_igDrawList_AddQuadFilled(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a);
+extern "cimgui" void   Hphl_igDrawList_AddCircleFilled(double cx, double cy, double radius, double r, double g, double b, double a, int segments);
+extern "cimgui" void   Hphl_igDrawList_AddText(double x, double y, double r, double g, double b, double a, string text);
+extern "cimgui" void   Hphl_igDrawList_AddTriangle(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a, double thickness);
+extern "cimgui" void   Hphl_igDrawList_AddQuad(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a, double thickness);
+extern "cimgui" void   Hphl_igDrawList_AddCircle(double cx, double cy, double radius, double r, double g, double b, double a, int segments, double thickness);
+extern "cimgui" void   Hphl_igImage(ptr user_texture_id, double sizeX, double sizeY, double uv0_x, double uv0_y, double uv1_x, double uv1_y, double tint_r, double tint_g, double tint_b, double tint_a, double border_r, double border_g, double border_b, double border_a);
+extern "cimgui" bool   Hphl_igImageButton(string str_id, ptr user_texture_id, double sizeX, double sizeY, double uv0_x, double uv0_y, double uv1_x, double uv1_y, double bg_r, double bg_g, double bg_b, double bg_a, double tint_r, double tint_g, double tint_b, double tint_a);
+extern "cimgui" void   Hphl_igDrawList_AddImage(ptr user_texture_id, double p_min_x, double p_min_y, double p_max_x, double p_max_y, double uv_min_x, double uv_min_y, double uv_max_x, double uv_max_y, double col_r, double col_g, double col_b, double col_a);
+extern "cimgui" void   Hphl_igDrawList_AddImageQuad(ptr user_texture_id, double p1_x, double p1_y, double p2_x, double p2_y, double p3_x, double p3_y, double p4_x, double p4_y, double uv1_x, double uv1_y, double uv2_x, double uv2_y, double uv3_x, double uv3_y, double uv4_x, double uv4_y, double col_r, double col_g, double col_b, double col_a);
+extern "cimgui" void   Hphl_igDrawList_AddImageRounded(ptr user_texture_id, double p_min_x, double p_min_y, double p_max_x, double p_max_y, double uv_min_x, double uv_min_y, double uv_max_x, double uv_max_y, double col_r, double col_g, double col_b, double col_a, double rounding);
+extern "cimgui" bool   Hphl_igIsWindowFocused(int flags);
+extern "cimgui" bool   Hphl_igIsWindowHovered(int flags);
+extern "cimgui" double Hphl_igGetWindowPosX();
+extern "cimgui" double Hphl_igGetWindowPosY();
+extern "cimgui" void   Hphl_igSetNextWindowFocus();
+extern "cimgui" void   Hphl_igSetNextWindowBgAlpha(double alpha);
+extern "cimgui" bool   Hphl_igIsItemVisible();
+extern "cimgui" double Hphl_igGetItemRectMinX();
+extern "cimgui" double Hphl_igGetItemRectMinY();
+extern "cimgui" double Hphl_igGetItemRectMaxX();
+extern "cimgui" double Hphl_igGetItemRectMaxY();
+extern "cimgui" bool   Hphl_igIsKeyReleased(int key);
+extern "cimgui" bool   Hphl_igIsMouseClicked(int button, bool repeat);
+extern "cimgui" bool   Hphl_igIsMouseReleased(int button);
+extern "cimgui" bool   Hphl_igColorButton(string desc_id, double r, double g, double b, double a, int flags, double sizeX, double sizeY);
+extern "cimgui" void   Hphl_igPushClipRect(double minX, double minY, double maxX, double maxY, bool intersectWithCurrentClipRect);
+extern "cimgui" void   Hphl_igPopClipRect();
+
+
 // ==== ImGuiColorTextEdit ====
 extern "cimgui" ptr  TextEditor_Create();
 extern "cimgui" void TextEditor_Destroy(ptr handle);
@@ -262,6 +313,12 @@ public void ImGuiEnd() {
 public bool ImGuiBeginChild(string id, double w, double h, bool border) {
   return Hphl_igBeginChild(id, w, h, border, 0);
 }
+
+public bool ImGuiBeginChildFlags(string id, double w, double h, bool border, int flags) {
+  return Hphl_igBeginChild(id, w, h, border, flags);
+}
+
+public int ImGuiWindowFlags_HorizontalScrollbar() { return 2048; }
 
 public void ImGuiEndChild() {
   Hphl_igEndChild();
@@ -1127,3 +1184,107 @@ public class CodeEditor {
     }
   }
 }
+
+// ==== ImDrawList & Canvas Wrappers ====
+public double ImGuiGetCursorScreenPosX() { return Hphl_igGetCursorScreenPosX(); }
+public double ImGuiGetCursorScreenPosY() { return Hphl_igGetCursorScreenPosY(); }
+public double ImGuiGetMousePosX() { return Hphl_igGetMousePosX(); }
+public double ImGuiGetMousePosY() { return Hphl_igGetMousePosY(); }
+public double ImGuiGetMouseDeltaX() { return Hphl_igGetMouseDeltaX(); }
+public double ImGuiGetMouseDeltaY() { return Hphl_igGetMouseDeltaY(); }
+public double ImGuiGetMouseWheel() { return Hphl_igGetMouseWheel(); }
+public bool   ImGuiIsMouseDown(int button) { return Hphl_igIsMouseDown(button); }
+public bool   ImGuiInvisibleButton(string id, double w, double h) { return Hphl_igInvisibleButton(id, w, h); }
+public void   ImGuiDrawLine(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double thickness) {
+  Hphl_igDrawList_AddLine(x1, y1, x2, y2, r, g, b, a, thickness);
+}
+public void   ImGuiDrawRect(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding, double thickness) {
+  Hphl_igDrawList_AddRect(x1, y1, x2, y2, r, g, b, a, rounding, thickness);
+}
+public void   ImGuiDrawRectFilled(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding) {
+  Hphl_igDrawList_AddRectFilled(x1, y1, x2, y2, r, g, b, a, rounding);
+}
+public void   ImGuiDrawTriangleFilled(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a) {
+  Hphl_igDrawList_AddTriangleFilled(x1, y1, x2, y2, x3, y3, r, g, b, a);
+}
+public void   ImGuiDrawQuadFilled(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a) {
+  Hphl_igDrawList_AddQuadFilled(x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a);
+}
+public void   ImGuiDrawCircleFilled(double cx, double cy, double radius, double r, double g, double b, double a, int segments) {
+  Hphl_igDrawList_AddCircleFilled(cx, cy, radius, r, g, b, a, segments);
+}
+public void   ImGuiDrawText(double x, double y, double r, double g, double b, double a, string text) {
+  Hphl_igDrawList_AddText(x, y, r, g, b, a, text);
+}
+public void   ImGuiDrawTriangle(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a, double thickness) {
+  Hphl_igDrawList_AddTriangle(x1, y1, x2, y2, x3, y3, r, g, b, a, thickness);
+}
+public void   ImGuiDrawQuad(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a, double thickness) {
+  Hphl_igDrawList_AddQuad(x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a, thickness);
+}
+public void   ImGuiDrawCircle(double cx, double cy, double radius, double r, double g, double b, double a, int segments, double thickness) {
+  Hphl_igDrawList_AddCircle(cx, cy, radius, r, g, b, a, segments, thickness);
+}
+
+// ==== ImGui::Image Wrappers ====
+public void ImGuiImage(ptr textureId, double w, double h) {
+  Hphl_igImage(textureId, w, h, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+}
+public void ImGuiImageEx(ptr textureId, double w, double h, double uv0X, double uv0Y, double uv1X, double uv1Y, double tintR, double tintG, double tintB, double tintA, double borderR, double borderG, double borderB, double borderA) {
+  Hphl_igImage(textureId, w, h, uv0X, uv0Y, uv1X, uv1Y, tintR, tintG, tintB, tintA, borderR, borderG, borderB, borderA);
+}
+public bool ImGuiImageButton(string id, ptr textureId, double w, double h) {
+  return Hphl_igImageButton(id, textureId, w, h, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0);
+}
+public void ImGuiDrawImage(ptr textureId, double minX, double minY, double maxX, double maxY) {
+  Hphl_igDrawList_AddImage(textureId, minX, minY, maxX, maxY, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+}
+public void ImGuiDrawImageQuad(ptr textureId, double p1x, double p1y, double p2x, double p2y, double p3x, double p3y, double p4x, double p4y) {
+  Hphl_igDrawList_AddImageQuad(textureId, p1x, p1y, p2x, p2y, p3x, p3y, p4x, p4y, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+}
+
+// ==== Window & State Queries ====
+public bool   ImGuiIsWindowFocused(int flags) { return Hphl_igIsWindowFocused(flags); }
+public bool   ImGuiIsWindowHovered(int flags) { return Hphl_igIsWindowHovered(flags); }
+public double ImGuiGetWindowPosX() { return Hphl_igGetWindowPosX(); }
+public double ImGuiGetWindowPosY() { return Hphl_igGetWindowPosY(); }
+public void   ImGuiSetNextWindowFocus() { Hphl_igSetNextWindowFocus(); }
+public void   ImGuiSetNextWindowBgAlpha(double alpha) { Hphl_igSetNextWindowBgAlpha(alpha); }
+
+// ==== Item Queries ====
+public bool   ImGuiIsItemVisible() { return Hphl_igIsItemVisible(); }
+public double ImGuiGetItemRectMinX() { return Hphl_igGetItemRectMinX(); }
+public double ImGuiGetItemRectMinY() { return Hphl_igGetItemRectMinY(); }
+public double ImGuiGetItemRectMaxX() { return Hphl_igGetItemRectMaxX(); }
+public double ImGuiGetItemRectMaxY() { return Hphl_igGetItemRectMaxY(); }
+
+// ==== Input Queries ====
+public bool   ImGuiIsKeyReleased(int key) { return Hphl_igIsKeyReleased(key); }
+public bool   ImGuiIsMouseClicked(int button, bool repeat) { return Hphl_igIsMouseClicked(button, repeat); }
+public bool   ImGuiIsMouseReleased(int button) { return Hphl_igIsMouseReleased(button); }
+
+// ==== Color Button & Clipping ====
+public bool   ImGuiColorButton(string descId, double r, double g, double b, double a, int flags, double sizeX, double sizeY) {
+  return Hphl_igColorButton(descId, r, g, b, a, flags, sizeX, sizeY);
+}
+public void   ImGuiPushClipRect(double minX, double minY, double maxX, double maxY, bool intersect) {
+  Hphl_igPushClipRect(minX, minY, maxX, maxY, intersect);
+}
+public void   ImGuiPopClipRect() {
+  Hphl_igPopClipRect();
+}
+
+// ==== Context & Texture Helpers ====
+public ptr  ImGuiGetVkInstance() { return Hphl_ImGui_GetVkInstance(); }
+public ptr  ImGuiGetVkPhysicalDevice() { return Hphl_ImGui_GetVkPhysicalDevice(); }
+public ptr  ImGuiGetVkDevice() { return Hphl_ImGui_GetVkDevice(); }
+public ptr  ImGuiGetVkQueue() { return Hphl_ImGui_GetVkQueue(); }
+public int  ImGuiGetVkQueueFamily() { return Hphl_ImGui_GetVkQueueFamily(); }
+public ptr  ImGuiCreateTextureDescriptor(ptr sampler, ptr imageView, int imageLayout) {
+  return Hphl_ImGui_CreateTextureDescriptor(sampler, imageView, imageLayout);
+}
+public void ImGuiDestroyTextureDescriptor(ptr descriptorSet) {
+  Hphl_ImGui_DestroyTextureDescriptor(descriptorSet);
+}
+
+

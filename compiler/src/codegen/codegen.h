@@ -348,6 +348,7 @@ private:
   // v0.95 (lambdas)
   void genHirLambda(HirLambda* l);
   void genHirIndirectCall(HirCall* c);
+  void genHirRawIndirectCall(HirCall* c); // FFI: ptr/fnptr cru, ABI C (HIR)
   FunctionDecl* makeHirLambdaFunction(std::unique_ptr<HirBlock> body,
                                       const std::vector<std::pair<std::string, Type>>& params,
                                       const Type& ret,
@@ -363,6 +364,7 @@ private:
   std::string peepholeX64(const std::string& text); // Fase 3: R1/R3/R4/R5
   void genAddr(Expr* e);      // endere├ºo em rax (lvalue)
   void genCall(CallExpr* c);
+  void genRawFnCall(CallExpr* c); // FFI: p(args) com p ptr/fnptr cru (ABI C)
   void genAsyncCall(CallExpr* c);
   void genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* thisArg,
                        bool forceStatic = false);

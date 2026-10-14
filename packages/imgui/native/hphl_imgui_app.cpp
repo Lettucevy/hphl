@@ -254,6 +254,47 @@ __declspec(dllexport) void Hphl_ImGui_SetShouldClose(bool close) {
     g_bShouldClose = close;
 }
 
+__declspec(dllexport) void* Hphl_ImGui_GetVkInstance() {
+    return (void*)g_VkInstance;
+}
+
+__declspec(dllexport) void* Hphl_ImGui_GetVkPhysicalDevice() {
+    return (void*)g_VkPhysicalDevice;
+}
+
+__declspec(dllexport) void* Hphl_ImGui_GetVkDevice() {
+    return (void*)g_VkDevice;
+}
+
+__declspec(dllexport) void* Hphl_ImGui_GetVkQueue() {
+    return (void*)g_VkQueue;
+}
+
+__declspec(dllexport) int Hphl_ImGui_GetVkQueueFamily() {
+    return (int)g_VkQueueFamily;
+}
+
+__declspec(dllexport) void* Hphl_ImGui_CreateTextureDescriptor(void* sampler, void* image_view, int image_layout) {
+    if (g_Backend == BACKEND_VULKAN) {
+        if (!image_view) return NULL;
+        return (void*)ImGui_ImplVulkan_AddTexture((VkSampler)sampler, (VkImageView)image_view, (VkImageLayout)image_layout);
+    } else if (g_Backend == BACKEND_DX11) {
+        return image_view;
+    }
+    return NULL;
+}
+
+__declspec(dllexport) void Hphl_ImGui_DestroyTextureDescriptor(void* descriptor_set) {
+    if (g_Backend == BACKEND_VULKAN) {
+        if (descriptor_set) {
+            if (g_VkDevice != VK_NULL_HANDLE) {
+                vkDeviceWaitIdle(g_VkDevice);
+            }
+            ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet)descriptor_set);
+        }
+    }
+}
+
 static int ImGui_ImplWin32_CreateVkSurface(ImGuiViewport* viewport, ImU64 vk_instance, const void* vk_allocator, ImU64* out_vk_surface) {
     VkWin32SurfaceCreateInfoKHR createInfo = {};
     createInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
@@ -348,15 +389,15 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
 
     // 5. Descriptor Pool
     VkDescriptorPoolSize pool_sizes[] = {
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 },
-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16 },
-        { VK_DESCRIPTOR_TYPE_SAMPLER, 16 },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16 }
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64 },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64 },
+        { VK_DESCRIPTOR_TYPE_SAMPLER, 64 },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64 }
     };
     VkDescriptorPoolCreateInfo pool_info = {};
     pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pool_info.maxSets = 64;
+    pool_info.maxSets = 256;
     pool_info.poolSizeCount = (uint32_t)(sizeof(pool_sizes) / sizeof(pool_sizes[0]));
     pool_info.pPoolSizes = pool_sizes;
     err = vkCreateDescriptorPool(g_VkDevice, &pool_info, g_VkAllocator, &g_VkDescriptorPool);
@@ -1534,6 +1575,207 @@ __declspec(dllexport) void Hphl_igBeginTooltip() {
 
 __declspec(dllexport) void Hphl_igEndTooltip() {
     ImGui::EndTooltip();
+}
+
+// --- DrawList & Canvas ----------------------------------------------------
+
+__declspec(dllexport) double Hphl_igGetCursorScreenPosX() {
+    return (double)ImGui::GetCursorScreenPos().x;
+}
+
+__declspec(dllexport) double Hphl_igGetCursorScreenPosY() {
+    return (double)ImGui::GetCursorScreenPos().y;
+}
+
+__declspec(dllexport) double Hphl_igGetMousePosX() {
+    return (double)ImGui::GetIO().MousePos.x;
+}
+
+__declspec(dllexport) double Hphl_igGetMousePosY() {
+    return (double)ImGui::GetIO().MousePos.y;
+}
+
+__declspec(dllexport) double Hphl_igGetMouseDeltaX() {
+    return (double)ImGui::GetIO().MouseDelta.x;
+}
+
+__declspec(dllexport) double Hphl_igGetMouseDeltaY() {
+    return (double)ImGui::GetIO().MouseDelta.y;
+}
+
+__declspec(dllexport) double Hphl_igGetMouseWheel() {
+    return (double)ImGui::GetIO().MouseWheel;
+}
+
+__declspec(dllexport) bool Hphl_igIsMouseDown(int button) {
+    return ImGui::IsMouseDown((ImGuiMouseButton)button);
+}
+
+__declspec(dllexport) bool Hphl_igInvisibleButton(const char* id, double w, double h) {
+    return ImGui::InvisibleButton(id, ImVec2((float)w, (float)h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+}
+
+static inline ImU32 ToImCol(double r, double g, double b, double a) {
+    int ir = (int)(r * 255.0); if (ir < 0) ir = 0; if (ir > 255) ir = 255;
+    int ig = (int)(g * 255.0); if (ig < 0) ig = 0; if (ig > 255) ig = 255;
+    int ib = (int)(b * 255.0); if (ib < 0) ib = 0; if (ib > 255) ib = 255;
+    int ia = (int)(a * 255.0); if (ia < 0) ia = 0; if (ia > 255) ia = 255;
+    return IM_COL32(ir, ig, ib, ia);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddLine(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double thickness) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddLine(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ToImCol(r, g, b, a), (float)thickness);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddRect(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding, double thickness) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddRect(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ToImCol(r, g, b, a), (float)rounding, 0, (float)thickness);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddRectFilled(double x1, double y1, double x2, double y2, double r, double g, double b, double a, double rounding) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddRectFilled(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ToImCol(r, g, b, a), (float)rounding);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddTriangleFilled(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddTriangleFilled(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ImVec2((float)x3, (float)y3), ToImCol(r, g, b, a));
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddQuadFilled(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddQuadFilled(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ImVec2((float)x3, (float)y3), ImVec2((float)x4, (float)y4), ToImCol(r, g, b, a));
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddCircleFilled(double cx, double cy, double radius, double r, double g, double b, double a, int segments) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddCircleFilled(ImVec2((float)cx, (float)cy), (float)radius, ToImCol(r, g, b, a), segments);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddText(double x, double y, double r, double g, double b, double a, const char* text) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl && text) dl->AddText(ImVec2((float)x, (float)y), ToImCol(r, g, b, a), text);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddTriangle(double x1, double y1, double x2, double y2, double x3, double y3, double r, double g, double b, double a, double thickness) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddTriangle(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ImVec2((float)x3, (float)y3), ToImCol(r, g, b, a), (float)thickness);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddQuad(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4, double r, double g, double b, double a, double thickness) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddQuad(ImVec2((float)x1, (float)y1), ImVec2((float)x2, (float)y2), ImVec2((float)x3, (float)y3), ImVec2((float)x4, (float)y4), ToImCol(r, g, b, a), (float)thickness);
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddCircle(double cx, double cy, double radius, double r, double g, double b, double a, int segments, double thickness) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddCircle(ImVec2((float)cx, (float)cy), (float)radius, ToImCol(r, g, b, a), segments, (float)thickness);
+}
+
+// ==== ImGui::Image & Texture API ====
+
+__declspec(dllexport) void Hphl_igImage(void* user_texture_id, double sizeX, double sizeY, double uv0_x, double uv0_y, double uv1_x, double uv1_y, double tint_r, double tint_g, double tint_b, double tint_a, double border_r, double border_g, double border_b, double border_a) {
+    ImGui::Image((ImTextureID)user_texture_id, ImVec2((float)sizeX, (float)sizeY), ImVec2((float)uv0_x, (float)uv0_y), ImVec2((float)uv1_x, (float)uv1_y), ImVec4((float)tint_r, (float)tint_g, (float)tint_b, (float)tint_a), ImVec4((float)border_r, (float)border_g, (float)border_b, (float)border_a));
+}
+
+__declspec(dllexport) bool Hphl_igImageButton(const char* str_id, void* user_texture_id, double sizeX, double sizeY, double uv0_x, double uv0_y, double uv1_x, double uv1_y, double bg_r, double bg_g, double bg_b, double bg_a, double tint_r, double tint_g, double tint_b, double tint_a) {
+    return ImGui::ImageButton(str_id, (ImTextureID)user_texture_id, ImVec2((float)sizeX, (float)sizeY), ImVec2((float)uv0_x, (float)uv0_y), ImVec2((float)uv1_x, (float)uv1_y), ImVec4((float)bg_r, (float)bg_g, (float)bg_b, (float)bg_a), ImVec4((float)tint_r, (float)tint_g, (float)tint_b, (float)tint_a));
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddImage(void* user_texture_id, double p_min_x, double p_min_y, double p_max_x, double p_max_y, double uv_min_x, double uv_min_y, double uv_max_x, double uv_max_y, double col_r, double col_g, double col_b, double col_a) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddImage((ImTextureID)user_texture_id, ImVec2((float)p_min_x, (float)p_min_y), ImVec2((float)p_max_x, (float)p_max_y), ImVec2((float)uv_min_x, (float)uv_min_y), ImVec2((float)uv_max_x, (float)uv_max_y), ToImCol(col_r, col_g, col_b, col_a));
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddImageQuad(void* user_texture_id, double p1_x, double p1_y, double p2_x, double p2_y, double p3_x, double p3_y, double p4_x, double p4_y, double uv1_x, double uv1_y, double uv2_x, double uv2_y, double uv3_x, double uv3_y, double uv4_x, double uv4_y, double col_r, double col_g, double col_b, double col_a) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddImageQuad((ImTextureID)user_texture_id, ImVec2((float)p1_x, (float)p1_y), ImVec2((float)p2_x, (float)p2_y), ImVec2((float)p3_x, (float)p3_y), ImVec2((float)p4_x, (float)p4_y), ImVec2((float)uv1_x, (float)uv1_y), ImVec2((float)uv2_x, (float)uv2_y), ImVec2((float)uv3_x, (float)uv3_y), ImVec2((float)uv4_x, (float)uv4_y), ToImCol(col_r, col_g, col_b, col_a));
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddImageRounded(void* user_texture_id, double p_min_x, double p_min_y, double p_max_x, double p_max_y, double uv_min_x, double uv_min_y, double uv_max_x, double uv_max_y, double col_r, double col_g, double col_b, double col_a, double rounding) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->AddImageRounded((ImTextureID)user_texture_id, ImVec2((float)p_min_x, (float)p_min_y), ImVec2((float)p_max_x, (float)p_max_y), ImVec2((float)uv_min_x, (float)uv_min_y), ImVec2((float)uv_max_x, (float)uv_max_y), ToImCol(col_r, col_g, col_b, col_a), (float)rounding);
+}
+
+// ==== Window & State Queries ====
+
+__declspec(dllexport) bool Hphl_igIsWindowFocused(int flags) {
+    return ImGui::IsWindowFocused(flags);
+}
+
+__declspec(dllexport) bool Hphl_igIsWindowHovered(int flags) {
+    return ImGui::IsWindowHovered(flags);
+}
+
+__declspec(dllexport) double Hphl_igGetWindowPosX() {
+    return (double)ImGui::GetWindowPos().x;
+}
+
+__declspec(dllexport) double Hphl_igGetWindowPosY() {
+    return (double)ImGui::GetWindowPos().y;
+}
+
+__declspec(dllexport) void Hphl_igSetNextWindowFocus() {
+    ImGui::SetNextWindowFocus();
+}
+
+__declspec(dllexport) void Hphl_igSetNextWindowBgAlpha(double alpha) {
+    ImGui::SetNextWindowBgAlpha((float)alpha);
+}
+
+// ==== Item Queries ====
+
+__declspec(dllexport) bool Hphl_igIsItemVisible() {
+    return ImGui::IsItemVisible();
+}
+
+__declspec(dllexport) double Hphl_igGetItemRectMinX() {
+    return (double)ImGui::GetItemRectMin().x;
+}
+
+__declspec(dllexport) double Hphl_igGetItemRectMinY() {
+    return (double)ImGui::GetItemRectMin().y;
+}
+
+__declspec(dllexport) double Hphl_igGetItemRectMaxX() {
+    return (double)ImGui::GetItemRectMax().x;
+}
+
+__declspec(dllexport) double Hphl_igGetItemRectMaxY() {
+    return (double)ImGui::GetItemRectMax().y;
+}
+
+// ==== Input Queries ====
+
+__declspec(dllexport) bool Hphl_igIsKeyReleased(int key) {
+    return ImGui::IsKeyReleased((ImGuiKey)key);
+}
+
+__declspec(dllexport) bool Hphl_igIsMouseClicked(int button, bool repeat) {
+    return ImGui::IsMouseClicked((ImGuiMouseButton)button, repeat);
+}
+
+__declspec(dllexport) bool Hphl_igIsMouseReleased(int button) {
+    return ImGui::IsMouseReleased((ImGuiMouseButton)button);
+}
+
+// ==== Color Button ====
+
+__declspec(dllexport) bool Hphl_igColorButton(const char* desc_id, double r, double g, double b, double a, int flags, double sizeX, double sizeY) {
+    return ImGui::ColorButton(desc_id, ImVec4((float)r, (float)g, (float)b, (float)a), flags, ImVec2((float)sizeX, (float)sizeY));
+}
+
+// ==== Clipping Rectangles ====
+
+__declspec(dllexport) void Hphl_igPushClipRect(double minX, double minY, double maxX, double maxY, bool intersectWithCurrentClipRect) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->PushClipRect(ImVec2((float)minX, (float)minY), ImVec2((float)maxX, (float)maxY), intersectWithCurrentClipRect);
+}
+
+__declspec(dllexport) void Hphl_igPopClipRect() {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) dl->PopClipRect();
 }
 
 #ifdef __cplusplus

@@ -37,6 +37,7 @@ enum class HirCallKind {
   EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, AddrOfFunc, Runtime, ArenaReset, Sqrt,
   ResultIsOk, ResultIsErr, ResultUnwrap, ResultUnwrapErr, ResultUnwrapOr,
   OptionIsSome, OptionIsNone, OptionUnwrap, OptionUnwrapOr, Indirect,
+  RawIndirect,
 };
 
 struct HirExpr {

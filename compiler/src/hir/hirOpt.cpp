@@ -558,6 +558,9 @@ void collectNamesExpr(const HirExpr* e, std::set<std::string>& used) {
     }
     case HirExprKind::Call: {
       const HirCall* c = static_cast<const HirCall*>(e);
+      // Indirect/RawIndirect: o callee (funcValue) tambem e' um uso — sem
+      // isso o DCE removia a decl do ponteiro chamado (bug: var f = p; f()).
+      if (c->funcValue) collectNamesExpr(c->funcValue.get(), used);
       for (auto& a : c->args) collectNamesExpr(a.get(), used);
       break;
     }
