@@ -17,8 +17,9 @@
  * Assim o shim e' self-contained e nao adiciona dependencia de link a nada que
  * nao use Vulkan.
  *
- * Como o messenger e' global e estatico, ele nao precisa ser destroyado; a
- * layer vive ate o processo sair, que e justo o que queremos no debug.
+ * O messenger e' filho da instancia (debug utils): precisa ser destruido
+ * antes dela (VUID-vkDestroyInstance-instance-00629) — vk_debug_detach() faz
+ * isso a partir da linguagem.
  * ========================================================================== */
 
 #include "../runtime_api.h"
@@ -32,13 +33,14 @@
 /* ---- ponteiros de funcao vulcan (resolvidos em runtime) ---- */
 typedef void* (*PFN_vkGetInstanceProcAddr)(void*, const char*);
 typedef int (*PFN_vkCreateInstance)(const void*, const void*, void**);
-typedef void* (*PFN_vkCreateDebugUtilsMessengerEXT)(void*, const void*, const void*);
+typedef int (*PFN_vkCreateDebugUtilsMessengerEXT)(void*, const void*, const void*, void**);
 typedef void (*PFN_vkDestroyDebugUtilsMessengerEXT)(void*, void*, const void*);
 
 static PFN_vkCreateDebugUtilsMessengerEXT g_createMessenger = 0;
 static PFN_vkGetInstanceProcAddr g_gipa = 0;
 static void* g_loaderLib = 0;
 static int g_enabled = 0;
+static void* g_messenger = 0;
 
 /* Callback da layer. Imprime em stderr, que e' onde o usuario/CLI ve. A
  * assinatura e' imposta pela API C; ignoramos tudo menos pCallbackData. */
@@ -46,10 +48,11 @@ static int g_enabled = 0;
 static int __stdcall hphl_vkdebug_callback(
     int severity, int types, const void* pCallbackData, void* pUserData) {
   (void)severity; (void)types; (void)pUserData;
-  /* VkDebugUtilsMessengerCallbackDataEXT: { sType, pMessageIdName, pMessageId,
-   * pMessage, pNext, pUserData } — pMessage e' a string. */
+  /* VkDebugUtilsMessengerCallbackDataEXT: { sType(0) pNext(8) flags(16)
+   * pMessageIdName(24) messageIdNumber(32) pMessage(40) } — pMessage e' a
+   * string no offset 40 (8 e' o pNext). */
   if (pCallbackData) {
-    const char* msg = *(const char**)((const char*)pCallbackData + 8);
+    const char* msg = *(const char**)((const char*)pCallbackData + 40);
     if (msg) {
       fprintf(stderr, "[vkdbg] %s\n", msg);
       fflush(stderr);
@@ -69,33 +72,31 @@ int hphl_vkdebug_attach(void* instance) {
   g_createMessenger = (PFN_vkCreateDebugUtilsMessengerEXT)
       g_gipa(instance, "vkCreateDebugUtilsMessengerEXT");
   if (!g_createMessenger) {
-    /* Diagnóstico: lista o que a instância de fato oferece, para saber se a
-     * extensão entrou e se a layer carregou. */
-    fprintf(stderr, "[vkdbg] messenger ausente; VK_EXT_debug_utils=%d "
-                    "layer carregada=%d\n",
-            g_gipa(instance, "vkEnumerateInstanceExtensionProperties") ? 1 : 0,
-            g_gipa(instance, "vkCreateDebugUtilsMessengerEXT") ? 1 : 0);
-    /*.Instance Version via gipa(_NULL) mostra se é 1.0/1.1+ (debug_utils
-     * só em 1.1+, e core em 1.3+ traz a função direto). */
-    fprintf(stderr, "[vkdbg] gipa(NULL,CreateDebugUtils)=%p\n",
-            (void*)g_gipa(0, "vkCreateDebugUtilsMessengerEXT"));
+    fprintf(stderr, "[vkdbg] messenger ausente: "
+                    "vkCreateDebugUtilsMessengerEXT indisponivel via "
+                    "GIPA(instance) (VK_EXT_debug_utils nao habilitada?)\n");
     return 0;
   }
 
-  /* VkDebugUtilsMessengerCreateInfoEXT:
-   * { sType, pNext, flags, pUserData, pfnUserCallback } = 40 bytes
+  /* VkDebugUtilsMessengerCreateInfoEXT (48 bytes):
+   * { sType(0,4) pNext(8) flags(16,4) messageSeverity(20,4) messageType(24,4)
+   * pfnUserCallback(32) pUserData(40) }.
    * sType = 1000128004 (VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT)
-   * flags = todos os severities|tipos (0xFFFF) para nao' perder nada */
-  unsigned char ci[40];
+   * severity = VERBOSE|INFO|WARNING|ERROR (0x1111)
+   * type = GENERAL|VALIDATION|PERFORMANCE (0x7) — DEVICE_ADDRESS_BINDING
+   * (0x8) exige VK_EXT_device_address_binding_report, por isso fica fora. */
+  unsigned char ci[48];
   memset(ci, 0, sizeof(ci));
   *(int*)(ci + 0) = 1000128004;
-  *(int*)(ci + 8) = 0xFFFF;                       /* flags */
-  *(void**)(ci + 16) = 0;                        /* pUserData */
-  *(void**)(ci + 24) = (void*)&hphl_vkdebug_callback; /* pfnUserCallback */
+  *(int*)(ci + 16) = 0;                          /* flags */
+  *(int*)(ci + 20) = 0x1111;                     /* messageSeverity */
+  *(int*)(ci + 24) = 0x7;                        /* messageType */
+  *(void**)(ci + 32) = (void*)&hphl_vkdebug_callback; /* pfnUserCallback */
+  *(void**)(ci + 40) = 0;                        /* pUserData */
 
-  void* messenger = g_createMessenger(instance, ci, 0);
-  if (!messenger) {
-    fprintf(stderr, "[vkdbg] falha ao criar debug messenger\n");
+  int res = g_createMessenger(instance, ci, 0, &g_messenger);
+  if (res != 0 || !g_messenger) {
+    fprintf(stderr, "[vkdbg] falha ao criar debug messenger (res=%d)\n", res);
     fflush(stderr);
     return 0;
   }
@@ -106,6 +107,22 @@ int hphl_vkdebug_attach(void* instance) {
 #else
   (void)instance;
   return 0;
+#endif
+}
+
+/* Destroi o messenger. Chame ANTES de vkDestroyInstance: o messenger e' filho
+ * da instancia (VUID-vkDestroyInstance-instance-00629). Idempotente. */
+void hphl_vkdebug_detach(void* instance) {
+#if defined(_WIN32)
+  if (!g_messenger || !g_gipa) return;
+  PFN_vkDestroyDebugUtilsMessengerEXT destroy =
+      (PFN_vkDestroyDebugUtilsMessengerEXT)
+          g_gipa(instance, "vkDestroyDebugUtilsMessengerEXT");
+  if (destroy) destroy(instance, g_messenger, 0);
+  g_messenger = 0;
+  g_enabled = 0;
+#else
+  (void)instance;
 #endif
 }
 

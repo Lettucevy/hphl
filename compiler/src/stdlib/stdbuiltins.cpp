@@ -190,6 +190,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       // ponteiro-de-função para passar o callback. HPHL_VK_VALIDATION=1 liga.
       {"vk_debug_enable", {}, SBType::Bool, "hphl_vkdebug_enable"},
       {"vk_debug_attach", {SBType::Ptr}, SBType::Bool, "hphl_vkdebug_attach"},
+      {"vk_debug_detach", {SBType::Ptr}, SBType::Void, "hphl_vkdebug_detach"},
       // ---- FFI v2: memória raw p/ interop C/Vulkan (montar structs byte a byte) ----
       // Ponteiros NÃO são gerenciados pelo GC: alloc/free manuais.
       {"mem_alloc", {SBType::Int}, SBType::Ptr, "hphl_mem_alloc"},

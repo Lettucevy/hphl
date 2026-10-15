@@ -95,6 +95,20 @@ public class VulkanContext {
       wantLayers = 1;
       layerArray = mem_alloc(8);
       mem_poke_ptr(layerArray, 0, "VK_LAYER_KHRONOS_validation");
+      // VK_EXT_debug_utils HABILITADA na instancia: sem ela o
+      // vkGetInstanceProcAddr devolve NULL para vkCreateDebugUtilsMessengerEXT
+      // e o shim C (vkdebug.c) nao registra o callback - as mensagens da
+      // layer sao descartadas e o gate de validation vira falso-verde.
+      ptr extPlus = mem_alloc((extCount + 1) * 8);
+      int ej = 0;
+      while (ej < extCount) {
+        mem_poke_ptr(extPlus, ej * 8, mem_peek_ptr(extCopy, ej * 8));
+        ej = ej + 1;
+      }
+      mem_poke_ptr(extPlus, extCount * 8, "VK_EXT_debug_utils");
+      mem_free(extCopy);
+      extCopy = extPlus;
+      extCount = extCount + 1;
     }
     mem_free(envBuf);
     ptr pInstCI = VkAllocInstCILayers(pApp, extCount, extCopy, wantLayers, layerArray);
@@ -190,6 +204,9 @@ public class VulkanContext {
       vkDestroySurfaceKHR(this.instance, this.surface, null);
     }
     if (this.instance != null) {
+      // O messenger de debug (debug utils) e' filho da instancia: destruir
+      // antes para nao violar VUID-vkDestroyInstance-instance-00629.
+      vk_debug_detach(this.instance);
       vkDestroyInstance(this.instance, null);
     }
     this.initialized = false;

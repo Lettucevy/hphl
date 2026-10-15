@@ -61,6 +61,9 @@ extern "vulkan-1" int vkCreateGraphicsPipelines(ptr device, ptr cache, int count
 extern "vulkan-1" int vkCreateComputePipelines(ptr device, ptr cache, int count, ptr pInfos, ptr pAllocator, ptr pPipelines);
 extern "vulkan-1" int vkDestroyPipeline(ptr device, ptr pipeline, ptr pAllocator);
 extern "vulkan-1" void vkCmdDispatch(ptr cmdBuffer, int groupCountX, int groupCountY, int groupCountZ);
+// Fase 7 (reflexos hibridos): disparo do kernel de reflexo pela fila
+// compacta ActiveReflectionTiles (buffer = (count,1,1) u32).
+extern "vulkan-1" void vkCmdDispatchIndirect(ptr cmdBuffer, ptr buffer, int<64> offset);
 
 // Render Pass & Framebuffers
 extern "vulkan-1" int vkCreateRenderPass(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPass);
