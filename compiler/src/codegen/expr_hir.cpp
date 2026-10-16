@@ -2871,6 +2871,8 @@ void Codegen::genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
   } else {
     emitText("call " + label);
   }
+  // FFI: retorno C de largura < 64 bits — ver emitExternRetNormalize.
+  if (fn->isExtern) emitExternRetNormalize(fn->returnType);
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

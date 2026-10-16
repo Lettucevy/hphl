@@ -4448,10 +4448,42 @@ std::string Irgen::genHirCall(const HirCall* c) {
         // da expressão pode divergir (ex.: `p?.V()` tem tipo Option<int>,
         // mas V retorna int); no wasm32 ptr≠i64 e a divergência quebra o
         // backend (chamadas desviadas para stubs "_bitcast_invalid")
+        //
+        // FFI: extern C devolve o escalar na largura DECLARADA (int = i32
+        // em eax); `int` HP-HL e' um slot i64 — chama com a largura C e
+        // normaliza depois (sext p/ Int, zext p/ UInt/Bool/Char). Sem isto
+        // um VkResult negativo (OUT_OF_DATE = -1000001004) chegava
+        // zero-extendido e `res == -1000001004` nunca casava tambem no llvm.
+        bool ffiNarrow = false;
+        bool ffiSign = false;
+        std::string ffiTy;
+        if (c->resolved && c->resolved->isExtern) {
+          const Type& rt = c->resolved->returnType;
+          if (rt.kind == Type::Kind::Int && rt.bits < 64) {
+            int b = rt.bits <= 8 ? 8 : (rt.bits <= 16 ? 16 : 32);
+            ffiTy = "i" + std::to_string(b);
+            ffiNarrow = true;
+            ffiSign = true;
+          } else if (rt.kind == Type::Kind::UInt && rt.bits < 64) {
+            int b = rt.bits <= 8 ? 8 : (rt.bits <= 16 ? 16 : 32);
+            ffiTy = "i" + std::to_string(b);
+            ffiNarrow = true;
+          } else if (rt.kind == Type::Kind::Bool ||
+                     rt.kind == Type::Kind::Char) {
+            // LLVM: `call i8 @foo()` devolve i8 correto (não há bits altos
+            // indefinidos como no x64). Manter i8 evita quebras em contextos
+            // que esperam i8 (return de função char/bool, argumentos,
+            // armazenamento em variável). O zext p/ i64 só é necessário no
+            // x64 (emitExternRetNormalize, movzbl %al).
+            ffiNarrow = false;
+          }
+        }
         std::string retTy =
-            (c->resolved && c->resolved->returnType.kind != Type::Kind::Void)
-                ? llvmReturnType(c->resolved->returnType)
-                : llvmReturnType(c->type);
+            ffiNarrow ? ffiTy
+                      : ((c->resolved &&
+                          c->resolved->returnType.kind != Type::Kind::Void)
+                             ? llvmReturnType(c->resolved->returnType)
+                             : llvmReturnType(c->type));
         if (virt) {
           std::string vt = newTemp();
           out_ << "  " << vt << " = load ptr, ptr " << thisVal << ", align 8\n";
@@ -4467,6 +4499,13 @@ std::string Irgen::genHirCall(const HirCall* c) {
         } else {
           out_ << "  " << tmp << " = call " << retTy << " " << fname << "(" << args << ")\n";
           if (wasmEh_) emitWasmExcGuard();
+        }
+        // FFI: normaliza o retorno C estreito para o slot i64 do HP-HL.
+        if (ffiNarrow) {
+          std::string ext = newTemp();
+          out_ << "  " << ext << " = " << (ffiSign ? "sext" : "zext") << " "
+               << ffiTy << " " << tmp << " to i64\n";
+          return ext;
         }
         return tmp;
       }
@@ -5453,7 +5492,7 @@ std::string Irgen::genHirCast(const HirCast* cs) {
 
 
 std::string Irgen::convertForStore(const std::string& v, const Type& srcT, const std::string& dstTy) {
-std::string srcTy = llvmType(srcT);
+  std::string srcTy = llvmType(srcT);
   if (isConstantOperand(v)) {
     bool isPtrDst = isPtrStr(dstTy);
     // M11-prep: constante em destino FLOAT — o literal precisa de forma de

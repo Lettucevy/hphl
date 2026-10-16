@@ -100,6 +100,44 @@ std::string Codegen::fnLabel(FunctionDecl* fn) {
   return label;
 }
 
+// FFI: normaliza o retorno de um extern C para o slot de 64 bits do HPHL.
+//
+// O ABI C so' define o registrador da largura DECLARADA do retorno (al/ax/
+// eax) — os bits altos de rax ficam indefinidos. O `int` HPHL e' um slot de
+// 64 bits com semantica assinada, entao na fronteira: sign-extend para Int e
+// zero-extend para UInt/Bool/Char (mesma convencao do load de bool/char).
+//
+// Sem isto um VkResult negativo (ex.: OUT_OF_DATE = -1000001004) chegava
+// zero-extendido e `res == -1000001004` nunca casava — o resize da janela
+// virava "erro desconhecido" (present -53) em vez de recreate.
+//
+// `int` (sem sufixo) e' makeInt(32); 64 bits so' por `int<64>` explicito
+// (ex.: vkGetBufferDeviceAddress — o pacote vulkan ja' anota).
+void Codegen::emitExternRetNormalize(const Type& rt) {
+  switch (rt.kind) {
+    case Type::Kind::Int: {
+      if (rt.bits >= 64) return;
+      if (rt.bits > 0 && rt.bits <= 8) emitText("movsbq %al, %rax");
+      else if (rt.bits > 8 && rt.bits <= 16) emitText("movswq %ax, %rax");
+      else emitText("movslq %eax, %rax");
+      return;
+    }
+    case Type::Kind::UInt: {
+      if (rt.bits >= 64) return;
+      if (rt.bits > 0 && rt.bits <= 8) emitText("movzbq %al, %rax");
+      else if (rt.bits > 8 && rt.bits <= 16) emitText("movzwq %ax, %rax");
+      else emitText("movl %eax, %eax");
+      return;
+    }
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+      emitText("movzbl %al, %eax");
+      return;
+    default:
+      return; // 64 bits (int<64>/ptr/float em xmm0/void): nada a fazer
+  }
+}
+
 int Codegen::classSize(const std::string& name) {
   auto& ci = sem_.classes().at(name);
   return ci.size;

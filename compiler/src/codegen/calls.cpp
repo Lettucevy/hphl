@@ -553,6 +553,8 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   } else {
     emitText("call " + label);
   }
+  // FFI: retorno C de largura < 64 bits — ver emitExternRetNormalize.
+  if (fn->isExtern) emitExternRetNormalize(fn->returnType);
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 

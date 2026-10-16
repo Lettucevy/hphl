@@ -365,6 +365,10 @@ private:
   void genAddr(Expr* e);      // endere├ºo em rax (lvalue)
   void genCall(CallExpr* c);
   void genRawFnCall(CallExpr* c); // FFI: p(args) com p ptr/fnptr cru (ABI C)
+  // FFI: extern C devolve escalar < 64 bits em al/ax/eax (bits altos de rax
+  // indefinidos no ABI); `int` HPHL é slot de 64 bits — normaliza em rax
+  // (sext p/ Int, zext p/ UInt/Bool/Char) logo após o call.
+  void emitExternRetNormalize(const Type& rt);
   void genAsyncCall(CallExpr* c);
   void genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* thisArg,
                        bool forceStatic = false);
