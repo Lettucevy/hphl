@@ -1,0 +1,7 @@
+package {
+  name: "nrd",
+  version: "4.18.0",
+  description: "NVIDIA Real-time Denoisers (ReBLUR) Vulkan bindings para HP-HL",
+  author: "velaface",
+  license: "NVIDIA RTX SDKs"
+}

@@ -1,0 +1,44 @@
+module nrd.Nrd;
+
+// ==== NRD / ReBLUR (Vulkan) ====
+//
+// Ponte para o pacote nativo `nrd` (nrd.dll + libnrd.a na raiz do pacote;
+// ver native/hphl_nrd.cpp e native/build.ps1). O NRD e' linkado estatico
+// dentro da DLL (SDK vendorizado em native/NRD) e roda sobre o NOSSO device
+// Vulkan via NRI + NRDIntegration oficiais.
+//
+// Requisitos de runtime:
+//   - nrd.dll ao lado do executavel (o test.ps1 copia);
+//   - device com VK_KHR_synchronization2 (requisito DURO do NRI),
+//     VK_KHR_push_descriptor e VK_KHR_compute_shader_derivatives (o SPIR-V do
+//     NRD declara ComputeDerivativeGroupQuadsKHR). O HybridVK habilita as
+//     tres quando o driver anuncia; o shim as declara ao NRI, porque no
+//     caminho de device externo o NRI nao as descobre sozinho (sem a
+//     declaracao a validacao reprova push descriptors e shader modules);
+//   - no SetCommon as matrizes cur/prev nao podem ficar zeradas: o shader do
+//     ReBLUR deriva mv.z delas (REBLUR_TemporalAccumulation); com zeros o
+//     viewZprev vai a 0 e o historico e' rejeitado a cada frame.
+//
+// Contrato (0 = falha; Hphl_Nrd_LastError da' o texto):
+//   Init -> por frame: NewFrame -> SetCommon -> Denoise (em command buffer
+//   gravando) -> Shutdown. O Denoise roda o ReBLUR_DIFFUSE (identifier 0).
+//
+// Texturas (todas em VK_IMAGE_LAYOUT_GENERAL; o pacote restaura o estado
+// ao redor do Denoise):
+//   - IN_MV: RG16F, pixels do render, MV = previous - current;
+//   - IN_NORMAL_ROUGHNESS: no encoding de deployment do build
+//     (A2B10G10R10_UNORM_PACK32; roughness linear; ver NRD.hlsli);
+//   - IN_VIEWZ: R32F linear (positivo);
+//   - IN/OUT_DIFF_RADIANCE_HITDIST: RGBA16F (YCoCg + normHitDist no alpha).
+// NRD so escreve onde viewZ < denoisingRange (parque do SetCommon).
+//
+// Floats cruzam como double (a FFI do HPHL nao expoe float32); handles
+// Vulkan cruzam como ptr.
+
+extern "nrd" int    Hphl_Nrd_Init(ptr vkInstance, ptr vkPhysicalDevice, ptr vkDevice, int queueFamilyIndex, int resourceW, int resourceH);
+extern "nrd" int    Hphl_Nrd_NewFrame();
+extern "nrd" int    Hphl_Nrd_SetCommon(int width, int height, int reset, double denoisingRange);
+extern "nrd" int    Hphl_Nrd_Denoise(ptr cmd, ptr mv, int mvFormat, ptr normalRough, int normalRoughFormat, ptr viewZ, int viewZFormat, ptr inRadiance, int inRadianceFormat, ptr outRadiance, int outRadianceFormat);
+extern "nrd" int    Hphl_Nrd_Stats(ptr out3);
+extern "nrd" int    Hphl_Nrd_Shutdown();
+extern "nrd" string Hphl_Nrd_LastError();

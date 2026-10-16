@@ -1,0 +1,7 @@
+# Diretorio de build do build.ps1 (CMake + deps via FetchContent). O vendor
+# em NRD/ tem .gitignore proprio (_Bin/, _Shaders/).
+_build/
+
+# Sobras de link do shim (build.ps1 limpa no final; cinto e suspensorio).
+*.obj
+*.exp
