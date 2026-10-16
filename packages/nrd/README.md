@@ -8,7 +8,10 @@ in the F8.3 composition.
 ## Contents
 
 - `Nrd.hphl` — `Hphl_Nrd_*` bindings (init/new-frame/set-common/denoise/
-  stats/shutdown) for the `REBLUR_DIFFUSE` denoiser.
+  stats/shutdown). `Init` creates the `REBLUR_DIFFUSE` denoiser; `Init2`
+  takes the denoiser id (0 = `REBLUR_DIFFUSE`, 1 =
+  `REBLUR_DIFFUSE_SPECULAR`, which denoises the diffuse+specular pair in one
+  pass through `Denoise2`).
 - `nrd.dll` + `nrd.lib`/`libnrd.a` — the built bridge. `nrd.dll` must sit
   next to the executable; it embeds NRD and NRI statically.
 - `native/` — build of the bridge: `native/hphl_nrd.cpp` (C ABI, MSVC),
@@ -84,14 +87,24 @@ void Main() {
     //   Hphl_Nrd_Denoise(cmd, mv, 83, nr, 64, viewZ, 100, inRad, 97, outRad, 97);
     Hphl_Nrd_Shutdown();
   }
+  // Variante difuso+especular (composicao da F8.3):
+  if (Hphl_Nrd_Init2(vk.instance, vk.physicalDevice, hy.device, hy.qfamGfx, RW, RH, 1) == 1) {
+    //   Hphl_Nrd_NewFrame();
+    //   Hphl_Nrd_SetCommon(RW, RH, reset, 100.0);
+    //   Hphl_Nrd_Denoise2(cmd, mv, 83, nr, 64, viewZ, 100,
+    //                     inDiff, 97, inSpec, 97, outDiff, 97, outSpec, 97);
+    Hphl_Nrd_Shutdown();
+  }
 }
 ```
 
-The gate is `NrdCheck` in the Prokion Engine
+The gates are `NrdCheck` in the Prokion Engine
 (`engine/render/NrdCheck.hphl`): a CPU-rasterized scene with per-frame white
 noise is uploaded into real `VkImage`s (MV RG16F, normal/roughness
 R10G10B10A2, viewZ R32F, radiance YCoCg RGBA16F) and denoised over 48 frames;
 the asserts cover temporal accumulation vs frame 0, noise reduction vs the raw
 input (~94x), per-region energy, edge preservation (contrast + transition
 width), occlusion range and convergence stability. Runs under the Vulkan
-validation layers (with synchronization validation) in the gate.
+validation layers (with synchronization validation) in the gate. The
+`HybridComposeCheck` (F8.3) drives the `REBLUR_DIFFUSE_SPECULAR` path inside
+the hybrid composition chain (fusion → denoise → remodulation).

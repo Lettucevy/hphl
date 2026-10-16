@@ -22,6 +22,10 @@ module nrd.Nrd;
 // Contrato (0 = falha; Hphl_Nrd_LastError da' o texto):
 //   Init -> por frame: NewFrame -> SetCommon -> Denoise (em command buffer
 //   gravando) -> Shutdown. O Denoise roda o ReBLUR_DIFFUSE (identifier 0).
+//   Variante com denoiser combinado: Init2(..., denoiser=1) cria a instancia
+//   REBLUR_DIFFUSE_SPECULAR, que denoisa o par difuso/especular num passe so'
+//   (Denoise2). Cada instancia tem UM denoiser; Denoise e Denoise2 sao
+//   exclusivos do modo em que a instancia foi criada.
 //
 // Texturas (todas em VK_IMAGE_LAYOUT_GENERAL; o pacote restaura o estado
 // ao redor do Denoise):
@@ -29,16 +33,19 @@ module nrd.Nrd;
 //   - IN_NORMAL_ROUGHNESS: no encoding de deployment do build
 //     (A2B10G10R10_UNORM_PACK32; roughness linear; ver NRD.hlsli);
 //   - IN_VIEWZ: R32F linear (positivo);
-//   - IN/OUT_DIFF_RADIANCE_HITDIST: RGBA16F (YCoCg + normHitDist no alpha).
+//   - IN/OUT_DIFF_RADIANCE_HITDIST: RGBA16F (YCoCg + normHitDist no alpha);
+//   - IN/OUT_SPEC_RADIANCE_HITDIST: idem, so' no modo DIFFUSE_SPECULAR.
 // NRD so escreve onde viewZ < denoisingRange (parque do SetCommon).
 //
 // Floats cruzam como double (a FFI do HPHL nao expoe float32); handles
 // Vulkan cruzam como ptr.
 
 extern "nrd" int    Hphl_Nrd_Init(ptr vkInstance, ptr vkPhysicalDevice, ptr vkDevice, int queueFamilyIndex, int resourceW, int resourceH);
+extern "nrd" int    Hphl_Nrd_Init2(ptr vkInstance, ptr vkPhysicalDevice, ptr vkDevice, int queueFamilyIndex, int resourceW, int resourceH, int denoiser);
 extern "nrd" int    Hphl_Nrd_NewFrame();
 extern "nrd" int    Hphl_Nrd_SetCommon(int width, int height, int reset, double denoisingRange);
 extern "nrd" int    Hphl_Nrd_Denoise(ptr cmd, ptr mv, int mvFormat, ptr normalRough, int normalRoughFormat, ptr viewZ, int viewZFormat, ptr inRadiance, int inRadianceFormat, ptr outRadiance, int outRadianceFormat);
+extern "nrd" int    Hphl_Nrd_Denoise2(ptr cmd, ptr mv, int mvFormat, ptr normalRough, int normalRoughFormat, ptr viewZ, int viewZFormat, ptr inDiff, int inDiffFormat, ptr inSpec, int inSpecFormat, ptr outDiff, int outDiffFormat, ptr outSpec, int outSpecFormat);
 extern "nrd" int    Hphl_Nrd_Stats(ptr out3);
 extern "nrd" int    Hphl_Nrd_Shutdown();
 extern "nrd" string Hphl_Nrd_LastError();

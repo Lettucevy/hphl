@@ -161,3 +161,8 @@ Remove-Item -Force "..\nrd.exp" -ErrorAction SilentlyContinue
 
 Write-Host "==> nrd.dll + libnrd.a geradas com sucesso em packages/nrd/!" -ForegroundColor Green
 Pop-Location
+
+# Exit code explicito: no PS 5.1 o -File devolve 1 quando um comando nativo
+# escreve em stderr (o CMake do NRD imprime "NRD: v4.18.0" em stderr, o que
+# vira NativeCommandError) - com o build OK isso nao pode reprovar o script.
+exit 0

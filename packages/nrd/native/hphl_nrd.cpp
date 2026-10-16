@@ -12,15 +12,21 @@
 // ABI: tudo extern "C". Handles Vulkan cruzam como void*; floats como double
 // (o xmm0 de x64 casa; o HPHL nao expoe float32 na FFI extern).
 //
-// Fluxo esperado (ver o check NrdCheck no ProkionEngine):
+// Fluxo esperado (ver os checks NrdCheck/HybridComposeCheck no ProkionEngine):
 //   1. Hphl_Nrd_Init(instance, physicalDevice, device, familyIndex, w, h)
 //      - cria o device NRI em cima do device Vulkan dado e uma instancia de
 //        Integration com o denoiser REBLUR_DIFFUSE (identifier 0).
+//      Hphl_Nrd_Init2(..., denoiser): 0 = REBLUR_DIFFUSE (idem acima),
+//        1 = REBLUR_DIFFUSE_SPECULAR (denoiser combinado; use Denoise2).
 //   2. por frame, dentro de um command buffer em gravacao:
 //        Hphl_Nrd_NewFrame()
 //        Hphl_Nrd_SetCommon(w, h, reset, denoisingRange)
 //        Hphl_Nrd_Denoise(cmd, IN_MV, IN_NORMAL_ROUGHNESS, IN_VIEWZ,
 //                         IN_DIFF_RADIANCE_HITDIST, OUT_DIFF_RADIANCE_HITDIST)
+//      ou, na instancia DIFFUSE_SPECULAR:
+//        Hphl_Nrd_Denoise2(cmd, IN_MV, IN_NORMAL_ROUGHNESS, IN_VIEWZ,
+//                          IN_DIFF_RADIANCE_HITDIST, IN_SPEC_RADIANCE_HITDIST,
+//                          OUT_DIFF_RADIANCE_HITDIST, OUT_SPEC_RADIANCE_HITDIST)
 //   3. Hphl_Nrd_Stats / Hphl_Nrd_Shutdown.
 //
 // Convencoes do NRD (validadas empiricamente no NrdCheck):
@@ -65,8 +71,13 @@
 
 #define HP_EXPORT extern "C" __declspec(dllexport)
 
-// Identificador do unico denoiser desta ponte (REBLUR_DIFFUSE).
+// Identificador do denoiser desta ponte (um por instancia, fixado no Init).
+// O tipo de denoiser escolhe o entry point do Denoise:
+//   HP_DENOISER_DIFFUSE          -> Hphl_Nrd_Denoise  (so' difuso)
+//   HP_DENOISER_DIFFUSE_SPECULAR -> Hphl_Nrd_Denoise2 (difuso + especular)
 #define HP_NRD_DENOISER 0
+#define HP_DENOISER_DIFFUSE 0
+#define HP_DENOISER_DIFFUSE_SPECULAR 1
 
 static nrd::Integration g_integration;
 static bool     g_init = false;
@@ -74,6 +85,7 @@ static bool     g_frameOpen = false;
 static uint32_t g_frame = 0;
 static uint32_t g_width = 0;
 static uint32_t g_height = 0;
+static int      g_denoiser = HP_DENOISER_DIFFUSE;
 static char     g_err[512] = {0};
 
 static void hpSetErr(const char* fmt, ...) {
@@ -97,8 +109,8 @@ static void NRI_CALL hpNriMessage(nri::Message messageType, const char* file, ui
 }
 
 // Cria o device NRI sobre os handles Vulkan dados + a Integration com o
-// REBLUR_DIFFUSE. Devolve 1 em sucesso, 0 em falha (LastError da' o texto).
-HP_EXPORT int Hphl_Nrd_Init(void* vkInstance, void* vkPhysicalDevice, void* vkDevice, int queueFamilyIndex, int resourceW, int resourceH) {
+// denoiser pedido. Devolve 1 em sucesso, 0 em falha (LastError da' o texto).
+static int hpNrdInit(void* vkInstance, void* vkPhysicalDevice, void* vkDevice, int queueFamilyIndex, int resourceW, int resourceH, int denoiser) {
   if (g_init) return 1;
   g_err[0] = 0;
   if (!vkInstance || !vkPhysicalDevice || !vkDevice) {
@@ -109,10 +121,16 @@ HP_EXPORT int Hphl_Nrd_Init(void* vkInstance, void* vkPhysicalDevice, void* vkDe
     hpSetErr("Init: parametros invalidos (w=%d h=%d family=%d)", resourceW, resourceH, queueFamilyIndex);
     return 0;
   }
+  if (denoiser != HP_DENOISER_DIFFUSE && denoiser != HP_DENOISER_DIFFUSE_SPECULAR) {
+    hpSetErr("Init: denoiser invalido (%d; use 0=DIFFUSE ou 1=DIFFUSE_SPECULAR)", denoiser);
+    return 0;
+  }
 
   static nrd::DenoiserDesc denoisers[1];
   denoisers[0].identifier = HP_NRD_DENOISER;
-  denoisers[0].denoiser = nrd::Denoiser::REBLUR_DIFFUSE;
+  denoisers[0].denoiser = (denoiser == HP_DENOISER_DIFFUSE_SPECULAR)
+                              ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR
+                              : nrd::Denoiser::REBLUR_DIFFUSE;
 
   nrd::InstanceCreationDesc instanceDesc = {};
   instanceDesc.denoisers = denoisers;
@@ -188,8 +206,20 @@ HP_EXPORT int Hphl_Nrd_Init(void* vkInstance, void* vkPhysicalDevice, void* vkDe
   g_height = (uint32_t)resourceH;
   g_frame = 0;
   g_frameOpen = false;
+  g_denoiser = denoiser;
   g_init = true;
   return 1;
+}
+
+// Instancia REBLUR_DIFFUSE (equivale a Init2 com denoiser=0).
+HP_EXPORT int Hphl_Nrd_Init(void* vkInstance, void* vkPhysicalDevice, void* vkDevice, int queueFamilyIndex, int resourceW, int resourceH) {
+  return hpNrdInit(vkInstance, vkPhysicalDevice, vkDevice, queueFamilyIndex, resourceW, resourceH, HP_DENOISER_DIFFUSE);
+}
+
+// Instancia com denoiser configuravel: 0 = REBLUR_DIFFUSE, 1 =
+// REBLUR_DIFFUSE_SPECULAR (denoiser combinado; so' aceita Denoise2).
+HP_EXPORT int Hphl_Nrd_Init2(void* vkInstance, void* vkPhysicalDevice, void* vkDevice, int queueFamilyIndex, int resourceW, int resourceH, int denoiser) {
+  return hpNrdInit(vkInstance, vkPhysicalDevice, vkDevice, queueFamilyIndex, resourceW, resourceH, denoiser);
 }
 
 // Marca o inicio do frame (obrigatorio 1x por frame antes de SetCommon).
@@ -286,6 +316,18 @@ HP_EXPORT int Hphl_Nrd_SetCommon(int width, int height, int reset, double denois
   return 1;
 }
 
+// Helper de Recurso do snapshot: textura Vulkan crua + estado do NRD
+// (GENERAL; SRV para entradas, SRV/UAV para saidas).
+static nrd::Resource hpNrdResource(void* image, int format, bool storage) {
+  nrd::Resource r = {};
+  r.vk.image = (VKNonDispatchableHandle)(uintptr_t)image;
+  r.vk.format = (VKEnum)format;
+  r.state.access = storage ? nri::AccessBits::SHADER_RESOURCE_STORAGE : nri::AccessBits::SHADER_RESOURCE;
+  r.state.layout = nri::Layout::GENERAL;
+  r.state.stages = nri::StageBits::COMPUTE_SHADER;
+  return r;
+}
+
 // Denoise do frame: as 5 texturas do REBLUR_DIFFUSE + o command buffer em
 // gravacao. Handles sao VkImage; formatos sao VkFormat crus. O estado
 // implicito e' VK_IMAGE_LAYOUT_GENERAL (o snapshot restaura).
@@ -299,28 +341,68 @@ HP_EXPORT int Hphl_Nrd_Denoise(void* cmd,
     hpSetErr("Denoise: sem NewFrame/SetCommon");
     return 0;
   }
+  if (g_denoiser != HP_DENOISER_DIFFUSE) {
+    hpSetErr("Denoise: instancia DIFFUSE_SPECULAR usa Denoise2 (com o par especular)");
+    return 0;
+  }
   if (!cmd || !mv || !normalRough || !viewZ || !inRadiance || !outRadiance) {
     hpSetErr("Denoise: handle nulo");
     return 0;
   }
 
-  auto makeResource = [](void* image, int format, bool storage) {
-    nrd::Resource r = {};
-    r.vk.image = (VKNonDispatchableHandle)(uintptr_t)image;
-    r.vk.format = (VKEnum)format;
-    r.state.access = storage ? nri::AccessBits::SHADER_RESOURCE_STORAGE : nri::AccessBits::SHADER_RESOURCE;
-    r.state.layout = nri::Layout::GENERAL;
-    r.state.stages = nri::StageBits::COMPUTE_SHADER;
-    return r;
-  };
+  nrd::ResourceSnapshot snapshot = {};
+  snapshot.restoreInitialState = true;
+  snapshot.SetResource(nrd::ResourceType::IN_MV, hpNrdResource(mv, mvFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_NORMAL_ROUGHNESS, hpNrdResource(normalRough, normalRoughFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_VIEWZ, hpNrdResource(viewZ, viewZFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, hpNrdResource(inRadiance, inRadianceFormat, false));
+  snapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, hpNrdResource(outRadiance, outRadianceFormat, true));
+
+  const nrd::Identifier denoisers[1] = {HP_NRD_DENOISER};
+  nri::CommandBufferVKDesc cbDesc = {};
+  cbDesc.vkCommandBuffer = cmd;
+  cbDesc.queueType = nri::QueueType::GRAPHICS;
+
+  g_integration.DenoiseVK(denoisers, 1, cbDesc, snapshot);
+
+  g_frame = g_frame + 1;
+  g_frameOpen = false;
+  return 1;
+}
+
+// Denoise do frame da instancia DIFFUSE_SPECULAR: os 2 pares difuso/especular
+// (IN/OUT_*_RADIANCE_HITDIST, RGBA16F com YCoCg + normHitDist no alpha) + as
+// entradas comuns. Mesmo contrato de estado do Denoise.
+HP_EXPORT int Hphl_Nrd_Denoise2(void* cmd,
+                                void* mv, int mvFormat,
+                                void* normalRough, int normalRoughFormat,
+                                void* viewZ, int viewZFormat,
+                                void* inDiff, int inDiffFormat,
+                                void* inSpec, int inSpecFormat,
+                                void* outDiff, int outDiffFormat,
+                                void* outSpec, int outSpecFormat) {
+  if (!g_init || !g_frameOpen) {
+    hpSetErr("Denoise2: sem NewFrame/SetCommon");
+    return 0;
+  }
+  if (g_denoiser != HP_DENOISER_DIFFUSE_SPECULAR) {
+    hpSetErr("Denoise2: instancia nao e' DIFFUSE_SPECULAR (crie com Init2 denoiser=1)");
+    return 0;
+  }
+  if (!cmd || !mv || !normalRough || !viewZ || !inDiff || !inSpec || !outDiff || !outSpec) {
+    hpSetErr("Denoise2: handle nulo");
+    return 0;
+  }
 
   nrd::ResourceSnapshot snapshot = {};
   snapshot.restoreInitialState = true;
-  snapshot.SetResource(nrd::ResourceType::IN_MV, makeResource(mv, mvFormat, false));
-  snapshot.SetResource(nrd::ResourceType::IN_NORMAL_ROUGHNESS, makeResource(normalRough, normalRoughFormat, false));
-  snapshot.SetResource(nrd::ResourceType::IN_VIEWZ, makeResource(viewZ, viewZFormat, false));
-  snapshot.SetResource(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, makeResource(inRadiance, inRadianceFormat, false));
-  snapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, makeResource(outRadiance, outRadianceFormat, true));
+  snapshot.SetResource(nrd::ResourceType::IN_MV, hpNrdResource(mv, mvFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_NORMAL_ROUGHNESS, hpNrdResource(normalRough, normalRoughFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_VIEWZ, hpNrdResource(viewZ, viewZFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, hpNrdResource(inDiff, inDiffFormat, false));
+  snapshot.SetResource(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, hpNrdResource(inSpec, inSpecFormat, false));
+  snapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, hpNrdResource(outDiff, outDiffFormat, true));
+  snapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, hpNrdResource(outSpec, outSpecFormat, true));
 
   const nrd::Identifier denoisers[1] = {HP_NRD_DENOISER};
   nri::CommandBufferVKDesc cbDesc = {};
