@@ -18,7 +18,7 @@ extern "vulkan-1" int vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ptr physDev, ptr
 extern "vulkan-1" int vkGetPhysicalDeviceSurfaceFormatsKHR(ptr physDev, ptr surface, ptr pCount, ptr pFormats);
 extern "vulkan-1" int vkGetPhysicalDeviceSurfacePresentModesKHR(ptr physDev, ptr surface, ptr pCount, ptr pModes);
 extern "vulkan-1" int vkGetPhysicalDeviceImageFormatProperties(ptr physDev, int format, int type, int tiling, int usage, int flags, ptr pProps);
-extern "vulkan-1" int vkGetPhysicalDeviceMemoryProperties(ptr physDev, ptr pMemProps);
+extern "vulkan-1" void vkGetPhysicalDeviceMemoryProperties(ptr physDev, ptr pMemProps);
 
 // Logical Device
 extern "vulkan-1" int vkCreateDevice(ptr physDev, ptr pCreateInfo, ptr pAllocator, ptr pDevice);
@@ -115,16 +115,19 @@ extern "vulkan-1" int vkUnmapMemory(ptr device, ptr memory);
 extern "vulkan-1" void vkCmdCopyBufferToImage(ptr cmdBuffer, ptr srcBuffer, ptr dstImage, int dstImageLayout, int regionCount, ptr pRegions);
 extern "vulkan-1" void vkCmdCopyBuffer(ptr cmdBuffer, ptr srcBuffer, ptr dstBuffer, int regionCount, ptr pRegions);
 extern "vulkan-1" void vkCmdFillBuffer(ptr cmdBuffer, ptr dstBuffer, int<64> dstOffset, int<64> size, int data);
+extern "vulkan-1" void vkCmdClearColorImage(ptr cmdBuffer, ptr image, int imageLayout, ptr pColor, int rangeCount, ptr pRanges);
 
 // Samplers
 extern "vulkan-1" int vkCreateSampler(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSampler);
 extern "vulkan-1" int vkDestroySampler(ptr device, ptr sampler, ptr pAllocator);
 
-// Query pools (compacted-size das BLAS, Fase 4)
+// Query pools (compacted-size das BLAS, Fase 4; timestamps da telemetria, F8.5)
 extern "vulkan-1" int vkCreateQueryPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pQueryPool);
 extern "vulkan-1" int vkGetQueryPoolResults(ptr device, ptr queryPool, int firstQuery, int queryCount, int<64> dataSize, ptr pData, int<64> stride, int flags);
 extern "vulkan-1" void vkDestroyQueryPool(ptr device, ptr queryPool, ptr pAllocator);
 extern "vulkan-1" void vkCmdResetQueryPool(ptr cmd, ptr queryPool, int firstQuery, int queryCount);
+extern "vulkan-1" void vkCmdWriteTimestamp(ptr cmd, int stage, ptr queryPool, int query);
+extern "vulkan-1" void vkCmdWriteTimestamp2(ptr cmd, int<64> stages, ptr queryPool, int query);
 
 // Descriptors
 extern "vulkan-1" int vkCreateDescriptorSetLayout(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSetLayout);

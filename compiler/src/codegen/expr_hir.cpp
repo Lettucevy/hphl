@@ -3227,15 +3227,20 @@ void Codegen::genHirBinary(HirBinary* b) {
           if (uns) emitText("andq $" + std::to_string(val - 1) + ", %rax");
           else if (shift == 0) emitText("xorl %eax, %eax");
           else {
-            emitText("movq %rax, %r10");
+            // M13.3 fix: sem %r10! O lhs de um binop externo pode estar
+            // estagiado em %r10 (fast-path M14.4) e este scratch o
+            // corrompia (ex: `v - (v % 2)` dava 0). Resto C truncado
+            // com so %rax/%rdx (x fica em %rdx): a = (x>>63) & (d-1)
+            // via shifts, q = (x+a)>>shift, r = x - q*d.
             emitText("movq %rax, %rdx");
-            emitText("sarq $63, %rdx");
-            emitText("shrq $" + std::to_string(64 - shift) + ", %rdx");
+            emitText("sarq $63, %rax");
+            emitText("shlq $" + std::to_string(64 - shift) + ", %rax");
+            emitText("shrq $" + std::to_string(64 - shift) + ", %rax");
             emitText("addq %rdx, %rax");
             emitText("sarq $" + std::to_string(shift) + ", %rax");
             emitText("shlq $" + std::to_string(shift) + ", %rax");
-            emitText("subq %rax, %r10");
-            emitText("movq %r10, %rax");
+            emitText("subq %rax, %rdx");
+            emitText("movq %rdx, %rax");
           }
           break;
         }
