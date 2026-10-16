@@ -1,0 +1,48 @@
+module dlss.Dlss;
+
+// ==== NGX / DLSS Super Resolution (Vulkan) ====
+//
+// Ponte para o pacote nativo `dlss` (dlss.dll + libdlss.a na raiz do pacote;
+// ver native/hphl_dlss.cpp e native/build.ps1). Requisitos de runtime:
+//   - device Vulkan com VK_NVX_binary_import habilitada ANTES do
+//     vkCreateDevice (o gate usa VulkanContext.extraDeviceExts);
+//   - nvngx_dlss.dll ao lado do executavel (o NGX carrega em runtime);
+//   - dlss.dll ao lado do executavel (o test.ps1 copia).
+//
+// Contrato (0/negativo = falha; Hphl_Dlss_LastError da' o texto):
+//   Init -> Available -> QueryOptimal -> [ScratchSize/SetScratch] ->
+//   CreateFeature (dentro de um command buffer em gravacao) -> Eval por
+//   frame -> ReleaseFeature -> Shutdown.
+//
+// Floats cruzam como double (a FFI do HPHL nao expoe float32); handles
+// Vulkan cruzam como ptr.
+
+extern "dlss" int  Hphl_Dlss_Init(ptr instance, ptr physicalDevice, ptr device);
+extern "dlss" int  Hphl_Dlss_Available();
+extern "dlss" int  Hphl_Dlss_QueryOptimal(int displayW, int displayH, int quality, ptr optOut);
+extern "dlss" int  Hphl_Dlss_ScratchSize(int renderW, int renderH);
+extern "dlss" int  Hphl_Dlss_SetScratch(ptr buffer, int sizeInBytes);
+extern "dlss" int  Hphl_Dlss_CreateFeature(ptr cmd, int renderW, int renderH, int targetW, int targetH, int quality, int flags);
+extern "dlss" int  Hphl_Dlss_Eval(ptr cmd, ptr colorView, ptr colorImage, ptr depthView, ptr depthImage, ptr mvView, ptr mvImage, ptr outView, ptr outImage, int colorFormat, int depthFormat, int mvFormat, int renderW, int renderH, int targetW, int targetH, double jitterX, double jitterY, double mvScaleX, double mvScaleY, int reset);
+extern "dlss" void Hphl_Dlss_ReleaseFeature();
+extern "dlss" void Hphl_Dlss_Shutdown();
+extern "dlss" string Hphl_Dlss_LastError();
+
+// out de QueryOptimal: u32 optimalW, u32 optimalH, u32 maxW, u32 maxH
+// (offsets 0,4,8,12) + f32 optimalSharpness (offset 16). 20 bytes.
+
+// NVSDK_NGX_PerfQuality_Value (razoes tipicas de render/target)
+public int DLSS_QUALITY_MAXPERF() { return 0; }         // Performance (~2.00x)
+public int DLSS_QUALITY_BALANCED() { return 1; }        // Balanced (~1.72x)
+public int DLSS_QUALITY_MAXQUALITY() { return 2; }      // Quality (~1.50x)
+public int DLSS_QUALITY_ULTRAPERFORMANCE() { return 3; } // (~3.00x)
+public int DLSS_QUALITY_ULTRAQUALITY() { return 4; }    // (~1.33x)
+public int DLSS_QUALITY_DLAA() { return 5; }            // DLAA (1.00x)
+
+// NVSDK_NGX_DLSS_Feature_Flags (bitmask de CreateFeature)
+public int DLSS_FLAG_IS_HDR() { return 1; }
+public int DLSS_FLAG_MV_LOW_RES() { return 2; }
+public int DLSS_FLAG_MV_JITTERED() { return 4; }
+public int DLSS_FLAG_DEPTH_INVERTED() { return 8; }
+public int DLSS_FLAG_DO_SHARPENING() { return 32; }
+public int DLSS_FLAG_AUTO_EXPOSURE() { return 64; }

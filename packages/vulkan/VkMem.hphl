@@ -1032,6 +1032,14 @@ public ptr VkAllocBufferImageCopy(int w, int h) {
   return p;
 }
 
+// Variante com aspectMask explicito (2 = DEPTH) para upload/readback de
+// imagens de profundidade (D32_SFLOAT); o restante e' igual ao COLOR.
+public ptr VkAllocBufferImageCopyAspect(int w, int h, int aspect) {
+  ptr p = VkAllocBufferImageCopy(w, h);
+  mem_poke_u32(p, 16, aspect);
+  return p;
+}
+
 // VkImageMemoryBarrier (sType 45, 72 bytes — medido no SDK 1.4.313.1 via
 // offsetof, nao chutado) para vkCmdPipelineBarrier. Caso de uso: transicao
 // PRESENT_SRC_KHR (1000001002) -> TRANSFER_SRC_OPTIMAL (6) antes de copiar a

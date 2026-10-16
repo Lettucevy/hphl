@@ -20,6 +20,12 @@ public class VulkanContext {
   public ptr commandPool;
   public ptr commandBuffer;
   public bool initialized;
+  // Extensoes de device extras (Fase 8.1: VK_NVX_binary_import para o NGX).
+  // Preencher ANTES de Init: extraDeviceExts e' um array de ponteiros de
+  // string com extraDeviceExtCount entradas (precisa viver ate' o
+  // vkCreateDevice).
+  public int extraDeviceExtCount;
+  public ptr extraDeviceExts;
 
   public VulkanContext() {
     this.instance = null;
@@ -31,6 +37,8 @@ public class VulkanContext {
     this.commandPool = null;
     this.commandBuffer = null;
     this.initialized = false;
+    this.extraDeviceExtCount = 0;
+    this.extraDeviceExts = null;
   }
 
   public bool Init(ptr hwnd, string appName) {
@@ -157,9 +165,15 @@ public class VulkanContext {
     mem_poke_f32(pPriority, 0, 1.0);
     ptr pQueueCI = VkAllocDevQueueCI(0, pPriority);
 
-    ptr devExtArray = mem_alloc(8);
+    int devExtCount = 1 + this.extraDeviceExtCount;
+    ptr devExtArray = mem_alloc(devExtCount * 8);
     mem_poke_ptr(devExtArray, 0, "VK_KHR_swapchain");
-    ptr pDevCI = VkAllocDevCI(pQueueCI, 1, devExtArray);
+    int dei = 0;
+    while (dei < this.extraDeviceExtCount) {
+      mem_poke_ptr(devExtArray, (dei + 1) * 8, mem_peek_ptr(this.extraDeviceExts, dei * 8));
+      dei = dei + 1;
+    }
+    ptr pDevCI = VkAllocDevCI(pQueueCI, devExtCount, devExtArray);
 
     ptr pDevOut = mem_alloc(8);
     res = vkCreateDevice(this.physicalDevice, pDevCI, null, pDevOut);
