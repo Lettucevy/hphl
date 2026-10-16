@@ -48,6 +48,7 @@ extern "glfw3" void glfwDestroyWindow(ptr window);
 extern "glfw3" int  glfwWindowShouldClose(ptr window);
 extern "glfw3" void glfwSetWindowShouldClose(ptr window, int value);
 extern "glfw3" void glfwSetWindowTitle(ptr window, string title);
+extern "glfw3" void glfwSetWindowSize(ptr window, int width, int height);
 extern "glfw3" void glfwPollEvents();
 extern "glfw3" void glfwWaitEvents();
 extern "glfw3" void glfwSwapBuffers(ptr window);

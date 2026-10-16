@@ -276,6 +276,15 @@ public ptr VkAllocSwapchainCI2(ptr surface, int imgCount, int fmt, int cs, int w
   return p;
 }
 
+// Variante para RECREATE de swapchain (resize/OUT_OF_DATE): passa a swapchain
+// antiga em oldSwapchain@96 — o driver pode transferir as imagens de graca e
+// ela so' pode ser destruida depois do create novo dar certo.
+public ptr VkAllocSwapchainCI2Old(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage, ptr oldSwap) {
+  ptr p = VkAllocSwapchainCI2(surface, imgCount, fmt, cs, w, h, present, imageUsage);
+  mem_poke_ptr(p, 96, oldSwap);
+  return p;
+}
+
 // Swapchain com imageUsage implicito COLOR_ATTACHMENT (16) — o caminho
 // normal. Quem precisa copiar a imagem da swapchain (diagnostico do
 // reticulo) usa a CI2 com 16|1.

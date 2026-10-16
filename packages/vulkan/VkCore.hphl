@@ -42,6 +42,9 @@ extern "vulkan-1" int vkDestroySwapchainKHR(ptr device, ptr swapchain, ptr pAllo
 extern "vulkan-1" int vkGetSwapchainImagesKHR(ptr device, ptr swapchain, ptr pCount, ptr pImages);
 extern "vulkan-1" int vkAcquireNextImageKHR(ptr device, ptr swapchain, int<64> timeout, ptr sem, ptr fence, ptr pIndex);
 extern "vulkan-1" int vkQueuePresentKHR(ptr queue, ptr pPresentInfo);
+// vkFreeCommandBuffers: o recreate de swapchain realoca os command buffers
+// por imagem (a pool e' compartilhada com rb/pb/off, nao pode ser destruida).
+extern "vulkan-1" int vkFreeCommandBuffers(ptr device, ptr commandPool, int commandBufferCount, ptr pCommandBuffers);
 
 // Image Views
 extern "vulkan-1" int vkCreateImageView(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pView);

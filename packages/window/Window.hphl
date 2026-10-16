@@ -153,6 +153,15 @@ public class Window {
     }
   }
 
+  // Pede ao window manager um novo tamanho de janela (coordenadas de tela).
+  // O framebuffer resultante aparece em GetWidth/GetHeight apos o proximo
+  // PollEvents; com DPI != 100% o tamanho interno (Vulkan) e' escalado.
+  public void SetSize(int w, int h) {
+    if (this.handle != null) {
+      glfwSetWindowSize(this.handle, w, h);
+    }
+  }
+
   public void PollEvents() {
     this.input.ResetFrame();
     if (this.handle == null) {
