@@ -1184,6 +1184,7 @@ void Semantic::registerDeclarations() {
     static const char* kReflSlots[][2] = {
         {"VarNames", "0"}, {"VarKinds", "0"}, {"VarGet", "1"},
         {"VarSet", "2"},   {"VarGetB", "1"},  {"VarSetB", "2"},
+        {"VarGetI", "1"},  {"VarSetI", "2"},
         {"VarClassName", "0"}};
     for (auto& s : kReflSlots) {
       std::string key = std::string(s[0]) + "/" + s[1];
@@ -6282,6 +6283,9 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
   auto castI64 = [](std::unique_ptr<Expr> o) {
     auto e = std::make_unique<CastExpr>(); e->target = Type::makeInt(64);
     e->operand = std::move(o); return e; };
+  auto castTo = [](Type t, std::unique_ptr<Expr> o) {
+    auto e = std::make_unique<CastExpr>(); e->target = std::move(t);
+    e->operand = std::move(o); return e; };
   auto ret = [](std::unique_ptr<Expr> v) {
     auto s = std::make_unique<ReturnStmt>(); s->value = std::move(v); return s; };
   auto exst = [](std::unique_ptr<Expr> e) {
@@ -6332,6 +6336,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       if (hasReflectable && (m->name == "VarNames" || m->name == "VarKinds" ||
                              m->name == "VarGet" || m->name == "VarSet" ||
                              m->name == "VarGetB" || m->name == "VarSetB" ||
+                             m->name == "VarGetI" || m->name == "VarSetI" ||
                              m->name == "VarClassName"))
         clash = true;
       if (clash)
@@ -6520,6 +6525,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       Type ft = fit->second.first;
       if (ft.kind == Type::Kind::Float && ft.bits == 64) reflKinds.push_back(0);
       else if (ft.kind == Type::Kind::Bool) reflKinds.push_back(1);
+      else if (ft.kind == Type::Kind::Int) reflKinds.push_back(2);
       else continue; // tipo sem widget no inspector: omitido, não quebra
       refl.push_back(f.get());
     }
@@ -6619,6 +6625,39 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       set->hasReturnType = false;
       set->params.push_back(mkParamT("i", Type::makeInt(64)));
       set->params.push_back(mkParamT("v", Type::makeBool()));
+      set->body = block(std::move(setBody));
+      ci.methods.push_back(regMethod(std::move(set)));
+    }
+
+    // VarGetI(int i) -> int / VarSetI(int i, int v)
+    {
+      std::vector<std::unique_ptr<Stmt>> getBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 2)
+          getBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(ret(castI64(memb(this_(), refl[idx]->name))))));
+      getBody.push_back(ret(ilit(0)));
+      auto get = mkFn("VarGetI", Type::makeInt(64));
+      get->params.push_back(mkParamT("i", Type::makeInt(64)));
+      get->body = block(std::move(getBody));
+      ci.methods.push_back(regMethod(std::move(get)));
+
+      std::vector<std::unique_ptr<Stmt>> setBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 2) {
+          auto fit = ci.fields.find(refl[idx]->name);
+          Type ft = fit != ci.fields.end() ? fit->second.first : Type::makeInt(32);
+          auto as = std::make_unique<AssignExpr>();
+          as->op = AssignOp::Plain;
+          as->target = memb(this_(), refl[idx]->name);
+          as->value = castTo(ft, ident("v"));
+          setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(exst(std::move(as)))));
+        }
+      auto set = mkFn("VarSetI", Type::makeVoid());
+      set->hasReturnType = false;
+      set->params.push_back(mkParamT("i", Type::makeInt(64)));
+      set->params.push_back(mkParamT("v", Type::makeInt(64)));
       set->body = block(std::move(setBody));
       ci.methods.push_back(regMethod(std::move(set)));
     }
