@@ -1181,10 +1181,12 @@ void Semantic::registerDeclarations() {
     for (auto& d : ci.derives)
       if (d == "Reflectable") { refl = true; break; }
     if (!refl) continue;
+    bool hasVec = !simpleClasses_["Vec3"].empty() || classes_.count("Vec3") || classes_.count("math3d.Vec3.Vec3");
     static const char* kReflSlots[][2] = {
         {"VarNames", "0"}, {"VarKinds", "0"}, {"VarGet", "1"},
         {"VarSet", "2"},   {"VarGetB", "1"},  {"VarSetB", "2"},
         {"VarGetI", "1"},  {"VarSetI", "2"},
+        {"VarGetS", "1"},  {"VarSetS", "2"},
         {"VarClassName", "0"}};
     for (auto& s : kReflSlots) {
       std::string key = std::string(s[0]) + "/" + s[1];
@@ -1193,6 +1195,16 @@ void Semantic::registerDeclarations() {
         it = vslots_.emplace(key, (int)vslots_.size()).first;
       // >= 2 é o limiar de slotOverridden (base + método derivado)
       if (vslotDeclCount_[it->second] < 2) vslotDeclCount_[it->second] = 2;
+    }
+    if (hasVec) {
+      static const char* kVecSlots[][2] = {{"VarGetV", "1"}, {"VarSetV", "2"}};
+      for (auto& s : kVecSlots) {
+        std::string key = std::string(s[0]) + "/" + s[1];
+        auto it = vslots_.find(key);
+        if (it == vslots_.end())
+          it = vslots_.emplace(key, (int)vslots_.size()).first;
+        if (vslotDeclCount_[it->second] < 2) vslotDeclCount_[it->second] = 2;
+      }
     }
   }
   // passada separada: valida implementação das interfaces (todas as classes já
@@ -6337,6 +6349,8 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
                              m->name == "VarGet" || m->name == "VarSet" ||
                              m->name == "VarGetB" || m->name == "VarSetB" ||
                              m->name == "VarGetI" || m->name == "VarSetI" ||
+                             m->name == "VarGetS" || m->name == "VarSetS" ||
+                             m->name == "VarGetV" || m->name == "VarSetV" ||
                              m->name == "VarClassName"))
         clash = true;
       if (clash)
@@ -6523,9 +6537,14 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       auto fit = ci.fields.find(f->name);
       if (fit == ci.fields.end()) continue;
       Type ft = fit->second.first;
+      auto isVec3 = [](const Type& t) {
+        return t.kind == Type::Kind::Class && (t.name == "Vec3" || (t.name.size() >= 5 && t.name.rfind(".Vec3") == t.name.size() - 5));
+      };
       if (ft.kind == Type::Kind::Float && ft.bits == 64) reflKinds.push_back(0);
       else if (ft.kind == Type::Kind::Bool) reflKinds.push_back(1);
       else if (ft.kind == Type::Kind::Int) reflKinds.push_back(2);
+      else if (ft.kind == Type::Kind::String) reflKinds.push_back(3);
+      else if (isVec3(ft)) reflKinds.push_back(4);
       else continue; // tipo sem widget no inspector: omitido, não quebra
       refl.push_back(f.get());
     }
@@ -6660,6 +6679,80 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       set->params.push_back(mkParamT("v", Type::makeInt(64)));
       set->body = block(std::move(setBody));
       ci.methods.push_back(regMethod(std::move(set)));
+    }
+
+    // VarGetS(int i) -> string / VarSetS(int i, string v)
+    {
+      std::vector<std::unique_ptr<Stmt>> getBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 3)
+          getBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(ret(memb(this_(), refl[idx]->name)))));
+      getBody.push_back(ret(strlit("")));
+      auto get = mkFn("VarGetS", Type::makeString());
+      get->params.push_back(mkParamT("i", Type::makeInt(64)));
+      get->body = block(std::move(getBody));
+      ci.methods.push_back(regMethod(std::move(get)));
+
+      std::vector<std::unique_ptr<Stmt>> setBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 3) {
+          auto as = std::make_unique<AssignExpr>();
+          as->op = AssignOp::Plain;
+          as->target = memb(this_(), refl[idx]->name);
+          as->value = ident("v");
+          setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(exst(std::move(as)))));
+        }
+      auto set = mkFn("VarSetS", Type::makeVoid());
+      set->hasReturnType = false;
+      set->params.push_back(mkParamT("i", Type::makeInt(64)));
+      set->params.push_back(mkParamT("v", Type::makeString()));
+      set->body = block(std::move(setBody));
+      ci.methods.push_back(regMethod(std::move(set)));
+    }
+
+    // VarGetV(int i) -> Vec3 / VarSetV(int i, Vec3 v)
+    {
+      bool hasVec = !simpleClasses_["Vec3"].empty() || classes_.count("Vec3") || classes_.count("math3d.Vec3.Vec3");
+      if (hasVec) {
+        std::string vecType = simpleClasses_["Vec3"].empty() ? "Vec3" : simpleClasses_["Vec3"][0];
+        std::vector<std::unique_ptr<Stmt>> getBody;
+        for (size_t idx = 0; idx < refl.size(); idx++)
+          if (reflKinds[idx] == 4) {
+            auto fit = ci.fields.find(refl[idx]->name);
+            if (fit != ci.fields.end()) vecType = fit->second.first.name;
+            getBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                  svec1(ret(memb(this_(), refl[idx]->name)))));
+          }
+        auto defVec = std::make_unique<NewExpr>();
+        defVec->className = vecType;
+        defVec->args.push_back(flit(0.0));
+        defVec->args.push_back(flit(0.0));
+        defVec->args.push_back(flit(0.0));
+        getBody.push_back(ret(std::move(defVec)));
+        auto get = mkFn("VarGetV", Type::makeClass(vecType));
+        get->params.push_back(mkParamT("i", Type::makeInt(64)));
+        get->body = block(std::move(getBody));
+        ci.methods.push_back(regMethod(std::move(get)));
+
+        std::vector<std::unique_ptr<Stmt>> setBody;
+        for (size_t idx = 0; idx < refl.size(); idx++)
+          if (reflKinds[idx] == 4) {
+            auto as = std::make_unique<AssignExpr>();
+            as->op = AssignOp::Plain;
+            as->target = memb(this_(), refl[idx]->name);
+            as->value = ident("v");
+            setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                  svec1(exst(std::move(as)))));
+          }
+        auto set = mkFn("VarSetV", Type::makeVoid());
+        set->hasReturnType = false;
+        set->params.push_back(mkParamT("i", Type::makeInt(64)));
+        set->params.push_back(mkParamT("v", Type::makeClass(vecType)));
+        set->body = block(std::move(setBody));
+        ci.methods.push_back(regMethod(std::move(set)));
+      }
     }
 
     // VarClassName() -> string (nome simples, como o header do drawer espera)
