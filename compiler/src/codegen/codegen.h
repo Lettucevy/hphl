@@ -76,6 +76,18 @@ private:
   std::vector<int> escapedListSlots_;
   void markListEscapeHir(const HirExpr* e);
   void markListEscape(const Expr* e);
+  // Ownership de `list<T>` local. Só uma alocação fresca (`new list<T>()`)
+  // ou uma declaração sem init é DONA do handle e entra em listSlots_ para
+  // o epílogo liberar. Init de campo/índice/chamada é EMPRÉSTIMO (o dono é
+  // o objeto/container/função) e não pode ser liberado aqui. `list b = a;`
+  // transfere a posse de `a` para `b` (a análise semântica rejeita usar `a`
+  // depois). Atribuição segue a mesma regra, inclusive quando o destino
+  // deixa de ser dono (RHS emprestado) ou volta a ser (RHS fresco).
+  bool isFreshListInitHir(const HirExpr* e) const;
+  bool isFreshListInitAst(const Expr* e) const;
+  bool listSlotOwned(int slot) const;
+  void markListSlotOwned(int slot);
+  void markListSlotBorrowed(int slot);
   std::vector<int> mapSlots_;  // slots de map a liberar (hphl_map_free)
   // M28 28.1: slots que guardam refer├¬ncias GC-managed (class/list/map/tuple
   // locals). O GC precisa desses slots como roots para alcan├ºar objetos.

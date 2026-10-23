@@ -985,7 +985,22 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
       emitRuntimeCall("hphl_list_new");
       emitText("movq %rax, " + slotRef(l.slot));
     }
-    listSlots_.push_back(l.slot);
+    // Só `new list<T>()` / sem init é DONO. Init de campo/índice/chamada é
+    // empréstimo: o epílogo NÃO pode dar hphl_list_free (o dono continua
+    // apontando para a mesma lista). `list b = a;` transfere a posse.
+    bool fresh = isFreshListInitHir(v->init.get());
+    int srcSlot = -1;
+    if (v->init && v->init->kind == HirExprKind::Var) {
+      auto* sv = static_cast<HirVar*>(v->init.get());
+      Local* sl = findLocal(sv->name);
+      if (sl && !sv->isGlobal && !sv->isThisField && sl->slot != l.slot &&
+          listSlotOwned(sl->slot))
+        srcSlot = sl->slot;
+    }
+    if (fresh || srcSlot >= 0) {
+      if (srcSlot >= 0) releaseEscapeSlot(srcSlot);
+      listSlots_.push_back(l.slot);
+    }
     gcRefSlots_.push_back(l.slot);  // M28 28.1
     return;
   }
@@ -1587,7 +1602,37 @@ void Codegen::genHirExpr(HirExpr* e) {
           genHirExpr(ex->value.get()); // rax = bloco da origem
           emitText("movq %rax, " + slotRef(tl->slot));
           releaseEscapeSlot(sl->slot);
+          // a fonte era dona e transferiu a posse para o destino
+          if (tl->type.kind == Type::Kind::List) markListSlotOwned(tl->slot);
           break;
+        }
+      }
+      // Ownership de lista local no destino: RHS fresco -> volta a ser dono;
+      // RHS emprestado (campo/índice/chamada) -> deixa de ser dono, senão o
+      // epílogo liberaria o handle do campo. A transferência `b = a` já foi
+      // tratada acima (fonte removida da limpeza, destino marcado dono).
+      if (ex->op == AssignOp::Plain && ex->target->kind == HirExprKind::Var) {
+        auto* tv = static_cast<HirVar*>(ex->target.get());
+        Local* tl = findLocal(tv->name);
+        if (tl && !tl->isGlobal && tl->slot >= 0 &&
+            tl->type.kind == Type::Kind::List) {
+          bool fresh = isFreshListInitHir(ex->value.get());
+          int srcSlot = -1;
+          if (ex->value->kind == HirExprKind::Var) {
+            auto* sv = static_cast<HirVar*>(ex->value.get());
+            Local* sl = findLocal(sv->name);
+            if (sl && !sv->isGlobal && !sv->isThisField &&
+                sl->slot != tl->slot && listSlotOwned(sl->slot))
+              srcSlot = sl->slot;
+          }
+          if (srcSlot >= 0) {
+            releaseEscapeSlot(srcSlot);
+            markListSlotOwned(tl->slot);
+          } else if (fresh) {
+            markListSlotOwned(tl->slot);
+          } else {
+            markListSlotBorrowed(tl->slot);
+          }
         }
       }
       if (ex->op == AssignOp::Plain) {
@@ -1616,6 +1661,26 @@ void Codegen::genHirExpr(HirExpr* e) {
             genHirExpr(ex->value.get());
             if (isStructType(ex->type)) genStructCopy(ex->type);
             emitText("movq %rax, " + slotRef(tl2->slot));
+            break;
+          }
+        }
+        // Var local com representação por HANDLE (list/class/map): o slot
+        // guarda o ponteiro do objeto, não o valor inline. `genHirAddr`
+        // devolve o handle (é o que a indexação quer), então o store geral
+        // `movq %rdx, (%rax)` escreveria DENTRO do objeto — numa list isso
+        // corrompe count/capacity, numa class o vptr. Atribuição de handle é
+        // store no slot, como no caminho Var=Var acima.
+        if (ex->target->kind == HirExprKind::Var && !isFloatType(ex->type) &&
+            !isStructType(ex->type)) {
+          auto* vt = static_cast<HirVar*>(ex->target.get());
+          Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+          if (tl && !tl->isGlobal && !vt->isThisField && !tl->byRef &&
+              !isRegSlot(tl->slot) &&
+              (tl->type.kind == Type::Kind::List ||
+               tl->type.kind == Type::Kind::Class ||
+               tl->type.kind == Type::Kind::Map)) {
+            genHirExpr(ex->value.get());
+            emitText("movq %rax, " + slotRef(tl->slot));
             break;
           }
         }

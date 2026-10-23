@@ -843,7 +843,21 @@ void Codegen::genVarDecl(VarDecl* v) {
       emitRuntimeCall("hphl_list_new");
       emitText("movq %rax, " + slotRef(l.slot));
     }
-    listSlots_.push_back(l.slot);
+    // Só `new list<T>()` / sem init é DONO. Init de campo/índice/chamada é
+    // empréstimo (o dono continua apontando para a mesma lista) e não pode
+    // entrar na limpeza do epílogo. `list b = a;` transfere a posse.
+    bool fresh = isFreshListInitAst(v->init.get());
+    int srcSlot = -1;
+    if (v->init && v->init->kind == ExprKind::Ident) {
+      auto* si = static_cast<IdentExpr*>(v->init.get());
+      Local* sl = findLocal(si->name);
+      if (sl && sl->slot != l.slot && listSlotOwned(sl->slot))
+        srcSlot = sl->slot;
+    }
+    if (fresh || srcSlot >= 0) {
+      if (srcSlot >= 0) releaseEscapeSlot(srcSlot);
+      listSlots_.push_back(l.slot);
+    }
     gcRefSlots_.push_back(l.slot);  // M28 28.1
     return;
   }

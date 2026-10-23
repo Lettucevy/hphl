@@ -497,6 +497,40 @@ void Codegen::markListEscapeHir(const HirExpr* e) {
   }
 }
 
+// Uma lista local só é DONA do handle quando nasce de `new list<T>()` (ou
+// sem init, que o codegen cria com hphl_list_new). Qualquer outro
+// inicializador empresta o handle de outro dono (campo, índice, retorno de
+// chamada, variável transferida) — liberar no epílogo deixa o dono dangling.
+bool Codegen::isFreshListInitHir(const HirExpr* e) const {
+  if (!e) return true; // sem init: hphl_list_new
+  if (e->kind != HirExprKind::New) return false;
+  return static_cast<const HirNew*>(e)->isList;
+}
+
+bool Codegen::isFreshListInitAst(const Expr* e) const {
+  if (!e) return true; // sem init: hphl_list_new
+  if (e->kind != ExprKind::New) return false;
+  return static_cast<const NewExpr*>(e)->isList;
+}
+
+bool Codegen::listSlotOwned(int slot) const {
+  return std::find(listSlots_.begin(), listSlots_.end(), slot) !=
+         listSlots_.end();
+}
+
+void Codegen::markListSlotOwned(int slot) {
+  if (!listSlotOwned(slot)) listSlots_.push_back(slot);
+  auto it = std::find(escapedListSlots_.begin(), escapedListSlots_.end(), slot);
+  if (it != escapedListSlots_.end()) escapedListSlots_.erase(it);
+}
+
+void Codegen::markListSlotBorrowed(int slot) {
+  releaseEscapeSlot(slot); // remove de listSlots_/heapSlots_
+  if (std::find(escapedListSlots_.begin(), escapedListSlots_.end(), slot) ==
+      escapedListSlots_.end())
+    escapedListSlots_.push_back(slot);
+}
+
 void Codegen::markListEscape(const Expr* e) {
   if (!e) return;
   if (e->kind == ExprKind::Ident) {

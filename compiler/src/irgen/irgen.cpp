@@ -1907,6 +1907,21 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       dbgMirrorStore(vd->name, nt, vd->type);
     }
     trackLocal(vd->name, allocaName, vd->type, vd->storage);
+    // Só `new list<T>()` / sem init é dono do handle. Init de campo/índice/
+    // chamada é empréstimo: o escopo NÃO pode liberar (o dono continua vivo).
+    // `list b = a;` transfere a posse de `a` para `b`.
+    if (vd->init) {
+      if (vd->init->kind == HirExprKind::Var) {
+        auto* sv = static_cast<const HirVar*>(vd->init.get());
+        if (sv->name != vd->name && !sv->isGlobal && !sv->isThisField &&
+            trackedLocalOwned(sv->name))
+          escapeLocal(sv->name); // fonte deixa de liberar; destino é dono
+        else
+          escapeLocal(vd->name); // fonte emprestada/global: destino empresta
+      } else if (!isFreshListInitHir(vd->init.get())) {
+        escapeLocal(vd->name);
+      }
+    }
   }
   if (vd->type.kind == Type::Kind::Map) {
     int tag = 0;
@@ -5217,7 +5232,29 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
     // The target is addressable (a Var expression)
     if (a->target->kind == HirExprKind::Var) {
       const HirVar* v = static_cast<const HirVar*>(a->target.get());
-      if (a->value->kind == HirExprKind::Var) {
+      // Ownership de lista local no destino: RHS fresco volta a ser dono;
+      // RHS emprestado (campo/índice/chamada/global) deixa de ser dono, senão
+      // o release do escopo liberaria o handle do campo. `b = a` (fonte dona)
+      // transfere a posse; se a fonte já era emprestada, o destino também é.
+      if (v->type.kind == Type::Kind::List && !v->isGlobal &&
+          !v->isThisField && !v->isProperty) {
+        const HirVar* sv = (a->value->kind == HirExprKind::Var)
+                               ? static_cast<const HirVar*>(a->value.get())
+                               : nullptr;
+        if (sv && isRefPointerType(sv->type)) {
+          if (sv->name != v->name && !sv->isGlobal && !sv->isThisField &&
+              trackedLocalOwned(sv->name)) {
+            escapeLocal(sv->name);
+            markTrackedLocalOwned(v->name);
+          } else {
+            markTrackedLocalBorrowed(v->name);
+          }
+        } else if (isFreshListInitHir(a->value.get())) {
+          markTrackedLocalOwned(v->name);
+        } else {
+          markTrackedLocalBorrowed(v->name);
+        }
+      } else if (a->value->kind == HirExprKind::Var) {
         const HirVar* sv = static_cast<const HirVar*>(a->value.get());
         if (isRefPointerType(v->type) && isRefPointerType(sv->type)) {
           escapeLocal(sv->name);
@@ -6279,6 +6316,31 @@ void Irgen::escapeLocal(const std::string& name) {
       break;
     }
   }
+}
+
+bool Irgen::isFreshListInitHir(const HirExpr* e) const {
+  if (!e) return true; // sem init: hphl_list_new
+  if (e->kind != HirExprKind::New) return false;
+  return static_cast<const HirNew*>(e)->isList;
+}
+
+bool Irgen::trackedLocalOwned(const std::string& name) const {
+  for (auto it = trackedLocals_.rbegin(); it != trackedLocals_.rend(); ++it)
+    if (it->name == name) return !it->isEscaped;
+  return false;
+}
+
+void Irgen::markTrackedLocalOwned(const std::string& name) {
+  for (auto it = trackedLocals_.rbegin(); it != trackedLocals_.rend(); ++it) {
+    if (it->name == name) {
+      it->isEscaped = false;
+      return;
+    }
+  }
+}
+
+void Irgen::markTrackedLocalBorrowed(const std::string& name) {
+  escapeLocal(name);
 }
 
 void Irgen::emitClassFieldDestructors(const std::string& objPtr, const std::string& className) {

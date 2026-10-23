@@ -276,6 +276,13 @@ private:
   std::vector<TrackedLocal> trackedLocals_;
   void trackLocal(const std::string& name, const std::string& slot, const Type& type, StoragePolicy policy);
   void escapeLocal(const std::string& name);
+  // Ownership de `list<T>` local: `new list<T>()`/sem init é dono; qualquer
+  // outro init (campo, índice, chamada) é empréstimo e não pode ser liberado
+  // no fim do escopo. `list b = a;` transfere a posse de `a` para `b`.
+  bool isFreshListInitHir(const HirExpr* e) const;
+  bool trackedLocalOwned(const std::string& name) const;
+  void markTrackedLocalOwned(const std::string& name);
+  void markTrackedLocalBorrowed(const std::string& name);
   void emitScopeReleases(const std::string& excludeName = "");
   void emitClassFieldDestructors(const std::string& objPtr, const std::string& className);
   bool isPointerPolicy(StoragePolicy p) const {

@@ -456,10 +456,42 @@ void Codegen::genExpr(Expr* e) {
         };
         if (tl && sl && isRefPtr(tl) && isRefPtr(sl) &&
             tl->slot != sl->slot) {
+          bool srcOwned = tl->type.kind != Type::Kind::List ||
+                          listSlotOwned(sl->slot);
           genExpr(ex->value.get()); // rax = bloco da origem
           emitText("movq %rax, " + slotRef(tl->slot));
           releaseEscapeSlot(sl->slot);
+          // a fonte era dona e transferiu a posse para o destino
+          if (tl->type.kind == Type::Kind::List && srcOwned)
+            markListSlotOwned(tl->slot);
           break;
+        }
+      }
+      // Ownership de lista local no destino (caminho AST): RHS fresco volta a
+      // ser dono; RHS emprestado (campo/índice/chamada) deixa de ser, senão o
+      // epílogo liberaria o handle do campo. `b = a` já foi tratado acima.
+      if (ex->op == AssignOp::Plain && ex->target->kind == ExprKind::Ident) {
+        auto* tv = static_cast<IdentExpr*>(ex->target.get());
+        Local* tl = !tv->isProperty ? findLocal(tv->name) : nullptr;
+        if (tl && !tl->isGlobal && !tl->byRef && tl->slot >= 0 &&
+            tl->type.kind == Type::Kind::List) {
+          bool fresh = isFreshListInitAst(ex->value.get());
+          int srcSlot = -1;
+          if (ex->value->kind == ExprKind::Ident) {
+            auto* sv = static_cast<IdentExpr*>(ex->value.get());
+            Local* sl = findLocal(sv->name);
+            if (sl && !sl->isGlobal && !sl->byRef && sl->slot != tl->slot &&
+                listSlotOwned(sl->slot))
+              srcSlot = sl->slot;
+          }
+          if (srcSlot >= 0) {
+            releaseEscapeSlot(srcSlot);
+            markListSlotOwned(tl->slot);
+          } else if (fresh) {
+            markListSlotOwned(tl->slot);
+          } else {
+            markListSlotBorrowed(tl->slot);
+          }
         }
       }
       // destino atomic: escrita em um passo (xchg) ou += / -= via lock xadd
@@ -493,6 +525,24 @@ void Codegen::genExpr(Expr* e) {
         break;
       }
       if (ex->op == AssignOp::Plain) {
+        // Var local com representação por HANDLE (list/class/map): o slot
+        // guarda o ponteiro do objeto, não o valor inline. `genAddr` devolve
+        // o handle para list (e para policy pointer), então o store genérico
+        // `movq %rdx, (%rax)` escreveria DENTRO do objeto — numa list isso
+        // corrompe count/capacity, numa class o vptr.
+        if (ex->target->kind == ExprKind::Ident &&
+            !isFloatType(ex->exprType) && !isStructType(ex->exprType)) {
+          auto* tid = static_cast<IdentExpr*>(ex->target.get());
+          Local* tl = !tid->isProperty ? findLocal(tid->name) : nullptr;
+          if (tl && !tl->isGlobal && !tl->byRef && !isRegSlot(tl->slot) &&
+              (tl->type.kind == Type::Kind::List ||
+               tl->type.kind == Type::Kind::Class ||
+               tl->type.kind == Type::Kind::Map)) {
+            genExpr(ex->value.get());
+            emitText("movq %rax, " + slotRef(tl->slot));
+            break;
+          }
+        }
         if (isFloatType(ex->exprType)) {
           genExpr(ex->value.get());   // valor em xmm0 (sobrevive a genAddr)
           genAddr(ex->target.get());
