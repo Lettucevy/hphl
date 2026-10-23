@@ -1,0 +1,34 @@
+module meshoptimizer.MeshOptimizer;
+
+// ==== MeshOptimizer & Cluster LOD (Vulkan) ====
+//
+// Ponte FFI para meshopt.dll / libmeshopt.a (zeux/meshoptimizer + nvpro-samples/vk_lod_clusters).
+// Fornece geracao de meshlets (64..128 triangulos), calculo de cones de backface culling,
+// hierarquia DAG de clusters de LOD e simplificacao geometrica para Proxy BLAS / Impostores.
+
+// Declaracoes FFI C ABI (meshopt.dll):
+extern "meshopt" int    Hphl_Meshopt_BuildClusters(ptr verts, int isCompact20, int nv, ptr indices, int ni, int meshHandle, int<64> vbAddr, ptr clusterHost, int clusterStart, int clusterCap, int maxTrisPerCluster, double coneWeight);
+extern "meshopt" int    Hphl_Meshopt_BuildProxyIndices(ptr verts, int isCompact20, int nv, ptr srcIndices, int srcNi, ptr dstIndices, double targetRatio, double targetError, ptr outResultError);
+
+extern "meshopt" int<64> Hphl_Meshopt_BuildMeshletsBound(int<64> index_count, int<64> max_vertices, int<64> max_triangles);
+extern "meshopt" int<64> Hphl_Meshopt_BuildMeshlets(ptr meshlets, ptr meshlet_vertices, ptr meshlet_triangles, ptr indices, int<64> index_count, ptr vertex_positions, int<64> vertex_count, int<64> vertex_positions_stride, int<64> max_vertices, int<64> max_triangles, double cone_weight);
+extern "meshopt" void    Hphl_Meshopt_ComputeClusterBounds(ptr indices, int<64> index_count, ptr vertex_positions, int<64> vertex_count, int<64> vertex_positions_stride, ptr out_bounds8);
+extern "meshopt" double  Hphl_Meshopt_SimplifyScale(ptr vertex_positions, int<64> vertex_count, int<64> vertex_positions_stride);
+extern "meshopt" int<64> Hphl_Meshopt_Simplify(ptr destination, ptr indices, int<64> index_count, ptr vertex_positions, int<64> vertex_count, int<64> vertex_positions_stride, int<64> target_index_count, double target_error, int options, ptr out_result_error);
+extern "meshopt" int<64> Hphl_Meshopt_SimplifySloppy(ptr destination, ptr indices, int<64> index_count, ptr vertex_positions, int<64> vertex_count, int<64> vertex_positions_stride, int<64> target_index_count, double target_error, ptr out_result_error);
+
+// Classe utilitaria de alto nivel para operacoes de clusterizacao no Prokion
+public class MeshOptimizer {
+  // Constroi meshlets de 64..128 triangulos para uma malha e grava no clusterHost
+  public static int BuildMeshClusters(ptr verts, int isCompact20, int nv, ptr indices, int ni, int meshHandle, int<64> vbAddr, ptr clusterHost, int clusterStart, int clusterCap, int maxTris, double coneWeight) {
+    return Hphl_Meshopt_BuildClusters(verts, isCompact20, nv, indices, ni, meshHandle, vbAddr, clusterHost, clusterStart, clusterCap, maxTris, coneWeight);
+  }
+
+  // Gera indices simplificados para Proxy BLAS ou LOD distante
+  public static int BuildProxyIndices(ptr verts, int isCompact20, int nv, ptr srcIndices, int srcNi, ptr dstIndices, double targetRatio, double targetError) {
+    ptr tmpErr = mem_alloc(8);
+    int count = Hphl_Meshopt_BuildProxyIndices(verts, isCompact20, nv, srcIndices, srcNi, dstIndices, targetRatio, targetError, tmpErr);
+    mem_free(tmpErr);
+    return count;
+  }
+}
