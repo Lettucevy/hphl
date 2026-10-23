@@ -1162,11 +1162,36 @@ void Semantic::registerDeclarations() {
     if (!ci.derives.empty()) {
       for (auto& tr : ci.derives)
         if (tr != "Equatable" && tr != "Comparable" && tr != "Hashable" &&
-            tr != "Cloneable" && tr != "Sendable")
+            tr != "Cloneable" && tr != "Sendable" && tr != "Reflectable")
           error(ci.decl->line, "traço '" + tr + "' não existe para struct/class "
                                "(disponíveis: Equatable, Comparable, Hashable, "
-                               "Cloneable, Sendable)");
+                               "Cloneable, Sendable, Reflectable)");
       if (!ci.isTemplate) synthDerivedHelpers(ci, false);
+    }
+  }
+  // derive Reflectable (passe diferido): os métodos sintetizados NÃO passam
+  // por layoutClass, que é quem conta declarações por slot virtual. Sem essa
+  // contagem o codegen veria um único override no slot e emitiria chamada
+  // ESTÁTICA nas chamadas feitas pela referência do tipo base — o override
+  // derivado nunca rodaria. Diferido porque a síntese percorre o map de
+  // classes e a base pode ser analisada DEPOIS da derivada.
+  for (auto& [name, ci] : classes_) {
+    if (ci.decl->isStruct || ci.decl->isInterface || ci.isTemplate) continue;
+    bool refl = false;
+    for (auto& d : ci.derives)
+      if (d == "Reflectable") { refl = true; break; }
+    if (!refl) continue;
+    static const char* kReflSlots[][2] = {
+        {"VarNames", "0"}, {"VarKinds", "0"}, {"VarGet", "1"},
+        {"VarSet", "2"},   {"VarGetB", "1"},  {"VarSetB", "2"},
+        {"VarClassName", "0"}};
+    for (auto& s : kReflSlots) {
+      std::string key = std::string(s[0]) + "/" + s[1];
+      auto it = vslots_.find(key);
+      if (it == vslots_.end())
+        it = vslots_.emplace(key, (int)vslots_.size()).first;
+      // >= 2 é o limiar de slotOverridden (base + método derivado)
+      if (vslotDeclCount_[it->second] < 2) vslotDeclCount_[it->second] = 2;
     }
   }
   // passada separada: valida implementação das interfaces (todas as classes já
@@ -6180,16 +6205,25 @@ std::string mg = mangleClassName(templateCanon, args);
 
 // ---------------------------------------------------------------------------
 // v0.25.0: derive de traços em struct/class (Equatable/Comparable/Hashable/
-// Cloneable) — sintetiza funções livres equ_/cmp_/hash_/clone_<canon> e, para
-// classes não-genéricas, também os métodos Equals/CompareTo/Hash/Clone. As
-// instâncias de genéricos (toInstances=true) ganham apenas os helpers livres
-// (operadores ==, !=, <, <=, >, >= funcionam; métodos ficam para o M2+).
+// Cloneable/Reflectable) — sintetiza funções livres equ_/cmp_/hash_/clone_<canon>
+// e, para classes não-genéricas, também os métodos Equals/CompareTo/Hash/Clone.
+// Reflectable é exclusivo de class e sintetiza os 7 overrides de reflexão de
+// variáveis (ver o bloco mais abaixo). As instâncias de genéricos
+// (toInstances=true) ganham apenas os helpers livres (operadores ==, !=, <,
+// <=, >, >= funcionam; métodos ficam para o M2+).
 // ---------------------------------------------------------------------------
 void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
   const std::string canon = ci.isInstance ? mangleClassName(ci.decl->name, ci.typeArgs)
                                           : ci.decl->name;
+  // chave canônica REAL em classes_ ("mod.Classe"): os métodos sintetizados
+  // precisam dela em ownerClass para que `this.campo` resolva o layout (o
+  // `canon` acima é o nome simples usado nos helpers livres equ_/cmp_/...).
+  std::string ownerCanon = canon;
+  for (auto& [k, c] : classes_)
+    if (&c == &ci) { ownerCanon = k; break; }
   const int line = ci.decl->line;
   bool hasEqu = false, hasCmp = false, hasHash = false, hasClone = false;
+  bool hasReflectable = false;
   for (auto& tr : ci.derives) {
     if (tr == "Equatable") hasEqu = true;
     else if (tr == "Comparable") hasCmp = true;
@@ -6198,8 +6232,18 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
     // M11.3: marcador puro — não sintetiza nada, só habilita a capacidade
     // `sendable` (isSendableType/canais/constraints)
     else if (tr == "Sendable") {}
+    // v1.1: reflexão de variáveis (o contrato do tipo base `Script` do
+    // engine): sintetiza os 7 overrides VarNames/VarKinds/VarGet/VarSet/
+    // VarGetB/VarSetB/VarClassName. Só class — struct não tem métodos.
+    else if (tr == "Reflectable") hasReflectable = true;
     else error(line, "traço '" + tr + "' não existe para struct/class "
-                     "(disponíveis: Equatable, Comparable, Hashable, Cloneable)");
+                     "(disponíveis: Equatable, Comparable, Hashable, Cloneable, "
+                     "Sendable, Reflectable)");
+  }
+  if (hasReflectable && ci.decl->isStruct && !toInstances) {
+    error(line, "derive Reflectable só é válido em class (struct não tem "
+                "métodos de reflexão)");
+    hasReflectable = false; // não sintetiza em cima de um erro
   }
 
   // builders de AST para os corpos sintetizados
@@ -6223,6 +6267,10 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
     return call(ident(name), std::move(a)); };
   auto ilit = [](long long v) {
     auto e = std::make_unique<IntLitExpr>(); e->value = v; return e; };
+  auto flit = [](double v) {
+    auto e = std::make_unique<FloatLitExpr>(); e->value = v; return e; };
+  auto strlit = [](std::string s) {
+    auto e = std::make_unique<StringLitExpr>(); e->value = std::move(s); return e; };
   auto blit = [](bool v) {
     auto e = std::make_unique<BoolLitExpr>(); e->value = v; return e; };
   auto bin = [](BinOp op, std::unique_ptr<Expr> l, std::unique_ptr<Expr> r) {
@@ -6251,6 +6299,9 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
   auto mkParam = [canon, line](std::string n) {
     auto p = std::make_unique<Param>(); p->name = std::move(n);
     p->line = line; p->type = Type::makeClass(canon); return p; };
+  auto mkParamT = [line](std::string n, Type t) {
+    auto p = std::make_unique<Param>(); p->name = std::move(n);
+    p->line = line; p->type = std::move(t); return p; };
   auto mkFn = [&](std::string name, Type rt) {
     auto fn = std::make_unique<FunctionDecl>();
     fn->name = std::move(name);
@@ -6269,17 +6320,24 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
   auto regMethod = [&](std::unique_ptr<FunctionDecl> fn) {
     fn->isMethod = true;
     fn->isStatic = false;
-    fn->ownerClass = canon;
+    fn->ownerClass = ownerCanon;
     FunctionInfo fi; fi.decl = fn.get(); fi.moduleName = ci.decl->moduleName;
     functions_.push_back(fi);
     return fn.release(); };
 
   if (!toInstances) {
-    for (auto* m : ci.methods)
-      if (m->name == "Equals" || m->name == "CompareTo" || m->name == "Hash" ||
-          m->name == "Clone")
+    for (auto* m : ci.methods) {
+      bool clash = m->name == "Equals" || m->name == "CompareTo" ||
+                   m->name == "Hash" || m->name == "Clone";
+      if (hasReflectable && (m->name == "VarNames" || m->name == "VarKinds" ||
+                             m->name == "VarGet" || m->name == "VarSet" ||
+                             m->name == "VarGetB" || m->name == "VarSetB" ||
+                             m->name == "VarClassName"))
+        clash = true;
+      if (clash)
         error(m->line, "'" + ci.decl->name + "' já declara o método '" + m->name +
                        "', que conflita com os traços do derive");
+    }
   }
 
   auto checkFieldKinds = [&](const char* trait, Type ft, int fline,
@@ -6444,6 +6502,133 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
     fn->params.push_back(mkParam("a"));
     fn->body = block(std::move(body));
     ci.cloneFn = reg(std::move(fn));
+  }
+
+  // ---- Reflectable: reflexão de variáveis de script (contrato do tipo base
+  // `Script` do engine). Só campos DECLARADOS na própria classe e PÚBLICOS;
+  // kinds V1: 0 = double (64 bits), 1 = bool; outros tipos são omitidos.
+  // Nomes/kinds são listas PARALELAS — o índice é o mesmo nos quatro
+  // acessores. Só em classes não-genéricas: o método sintetizado é um
+  // override de verdade, então cada campo vira um `if (i == idx)`.
+  if (hasReflectable && !toInstances) {
+    std::vector<const VarDecl*> refl;
+    std::vector<int> reflKinds;
+    for (auto& f : ci.decl->fields) {
+      if (f->access != Access::Public) continue; // private = fora das listas
+      auto fit = ci.fields.find(f->name);
+      if (fit == ci.fields.end()) continue;
+      Type ft = fit->second.first;
+      if (ft.kind == Type::Kind::Float && ft.bits == 64) reflKinds.push_back(0);
+      else if (ft.kind == Type::Kind::Bool) reflKinds.push_back(1);
+      else continue; // tipo sem widget no inspector: omitido, não quebra
+      refl.push_back(f.get());
+    }
+
+    auto listNew = [](Type elem) {
+      auto vd = std::make_unique<VarDecl>();
+      vd->name = "v";
+      vd->hasType = true;
+      vd->type = Type::makeList(elem);
+      auto ne = std::make_unique<NewExpr>();
+      ne->className = "list";
+      ne->genericArgs.push_back(std::move(elem));
+      vd->init = std::move(ne);
+      auto svd = std::make_unique<StmtVarDecl>();
+      svd->decls.push_back(std::move(vd));
+      return svd; };
+
+    // VarNames() -> list<string>
+    {
+      std::vector<std::unique_ptr<Stmt>> body;
+      body.push_back(listNew(Type::makeString()));
+      for (auto* f : refl)
+        body.push_back(exst(call(memb(ident("v"), "Add"), evec1(strlit(f->name)))));
+      body.push_back(ret(ident("v")));
+      auto fn = mkFn("VarNames", Type::makeList(Type::makeString()));
+      fn->body = block(std::move(body));
+      ci.methods.push_back(regMethod(std::move(fn)));
+    }
+
+    // VarKinds() -> list<int> (0 = double, 1 = bool)
+    {
+      std::vector<std::unique_ptr<Stmt>> body;
+      body.push_back(listNew(Type::makeInt(64)));
+      for (int k : reflKinds)
+        body.push_back(exst(call(memb(ident("v"), "Add"), evec1(ilit(k)))));
+      body.push_back(ret(ident("v")));
+      auto fn = mkFn("VarKinds", Type::makeList(Type::makeInt(64)));
+      fn->body = block(std::move(body));
+      ci.methods.push_back(regMethod(std::move(fn)));
+    }
+
+    // VarGet(int i) -> double / VarSet(int i, double v)
+    {
+      std::vector<std::unique_ptr<Stmt>> getBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 0)
+          getBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(ret(memb(this_(), refl[idx]->name)))));
+      getBody.push_back(ret(flit(0.0)));
+      auto get = mkFn("VarGet", Type::makeFloat(64));
+      get->params.push_back(mkParamT("i", Type::makeInt(64)));
+      get->body = block(std::move(getBody));
+      ci.methods.push_back(regMethod(std::move(get)));
+
+      std::vector<std::unique_ptr<Stmt>> setBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 0) {
+          auto as = std::make_unique<AssignExpr>();
+          as->op = AssignOp::Plain;
+          as->target = memb(this_(), refl[idx]->name);
+          as->value = ident("v");
+          setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(exst(std::move(as)))));
+        }
+      auto set = mkFn("VarSet", Type::makeVoid());
+      set->hasReturnType = false;
+      set->params.push_back(mkParamT("i", Type::makeInt(64)));
+      set->params.push_back(mkParamT("v", Type::makeFloat(64)));
+      set->body = block(std::move(setBody));
+      ci.methods.push_back(regMethod(std::move(set)));
+    }
+
+    // VarGetB(int i) -> bool / VarSetB(int i, bool v)
+    {
+      std::vector<std::unique_ptr<Stmt>> getBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 1)
+          getBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(ret(memb(this_(), refl[idx]->name)))));
+      getBody.push_back(ret(blit(false)));
+      auto get = mkFn("VarGetB", Type::makeBool());
+      get->params.push_back(mkParamT("i", Type::makeInt(64)));
+      get->body = block(std::move(getBody));
+      ci.methods.push_back(regMethod(std::move(get)));
+
+      std::vector<std::unique_ptr<Stmt>> setBody;
+      for (size_t idx = 0; idx < refl.size(); idx++)
+        if (reflKinds[idx] == 1) {
+          auto as = std::make_unique<AssignExpr>();
+          as->op = AssignOp::Plain;
+          as->target = memb(this_(), refl[idx]->name);
+          as->value = ident("v");
+          setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
+                                svec1(exst(std::move(as)))));
+        }
+      auto set = mkFn("VarSetB", Type::makeVoid());
+      set->hasReturnType = false;
+      set->params.push_back(mkParamT("i", Type::makeInt(64)));
+      set->params.push_back(mkParamT("v", Type::makeBool()));
+      set->body = block(std::move(setBody));
+      ci.methods.push_back(regMethod(std::move(set)));
+    }
+
+    // VarClassName() -> string (nome simples, como o header do drawer espera)
+    {
+      auto fn = mkFn("VarClassName", Type::makeString());
+      fn->body = block(svec1(ret(strlit(ci.decl->name))));
+      ci.methods.push_back(regMethod(std::move(fn)));
+    }
   }
 
   // ---- métodos por convenção (só em classes não-genéricas)

@@ -497,6 +497,7 @@ static void gc_push_stack_words(void** lo, void** hi, gc_visit_fn visit, void* u
         p++;
     }
 }
+
 static int gc_conservative_stack_scan_enabled = -1;
 static int gc_conservative_stack_check(void) {
     if (gc_conservative_stack_scan_enabled < 0) {
@@ -1262,6 +1263,11 @@ void hphl_write_barrier_slow(void* old_obj, void* field_addr) {
     (void)field_addr;
     if (!old_obj) return;
     unsigned long long* hdr = (unsigned long long*)old_obj - 2;
+    /* So objetos OLD precisam do remembered set: young ja' e' varrido pelo
+     * minor GC. Chamadas de list/map grow podem passar container/array
+     * jovem; sem este filtro ele ficava no remembered set mesmo depois de
+     * liberado (header obsoleto) e o mark seguinte lia memoria morta. */
+    if (!(hdr[1] & (1ULL << 32))) return;
     if (hdr[1] & HPHL_HDR_CARD_BIT) return;
     hdr[1] |= HPHL_HDR_CARD_BIT;
     if (!gc_remembered) { gc_remembered = (void**)malloc(GC_REM_INIT*sizeof(void*)); gc_rem_cap=GC_REM_INIT; }

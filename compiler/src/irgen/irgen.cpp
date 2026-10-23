@@ -275,6 +275,56 @@ inline std::string llvmInstrOperand(const std::string& value, const std::string&
 }
 
 // true se a expressão HIR produz i1 (comparações, !, and/or mistos)
+static bool exprProducesI1(const HirExpr* e);
+
+// Coerce um argumento booleano para o tipo do parametro.
+//
+// O HPHL guarda bool em 1 byte (i8 no LLVM), mas uma COMPARACAO produz i1.
+// Passar i1 direto para um parametro i8 quebra o LLVM: "'%t' defined with
+// type 'i1' but expected 'i8'". O x64 nao sentia (o bool ocupava um byte);
+// o llvm sim.
+//
+// Este helper e o LUGAR UNICO da coercia. Antes ele existia so no caminho
+// de chamada comum, e o caminho do CONSTRUTOR (genHirNew) ficava de fora:
+// `new Light(..., false)` e `new PostProcessVolume(x == 1)` quebravam so
+// no backend llvm, com o x64 passando limpinho.
+std::string Irgen::coerceBoolArg(const std::string& arg, const HirExpr* argExpr,
+                                 const Type& paramType) {
+  if (!argExpr) return arg;
+  bool argIsI1 = exprProducesI1(argExpr);
+  if (!argIsI1 && argExpr->type.kind != Type::Kind::Bool) return arg;
+
+  std::string srcTy = argIsI1 ? "i1" : "i8";
+  std::string target = llvmType(paramType);
+  if (target != "i1" && target != "i8" && target != "i16" &&
+      target != "i32" && target != "i64") {
+    target = "i8";
+  }
+  if (srcTy == target) return arg;
+
+  // zext ALARGA, trunc ESTREITA. Um trunc para um tipo maior e IR invalido
+  // ("invalid cast opcode for cast from 'i8' to 'i64'").
+  auto widthOf = [](const std::string& ty) -> int {
+    if (ty == "i1") return 1;
+    if (ty == "i8") return 8;
+    if (ty == "i16") return 16;
+    if (ty == "i32") return 32;
+    if (ty == "i64") return 64;
+    return 0;
+  };
+  int sw = widthOf(srcTy);
+  int tw = widthOf(target);
+  if (sw == 0 || tw == 0) return arg;
+
+  std::string ext = newTemp();
+  if (tw > sw) {
+    out_ << "  " << ext << " = zext " << srcTy << " " << arg << " to " << target << "\n";
+  } else {
+    out_ << "  " << ext << " = trunc " << srcTy << " " << arg << " to " << target << "\n";
+  }
+  return ext;
+}
+
 static bool exprProducesI1(const HirExpr* e) {
   if (!e) return false;
   if (e->kind == HirExprKind::Unary)
@@ -419,6 +469,7 @@ std::string Irgen::generate() {
   out_ << "declare i32 @hphl_set_class_desc(i32, i32, ptr)\n";
   // M33/v2 Fase 2: roots transientes (batch por enderecos)
   out_ << "declare void @hphl_gc_register_addrs(ptr, i32)\n";
+  out_ << "declare void @hphl_gc_add_roots_batch(ptr, i32)\n";
   out_ << "declare void @hphl_gc_pop_roots(i32)\n";
   out_ << "declare void @hphl_gc_push_root1(ptr)\n";
   out_ << "declare void @hphl_gc_push_root2(ptr, ptr)\n";
@@ -635,6 +686,10 @@ std::string Irgen::generate() {
       out_ << gname << " = global " << llvmType(g->type) << " " << initVal << "\n";
     }
   }
+
+  // M34: registra os slots dos globais ANTES de qualquer inicializador de
+  // runtime (new list/class/string) que possa disparar GC.
+  emitGlobalRoots();
 
   // classes: tipos opacos (sempre usadas como ponteiro)
   for (const auto& [canon, ci] : sem_.classes()) {
@@ -1245,6 +1300,12 @@ void Irgen::genFunction(const HirFunction& hf) {
   // Registra o global de linha de erro UMA vez, no entry point, para que o
   // runtime consiga anexar "arquivo:linha" às mensagens de erro.
   headBuf << "  call void @hphl_err_register(ptr @.hphl_err_file, ptr @.hphl_err_line)\n";
+  // M34: roots permanentes dos globais, antes de args/init/TLS (qualquer um
+  // deles pode alocar e disparar GC).
+  if (isEntry && globalRootCount_ > 0) {
+    headBuf << "  call void @hphl_gc_add_roots_batch(ptr @.LgcGlobalRoots, i32 "
+            << globalRootCount_ << ")\n";
+  }
   if (entryTakesArgs) {
     headBuf << "  call void @hphl_init_args(i32 %.argc, ptr %.argv)\n";
   }
@@ -4312,25 +4373,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         } else {
           arg = genHirExpr(c->args[i].get());
-          if (exprProducesI1(c->args[i].get()) ||
-              c->args[i]->type.kind == Type::Kind::Bool) {
-            // M??: bool (i1 de comparacao ou i8 guardado) passado direto p/
-            // param int (i64): estende para a largura do param. Antes ia
-            // i1->i8 fixo e a call quebrava no LLVM ("defined with type
-            // 'i8' but expected 'i64'") — ex.: Check(l, X[k]==v, got).
-            std::string srcTy = exprProducesI1(c->args[i].get()) ? "i1" : "i8";
-            std::string target = "i8";
-            if (c->resolved && p < c->resolved->params.size()) {
-              std::string pty = llvmType(c->resolved->params[p]->type);
-              if (pty == "i64" || pty == "i32" || pty == "i16") target = pty;
-            }
-            if (srcTy != target) {
-              std::string ext = newTemp();
-              out_ << "  " << ext << " = zext " << srcTy << " " << arg
-                   << " to " << target << "\n";
-              arg = ext;
-            }
-          }
+          // Coercao do bool para o tipo do parametro: uma comparacao (i1)
+          // passada para um parametro bool (i8) quebra o LLVM. Ver
+          // `coerceBoolArg`.
+          arg = this->coerceBoolArg(arg, c->args[i].get(),
+                                    c->resolved->params[p]->type);
           // struct por valor: cópia independente na callee se não for bloco fresco
           if (c->resolved && p < c->resolved->params.size() &&
               isStructType(c->resolved->params[p]->type) &&
@@ -5730,10 +5777,14 @@ std::string Irgen::genHirNew(const HirNew* n) {
             !isFreshAlloc(n->args[i].get())) {
           arg = genStructStackCopy(n->ctor->params[i]->type, arg);
         }
-        // FFI v2 fix: arg int p/ param float do ctor — converte
+        // FFI v2 fix: arg int p/ param float do ctor - converte
         if (n->ctor->params[i]->type.kind == Type::Kind::Float &&
             n->args[i]->type.kind != Type::Kind::Float)
           arg = convertForStore(arg, n->args[i]->type, argType);
+        // Coercao do bool (a comparacao produz i1, o parametro bool e i8).
+        // Sem isto, `new Foo(x == 1)` e `new Foo(false)` quebravam no LLVM.
+        arg = this->coerceBoolArg(arg, n->args[i].get(),
+                                  n->ctor->params[i]->type);
       } else {
         argType = llvmType(n->args[i]->type);
       }
@@ -5747,7 +5798,10 @@ std::string Irgen::genHirNew(const HirNew* n) {
 // M33/v2 Fase 1 (LLVM+GC) — espelho de Codegen::isGcPointer/emitClassDesc:
 // mesma classificacao, mesma ordem, mesmas regras de skip → mesmos classIds.
 bool Irgen::isGcPointerField(const Type& t) {
-  if (isStructType(t)) return false;
+  /* Struct agora e' alocado no heap rastreado por hphl_struct_copy
+   * (SCAN_ALL, ver core.c). Um campo/variavel struct guarda um ponteiro GC:
+   * precisa entrar na bitmap/roots exatamente como Class. Antes era
+   * excluido e o GC liberava o bloco enquanto ainda referenciado. */
   switch (t.kind) {
     case Type::Kind::String:
     case Type::Kind::Class:
@@ -5764,6 +5818,80 @@ bool Irgen::isGcPointerField(const Type& t) {
       return true;
     default: return false;
   }
+}
+
+// M34: mesma classificacao do x64 (Codegen::typeMayHoldRef). Struct e
+// representado como Type::Kind::Class neste compilador.
+bool Irgen::typeMayHoldRef(const Type& t, int depth) const {
+  if (depth > 8) return true;
+  switch (t.kind) {
+    case Type::Kind::String:
+    case Type::Kind::Class:
+    case Type::Kind::List:
+    case Type::Kind::Map:
+    case Type::Kind::Channel:
+    case Type::Kind::Task:
+    case Type::Kind::Func:
+      return true;
+    case Type::Kind::Array:
+      return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+    case Type::Kind::Tuple:
+      for (const auto& el : t.tupleElems)
+        if (typeMayHoldRef(el, depth + 1)) return true;
+      return false;
+    case Type::Kind::Option:
+    case Type::Kind::Result:
+      return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+    default:
+      return false;
+  }
+}
+
+// M34: tabela de roots permanentes + uma unica chamada no prologue do Main.
+// Espelha o x64 emitGlobalRefRoots. Sem isto, um global `list<string>`
+// (gWindowDroppedPaths) podia ser coletado e o acesso seguinte lia lixo.
+void Irgen::emitGlobalRoots() {
+  struct RootSpan { std::string label; long long total = 0; long long count = 0; };
+  std::vector<RootSpan> spans;
+  long long totalSlots = 0;
+  for (auto* g : sem_.globals()) {
+    if (g->storage == StoragePolicy::ThreadLocal) continue;
+    if (!typeMayHoldRef(g->type)) continue;
+    RootSpan sp;
+    sp.label = "@.Lg_" + g->name;
+    if (g->type.kind == Type::Kind::Array && g->type.elem) {
+      long long bytes = globalSizeBytes(g->type);
+      sp.total = bytes;
+      sp.count = bytes / 8; // um slot (ponteiro) por elemento
+      if (sp.count <= 0) sp.count = 1;
+    } else {
+      sp.count = 1;
+    }
+    spans.push_back(sp);
+    totalSlots += sp.count;
+  }
+  if (totalSlots <= 0) { globalRootCount_ = 0; return; }
+  // Limite de sanidade: nao materializar uma tabela gigante para um array
+  // enorme de tipos que nao sao ponteiro (typeMayHoldRef ja filtra a maioria).
+  if (totalSlots > 1000000) totalSlots = 1000000;
+
+  out_ << "@.LgcGlobalRoots = internal global [" << totalSlots << " x ptr] [";
+  bool first = true;
+  long long emitted = 0;
+  for (const auto& sp : spans) {
+    for (long long i = 0; i < sp.count && emitted < totalSlots; i++, emitted++) {
+      if (!first) out_ << ", ";
+      first = false;
+      if (sp.total > 0) {
+        out_ << "ptr getelementptr inbounds ([" << sp.total << " x i8], ptr "
+             << sp.label << ", i64 0, i64 " << (i * 8) << ")";
+      } else {
+        out_ << "ptr " << sp.label;
+      }
+    }
+  }
+  out_ << "], align 8\n";
+  globalRootCount_ = (int)totalSlots;
 }
 
 void Irgen::ensureClassDescs() {

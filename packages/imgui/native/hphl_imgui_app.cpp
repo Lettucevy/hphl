@@ -2,6 +2,7 @@
 #include <d3d11.h>
 #include <vulkan/vulkan.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <shlobj.h>
 #include <psapi.h>
@@ -303,19 +304,41 @@ static int ImGui_ImplWin32_CreateVkSurface(ImGuiViewport* viewport, ImU64 vk_ins
     return (int)vkCreateWin32SurfaceKHR((VkInstance)vk_instance, &createInfo, (VkAllocationCallbacks*)vk_allocator, (VkSurfaceKHR*)out_vk_surface);
 }
 
+static bool Hphl_HasDeviceExtension(VkPhysicalDevice phys, const char* name) {
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(phys, nullptr, &count, nullptr) != VK_SUCCESS || count == 0)
+        return false;
+    VkExtensionProperties* props = (VkExtensionProperties*)malloc(sizeof(VkExtensionProperties) * count);
+    if (!props) return false;
+    bool found = false;
+    if (vkEnumerateDeviceExtensionProperties(phys, nullptr, &count, props) == VK_SUCCESS) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (strcmp(props[i].extensionName, name) == 0) { found = true; break; }
+        }
+    }
+    free(props);
+    return found;
+}
+
 __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     g_hWnd = (HWND)hwnd;
     if (!g_hWnd) return false;
     g_bShouldClose = false;
 
-    // 1. Instance
+    // 1. Instance. O renderer do viewport usa BDA, descriptor indexing e
+    // ray query; a API 1.3 deixa BDA/sync2/dynamic rendering no core. O
+    // device do ImGui e o MESMO do viewport, entao ele precisa das features
+    // (shaderInt64 incluso: o clusterlight.comp usa buffer_reference/Int64).
+    uint32_t loaderVer = VK_API_VERSION_1_2;
+    vkEnumerateInstanceVersion(&loaderVer);
+    uint32_t apiVer = loaderVer >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : loaderVer;
     VkApplicationInfo appInfo = {};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     appInfo.pApplicationName = "HP-HL Vulkan ImGui";
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.pEngineName = "HP-HL";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    appInfo.apiVersion = VK_API_VERSION_1_2;
+    appInfo.apiVersion = apiVer;
 
     const char* instance_extensions[] = {
         "VK_KHR_surface",
@@ -365,7 +388,99 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     }
 
     // 4. Logical Device
-    const char* device_extensions[] = { "VK_KHR_swapchain" };
+    //
+    // O viewport do editor roda no MESMO device deste backend. Por isso o
+    // device precisa das features que o HybridRenderer usa: BDA (e o
+    // shaderInt64 que o buffer_reference/PhysicalStorageBuffer64 declara),
+    // descriptor indexing/UAB, scalar layout, sync2, dynamic rendering,
+    // drawIndirectCount e ray query + acceleration structure. Antes, o device
+    // era criado "seco" (so swapchain) e o HybridVK, ao empresta-lo, desligava
+    // ray query/AS — o viewport nao era 1:1 com o Player.
+    VkPhysicalDeviceProperties phys_props = {};
+    vkGetPhysicalDeviceProperties(g_VkPhysicalDevice, &phys_props);
+    bool api13 = phys_props.apiVersion >= VK_API_VERSION_1_3;
+
+    bool hasAS = Hphl_HasDeviceExtension(g_VkPhysicalDevice, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    bool hasRQ = hasAS && Hphl_HasDeviceExtension(g_VkPhysicalDevice, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    bool hasDef = hasAS && Hphl_HasDeviceExtension(g_VkPhysicalDevice, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    bool hasBudget = Hphl_HasDeviceExtension(g_VkPhysicalDevice, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    bool hasNgx = Hphl_HasDeviceExtension(g_VkPhysicalDevice, "VK_NVX_binary_import");
+    bool hasNgxView = hasNgx && Hphl_HasDeviceExtension(g_VkPhysicalDevice, "VK_NVX_image_view_handle");
+
+    const char* device_extensions[8];
+    uint32_t dev_ext_count = 0;
+    device_extensions[dev_ext_count++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (hasAS) device_extensions[dev_ext_count++] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
+    if (hasDef) device_extensions[dev_ext_count++] = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+    if (hasRQ) device_extensions[dev_ext_count++] = VK_KHR_RAY_QUERY_EXTENSION_NAME;
+    if (hasBudget) device_extensions[dev_ext_count++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    if (hasNgx) device_extensions[dev_ext_count++] = "VK_NVX_binary_import";
+    if (hasNgxView) device_extensions[dev_ext_count++] = "VK_NVX_image_view_handle";
+
+    // Pergunta ao driver o que ele suporta e liga so' o que existe. As
+    // features que o motor consulta (HybridVK) tem que estar habilitadas no
+    // DEVICE, nao so' no physical device.
+    VkPhysicalDeviceVulkan12Features sup12 = {};
+    sup12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceVulkan13Features sup13 = {};
+    sup13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR supAS = {};
+    supAS.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    VkPhysicalDeviceRayQueryFeaturesKHR supRQ = {};
+    supRQ.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    VkPhysicalDeviceFeatures2 sup = {};
+    sup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    sup.pNext = &sup12;
+    if (api13) sup12.pNext = &sup13;
+    if (hasAS) {
+        if (api13) sup13.pNext = &supAS; else sup12.pNext = &supAS;
+        if (hasRQ) supAS.pNext = &supRQ;
+    }
+    vkGetPhysicalDeviceFeatures2(g_VkPhysicalDevice, &sup);
+
+    VkPhysicalDeviceFeatures fCore = {};
+    fCore.samplerAnisotropy = sup.features.samplerAnisotropy;
+    fCore.shaderInt64 = sup.features.shaderInt64;
+    fCore.drawIndirectFirstInstance = sup.features.drawIndirectFirstInstance;
+
+    VkPhysicalDeviceVulkan12Features f12 = {};
+    f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    f12.drawIndirectCount = sup12.drawIndirectCount;
+    f12.shaderFloat16 = sup12.shaderFloat16;
+    f12.descriptorIndexing = sup12.descriptorIndexing;
+    f12.runtimeDescriptorArray = sup12.runtimeDescriptorArray;
+    f12.scalarBlockLayout = sup12.scalarBlockLayout;
+    f12.bufferDeviceAddress = sup12.bufferDeviceAddress;
+    f12.descriptorBindingSampledImageUpdateAfterBind = sup12.descriptorBindingSampledImageUpdateAfterBind;
+    f12.descriptorBindingStorageImageUpdateAfterBind = sup12.descriptorBindingStorageImageUpdateAfterBind;
+    f12.descriptorBindingStorageBufferUpdateAfterBind = sup12.descriptorBindingStorageBufferUpdateAfterBind;
+    f12.descriptorBindingUpdateUnusedWhilePending = sup12.descriptorBindingUpdateUnusedWhilePending;
+    f12.descriptorBindingPartiallyBound = sup12.descriptorBindingPartiallyBound;
+    f12.descriptorBindingVariableDescriptorCount = sup12.descriptorBindingVariableDescriptorCount;
+
+    VkPhysicalDeviceVulkan13Features f13 = {};
+    f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    f13.synchronization2 = sup13.synchronization2;
+    f13.dynamicRendering = sup13.dynamicRendering;
+
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR fAS = {};
+    fAS.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    fAS.accelerationStructure = (hasAS && supAS.accelerationStructure) ? VK_TRUE : VK_FALSE;
+
+    VkPhysicalDeviceRayQueryFeaturesKHR fRQ = {};
+    fRQ.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    fRQ.rayQuery = (hasRQ && supRQ.rayQuery) ? VK_TRUE : VK_FALSE;
+
+    VkPhysicalDeviceFeatures2 feats = {};
+    feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    feats.features = fCore;
+    feats.pNext = &f12;
+    if (api13) f12.pNext = &f13;
+    if (hasAS) {
+        if (api13) f13.pNext = &fAS; else f12.pNext = &fAS;
+        if (hasRQ) fAS.pNext = &fRQ;
+    }
+
     float queue_priority[] = { 1.0f };
     VkDeviceQueueCreateInfo queue_info = {};
     queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -377,8 +492,9 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     dev_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dev_info.queueCreateInfoCount = 1;
     dev_info.pQueueCreateInfos = &queue_info;
-    dev_info.enabledExtensionCount = 1;
+    dev_info.enabledExtensionCount = dev_ext_count;
     dev_info.ppEnabledExtensionNames = device_extensions;
+    dev_info.pNext = &feats;
 
     err = vkCreateDevice(g_VkPhysicalDevice, &dev_info, g_VkAllocator, &g_VkDevice);
     if (err != VK_SUCCESS) {
@@ -778,6 +894,18 @@ __declspec(dllexport) void Hphl_igSetNextWindowSize(double sizeX, double sizeY, 
     ImGui::SetNextWindowSize(ImVec2((float)sizeX, (float)sizeY), cond);
 }
 
+__declspec(dllexport) void Hphl_igSetNextItemWidth(double item_width) {
+    ImGui::SetNextItemWidth((float)item_width);
+}
+
+__declspec(dllexport) void Hphl_igPushItemWidth(double item_width) {
+    ImGui::PushItemWidth((float)item_width);
+}
+
+__declspec(dllexport) void Hphl_igPopItemWidth() {
+    ImGui::PopItemWidth();
+}
+
 static bool g_ResetDockLayoutNeeded = false;
 
 __declspec(dllexport) void Hphl_igResetDockLayout() {
@@ -1085,6 +1213,33 @@ __declspec(dllexport) void Hphl_igSetCursorPosX(double x) {
 __declspec(dllexport) void Hphl_igSetCursorPosY(double y) {
     ImGui::SetCursorPosY((float)y);
 }
+
+__declspec(dllexport) double Hphl_igGetCursorPosX() {
+    return (double)ImGui::GetCursorPosX();
+}
+
+__declspec(dllexport) double Hphl_igGetCursorPosY() {
+    return (double)ImGui::GetCursorPosY();
+}
+
+__declspec(dllexport) bool Hphl_igGetKeyCtrl() {
+    return ImGui::GetIO().KeyCtrl || ((GetKeyState(VK_CONTROL) & 0x8000) != 0);
+}
+
+__declspec(dllexport) bool Hphl_igGetKeyShift() {
+    return ImGui::GetIO().KeyShift || ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
+}
+
+__declspec(dllexport) bool Hphl_igGetKeyAlt() {
+    return ImGui::GetIO().KeyAlt || ((GetKeyState(VK_MENU) & 0x8000) != 0);
+}
+
+__declspec(dllexport) double Hphl_igCalcTextSizeX(const char* text) {
+    if (!text || text[0] == '\0') return 0.0;
+    ImVec2 sz = ImGui::CalcTextSize(text);
+    return (double)sz.x;
+}
+
 
 __declspec(dllexport) const char* Hphl_RiIcon(const char* name) {
     if (!name) return "";

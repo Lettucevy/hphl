@@ -448,7 +448,7 @@ void Codegen::genExpr(Expr* e) {
         Local* tl = findLocal(tgtId->name);
         Local* sl = findLocal(srcId->name);
         auto isRefPtr = [this](const Local* l) {
-          return l && isPointerPolicy(l->policy) &&
+          return l && !l->isGlobal && l->slot >= 0 && isPointerPolicy(l->policy) &&
                  (l->type.kind == Type::Kind::Class ||
                   l->type.kind == Type::Kind::List ||
                   l->type.kind == Type::Kind::Map ||

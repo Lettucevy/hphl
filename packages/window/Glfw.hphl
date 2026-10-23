@@ -91,6 +91,7 @@ extern "glfw3" ptr glfwSetMouseButtonCallback(ptr window, ptr cb);
 extern "glfw3" ptr glfwSetFramebufferSizeCallback(ptr window, ptr cb);
 extern "glfw3" ptr glfwSetWindowSizeCallback(ptr window, ptr cb);
 extern "glfw3" ptr glfwSetWindowFocusCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetDropCallback(ptr window, ptr cb);
 
 // --- Vulkan --------------------------------------------------------------
 // Retorna a lista de extensões que a surface do GLFW exige do instance.

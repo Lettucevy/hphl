@@ -274,6 +274,35 @@ class Gato : Animal, IComparable, ISerializable {
 }
 ```
 
+#### Derived traits
+
+`derive Trait1, Trait2` (also `derive(Trait1, Trait2)`) before a class or struct
+asks the compiler to synthesize the members of the trait:
+
+| Trait | Synthesized |
+| --- | --- |
+| `Equatable` | `Equals(other)` + field-wise `==`/`!=` |
+| `Comparable` | `CompareTo(other)` + `<`, `<=`, `>`, `>=` |
+| `Hashable` | `Hash()` |
+| `Cloneable` | `Clone()` (shallow copy) |
+| `Sendable` | marker only (types allowed through channels) |
+| `Reflectable` | `VarNames()`, `VarKinds()`, `VarGet/VarSet`, `VarGetB/VarSetB`, `VarClassName()` |
+
+```hp-hl
+derive Equatable, Comparable, Hashable, Cloneable
+class Jogador {
+    public int Vida;
+    public string Nome;
+}
+```
+
+`Reflectable` is for classes only (a struct has no methods) and reflects the
+public fields declared in the class itself: `double` becomes kind `0`
+(`VarGet`/`VarSet`) and `bool` becomes kind `1` (`VarGetB`/`VarSetB`). Other
+types and `private` fields are omitted, not an error. The generated methods
+override the same signatures on a base class, so a base reference dispatches to
+the derived implementation.
+
 ### Interfaces
 
 ```hp-hl

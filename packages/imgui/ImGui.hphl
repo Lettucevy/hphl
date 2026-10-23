@@ -48,6 +48,9 @@ extern "cimgui" bool Hphl_igSelectable(string label, bool selected);
 extern "cimgui" bool Hphl_igCollapsingHeader(string label, int flags);
 extern "cimgui" void Hphl_igSetNextWindowPos(double posX, double posY, int cond);
 extern "cimgui" void Hphl_igSetNextWindowSize(double sizeX, double sizeY, int cond);
+extern "cimgui" void Hphl_igSetNextItemWidth(double item_width);
+extern "cimgui" void Hphl_igPushItemWidth(double item_width);
+extern "cimgui" void Hphl_igPopItemWidth();
 extern "cimgui" void Hphl_igDockSpaceOverViewport();
 extern "cimgui" void Hphl_igDockSpaceWithDefaultLayout(string dockspace_name);
 extern "cimgui" void Hphl_igResetDockLayout();
@@ -145,7 +148,10 @@ extern "cimgui" bool Hphl_igIsItemClicked(int mouse_button);
 extern "cimgui" bool Hphl_igIsKeyPressed(int key, bool repeat);
 extern "cimgui" void Hphl_igSetTooltip(string text);
 extern "cimgui" bool Hphl_igRadioButton(string label, bool active);
+extern "cimgui" bool igBeginPopup(string str_id, int flags);
 extern "cimgui" bool Hphl_igBeginPopupContextItem(string str_id, int popup_flags);
+extern "cimgui" bool igBeginPopupContextWindow(string str_id, int popup_flags);
+extern "cimgui" bool igBeginPopupContextVoid(string str_id, int popup_flags);
 extern "cimgui" bool Hphl_igIsMouseDoubleClicked(int button);
 extern "cimgui" void Hphl_igDummy(double width, double height);
 extern "cimgui" string Hphl_RiIcon(string name);
@@ -416,6 +422,18 @@ public void ImGuiSetNextWindowSize(double w, double h) {
   Hphl_igSetNextWindowSize(w, h, 0);
 }
 
+public void ImGuiSetNextItemWidth(double width) {
+  Hphl_igSetNextItemWidth(width);
+}
+
+public void ImGuiPushItemWidth(double width) {
+  Hphl_igPushItemWidth(width);
+}
+
+public void ImGuiPopItemWidth() {
+  Hphl_igPopItemWidth();
+}
+
 public void ImGuiDockSpaceOverViewport() {
   Hphl_igDockSpaceOverViewport();
 }
@@ -463,6 +481,8 @@ public double ImGuiGetContentRegionAvailX() {
 // o ImGuiContext* como primeiro argumento da função.
 extern "cimgui" void Hphl_igSetCursorPosX(double x);
 extern "cimgui" void Hphl_igSetCursorPosY(double y);
+extern "cimgui" double Hphl_igGetCursorPosX();
+extern "cimgui" double Hphl_igGetCursorPosY();
 
 public void ImGuiSetCursorPosX(double x) {
   Hphl_igSetCursorPosX(x);
@@ -470,6 +490,35 @@ public void ImGuiSetCursorPosX(double x) {
 
 public void ImGuiSetCursorPosY(double y) {
   Hphl_igSetCursorPosY(y);
+}
+
+public double ImGuiGetCursorPosX() {
+  return Hphl_igGetCursorPosX();
+}
+
+public double ImGuiGetCursorPosY() {
+  return Hphl_igGetCursorPosY();
+}
+
+extern "cimgui" bool Hphl_igGetKeyCtrl();
+extern "cimgui" bool Hphl_igGetKeyShift();
+extern "cimgui" bool Hphl_igGetKeyAlt();
+extern "cimgui" double Hphl_igCalcTextSizeX(string text);
+
+public bool ImGuiGetKeyCtrl() {
+  return Hphl_igGetKeyCtrl();
+}
+
+public bool ImGuiGetKeyShift() {
+  return Hphl_igGetKeyShift();
+}
+
+public bool ImGuiGetKeyAlt() {
+  return Hphl_igGetKeyAlt();
+}
+
+public double ImGuiCalcTextSizeX(string text) {
+  return Hphl_igCalcTextSizeX(text);
 }
 
 public double ImGuiGetContentRegionAvailY() {
@@ -520,6 +569,10 @@ public void ImGuiOpenPopup(string str_id) {
   Hphl_igOpenPopup(str_id, 0);
 }
 
+public bool ImGuiBeginPopup(string str_id) {
+  return igBeginPopup(str_id, 0);
+}
+
 public bool ImGuiBeginPopupModal(string name) {
   return Hphl_igBeginPopupModal(name, 0);
 }
@@ -558,6 +611,14 @@ public bool ImGuiRadioButton(string label, bool active) {
 
 public bool ImGuiBeginPopupContextItem(string str_id) {
   return Hphl_igBeginPopupContextItem(str_id, 1); // 1 = ImGuiPopupFlags_MouseButtonRight
+}
+
+public bool ImGuiBeginPopupContextWindow(string str_id) {
+  return igBeginPopupContextWindow(str_id, 256); // 256 = ImGuiPopupFlags_NoOpenOverItems (1 << 8)
+}
+
+public bool ImGuiBeginPopupContextVoid(string str_id) {
+  return igBeginPopupContextVoid(str_id, 1);
 }
 
 public bool ImGuiIsMouseDoubleClicked(int button) {

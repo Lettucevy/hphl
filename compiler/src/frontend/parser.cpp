@@ -763,6 +763,16 @@ std::unique_ptr<FunctionDecl> Parser::parseFunctionDecl(
     if (!match(TokenType::Comma)) break;
   }
   expect(TokenType::RParen, "')' após parâmetros");
+  if (fn->isConstructor && match(TokenType::Colon)) {
+    if (match(TokenType::KwBase)) {
+      expect(TokenType::LParen, "'(' após 'base'");
+      while (!check(TokenType::RParen) && !check(TokenType::EndOfFile)) {
+        parseExpression();
+        if (!match(TokenType::Comma)) break;
+      }
+      expect(TokenType::RParen, "')' após argumentos de 'base'");
+    }
+  }
   // `where T : class, NomeClasse` — constraints após a assinatura
   while (match(TokenType::KwWhere)) parseWhereClause(fn->typeParams);
   // A4: contratos — `require cond` / `ensure cond` (identificadores
@@ -794,20 +804,18 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
                                                 bool allowBodyless) {
   ParsedAttributes attrs = parseAttributes();
   Access a = access;
-  if (check(TokenType::KwPublic)) { pos_++; }
-  else if (check(TokenType::KwPrivate)) { a = Access::Private; pos_++; }
-  else if (check(TokenType::KwProtected)) { a = Access::Protected; pos_++; }
-  else if (check(TokenType::KwInternal)) { a = Access::Internal; pos_++; }
-  if (!attrs.hasAny()) {
-    ParsedAttributes a2 = parseAttributes();
-    if (a2.hasAny()) attrs = a2;
-  }
-
   bool isStatic = false, isInline = false;
-  while (check(TokenType::KwStatic) || check(TokenType::KwInline)) {
-    if (check(TokenType::KwStatic)) isStatic = true;
-    else isInline = true;
-    pos_++;
+  while (check(TokenType::KwPublic) || check(TokenType::KwPrivate) ||
+         check(TokenType::KwProtected) || check(TokenType::KwInternal) ||
+         check(TokenType::KwStatic) || check(TokenType::KwInline) ||
+         (atIdent() && (current().text == "override" || current().text == "virtual"))) {
+    if (check(TokenType::KwPublic)) { a = Access::Public; pos_++; }
+    else if (check(TokenType::KwPrivate)) { a = Access::Private; pos_++; }
+    else if (check(TokenType::KwProtected)) { a = Access::Protected; pos_++; }
+    else if (check(TokenType::KwInternal)) { a = Access::Internal; pos_++; }
+    else if (check(TokenType::KwStatic)) { isStatic = true; pos_++; }
+    else if (check(TokenType::KwInline)) { isInline = true; pos_++; }
+    else if (atIdent() && (current().text == "override" || current().text == "virtual")) { pos_++; }
   }
   if (!attrs.hasAny()) {
     ParsedAttributes a2 = parseAttributes();

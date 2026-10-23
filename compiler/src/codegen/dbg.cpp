@@ -581,8 +581,12 @@ std::string Codegen::peepholeX64(const std::string &text) {
           if (p.hasB && isMem(p.b) && p.b == "(" + reg + ")" &&
               (p.mnem == "movq" || p.mnem == "movsd" || p.mnem == "movl" ||
                p.mnem == "movss")) {
+            // Dobra o store no endereco fixo, mas NAO apaga o leaq: o
+            // registrador pode continuar vivo depois (ex.: `leaq bloco,
+            // %rax` seguido de store do vptr e `movq %rax, slot`). A regra
+            // antiga dropava o leaq sem checar liveness e deixava %rax com
+            // o valor anterior — `new Struct` virava NULL no x64.
             lines[j] = "  " + p.mnem + " " + p.a + ", " + mem;
-            drop[i] = true;
           }
           break;
         }

@@ -245,6 +245,16 @@ private:
   void emitClassDescGlobals(); // bitmaps como globals @"Lcd_<canon>"
   void emitClassDescInit(std::ostringstream& out); // calls set_class_desc no Main
 
+  // M34: roots PERMANENTES dos globais. O x64 ja tinha
+  // Codegen::emitGlobalRefRoots (hphl_gc_add_roots_batch); o LLVM declarava
+  // hphl_gc_register_addrs mas nunca chamava, entao todo global que podia
+  // conter referencia (list/class/string/map) era coletado e virava dangling.
+  // Era a causa do crash pre-existente em Window.PollEvents
+  // (gWindowDroppedPaths). Emitido uma vez, antes do init dos globais no Main.
+  bool typeMayHoldRef(const Type& t, int depth = 0) const;
+  void emitGlobalRoots();
+  int globalRootCount_ = 0;
+
   // M33/v2 Fase 2: roots transientes (espelha x64 register_slots+pop_roots).
   std::unordered_set<std::string> gcAwareFns_;
   std::map<std::string, std::set<std::string>> callGraph_;
@@ -371,6 +381,9 @@ std::string genHirTupleLit(const HirTupleLit* a);
   std::string genHirAssign(const HirAssign* a);
   std::string genHirCast(const HirCast* cs);
   std::string genHirNew(const HirNew* n);
+  // Coerce um argumento booleano para o tipo do parametro (i1/i8/i16/i32/i64).
+  std::string coerceBoolArg(const std::string& arg, const HirExpr* argExpr,
+                            const Type& paramType);
   std::string genHirCellTag(const HirCellTag* ct);
   std::string genHirLoadAt(const HirLoadAt* la);
   std::string genHirOptCtor(const HirOptCtor* oc);

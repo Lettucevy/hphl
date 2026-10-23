@@ -78,6 +78,11 @@ static void hphl_list_grow(HphlList* l) {
   }
   l->items = ni;
   l->capacity = nc;
+  /* Fix generational GC: o buffer novo e' young; se a lista ja' foi
+   * promovida (old), o minor GC nao varre os campos dela sem card mark.
+   * Sem esta barreira, o buffer era liberado e o Add seguinte escrevia
+   * em memoria morta (crash intermitente ao montar listas de pastas). */
+  hphl_write_barrier_slow(l, (void*)&l->items);
 }
 
 void hphl_list_add_i(void* p, long long v) {
@@ -277,6 +282,9 @@ static void hphl_map_grow(HphlMap *m) {
   if (m->vals) hphl_shared_release(m->vals);
   free(m->occupied);
   m->keys=nk; m->vals=nv; m->occupied=no; m->capacity=nc;
+  /* Mesmo invariante da lista: arrays novos (young) precisam ser
+   * alcancaveis a partir de um mapa old via card mark/remembered set. */
+  hphl_write_barrier_slow(m, (void*)&m->keys);
 }
 /* Mapa nulo: sem esta guarda, m->count em p NULL e um ACCESS VIOLATION sem
    diagnostico. Panic descritivo com arquivo:linha. */

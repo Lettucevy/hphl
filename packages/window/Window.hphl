@@ -39,6 +39,22 @@ void OnScrollRaw(ptr win, double xoff, double yoff) {
   }
 }
 
+list<string> gWindowDroppedPaths = new list<string>();
+
+// void (*)(GLFWwindow*, int count, const char** paths)
+void OnWindowDropRaw(ptr win, int count, ptr paths) {
+  if (gWindowDroppedPaths == null) gWindowDroppedPaths = new list<string>();
+  for (int i = 0; i < count; i = i + 1) {
+    ptr p = mem_peek_ptr(paths, i * 8);
+    if (p != null) {
+      string s = mem_peek_str(p, 0);
+      if (s != "") {
+        gWindowDroppedPaths.Add(s);
+      }
+    }
+  }
+}
+
 public class Window {
   public ptr handle;        // glfwCreateWindow
   public ptr native;        // HWND (glfwGetWin32Window) para a surface Vulkan
@@ -50,6 +66,7 @@ public class Window {
   public bool mouseCaptured;
   public bool headless;
   public string lastError;
+  public list<string> droppedFiles;
 
   // buffers de out-param, alocados uma vez e reaproveitados por frame
   public ptr bufI;
@@ -67,6 +84,7 @@ public class Window {
     this.headless = false;
     this.lastError = "";
     this.input = new InputState();
+    this.droppedFiles = new list<string>();
     this.bufI = mem_alloc(8);
     this.bufCX = mem_alloc(8);
     this.bufCY = mem_alloc(8);
@@ -103,6 +121,7 @@ public class Window {
     glfwSetWindowUserPointer(this.handle, this.bufScroll);
     // scroll: precisa de callback, e o `&fn` torna isso possível
     glfwSetScrollCallback(this.handle, &OnScrollRaw);
+    glfwSetDropCallback(this.handle, &OnWindowDropRaw);
   }
 
   public static Window Create(string title, int width, int height) {
@@ -172,6 +191,14 @@ public class Window {
     glfwPollEvents();
     if (glfwWindowShouldClose(this.handle) != 0) {
       this.shouldClose = true;
+    }
+
+    this.droppedFiles = new list<string>();
+    if (gWindowDroppedPaths != null && gWindowDroppedPaths.Length > 0) {
+      for (int di = 0; di < gWindowDroppedPaths.Length; di++) {
+        this.droppedFiles.Add(gWindowDroppedPaths[di]);
+      }
+      gWindowDroppedPaths = new list<string>();
     }
 
     if (this.bufScroll != null) {

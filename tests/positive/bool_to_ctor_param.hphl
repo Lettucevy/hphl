@@ -1,0 +1,58 @@
+// Regressão: expressão bool passada DIRETO para parâmetro bool de CONSTRUTOR
+// no backend LLVM.
+//
+// O caminho de chamada comum tinha a coerção i1→i8, mas o caminho do
+// CONSTRUTOR (genHirNew) não: `new Foo(x == 1)` emitia o i1 da comparação
+// direto num parâmetro i8 e o LLVM recusava ("defined with type 'i1' but
+// expected 'i8'"). O x64 mascarava (o bool ocupava um byte).
+//
+// O gatilho é a comparação com um CAMPO (`this.flag == 1`): uma comparação
+// literal (`1 == 1`) passava, porque o irgen normaliza a constante para i8.
+
+void TakeOk(string label, int ok, int got) {
+  if (ok == 0) {
+    print("FAIL ");
+    print(label);
+    print(" got=");
+    print(got);
+    print("\n");
+    exit_prog(1);
+  }
+}
+
+struct Caixa {
+  bool on;
+  Caixa(bool f) {
+    this.on = f;
+  }
+}
+
+class Rec {
+  int flag;
+  Caixa Make() {
+    return new Caixa(this.flag == 1);
+  }
+}
+
+void Main() {
+  // a comparação com campo: o caso que quebrava
+  Rec r = new Rec();
+  r.flag = 1;
+  Caixa c1 = r.Make();
+  TakeOk("campo-igual-true", c1.on ? 1 : 0, r.flag);
+  r.flag = 0;
+  Caixa c2 = r.Make();
+  TakeOk("campo-igual-false", c2.on ? 0 : 1, r.flag);
+
+  // o literal, para garantir que continua igual
+  Caixa c3 = new Caixa(true);
+  TakeOk("literal-true", c3.on ? 1 : 0, 1);
+  Caixa c4 = new Caixa(false);
+  TakeOk("literal-false", c4.on ? 0 : 1, 0);
+
+  // uma comparação literal (o caminho que ja passava)
+  Caixa c5 = new Caixa(1 == 1);
+  TakeOk("literal-cmp", c5.on ? 1 : 0, 1);
+
+  print("ok\n");
+}

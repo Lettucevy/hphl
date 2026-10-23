@@ -1568,7 +1568,7 @@ void Codegen::genHirExpr(HirExpr* e) {
         Local* tl = findLocal(tgtId->name);
         Local* sl = findLocal(srcId->name);
         auto isRefPtr = [this](const Local* l) {
-          if (!l) return false;
+          if (!l || l->isGlobal || l->slot < 0) return false;
           // Class/List/Map SEMPRE alocam internamente no heap (slot guarda
           // ponteiro), mesmo quando a policy declarada é Stack.
           // Array só é "ref pointer" se a policy for pointer-based
@@ -1591,6 +1591,23 @@ void Codegen::genHirExpr(HirExpr* e) {
         }
       }
       if (ex->op == AssignOp::Plain) {
+        // Store direto em global estática (sem indireção nem slot de frame)
+        if (ex->target->kind == HirExprKind::Var) {
+          auto* vt = static_cast<HirVar*>(ex->target.get());
+          Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+          if (tl && tl->isGlobal && tl->tlsOffset < 0) {
+            genHirExpr(ex->value.get());
+            if (isFloatType(ex->type)) {
+              if (!isFloatType(ex->value->type))
+                emitText("cvtsi2sdq %rax, %xmm0");
+              emitText("movsd %xmm0, " + tl->globalLabel + "(%rip)");
+            } else {
+              if (isStructType(ex->type)) genStructCopy(ex->type);
+              emitText("movq %rax, " + tl->globalLabel + "(%rip)");
+            }
+            break;
+          }
+        }
         // M13.3: target em registrador — sem slot temporário
         if (ex->target->kind == HirExprKind::Var && !isFloatType(ex->type) && !isStructType(ex->type)) {
           auto* vt = static_cast<HirVar*>(ex->target.get());
@@ -3516,8 +3533,23 @@ void Codegen::genHirNew(HirNew* n) {
   bool isStruct = cit != sem_.classes().end() && cit->second.decl && cit->second.decl->isStruct;
   auto it = classIdMap_.find(n->className);
   if (isStruct) {
-    emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
-    emitRuntimeCall("hphl_struct_alloc");
+    // Struct e' tipo de valor: o bloco de `new P(...)` e' um TEMPORARIO com
+    // a vida do frame corrente. Antes ia para o slab bump de
+    // hphl_struct_alloc, que nunca libera — um loop com `new P()` crescia
+    // linearmente (o editor chegava a ~7 GB). Toda saida do valor (campo,
+    // indice, list.Add, return) ja' faz hphl_struct_copy para um bloco
+    // independente, entao o temporario pode morar na frame, igual ao
+    // backend LLVM (irgen: emitAllocaBytes para struct em genHirNew).
+    long long structBytes = classSize(n->className);
+    int structSlots = (int)((structBytes + 7) / 8);
+    if (structSlots < 1) structSlots = 1;
+    int structBase = nextSlot_ + structSlots - 1;
+    nextSlot_ += structSlots;
+    emitText("leaq " + slotRefMem(structBase) + ", %rdi");
+    emitText("xorl %eax, %eax");
+    emitText("movq $" + std::to_string(structSlots) + ", %rcx");
+    emitText("rep stosq");
+    emitText("leaq " + slotRefMem(structBase) + ", %rax");
   } else if (it != classIdMap_.end() && it->second > 0) {
     int cid = it->second;
     emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");

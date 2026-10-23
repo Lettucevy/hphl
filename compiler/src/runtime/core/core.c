@@ -1540,8 +1540,18 @@ void* hphl_struct_alloc(size_t n) {
  * para n<32) corrompem o destino quando ele é um alloca de n bytes (SROA/LTO)
  * em vez de um slot de slab. */
 void* hphl_struct_copy(const void* src, size_t n) {
-  void* p = hphl_struct_alloc(n);
-  if (n && src) {
+  /* Struct copy e' um valor independente que pode escapar (campo, indice de
+   * lista, return). O slab bump de hphl_struct_alloc nunca libera: um loop
+   * com list<Struct>.Add/return crescia linearmente (~7 GB no editor).
+   * Alocamos no heap rastreado pelo GC, com SCAN_ALL (o payload pode conter
+   * ponteiros GC: string, list, objeto, struct aninhada). O bloco de origem
+   * e' pinado como root transiente durante a alocacao, porque o GC roda
+   * ANTES de registrar o destino e src pode viver so' num registrador/SSA. */
+  void* keep = (void*)src;
+  int pin = (src && hphl_gc_is_managed(keep));
+  if (pin) hphl_gc_push_root1(&keep);
+  void* p = hphl_gc_alloc_array(n);
+  if (p && n && src) {
 #if defined(__AVX2__)
     if (n == 32) {
       __asm__ volatile (
@@ -1551,7 +1561,7 @@ void* hphl_struct_copy(const void* src, size_t n) {
         : "r"(p), "r"(src)
         : "ymm0", "memory"
       );
-      return p;
+      goto done;
     }
 #elif defined(__x86_64__) || defined(_M_X64)
     if (n == 24) {
@@ -1566,7 +1576,7 @@ void* hphl_struct_copy(const void* src, size_t n) {
         : "r"(p), "r"(src)
         : "rax", "memory"
       );
-      return p;
+      goto done;
     }
 #endif
 #if defined(__x86_64__) || defined(_M_X64)
@@ -1580,7 +1590,7 @@ void* hphl_struct_copy(const void* src, size_t n) {
         : "r"(p), "r"(src)
         : "rax", "memory"
       );
-      return p;
+      goto done;
     }
     if (n == 8) {
       __asm__ volatile (
@@ -1590,11 +1600,13 @@ void* hphl_struct_copy(const void* src, size_t n) {
         : "r"(p), "r"(src)
         : "rax", "memory"
       );
-      return p;
+      goto done;
     }
 #endif
     memcpy(p, src, n);
   }
+done:
+  if (pin) hphl_gc_pop_roots1();
   return p;
 }
 
