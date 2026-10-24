@@ -1418,7 +1418,7 @@ int main(int argc, char** argv) {
   // asm gerado na mesma pasta do executável (padrão de driver simples)
   if (!opts.output.empty()) {
     std::string ext = (opts.noLink || opts.keepAsm) ? ".s" : ".tmp.s";
-    asmPath = dirOf(opts.output) + sep + baseOf(opts.input) + ext;
+    asmPath = dirOf(opts.output) + sep + baseOf(outBase) + ext;
   }
 
   /* M26 14.1: incremental cache — hash-based, stored in build/cache/ */
@@ -1584,7 +1584,7 @@ int main(int argc, char** argv) {
           std::cout << "hphlc: " << hphl::messages().get("cli_wasm_generated", {wasmPath, std::to_string(opts.optLevel)}) << "\n";
           return 0;
         }
-        std::string objPath = dirOf(outBase) + sep + baseOf(opts.input) + ".tmp.o";
+        std::string objPath = dirOf(outBase) + sep + baseOf(outBase) + ".tmp.o";
         std::string lerr;
         // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
         std::string runtimeBc;

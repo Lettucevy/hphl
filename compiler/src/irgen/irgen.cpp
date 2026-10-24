@@ -1285,15 +1285,12 @@ void Irgen::genFunction(const HirFunction& hf) {
   }
   curFnAlwaysInline_ = (!fnAttrs.empty() && fnAttrs.find("alwaysinline") != std::string::npos);
 
-  out_ << "\n; Function: " << hf.name << "\n";
-  out_ << "define " << retType << " " << fname << "(" << params << ")" << fnAttrs << " {\n";
-
-  // o corpo é gerado num buffer separado: as allocas das variáveis locais só
+  // o corpo é gerado num buffer temporário: as allocas das variáveis locais só
   // são conhecidas DURANTE a geração do corpo (genHirVarDecl dentro de loops
-  // e blocos), mas precisam sair no bloco de entrada — a montagem final é
+  // e blocos), mas precisam sair no bloco de entrada — a montagem final �
   // [define][entry+spills+tls][ALLOCAS hoisted][corpo]
-  std::ostringstream bodyBuf;
-  out_.swap(bodyBuf);
+  std::ostringstream moduleBuf;
+  out_.swap(moduleBuf);
   std::ostringstream headBuf;
   std::string entryLabel = newLabel("entry");
   headBuf << entryLabel << ":\n";
@@ -1456,9 +1453,13 @@ void Irgen::genFunction(const HirFunction& hf) {
   // monta o módulo: [define][entry+spills+tls][ALLOCAS hoisted][corpo] — as
   // allocas das variáveis locais só existem após a geração do corpo
   gcFrameEnd(); // M33/v2 Fase 2: array+call register_addrs (N aqui conhecido)
-  std::string finalIr = bodyBuf.str() + headBuf.str() + prologue_.str() + out_.str();
-  out_.str("");
-  out_ << finalIr;
+  std::string fnBody = out_.str();
+  out_.swap(moduleBuf);
+  out_ << "\n; Function: " << hf.name << "\n";
+  out_ << "define " << retType << " " << fname << "(" << params << ")" << fnAttrs << " {\n";
+  out_ << headBuf.str();
+  out_ << prologue_.str();
+  out_ << fnBody;
 }
 
 // ---------------------------------------------------------------------------
@@ -6878,10 +6879,8 @@ void Irgen::genPendingLambdas() {
     std::string params = "ptr %.env";
     for (size_t k = 0; k < l.params.size(); k++)
       params += ", " + llvmType(l.params[k].second) + " %." + l.params[k].first;
-    out_ << "\n; Lambda: " << l.fnLabel << "\n";
-    out_ << "define " << retTy << " " << l.fnLabel << "(" << params << ") {\n";
-    std::ostringstream bodyBuf;
-    out_.swap(bodyBuf);
+    std::ostringstream moduleBuf;
+    out_.swap(moduleBuf);
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
@@ -6942,9 +6941,12 @@ void Irgen::genPendingLambdas() {
     }
     out_ << "}\n";
     gcFrameEnd(); // M33/v2 Fase 2
-    std::string finalIr = bodyBuf.str() + prologue_.str() + out_.str();
-    out_.str("");
-    out_ << finalIr;
+    std::string lambdaBody = out_.str();
+    out_.swap(moduleBuf);
+    out_ << "\n; Lambda: " << l.fnLabel << "\n";
+    out_ << "define " << retTy << " " << l.fnLabel << "(" << params << ") {\n";
+    out_ << prologue_.str();
+    out_ << lambdaBody;
     curFnRetType_ = prevRet;
     curFnDecl_ = prevDecl;
     inTask_ = prevTask;
@@ -6959,10 +6961,8 @@ void Irgen::genPendingTasks() {
     bool prevTask = inTask_;
     inTask_ = true;
     std::string label = t.fnLabel;
-    out_ << "\n; Task: " << label << "\n";
-    out_ << "define void " << label << "(ptr %.env, ptr %.res) {\n";
-    std::ostringstream bodyBuf;
-    out_.swap(bodyBuf);
+    std::ostringstream moduleBuf;
+    out_.swap(moduleBuf);
     // prólogo: materializa as capturas do env como locais próprios da tarefa
     paramNames_.clear();
     prologue_.str("");
@@ -7013,9 +7013,12 @@ void Irgen::genPendingTasks() {
     out_ << "}\n";
     // monta: [define][ALLOCAS das capturas][corpo] (mesmo modelo do genFunction)
     gcFrameEnd(); // M33/v2 Fase 2
-    std::string finalIr = bodyBuf.str() + prologue_.str() + out_.str();
-    out_.str("");
-    out_ << finalIr;
+    std::string taskBody = out_.str();
+    out_.swap(moduleBuf);
+    out_ << "\n; Task: " << label << "\n";
+    out_ << "define void " << label << "(ptr %.env, ptr %.res) {\n";
+    out_ << prologue_.str();
+    out_ << taskBody;
     inTask_ = prevTask;
   }
   pendingTasks_.clear();

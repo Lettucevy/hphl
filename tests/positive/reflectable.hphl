@@ -43,7 +43,7 @@ class Jogador : ScriptBase {
   public double vida;
   public bool vivo;
   private double segredo;
-  public int contador;
+  private int contador;
 }
 
 void Check(string label, int ok) {
