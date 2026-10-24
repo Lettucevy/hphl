@@ -186,6 +186,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
     if (seen.size() % 2 == 1) frame += 8;
   }
   emitText("\n# ===== funÃ§Ã£o " + fn->name + " =====");
+  emitText(".globl " + label);
   if (entry) emitText(".globl main");
   emitText(label + ":");
   emitText("pushq %rbp");
@@ -795,7 +796,8 @@ void Codegen::emitGlobalRefRoots() {
 void Codegen::genGlobal(VarDecl* v) {
 
   std::string lbl = ".Lg_" + v->name;
-  if (v->storage == StoragePolicy::ThreadLocal) return; // sem slot em .data
+  if (v->storage == StoragePolicy::ThreadLocal) return;
+  emitData(".globl " + lbl); // sem slot em .data
   // M20-A 4.4: registrar global no debug metadata
   if (debug_) dbgAddGlobal(v->name, v->type, lbl);
   if (!v->init) {

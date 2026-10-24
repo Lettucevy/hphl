@@ -216,6 +216,7 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
     (void)nregs;
   }
   emitText("\n# ===== função " + fn->name + " =====");
+  emitText(".globl " + label);
   if (entry) emitText(".globl main");
   emitText(label + ":");
   emitText("pushq %rbp");

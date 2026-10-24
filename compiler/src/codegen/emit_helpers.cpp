@@ -51,25 +51,46 @@ void Codegen::generateFunctionFromHir(HirFunction* hf) {
 // O HIR dita a ordem das funÃ§Ãµes declaradas; qualquer funÃ§Ã£o adicional criada
 // pela anÃ¡lise (instÃ¢ncias de genÃ©ricos, helpers `derive`, tarefas sintÃ©ticas)
 // nÃ£o aparece no HIR e Ã© emitida normalmente da AST.
+static std::string s_norm_path(const std::string& p) {
+  std::string s = p;
+  for (char& c : s) if (c == '\\') c = '/';
+  if (s.rfind("./", 0) == 0) s = s.substr(2);
+  return s;
+}
+
 void Codegen::generateFunctionsFromHir() {
   std::set<FunctionDecl*> emitted;
   auto& funcs = const_cast<std::vector<HirFunction>&>(sem_.hir().functions);
   for (auto& hf : funcs) {
     if (!hf.decl) continue;
-    // M10 (v0.45): templates genÃ©ricos nunca sÃ£o emitidos (sÃ³ instÃ¢ncias, que
-    // tÃªm label prÃ³prio); emitir o template crasha em TypeVar. MÃ©todos de
-    // classe-template idem â€” o dono Ã© o canÃ´nico do template.
     if (!hf.decl->typeParams.empty()) continue;
     if (hf.decl->isMethod && !hf.decl->ownerClass.empty()) {
       auto cit = sem_.classes().find(hf.decl->ownerClass);
       if (cit != sem_.classes().end() && cit->second.isTemplate) continue;
+    }
+    // FILTRO MODULAR ESTRITO:
+    if (!targetFile_.empty()) {
+      std::string fnFile = hf.filePath.empty() ? (hf.decl ? hf.decl->filePath : "") : hf.filePath;
+      if (fnFile.empty() || s_norm_path(fnFile) != s_norm_path(targetFile_)) continue;
+    } else if (entryOnly_) {
+      std::string fnFile = hf.filePath.empty() ? (hf.decl ? hf.decl->filePath : "") : hf.filePath;
+      if (!fnFile.empty()) continue; // funcoes com arquivo vao para seus modulos
     }
     emitted.insert(hf.decl);
     generateFunctionFromHir(&hf);
   }
   genPendingHirTasks();
   for (auto& fi : sem_.functions()) {
-    if (!emitted.count(fi.decl)) genFunction(fi.decl);
+    if (!emitted.count(fi.decl)) {
+      if (!targetFile_.empty()) {
+        std::string fnFile = fi.decl ? fi.decl->filePath : "";
+        if (fnFile.empty() || s_norm_path(fnFile) != s_norm_path(targetFile_)) continue;
+      } else if (entryOnly_) {
+        std::string fnFile = fi.decl ? fi.decl->filePath : "";
+        if (!fnFile.empty()) continue;
+      }
+      genFunction(fi.decl);
+    }
   }
 }
 

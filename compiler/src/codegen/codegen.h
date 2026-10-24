@@ -33,9 +33,17 @@ public:
   void setNullChecks(bool v) { nullChecks_ = v; }
   bool getNullChecks() const { return nullChecks_; }
 
+  // Compilacao incremental / modular
+  void setTargetFile(const std::string& path) { targetFile_ = path; }
+  const std::string& getTargetFile() const { return targetFile_; }
+  void setEntryOnly(bool v) { entryOnly_ = v; }
+  bool getEntryOnly() const { return entryOnly_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
+  std::string targetFile_;
+  bool entryOnly_ = false;
 
   struct Local {
     Type type;

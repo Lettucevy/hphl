@@ -28,6 +28,7 @@
 #include "loader/pkgfetch.h"
 #include "messages/message_loader.h"
 #include "semantic/semantic.h"
+#include "driver/incremental.h"
 #include "version.h"
 
 #include <cctype>
@@ -194,6 +195,12 @@ long long fileMtime(const std::string& path) {
   struct stat st;
   if (stat(path.c_str(), &st) != 0) return -1;
   return (long long)st.st_mtime;
+}
+
+long long fileSize(const std::string& path) {
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0) return 0;
+  return (long long)st.st_size;
 }
 
 std::string dirOf(const std::string& path) {
@@ -1656,6 +1663,151 @@ int main(int argc, char** argv) {
     // padrão, porque é justamente o modo de depuração onde um acesso a campo
     // nulo deve virar um panic legível em vez de um ACCESS VIOLATION.
     bool wantNullChecks = opts.nullChecks || (opts.optLevel == 0);
+
+    if (opts.incremental && opts.backend != "ir") {
+      std::string baseCacheDir = !opts.output.empty() ? dirOf(opts.output) : dirOf(outBase);
+      if (baseCacheDir.empty()) baseCacheDir = ".";
+      std::string backendName = opts.backend.empty() ? "x64" : opts.backend;
+
+      hphl::IncrementalCache incCache;
+      if (incCache.init(baseCacheDir, backendName, hphl::getSelfExecutablePath(), baseOf(outBase))) {
+        const auto& loadedFiles = opts_loader.loadedPaths();
+        std::unordered_set<std::string> directlyModified;
+        std::unordered_map<std::string, std::string> newAbiHashes;
+        std::unordered_map<std::string, std::string> newSrcHashes;
+
+        std::unordered_map<std::string, std::vector<const hphl::Decl*>> declsByFile;
+        for (const auto& d : prog.decls) {
+          if (!d->filePath.empty()) {
+            declsByFile[d->filePath].push_back(d.get());
+          }
+        }
+
+        for (const std::string& fpath : loadedFiles) {
+          std::string srcText = readFile(fpath);
+          std::string srcHash;
+          if (incCache.needsRecompile(fpath, srcText, srcHash)) {
+            directlyModified.insert(fpath);
+          }
+          newSrcHashes[fpath] = srcHash;
+          newAbiHashes[fpath] = hphl::IncrementalCache::computeAbiHash(declsByFile[fpath]);
+        }
+
+        std::unordered_set<std::string> toRecompile;
+        incCache.propagateInvalidations(directlyModified, newAbiHashes, toRecompile);
+
+        long long outMtime = fileMtime(outBase);
+        if (toRecompile.empty() && outMtime > 0) {
+          std::cout << "hphlc: incremental: 100% cache hit (0 arquivos alterados), executavel atualizado\n";
+          if (opts.run) {
+#ifdef _WIN32
+            SetConsoleOutputCP(CP_UTF8);
+#endif
+            std::cout << "hphlc: " << hphl::messages().get("cli_executing", {outBase}) << "\n";
+            return run("\"" + outBase + "\"");
+          }
+          return 0;
+        }
+
+        std::cout << "hphlc: incremental: recompilando " << toRecompile.size()
+                  << " de " << loadedFiles.size() << " modulos ("
+                  << backendName << ")...\n";
+
+        std::string gcc = findGcc(opts.gcc);
+        std::vector<std::string> allObjs;
+
+        // 1. Gera e monta os arquivos alterados
+        for (const std::string& fpath : loadedFiles) {
+          std::string objPath = incCache.getObjectPath(fpath);
+          std::string objRel = objPath.substr(incCache.backendDir().size() + 1);
+
+          if (toRecompile.count(fpath) || !fileExists(objPath)) {
+            hphl::Codegen fileCg(semantic, fpath, opts.debug);
+            fileCg.setNullChecks(wantNullChecks);
+            fileCg.setTargetFile(fpath);
+            std::string fileAsm = fileCg.generate();
+
+            std::string fileAsmPath = incCache.backendDir() + "/" + objRel + ".s";
+            writeFile(fileAsmPath, fileAsm);
+
+            std::string asCmd = "\"" + gcc + "\" -c -O2 -o \"" + objPath + "\" \"" + fileAsmPath + "\"";
+            int asRc = run(asCmd);
+            std::remove(fileAsmPath.c_str());
+            if (asRc != 0) {
+              std::cerr << "hphlc: erro ao montar modulo incremental: " << fpath << "\n";
+              return asRc;
+            }
+
+            long long mtime = fileMtime(fpath);
+            long long sz = fileSize(fpath);
+            incCache.recordFile(fpath, mtime, sz, newSrcHashes[fpath], newAbiHashes[fpath], objRel, {});
+          }
+
+          if (fileExists(objPath)) {
+            allObjs.push_back(objPath);
+          }
+        }
+
+        // 2. Gera e monta o __entry.o (bootstrap, main, vtables, descriptors)
+        std::string entryObj = incCache.backendDir() + "/__entry.o";
+        std::string entryAsm = incCache.backendDir() + "/__entry.s";
+        hphl::Codegen entryCg(semantic, opts.input, opts.debug);
+        entryCg.setNullChecks(wantNullChecks);
+        entryCg.setEntryOnly(true);
+        std::string entryAsmText = entryCg.generate();
+        writeFile(entryAsm, entryAsmText);
+        std::string entryCmd = "\"" + gcc + "\" -c -O2 -o \"" + entryObj + "\" \"" + entryAsm + "\"";
+        int entryRc = run(entryCmd);
+        std::remove(entryAsm.c_str());
+        if (entryRc != 0) {
+          std::cerr << "hphlc: erro ao montar modulo de entrada incremental\n";
+          return entryRc;
+        }
+        allObjs.push_back(entryObj);
+
+        // 3. Linkagem final via response file (evita limite de linha de comando no Windows)
+        std::string rspPath = incCache.backendDir() + "/objects.rsp";
+        std::ofstream rsp(rspPath, std::ios::binary);
+        if (rsp) {
+          for (const auto& o : allObjs) {
+            rsp << "\"" << o << "\"\n";
+          }
+          rsp.close();
+        }
+
+        ensureOutputFileUnlocked(outBase);
+        std::string runtime = findRuntime();
+        std::string linkCmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"@" + rspPath + "\"";
+        std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
+        if (!runtimeObj.empty()) linkCmd += " \"" + runtimeObj + "\"";
+        else if (!runtime.empty()) linkCmd += " \"" + runtime + "\"";
+        linkCmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+        linkCmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
+        for (auto& lib : semantic.externLibs()) linkCmd += " -l" + lib;
+        if (hasWin32SysLibs(semantic.externLibs()))
+          linkCmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
+        if (hasWin32SysLibs(semantic.externLibs()))
+          linkCmd += " -lcomdlg32 -lwinmm -ldwmapi";
+
+        int rc = run(linkCmd);
+        if (rc != 0) {
+          std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
+          return rc;
+        }
+
+        incCache.saveManifest();
+        std::cout << "hphlc: " << hphl::messages().get("cli_exe_generated", {outBase}) << "\n";
+
+        if (opts.run) {
+#ifdef _WIN32
+          SetConsoleOutputCP(CP_UTF8);
+#endif
+          std::cout << "hphlc: " << hphl::messages().get("cli_executing", {outBase}) << "\n";
+          return run("\"" + outBase + "\"");
+        }
+        return 0;
+      }
+    }
 
     auto t_cg_start = std::chrono::steady_clock::now();
     hphl::Codegen codegen(semantic, opts.input, opts.debug);
