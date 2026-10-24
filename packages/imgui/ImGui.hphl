@@ -598,6 +598,7 @@ public bool ImGuiIsItemClicked() {
 }
 
 public bool ImGuiIsKeyPressed(int key, bool repeat) {
+  if (key < 512 || key >= 660) return false;
   return Hphl_igIsKeyPressed(key, repeat);
 }
 
@@ -1320,7 +1321,7 @@ public double ImGuiGetItemRectMaxX() { return Hphl_igGetItemRectMaxX(); }
 public double ImGuiGetItemRectMaxY() { return Hphl_igGetItemRectMaxY(); }
 
 // ==== Input Queries ====
-public bool   ImGuiIsKeyReleased(int key) { return Hphl_igIsKeyReleased(key); }
+public bool   ImGuiIsKeyReleased(int key) { if (key < 512 || key >= 660) return false; return Hphl_igIsKeyReleased(key); }
 public bool   ImGuiIsMouseClicked(int button, bool repeat) { return Hphl_igIsMouseClicked(button, repeat); }
 public bool   ImGuiIsMouseReleased(int button) { return Hphl_igIsMouseReleased(button); }
 
