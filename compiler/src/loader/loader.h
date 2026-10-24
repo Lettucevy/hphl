@@ -71,6 +71,7 @@ private:
   std::set<std::string> loaded_;         // canônicos já carregados
   std::vector<std::string> loadedPaths_; // ordem de carga
   std::map<std::string, std::string> fileModule_; // caminho canônico → módulo
+  std::map<std::string, std::string> resolveCache_; // dirOf(from)|importKey -> resolvedPath
 
   static bool isAbsPath(const std::string& p);
   std::string resolveImport(const ImportDecl& imp, const std::string& from);

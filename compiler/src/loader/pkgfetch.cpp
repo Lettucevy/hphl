@@ -650,6 +650,15 @@ std::string packagesCacheDir() {
 }
 
 PackageManifest loadManifest(const std::string& dirOrFile) {
+  static std::map<std::string, PackageManifest> s_manifestCache;
+  auto cit = s_manifestCache.find(dirOrFile);
+  if (cit != s_manifestCache.end()) return cit->second;
+
+  auto ret = [&](PackageManifest res) {
+    s_manifestCache[dirOrFile] = res;
+    return res;
+  };
+
   PackageManifest m;
   std::string tomlPath, hpkgPath;
   struct stat st;
@@ -693,7 +702,7 @@ PackageManifest loadManifest(const std::string& dirOrFile) {
       }
       m.valid = true;
       m.manifestFile = tomlPath;
-      return m;
+      return ret(m);
     }
   }
 
@@ -735,18 +744,18 @@ PackageManifest loadManifest(const std::string& dirOrFile) {
           }
           m.valid = true;
           m.manifestFile = hpkgPath;
-          return m;
+          return ret(m);
         }
       } catch (const std::exception& e) {
         m.error = "manifesto JSON inválido: " + std::string(e.what());
-        return m;
+        return ret(m);
       }
     }
   }
 
   m.valid = false;
   m.error = "manifesto não encontrado em '" + dirOrFile + "' (esperado hphl.pkg.toml ou package.hpkg)";
-  return m;
+  return ret(m);
 }
 
 FetchResult fetchGitPackage(const std::string& gitUrlIn, const std::string& gitRef, const std::string& nameIn) {
