@@ -1,3 +1,5 @@
+#include <chrono>
+#include <iostream>
 // Auto-generated from codegen.cpp
 #include "codegen.h"
 #include <cstdio>
@@ -404,7 +406,9 @@ std::string Codegen::generate() {
     if (ci.isTemplate || ci.decl->isInterface) continue;
     emitClassDesc(canon, ci);
   }
+  auto t_start = std::chrono::steady_clock::now();
   generateFunctions();
+  auto t_gen = std::chrono::steady_clock::now();
   if (needExc_) data_ << "hphl_exc_hdl: .quad 0\n"; // handler corrente de try/catch
   // metadados do debugger (M7): zeros quando sem --debug (o runtime.o
   // referencia o sÃ­mbolo em todos os links); buildDbgMeta define com --debug
@@ -423,8 +427,29 @@ std::string Codegen::generate() {
         << ".Ldbl_max: .quad 0x7FEFFFFFFFFFFFFF\n"
         << ".Ldbl_min: .quad 0xFFEFFFFFFFFFFFFF\n";
 
+  auto t_preopt = std::chrono::steady_clock::now();
+  std::vector<std::string> lines;
+  splitLinesFast(text_.str(), lines);
+  auto t_split = std::chrono::steady_clock::now();
+  optimizeAsmInPlace(lines);
+  auto t_opt = std::chrono::steady_clock::now();
+  peepholeX64InPlace(lines);
+  auto t_peep = std::chrono::steady_clock::now();
+  foldSetccJumpInPlace(lines);
+  auto t_fold = std::chrono::steady_clock::now();
+  std::string s_joined = joinLinesFast(lines);
+  auto t_join = std::chrono::steady_clock::now();
+  if (getenv("HPHL_PROFILE")) {
+    auto ms = [](auto a, auto b) { return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+    std::cerr << "[x64 profile] generateFunctions: " << ms(t_start, t_gen) << "ms\n"
+              << "[x64 profile] splitLinesFast:    " << ms(t_preopt, t_split) << "ms\n"
+              << "[x64 profile] optimizeAsmInPlace: " << ms(t_split, t_opt) << "ms\n"
+              << "[x64 profile] peepholeX64InPlace: " << ms(t_opt, t_peep) << "ms\n"
+              << "[x64 profile] foldSetccInPlace:   " << ms(t_peep, t_fold) << "ms\n"
+              << "[x64 profile] joinLinesFast:      " << ms(t_fold, t_join) << "ms\n";
+  }
   std::string out = ".section .text\n";
-  out += foldSetccJump(peepholeX64(optimizeAsm(text_.str())));
+  out += s_joined;
   if (data_.str().size()) {
     out += "\n.section .data\n";
     out += data_.str();

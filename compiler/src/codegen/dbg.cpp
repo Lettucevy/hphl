@@ -19,51 +19,64 @@ extern "C" int hphl_set_class_desc(int size, int nbytes,
 // usado; coalescing une movimentos encadeados que poderiam ser diretos.
 
 namespace hphl {
-std::string Codegen::optimizeAsm(const std::string &text) {
+void Codegen::splitLinesFast(const std::string& text, std::vector<std::string>& lines) {
+  lines.clear();
+  lines.reserve(text.size() / 25);
+  size_t start = 0;
+  size_t n = text.size();
+  while (start < n) {
+    size_t end = text.find('\n', start);
+    if (end == std::string::npos) {
+      size_t len = n - start;
+      if (len > 0 && text[n - 1] == '\r') len--;
+      lines.emplace_back(text.data() + start, len);
+      break;
+    }
+    size_t len = end - start;
+    if (len > 0 && text[start + len - 1] == '\r') len--;
+    lines.emplace_back(text.data() + start, len);
+    start = end + 1;
+  }
+}
+
+std::string Codegen::joinLinesFast(const std::vector<std::string>& lines) {
+  size_t total = 0;
+  for (const auto& l : lines) total += l.size() + 1;
+  std::string out;
+  out.reserve(total);
+  for (const auto& l : lines) {
+    out.append(l);
+    out.push_back('\n');
+  }
+  return out;
+}
+
+void Codegen::optimizeAsmInPlace(std::vector<std::string> &lines) {
   auto trimStart = [](const std::string &s) -> std::string {
     size_t i = 0;
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t'))
       i++;
     return s.substr(i);
   };
-  // split into lines
-  std::vector<std::string> lines;
-  std::string cur;
-  for (char c : text) {
-    if (c == '\n') {
-      lines.push_back(cur);
-      cur.clear();
-    } else
-      cur += c;
-  }
-  if (!cur.empty())
-    lines.push_back(cur);
-  // M14.4: r10 collapse DESABILITADO novamente â€” o pareamento leaq/movq-r10
-  // quebrava quando instruÃ§Ãµes intermediÃ¡rias separavam o grupo (ex.: step
-  // de for: store em (%r10) com r10 nunca carregado â†’ Ã­ndice de loop
-  // travado). Bench mostrou ganho marginal vs risco de correÃ§Ã£o (v0.55.1 jÃ¡
-  // havia desabilitado por regressÃ£o em hello). Mantido apenas dropDeadCopies.
   std::vector<std::string> res;
+  res.reserve(lines.size());
   for (auto &line : lines) {
     std::string t = trimStart(line);
     if (t.size() >= 7 && t.rfind("movq", 0) == 0) {
-      // AT&T-aware parser: separar movq src, dst
       size_t comma = t.find(',');
       if (comma == std::string::npos) {
-        res.push_back(line);
+        res.push_back(std::move(line));
         continue;
       }
       std::string beforeComma = t.substr(0, comma);
       std::string afterComma = t.substr(comma + 1);
-      // src = token após movq, dst = após vírgula
       size_t srcStart = beforeComma.find_last_of(' ');
       if (srcStart == std::string::npos) {
-        res.push_back(line);
+        res.push_back(std::move(line));
         continue;
       }
       std::string src = beforeComma.substr(srcStart + 1);
       std::string dst = afterComma;
-      // remover espaços/tabs das extremidades
       auto trim = [](std::string &s) {
         size_t l = 0, r = s.size();
         while (l < r && (s[l] == ' ' || s[l] == '\t'))
@@ -74,64 +87,30 @@ std::string Codegen::optimizeAsm(const std::string &text) {
       };
       trim(src);
       trim(dst);
-      // Coalesce: movq A,%rcx; movq %rcx,B → movq A,B
       if (src != dst && src.size() >= 2 && src[0] == '%') {
-        // Check if dst is memory (contains '(') - não podemos armazenar
-        // registrador em memória
         if (dst.find('(') != std::string::npos) {
-          res.push_back(line);
+          res.push_back(std::move(line));
           continue;
         }
         res.push_back("  movq " + src + ", " + dst);
       } else {
-        res.push_back(line);
+        res.push_back(std::move(line));
       }
     } else {
-      res.push_back(line);
+      res.push_back(std::move(line));
     }
   }
-  // dropDeadCopies: remover movq cujo src == dst OU se destino já foi movido
-  // (implementação simplificada: apenas src == dst é removido)
-  std::string out;
-  for (auto &l : res)
-    out += l + "\n";
-  return out;
+  lines = std::move(res);
 }
 
-std::string Codegen::foldSetccJump(const std::string &text) {
-  // Pattern to fold:
-  //   cmpq ...                   (cmpq $imm, %reg OR cmpq %reg, %reg)
-  //   setCC %al                  (e.g., setl)
-  //   movzbl %al, %eax           (zero-extend to rax)
-  //   testq %rax, %rax
-  //   jZ label                   (jz or jnz â€” jumps based on ZF after test)
-  // â†’ cmpq ... / jCC' label
-  //
-  // Logic:
-  //   testq sets ZF=1 when al==0 (i.e., when CC is FALSE)
-  //   jz  jumps when ZF=1 â†’ jumps when CC is FALSE â†’ need j<NOT CC>
-  //   jnz jumps when ZF=0 â†’ jumps when CC is TRUE  â†’ need j<CC>
-  //
-  // setCC â†’ jCC mapping:
-  //   seteâ†’je, setneâ†’jne, setlâ†’jl, setleâ†’jle, setgâ†’jg, setgeâ†’jge
-  // Inversion: jeâ†”jne, jlâ†”jge, jleâ†”jg
-
-  // Split into lines
+std::string Codegen::optimizeAsm(const std::string &text) {
   std::vector<std::string> lines;
-  std::string cur;
-  for (char c : text) {
-    if (c == '\n') {
-      lines.push_back(cur);
-      cur.clear();
-    } else
-      cur += c;
-  }
-  if (!cur.empty())
-    lines.push_back(cur);
+  splitLinesFast(text, lines);
+  optimizeAsmInPlace(lines);
+  return joinLinesFast(lines);
+}
 
-  // Mapping: setCC condition â†’ jump condition
-  // setCC is like "setl", "sete", "setne", "setg", "setle", "setge", "setb",
-  // "setbe", "seta", "setae"
+void Codegen::foldSetccJumpInPlace(std::vector<std::string> &lines) {
   auto setCondToJump = [](const std::string &setCc) -> std::string {
     // setCc is like "l", "e", "ne", "g", "le", "ge", "b", "be", "a", "ae"
     if (setCc == "e")
@@ -222,7 +201,7 @@ std::string Codegen::foldSetccJump(const std::string &text) {
           std::string equivJump = setCondToJump(setCond);
           if (equivJump.empty()) {
             // Unknown condition â€” leave the lines as-is
-            result.push_back(lines[i]);
+            result.push_back(std::move(lines[i]));
             continue;
           }
 
@@ -245,7 +224,7 @@ std::string Codegen::foldSetccJump(const std::string &text) {
             foldedJump = "j" + equivJump + " " + jumpTarget;
           } else {
             // Unknown jump opcode â€” leave as-is (don't fold)
-            result.push_back(lines[i]);
+            result.push_back(std::move(lines[i]));
             continue;
           }
 
@@ -257,30 +236,19 @@ std::string Codegen::foldSetccJump(const std::string &text) {
         }
       }
     }
-    result.push_back(lines[i]);
+    result.push_back(std::move(lines[i]));
   }
-
-  std::string out;
-  for (auto &l : result)
-    out += l + "\n";
-  return out;
+  lines = std::move(result);
 }
 
-// Fase 3 (x64 perf): peephole sobre o .text final. Todas as regras são
-// locais e conservadoras — qualquer call, ret, jump, label ou diretiva é
-// barreira (o scan nunca atravessa). Regras:
-//   R1: mov[qsd] %r, %r (self-move) → deleta.
-//   R3: movq $I, %rcx + <op> %rcx, %rax → <op> $I, %rax (op com forma
-//       imediata: add/sub/and/or/xor/imul), se %rcx não for lido nem antes
-//       nem depois. cmp/test fora de propósito: "cmpq %rcx, %rcx" e
-//       "testq %rcx, %rcx" comparam o registro com ele mesmo, e trocar o
-//       primeiro operando pelo imediato muda o predicado.
-//   R4: leaq MEM, %r ... mov[qsd] SRC, (%r) → mov[qsd] SRC, MEM, se %r não
-//       for tocado no intervalo (sem call/label no meio).
-//   R5: mov[qsd] MEM, %r ... mov[qsd] MEM, %r (mesmo MEM e reg) → deleta o
-//       segundo load, se MEM e %r não forem escritos no intervalo e não
-//       houver call/label (o valor ainda está no registrador).
-std::string Codegen::peepholeX64(const std::string &text) {
+std::string Codegen::foldSetccJump(const std::string &text) {
+  std::vector<std::string> lines;
+  splitLinesFast(text, lines);
+  foldSetccJumpInPlace(lines);
+  return joinLinesFast(lines);
+}
+
+void Codegen::peepholeX64InPlace(std::vector<std::string> &lines) {
   auto trimStart = [](const std::string &s) -> std::string {
     size_t i = 0;
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t'))
@@ -295,18 +263,6 @@ std::string Codegen::peepholeX64(const std::string &text) {
       r--;
     return s.substr(l, r - l);
   };
-  std::vector<std::string> lines;
-  std::string cur;
-  for (char c : text) {
-    if (c == '\n') {
-      lines.push_back(cur);
-      cur.clear();
-    } else
-      cur += c;
-  }
-  if (!cur.empty())
-    lines.push_back(cur);
-
   struct Op {
     std::string mnem;
     std::string a;
@@ -662,11 +618,23 @@ std::string Codegen::peepholeX64(const std::string &text) {
       continue;
     }
   }
-  std::string out2;
-  for (size_t i = 0; i < lines.size(); i++)
+
+  std::vector<std::string> clean;
+  clean.reserve(lines.size());
+  for (size_t i = 0; i < lines.size(); i++) {
     if (!drop[i])
-      out2 += lines[i] + "\n";
-  return out2;
+      clean.push_back(std::move(lines[i]));
+  }
+  lines = std::move(clean);
 }
+
+std::string Codegen::peepholeX64(const std::string &text) {
+  std::vector<std::string> lines;
+  splitLinesFast(text, lines);
+  peepholeX64InPlace(lines);
+  return joinLinesFast(lines);
+}
+
+
 
 } // namespace hphl

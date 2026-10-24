@@ -932,8 +932,11 @@ static std::string nativeLibDirFlags(
     const std::vector<std::string>& depDirs,
     const std::vector<std::pair<std::string, std::string>>& modules) {
   std::string flags;
+  std::set<std::string> seen;
   auto addDir = [&](const std::string& d) {
     if (d.empty()) return;
+    std::string canon = hphl::canonicalPath(d);
+    if (!seen.insert(canon).second) return;
     // sem trailing '\'/'/': '...tools\"' quebraria o parsing MSVCRT (\" = quote literal)
     size_t n = d.size();
     while (n > 1 && (d[n - 1] == '\\' || d[n - 1] == '/')) n--;
@@ -1461,6 +1464,7 @@ int main(int argc, char** argv) {
   }
 
   try {
+    auto t_start = std::chrono::steady_clock::now();
     // carrega o arquivo principal + imports transitivos num único Program
     hphl::Program prog;
     hphl::ImportLoader opts_loader(opts.input);
@@ -1468,12 +1472,14 @@ int main(int argc, char** argv) {
       opts_loader.addSearchDir(dd);
     }
     opts_loader.load(opts.input, prog);
+    auto t_loaded = std::chrono::steady_clock::now();
 
     hphl::Semantic semantic(&prog, opts.input);
     semantic.analyze();
     // M4 Fase 2: folding + dead branch + DCE de locais no HIR (todos os
     // backends se beneficiam; --dump-hir mostra o HIR já otimizado)
     semantic.optimizeHir();
+    auto t_sem = std::chrono::steady_clock::now();
 
     if (opts.dumpHir) {
       std::cout << hphl::hirToString(semantic.hir()) << "\n";
@@ -1575,7 +1581,8 @@ int main(int argc, char** argv) {
           std::string cmd = "\"" + findWasmLd() + "\" \"" + objPath +
                             "\" -o \"" + wasmPath +
                             "\" --no-entry --allow-undefined --export-table --export-if-defined=main";
-          int rc = run(cmd);
+          if (getenv("HPHL_PROFILE")) std::cerr << "[cmd] " << cmd << "\n";
+    int rc = run(cmd);
           if (!getenv("HPHL_KEEP_OBJ")) std::remove(objPath.c_str());
           if (rc != 0) {
             std::cerr << "hphlc: " << hphl::messages().get("cli_wasm_link_failed", {std::to_string(rc)}) << "\n";
@@ -1622,7 +1629,8 @@ int main(int argc, char** argv) {
           cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
         if (hasWin32SysLibs(semantic.externLibs()))
           cmd += " -lcomdlg32 -lwinmm -ldwmapi";
-        int rc = run(cmd);
+        if (getenv("HPHL_PROFILE")) std::cerr << "[cmd] " << cmd << "\n";
+    int rc = run(cmd);
         if (rc != 0) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
           std::remove(objPath.c_str());
@@ -1649,14 +1657,17 @@ int main(int argc, char** argv) {
     // nulo deve virar um panic legível em vez de um ACCESS VIOLATION.
     bool wantNullChecks = opts.nullChecks || (opts.optLevel == 0);
 
+    auto t_cg_start = std::chrono::steady_clock::now();
     hphl::Codegen codegen(semantic, opts.input, opts.debug);
     codegen.setNullChecks(wantNullChecks);
     std::string asmText = codegen.generate();
+    auto t_cg_end = std::chrono::steady_clock::now();
 
     if (!writeFile(asmPath, asmText)) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_cannot_write_file", {asmPath}) << "\n";
       return 1;
     }
+    auto t_write_asm = std::chrono::steady_clock::now();
     std::cout << "hphlc: " << hphl::messages().get("cli_assembly_generated", {asmPath}) << "\n";
 
     if (opts.noLink) return 0;
@@ -1676,7 +1687,18 @@ int main(int argc, char** argv) {
       cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
     if (hasWin32SysLibs(semantic.externLibs()))
       cmd += " -lcomdlg32 -lwinmm -ldwmapi";
+    auto t_gcc_start = std::chrono::steady_clock::now();
+    if (getenv("HPHL_PROFILE")) std::cerr << "[cmd] " << cmd << "\n";
     int rc = run(cmd);
+    auto t_gcc_end = std::chrono::steady_clock::now();
+    if (getenv("HPHL_PROFILE")) {
+      auto ms = [](auto a, auto b) { return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+      std::cerr << "[pipeline profile] ImportLoader: " << ms(t_start, t_loaded) << "ms\n"
+                << "[pipeline profile] Semantic:     " << ms(t_loaded, t_sem) << "ms\n"
+                << "[pipeline profile] Codegen:      " << ms(t_cg_start, t_cg_end) << "ms\n"
+                << "[pipeline profile] Write .s:     " << ms(t_cg_end, t_write_asm) << "ms\n"
+                << "[pipeline profile] GCC as+link:  " << ms(t_gcc_start, t_gcc_end) << "ms\n";
+    }
     if (rc != 0) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
       if (!opts.keepAsm) std::remove(asmPath.c_str());

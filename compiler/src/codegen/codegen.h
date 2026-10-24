@@ -374,6 +374,11 @@ private:
   void genExpr(Expr* e);      // valor: rax (int) ou xmm0 (float)
   std::string optimizeAsm(const std::string& text); // peephole sobre o .text
   std::string peepholeX64(const std::string& text); // Fase 3: R1/R3/R4/R5
+  void optimizeAsmInPlace(std::vector<std::string>& lines);
+  void peepholeX64InPlace(std::vector<std::string>& lines);
+  void foldSetccJumpInPlace(std::vector<std::string>& lines);
+  static void splitLinesFast(const std::string& text, std::vector<std::string>& lines);
+  static std::string joinLinesFast(const std::vector<std::string>& lines);
   void genAddr(Expr* e);      // endere├ºo em rax (lvalue)
   void genCall(CallExpr* c);
   void genRawFnCall(CallExpr* c); // FFI: p(args) com p ptr/fnptr cru (ABI C)
