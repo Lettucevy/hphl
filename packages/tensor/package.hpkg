@@ -1,0 +1,13 @@
+{
+  "name": "tensor",
+  "version": "1.0.0",
+  "description": "High-performance N-dimensional tensor utilities, random distributions, and linear algebra helpers for HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Random.hphl",
+    "Ops.hphl"
+  ],
+  "dependencies": []
+}

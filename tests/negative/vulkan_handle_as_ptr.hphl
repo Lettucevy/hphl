@@ -1,0 +1,15 @@
+// vulkan_handle_as_ptr.hphl
+// Teste negativo: passar VkCommandBuffer diretamente onde é esperado ptr<VkCommandBuffer>
+// deve emitir erro semântico claro em tempo de compilação sem permitir gerar executável.
+
+type VkCommandBuffer = handle;
+
+ptr VkAllocSubmitInfoNoSem(ptr<VkCommandBuffer> pCommands) {
+  return null;
+}
+
+void Main() {
+  VkCommandBuffer cmd;
+  // Erro intencional: cmd é handle (VkCommandBuffer), mas a função espera ptr<VkCommandBuffer>:
+  VkAllocSubmitInfoNoSem(cmd);
+}

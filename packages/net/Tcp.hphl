@@ -1,0 +1,234 @@
+// Tcp.hphl - TCP bloqueante com timeout, para HTTP/UPnP e clientes simples.
+//
+// O core do Compass e' UDP e cooperativo; este modulo existe para os poucos
+// fluxos que sao naturalmente request/response (SSDP + HTTP do UPnP). Todos
+// os metodos tem timeout: um IGD que respondeu ao SSDP mas nao aceita
+// conexao nao pode travar o processo para sempre.
+//
+// Uso:
+//   TcpSocket t = new TcpSocket();
+//   if (t.Connect("192.168.1.1", 80)) { t.SendText("GET / HTTP/1.0\r\n\r\n");
+//                                       string r = t.ReadAll(65536); t.Close(); }
+
+module net.Tcp;
+
+import net.Socket;
+
+// hphl_socket/hphl_close_socket/hphl_socket_local_addr vem de net.Socket.
+extern int<64> hphl_connect(int<64> s, string host, int<64> port);
+extern int<64> hphl_tcp_connect_timeout(int<64> s, string host, int<64> port, int<64> ms);
+extern int<64> hphl_listen(int<64> s, int<64> backlog);
+extern int<64> hphl_accept(int<64> s);
+extern int<64> hphl_send(int<64> s, string buf);
+extern string hphl_recv(int<64> s, int<64> len);
+extern int<64> hphl_tcp_send_bytes(int<64> s, ptr data, int<64> len);
+extern int<64> hphl_tcp_recv_bytes(int<64> s, ptr buf, int<64> cap);
+extern int<64> hphl_socket_set_timeout(int<64> s, int<64> ms);
+extern task<int> hphl_net_recv_async(int<64> s, ptr buf, int<64> len);
+extern task<int> hphl_net_send_async(int<64> s, ptr data, int<64> len);
+extern task<int> hphl_net_accept_async(int<64> s);
+extern task<int> hphl_net_connect_async(int<64> s, string host, int<64> port);
+extern int<64> hphl_net_driver_type();
+
+public const int TCP_DEFAULT_TIMEOUT_MS = 5000;
+
+public class TcpSocket {
+  public int<64> fd;
+  public int timeoutMs;
+
+  public TcpSocket() {
+    this.fd = -1;
+    this.timeoutMs = TCP_DEFAULT_TIMEOUT_MS;
+  }
+
+  public bool IsOpen() {
+    return this.fd >= 0;
+  }
+
+  public void Adopt(int<64> fd) {
+    this.Close();
+    this.fd = fd;
+  }
+
+  public void Close() {
+    if (this.fd >= 0) {
+      hphl_close_socket(this.fd);
+      this.fd = -1;
+    }
+  }
+
+  public bool SetTimeout(int ms) {
+    if (this.fd < 0) {
+      return false;
+    }
+    this.timeoutMs = ms;
+    return hphl_socket_set_timeout(this.fd, ms) == 0;
+  }
+
+  public bool Connect(string host, int port) {
+    return this.ConnectTimeout(host, port, this.timeoutMs);
+  }
+
+  // Conecta com timeout. Em falha o socket e' fechado e returna false.
+  public bool ConnectTimeout(string host, int port, int ms) {
+    this.Close();
+    int<64> s = hphl_socket(2, 1, 0); // AF_INET, SOCK_STREAM
+    if (s < 0) {
+      return false;
+    }
+    hphl_socket_set_timeout(s, ms);
+    if (hphl_tcp_connect_timeout(s, host, port, ms) != 0) {
+      hphl_close_socket(s);
+      return false;
+    }
+    this.fd = s;
+    this.timeoutMs = ms;
+    return true;
+  }
+
+  // Listener. port 0 = efemera; use Port() para descobrir.
+  public bool Listen(int port, int backlog) {
+    this.Close();
+    int<64> s = hphl_socket(2, 1, 0);
+    if (s < 0) {
+      return false;
+    }
+    if (hphl_bind(s, port) != 0) {
+      hphl_close_socket(s);
+      return false;
+    }
+    if (hphl_listen(s, backlog) != 0) {
+      hphl_close_socket(s);
+      return false;
+    }
+    this.fd = s;
+    return true;
+  }
+
+  // Aceita uma conexao. Devolve null em timeout/erro (o listener segue
+  // valido). O socket aceito herda o timeout do listener definido aqui.
+  public TcpSocket Accept() {
+    if (this.fd < 0) {
+      return null;
+    }
+    int<64> c = hphl_accept(this.fd);
+    if (c < 0) {
+      return null;
+    }
+    TcpSocket t = new TcpSocket();
+    t.fd = c;
+    t.timeoutMs = this.timeoutMs;
+    hphl_socket_set_timeout(c, this.timeoutMs);
+    return t;
+  }
+
+  public int Port() {
+    if (this.fd < 0) {
+      return 0;
+    }
+    ptr ipBuf = mem_alloc(64);
+    ptr portBuf = mem_alloc(8);
+    mem_poke_u32(portBuf, 0, 0);
+    int p = 0;
+    if (hphl_socket_local_addr(this.fd, ipBuf, 64, portBuf) == 0) {
+      p = (int)mem_peek_u32(portBuf, 0);
+    }
+    mem_free(ipBuf);
+    mem_free(portBuf);
+    return p;
+  }
+
+  public int<64> SendText(string data) {
+    if (this.fd < 0 || str_len(data) == 0) {
+      return -1;
+    }
+    return hphl_send(this.fd, data);
+  }
+
+  public int<64> SendBytes(ptr data, int len) {
+    if (this.fd < 0 || data == null || len < 0) {
+      return -1;
+    }
+    if (len == 0) {
+      return 0;
+    }
+    return hphl_tcp_send_bytes(this.fd, data, len);
+  }
+
+  public int RecvBytes(ptr buf, int cap) {
+    if (this.fd < 0 || buf == null || cap <= 0) {
+      return -1;
+    }
+    int<64> n = hphl_tcp_recv_bytes(this.fd, buf, cap);
+    int r = (int)n;
+    return r;
+  }
+
+  // Texto (NUL termina). Em timeout/erro devolve "".
+  public string RecvText(int cap) {
+    if (this.fd < 0 || cap <= 0) {
+      return "";
+    }
+    return hphl_recv(this.fd, cap);
+  }
+
+  // Le ate' o peer fechar, o timeout estourar ou atingir cap.
+  public string ReadAll(int cap) {
+    string acc = "";
+    while (str_len(acc) < cap) {
+      string chunk = this.RecvText(8192);
+      if (str_len(chunk) == 0) {
+        break;
+      }
+      acc = acc + chunk;
+    }
+    return acc;
+  }
+
+  // ---- E/S Orientada a Eventos (IOCP no Windows e io_uring no Linux) ----
+
+  public task<int> RecvAsync(ptr buf, int len) {
+    if (this.fd < 0 || buf == null || len <= 0) {
+      return null;
+    }
+    return hphl_net_recv_async(this.fd, buf, len);
+  }
+
+  public task<int> SendAsync(ptr data, int len) {
+    if (this.fd < 0 || data == null || len < 0) {
+      return null;
+    }
+    return hphl_net_send_async(this.fd, data, len);
+  }
+
+  public task<int> AcceptFdAsync() {
+    if (this.fd < 0) {
+      return null;
+    }
+    return hphl_net_accept_async(this.fd);
+  }
+
+  public async TcpSocket AcceptAsync() {
+    if (this.fd < 0) {
+      return null;
+    }
+    int c = await hphl_net_accept_async(this.fd);
+    if (c < 0) {
+      return null;
+    }
+    TcpSocket t = new TcpSocket();
+    t.fd = c;
+    t.timeoutMs = this.timeoutMs;
+    return t;
+  }
+
+  public task<int> ConnectAsync(string host, int port) {
+    if (this.fd < 0) {
+      this.Close();
+      int<64> s = hphl_socket(2, 1, 0);
+      if (s < 0) return null;
+      this.fd = s;
+    }
+    return hphl_net_connect_async(this.fd, host, port);
+  }
+}

@@ -1,4 +1,4 @@
-﻿// Auto-generated from codegen.cpp
+// Auto-generated from codegen.cpp
 #include "codegen.h"
 #include <cstdio>
 #include <functional>
@@ -214,20 +214,27 @@ bool Codegen::isStructType(const Type& t) const {
   return it != sem_.classes().end() && it->second.decl->isStruct;
 }
 
-// A2 (interface como tipo): Class cujo decl e interface. Vale para o nome
-// canonico simples (nao-generica) e para instancias monomorfizadas.
+bool Codegen::isLayoutCType(const Type& t) const {
+  if (t.kind != Type::Kind::Class) return false;
+  auto it = sem_.classes().find(t.name);
+  return it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC;
+}
+
+// A2 (interface / abstract class como tipo): Class cujo decl e interface ou
+// abstract class (variavel local sem init comeca null; chamadas despacham via vtable).
 bool Codegen::isInterfaceType(const Type& t) const {
   if (t.kind != Type::Kind::Class) return false;
   auto it = sem_.classes().find(t.name);
   return it != sem_.classes().end() && it->second.decl &&
-         it->second.decl->isInterface;
+         (it->second.decl->isInterface || it->second.decl->isAbstract);
 }
 
 // assume o ponteiro do bloco em %rax; produz um bloco novo e independente
 void Codegen::genStructCopy(const Type& t) {
   emitText("movq %rax, %rcx");
   emitText("movq $" + std::to_string(classSize(t.name)) + ", %rdx");
-  emitRuntimeCall("hphl_struct_copy");
+  bool holdsRef = typeMayHoldRef(t);
+  emitRuntimeCall(holdsRef ? "hphl_struct_copy" : "hphl_struct_copy_pod");
 }
 
 // expressÃµes que jÃ¡ produzem um bloco fresco (nÃ£o aliam com o destino)
@@ -320,6 +327,10 @@ bool Codegen::hirHasCall(HirExpr* e) const {
     case HirExprKind::LoadAt: {
       auto* l = static_cast<HirLoadAt*>(e);
       return hirHasCall(l->subject.get());
+    }
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<HirPtrAsOffset*>(e);
+      return (pa->base && hirHasCall(pa->base.get())) || (pa->offset && hirHasCall(pa->offset.get()));
     }
     case HirExprKind::CellTag: {
       auto* c = static_cast<HirCellTag*>(e);
@@ -487,6 +498,12 @@ void Codegen::hirMarkAddrTakenExpr(HirExpr* e) {
       hirMarkAddrTakenExpr(l->subject.get());
       break;
     }
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<HirPtrAsOffset*>(e);
+      if (pa->base) hirMarkAddrTakenExpr(pa->base.get());
+      if (pa->offset) hirMarkAddrTakenExpr(pa->offset.get());
+      break;
+    }
     case HirExprKind::TupleLit: {
       auto* t = static_cast<HirTupleLit*>(e);
       for (auto& el : t->elements) hirMarkAddrTakenExpr(el.get());
@@ -623,6 +640,11 @@ void Codegen::hirMarkAddrTaken(HirBlock* b) {
         hirMarkAddrTaken(pf->body.get());
         break;
       }
+      case HirStmtKind::Scratch: {
+        auto* sc = static_cast<HirScratch*>(s.get());
+        if (sc->body) hirMarkAddrTaken(sc->body.get());
+        break;
+      }
       default:
         break;
     }
@@ -631,5 +653,235 @@ void Codegen::hirMarkAddrTaken(HirBlock* b) {
 
 
 
+
+void Codegen::emitVectorBroadcast(const Type& scalarType, const Type& vecType) {
+  if (vecType.kind == Type::Kind::Float) {
+    if (vecType.bits == 32) {
+      if (!isFloatType(scalarType)) {
+        emitText("cvtsi2ss %eax, %xmm0");
+      } else {
+        emitText("cvtsd2ss %xmm0, %xmm0");
+      }
+      emitText("shufps $0, %xmm0, %xmm0");
+    } else {
+      if (!isFloatType(scalarType)) emitText("cvtsi2sd %rax, %xmm0");
+      emitText("shufpd $0, %xmm0, %xmm0");
+    }
+  } else {
+    if (vecType.bits == 32) {
+      emitText("movd %eax, %xmm0");
+      emitText("pshufd $0, %xmm0, %xmm0");
+    } else if (vecType.bits == 64) {
+      emitText("movq %rax, %xmm0");
+      emitText("movlhps %xmm0, %xmm0");
+    } else if (vecType.bits == 8) {
+      emitText("movd %eax, %xmm0");
+      emitText("punpcklbw %xmm0, %xmm0");
+      emitText("pshuflw $0, %xmm0, %xmm0");
+      emitText("punpcklqdq %xmm0, %xmm0");
+    } else if (vecType.bits == 16) {
+      emitText("movd %eax, %xmm0");
+      emitText("pshuflw $0, %xmm0, %xmm0");
+      emitText("punpcklqdq %xmm0, %xmm0");
+    }
+  }
+}
+
+void Codegen::emitVectorBinaryOp(BinOp op, const Type& vecType) {
+  if (vecType.kind == Type::Kind::Float) {
+    if (vecType.bits == 32) {
+      switch (op) {
+        case BinOp::Add: emitText("addps %xmm1, %xmm0"); break;
+        case BinOp::Sub: emitText("subps %xmm1, %xmm0"); break;
+        case BinOp::Mul: emitText("mulps %xmm1, %xmm0"); break;
+        case BinOp::Div: emitText("divps %xmm1, %xmm0"); break;
+        default: break;
+      }
+    } else {
+      switch (op) {
+        case BinOp::Add: emitText("addpd %xmm1, %xmm0"); break;
+        case BinOp::Sub: emitText("subpd %xmm1, %xmm0"); break;
+        case BinOp::Mul: emitText("mulpd %xmm1, %xmm0"); break;
+        case BinOp::Div: emitText("divpd %xmm1, %xmm0"); break;
+        default: break;
+      }
+    }
+  } else {
+    if (vecType.bits == 32) {
+      switch (op) {
+        case BinOp::Add: emitText("paddd %xmm1, %xmm0"); break;
+        case BinOp::Sub: emitText("psubd %xmm1, %xmm0"); break;
+        case BinOp::Mul: emitText("pmulld %xmm1, %xmm0"); break;
+        case BinOp::BitAnd: emitText("pand %xmm1, %xmm0"); break;
+        case BinOp::BitOr:  emitText("por %xmm1, %xmm0"); break;
+        case BinOp::BitXor: emitText("pxor %xmm1, %xmm0"); break;
+        default: break;
+      }
+    } else if (vecType.bits == 8) {
+      bool sat = vecType.policy == OverflowPolicy::Saturate;
+      switch (op) {
+        case BinOp::Add:
+          if (sat) {
+            if (vecType.kind == Type::Kind::UInt) emitText("paddusb %xmm1, %xmm0");
+            else emitText("paddsb %xmm1, %xmm0");
+          } else {
+            emitText("paddb %xmm1, %xmm0");
+          }
+          break;
+        case BinOp::Sub:
+          if (sat) {
+            if (vecType.kind == Type::Kind::UInt) emitText("psubusb %xmm1, %xmm0");
+            else emitText("psubsb %xmm1, %xmm0");
+          } else {
+            emitText("psubb %xmm1, %xmm0");
+          }
+          break;
+        case BinOp::BitAnd: emitText("pand %xmm1, %xmm0"); break;
+        case BinOp::BitOr:  emitText("por %xmm1, %xmm0"); break;
+        case BinOp::BitXor: emitText("pxor %xmm1, %xmm0"); break;
+        default: break;
+      }
+    } else if (vecType.bits == 16) {
+      bool sat = vecType.policy == OverflowPolicy::Saturate;
+      switch (op) {
+        case BinOp::Add:
+          if (sat) {
+            if (vecType.kind == Type::Kind::UInt) emitText("paddusw %xmm1, %xmm0");
+            else emitText("paddsw %xmm1, %xmm0");
+          } else {
+            emitText("paddw %xmm1, %xmm0");
+          }
+          break;
+        case BinOp::Sub:
+          if (sat) {
+            if (vecType.kind == Type::Kind::UInt) emitText("psubusw %xmm1, %xmm0");
+            else emitText("psubsw %xmm1, %xmm0");
+          } else {
+            emitText("psubw %xmm1, %xmm0");
+          }
+          break;
+        case BinOp::BitAnd: emitText("pand %xmm1, %xmm0"); break;
+        case BinOp::BitOr:  emitText("por %xmm1, %xmm0"); break;
+        case BinOp::BitXor: emitText("pxor %xmm1, %xmm0"); break;
+        default: break;
+      }
+    } else if (vecType.bits == 64) {
+      switch (op) {
+        case BinOp::Add: emitText("paddq %xmm1, %xmm0"); break;
+        case BinOp::Sub: emitText("psubq %xmm1, %xmm0"); break;
+        case BinOp::BitAnd: emitText("pand %xmm1, %xmm0"); break;
+        case BinOp::BitOr:  emitText("por %xmm1, %xmm0"); break;
+        case BinOp::BitXor: emitText("pxor %xmm1, %xmm0"); break;
+        default: break;
+      }
+    }
+  }
+}
+
+void Codegen::emitVectorCompare(BinOp op, const Type& vecType) {
+  if (vecType.kind == Type::Kind::Float) {
+    if (vecType.bits == 32) {
+      emitText("cmpeqps %xmm1, %xmm0");
+      emitText("movmskps %xmm0, %eax");
+      emitText("cmpl $15, %eax");
+    } else {
+      emitText("cmpeqpd %xmm1, %xmm0");
+      emitText("movmskpd %xmm0, %eax");
+      emitText("cmpl $3, %eax");
+    }
+  } else {
+    if (vecType.bits == 32) {
+      emitText("pcmpeqd %xmm1, %xmm0");
+      emitText("movmskps %xmm0, %eax");
+      emitText("cmpl $15, %eax");
+    } else if (vecType.bits == 8) {
+      emitText("pcmpeqb %xmm1, %xmm0");
+      emitText("pmovmskb %xmm0, %eax");
+      emitText("cmpl $65535, %eax");
+    } else if (vecType.bits == 16) {
+      emitText("pcmpeqw %xmm1, %xmm0");
+      emitText("pmovmskb %xmm0, %eax");
+      emitText("cmpl $65535, %eax");
+    } else {
+      emitText("pcmpeqq %xmm1, %xmm0");
+      emitText("movmskpd %xmm0, %eax");
+      emitText("cmpl $3, %eax");
+    }
+  }
+  if (op == BinOp::Ne) {
+    emitText("setne %al");
+  } else {
+    emitText("sete %al");
+  }
+  emitText("movzbl %al, %eax");
+}
+
+void Codegen::emitVectorSwizzle(const std::vector<int>& indices, const Type& objType) {
+  if (indices.size() == 1) {
+    int idx = indices[0];
+    if (objType.kind == Type::Kind::Float) {
+      if (objType.bits == 32) {
+        if (idx != 0) {
+          emitText("shufps $" + std::to_string(idx) + ", %xmm0, %xmm0");
+        }
+        emitText("cvtss2sd %xmm0, %xmm0");
+      } else {
+        if (idx == 1) {
+          emitText("shufpd $1, %xmm0, %xmm0");
+        }
+      }
+    } else {
+      if (objType.bits == 32) {
+        emitText("pextrd $" + std::to_string(idx) + ", %xmm0, %eax");
+        if (objType.kind == Type::Kind::Int) emitText("cltq");
+        else emitText("movl %eax, %eax");
+      } else if (objType.bits == 8) {
+        emitText("pextrb $" + std::to_string(idx) + ", %xmm0, %eax");
+        if (objType.kind == Type::Kind::Int) emitText("movsbq %al, %rax");
+        else emitText("movzbq %al, %rax");
+      } else if (objType.bits == 16) {
+        emitText("pextrw $" + std::to_string(idx) + ", %xmm0, %eax");
+        if (objType.kind == Type::Kind::Int) emitText("movswq %ax, %rax");
+        else emitText("movzwq %ax, %rax");
+      } else {
+        emitText("pextrq $" + std::to_string(idx) + ", %xmm0, %rax");
+      }
+    }
+  } else if (indices.size() == 4) {
+    int mask = (indices[0] & 3) |
+               ((indices[1] & 3) << 2) |
+               ((indices[2] & 3) << 4) |
+               ((indices[3] & 3) << 6);
+    if (objType.kind == Type::Kind::Float) {
+      emitText("shufps $" + std::to_string(mask) + ", %xmm0, %xmm0");
+    } else {
+      emitText("pshufd $" + std::to_string(mask) + ", %xmm0, %xmm0");
+    }
+  } else if (indices.size() == 2) {
+    int mask = (indices[0] & 3) | ((indices[1] & 3) << 2);
+    if (objType.kind == Type::Kind::Float) {
+      emitText("shufps $" + std::to_string(mask) + ", %xmm0, %xmm0");
+    } else {
+      emitText("pshufd $" + std::to_string(mask) + ", %xmm0, %xmm0");
+    }
+  }
+}
+
+void Codegen::emitUIntNormalize(const Type& t) {
+  if (t.kind != Type::Kind::UInt || t.isVector()) return;
+  int W = t.bits == 0 ? 64 : t.bits;
+  if (W >= 64) return;
+  if (W <= 8) {
+    emitText("movzbl %al, %eax");
+  } else if (W <= 16) {
+    emitText("movzwl %ax, %eax");
+  } else if (W <= 32) {
+    emitText("movl %eax, %eax");
+  } else {
+    int s = 64 - W;
+    emitText("shlq $" + std::to_string(s) + ", %rax");
+    emitText("shrq $" + std::to_string(s) + ", %rax");
+  }
+}
 
 } // namespace hphl

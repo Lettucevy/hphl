@@ -1,0 +1,192 @@
+module nn.Serialization;
+
+// ============================================================================
+// FORMATO DE ARQUIVO .HPNN (HP-HL Neural Network Binary Model)
+// Serialização e Desserialização Binária de Alta Performance para Modelos de IA
+//
+// Layout do Cabeçalho (Header de 32 bytes):
+//   Offset 00: Magic Number "HPNN" (0x4E4E5048)
+//   Offset 04: Versão do Formato (1)
+//   Offset 08: Tipo de Dados (2 = float64, 1 = float32)
+//   Offset 12: Quantidade de Parâmetros / Pesos (uint32)
+//   Offset 16: Dimensão de Entrada / Inputs (ex: 7)
+//   Offset 20: Camada Oculta / Hidden Neurons (ex: 8)
+//   Offset 24: Dimensão de Saída / Outputs (ex: 2)
+//   Offset 28: Reservado / Checksum
+//
+// Payload de Pesos:
+//   Offset 32+: Array sequencial contíguo de floats IEEE 754 (Little-Endian)
+// ============================================================================
+
+// Salva um modelo com 82 parâmetros (Rede de 7 Entradas -> 8 Ocultos -> 2 Saídas)
+public bool SaveModel82(string filePath, float<64>[82] genes, int inputs, int hidden, int outputs) {
+    int paramCount = 82;
+    int totalBytes = 32 + paramCount * 8;
+    ptr buf = mem_alloc(totalBytes);
+    if (buf == null) return false;
+
+    mem_zero(buf, totalBytes);
+
+    // Header binário (32 bytes)
+    mem_poke_u32(buf,  0, 0x4E4E5048); // Magic "HPNN"
+    mem_poke_u32(buf,  4, 1);          // Versão 1
+    mem_poke_u32(buf,  8, 2);          // Tipo 2 = float64
+    mem_poke_u32(buf, 12, paramCount); // 82 pesos
+    mem_poke_u32(buf, 16, inputs);     // Camada de entrada
+    mem_poke_u32(buf, 20, hidden);     // Camada oculta
+    mem_poke_u32(buf, 24, outputs);    // Camada de saída
+    mem_poke_u32(buf, 28, 0);          // Reservado
+
+    // Payload de pesos contíguos
+    int i = 0;
+    while (i < paramCount) {
+        mem_poke_f64(buf, 32 + i * 8, genes[i]);
+        i = i + 1;
+    }
+
+    int written = write_bytes(filePath, buf, totalBytes);
+    mem_free(buf);
+    return written == totalBytes;
+}
+
+// Carrega um modelo com 82 parâmetros de um arquivo .hpnn
+public bool LoadModel82(string filePath, float<64>[82] outGenes) {
+    if (!file_exists(filePath)) return false;
+
+    int paramCount = 82;
+    int totalBytes = 32 + paramCount * 8;
+    ptr buf = mem_alloc(totalBytes);
+    if (buf == null) return false;
+
+    int bytesRead = read_bytes(filePath, buf, totalBytes);
+    if (bytesRead < totalBytes) {
+        mem_free(buf);
+        return false;
+    }
+
+    int magic = mem_peek_u32(buf, 0);
+    int ver = mem_peek_u32(buf, 4);
+    int count = mem_peek_u32(buf, 12);
+
+    // Validação estrita do cabeçalho
+    if (magic != 0x4E4E5048 || ver != 1 || count != paramCount) {
+        mem_free(buf);
+        return false;
+    }
+
+    // Leitura dos pesos float64
+    int i = 0;
+    while (i < paramCount) {
+        outGenes[i] = mem_peek_f64(buf, 32 + i * 8);
+        i = i + 1;
+    }
+
+    mem_free(buf);
+    return true;
+}
+
+// Salva um modelo arbitrário a partir de uma list<double>
+public bool SaveModelList(string filePath, list<double> weights, int inputs, int hidden, int outputs) {
+    int paramCount = weights.Length;
+    int totalBytes = 32 + paramCount * 8;
+    ptr buf = mem_alloc(totalBytes);
+    if (buf == null) return false;
+
+    mem_zero(buf, totalBytes);
+
+    mem_poke_u32(buf,  0, 0x4E4E5048);
+    mem_poke_u32(buf,  4, 1);
+    mem_poke_u32(buf,  8, 2);
+    mem_poke_u32(buf, 12, paramCount);
+    mem_poke_u32(buf, 16, inputs);
+    mem_poke_u32(buf, 20, hidden);
+    mem_poke_u32(buf, 24, outputs);
+    mem_poke_u32(buf, 28, 0);
+
+    int i = 0;
+    while (i < paramCount) {
+        mem_poke_f64(buf, 32 + i * 8, weights[i]);
+        i = i + 1;
+    }
+
+    int written = write_bytes(filePath, buf, totalBytes);
+    mem_free(buf);
+    return written == totalBytes;
+}
+
+// Carrega pesos de qualquer modelo .hpnn para uma list<double>
+public bool LoadModelList(string filePath, list<double> outWeights) {
+    if (!file_exists(filePath)) return false;
+
+    // 1. Lê cabeçalho para descobrir a quantidade de parâmetros
+    ptr headerBuf = mem_alloc(32);
+    if (headerBuf == null) return false;
+
+    int readH = read_bytes(filePath, headerBuf, 32);
+    if (readH < 32) {
+        mem_free(headerBuf);
+        return false;
+    }
+
+    int magic = mem_peek_u32(headerBuf, 0);
+    int ver = mem_peek_u32(headerBuf, 4);
+    int paramCount = mem_peek_u32(headerBuf, 12);
+    mem_free(headerBuf);
+
+    if (magic != 0x4E4E5048 || ver != 1 || paramCount <= 0) {
+        return false;
+    }
+
+    // 2. Lê todo o arquivo com o payload de pesos
+    int totalBytes = 32 + paramCount * 8;
+    ptr buf = mem_alloc(totalBytes);
+    if (buf == null) return false;
+
+    int bytesRead = read_bytes(filePath, buf, totalBytes);
+    if (bytesRead < totalBytes) {
+        mem_free(buf);
+        return false;
+    }
+
+    int i = 0;
+    while (i < paramCount) {
+        outWeights.Add(mem_peek_f64(buf, 32 + i * 8));
+        i = i + 1;
+    }
+
+    mem_free(buf);
+    return true;
+}
+
+// Verifica se um arquivo em disco é um modelo neural .hpnn íntegro
+public bool ValidateModel(string filePath) {
+    if (!file_exists(filePath)) return false;
+    ptr buf = mem_alloc(32);
+    if (buf == null) return false;
+    int r = read_bytes(filePath, buf, 32);
+    bool valid = false;
+    if (r >= 32) {
+        int magic = mem_peek_u32(buf, 0);
+        int ver = mem_peek_u32(buf, 4);
+        valid = (magic == 0x4E4E5048 && ver == 1);
+    }
+    mem_free(buf);
+    return valid;
+}
+
+// Retorna a contagem de parâmetros do modelo sem instanciar os pesos
+public int GetModelParamCount(string filePath) {
+    if (!file_exists(filePath)) return 0;
+    ptr buf = mem_alloc(32);
+    if (buf == null) return 0;
+    int r = read_bytes(filePath, buf, 32);
+    int count = 0;
+    if (r >= 32) {
+        int magic = mem_peek_u32(buf, 0);
+        if (magic == 0x4E4E5048) {
+            count = mem_peek_u32(buf, 12);
+        }
+    }
+    mem_free(buf);
+    return count;
+}

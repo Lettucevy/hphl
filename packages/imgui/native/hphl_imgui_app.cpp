@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <timeapi.h>
 #include <d3d11.h>
 #include <vulkan/vulkan.h>
 #include <stdio.h>
@@ -41,8 +42,9 @@ static VkQueue                  g_VkQueue = VK_NULL_HANDLE;
 static VkPipelineCache          g_VkPipelineCache = VK_NULL_HANDLE;
 static VkDescriptorPool         g_VkDescriptorPool = VK_NULL_HANDLE;
 static ImGui_ImplVulkanH_Window g_VkMainWindowData;
-static uint32_t                 g_VkMinImageCount = 2;
+static uint32_t                 g_VkMinImageCount = 3;
 static bool                     g_VkSwapChainRebuild = false;
+static int                      g_CurrentVSync = 0;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -147,26 +149,55 @@ static bool Hphl_IsWindowMinimized() {
     return (rect.right - rect.left) <= 0 || (rect.bottom - rect.top) <= 0;
 }
 
+static void LogVk(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    FILE* f = fopen("C:\\Projetos\\ProkionEngine\\build\\bin\\vk_debug.log", "a");
+    if (f) {
+        vfprintf(f, fmt, args);
+        fflush(f);
+        fclose(f);
+    }
+    va_end(args);
+}
+
+static int s_DbgFrameCount = 0;
+
 static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
-    if (!wd || wd->Swapchain == VK_NULL_HANDLE || wd->Frames.Size == 0) return;
-    if (wd->Width == 0 || wd->Height == 0) return;
-    if (Hphl_IsWindowMinimized()) return;
+    if (s_DbgFrameCount < 5) {
+        printf("[VkDbg] VkFrameRender: wd=%p swapchain=%p frames=%d w=%d h=%d iconic=%d\n",
+            wd, wd ? wd->Swapchain : 0, wd ? wd->Frames.Size : 0, wd ? wd->Width : 0, wd ? wd->Height : 0, IsIconic(g_hWnd));
+        fflush(stdout);
+    }
+    if (!wd || wd->Swapchain == VK_NULL_HANDLE || wd->Frames.Size == 0) {
+        if (s_DbgFrameCount < 5) { LogVk("[VkDbg] VkFrameRender early-out: wd null or swapchain null or frames 0\n"); }
+        return;
+    }
+    if (wd->Width == 0 || wd->Height == 0) {
+        if (s_DbgFrameCount < 5) { LogVk("[VkDbg] VkFrameRender early-out: wd->Width=%d, Height=%d\n", wd->Width, wd->Height); }
+        return;
+    }
+    if (Hphl_IsWindowMinimized()) {
+        if (s_DbgFrameCount < 5) { LogVk("[VkDbg] VkFrameRender early-out: window minimized\n"); }
+        return;
+    }
     VkSemaphore image_acquired_semaphore  = wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
     VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
-    // Bounded acquire: never block the frame loop indefinitely when the
-    // window is minimized/occluded (timeout => skip frame, retry next loop).
     VkResult err = vkAcquireNextImageKHR(g_VkDevice, wd->Swapchain, 100000000, image_acquired_semaphore, VK_NULL_HANDLE, &wd->FrameIndex);
-    if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {
+    if (s_DbgFrameCount < 5) { LogVk("[VkDbg] vkAcquireNextImageKHR returned %d, FrameIndex=%u, SemIdx=%u\n", err, wd->FrameIndex, wd->SemaphoreIndex); }
+    if (err == VK_ERROR_OUT_OF_DATE_KHR) {
         g_VkSwapChainRebuild = true;
-    }
-    if (err != VK_SUCCESS)
         return;
+    }
+    if (err == VK_SUBOPTIMAL_KHR) {
+        g_VkSwapChainRebuild = true;
+    } else if (err != VK_SUCCESS) {
+        return;
+    }
 
     ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
-    // Bounded fence wait: only reset/submit when the GPU actually went idle.
-    // On timeout the acquired image stays acquired; it recycles over the
-    // next frames via the semaphore ring, no leak, no hang.
     err = vkWaitForFences(g_VkDevice, 1, &fd->Fence, VK_TRUE, 100000000);
+    if (s_DbgFrameCount < 5) { LogVk("[VkDbg] vkWaitForFences returned %d\n", err); }
     if (err != VK_SUCCESS)
         return;
     vkResetFences(g_VkDevice, 1, &fd->Fence);
@@ -185,6 +216,15 @@ static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
     rp_info.renderArea.extent.height = wd->Height;
     rp_info.clearValueCount = 1;
     rp_info.pClearValues = &wd->ClearValue;
+    if (s_DbgFrameCount < 5) {
+        LogVk("[VkDbg] FrameRender: extent=%dx%d clear=[%.2f,%.2f,%.2f,%.2f] cmdLists=%d totalVtx=%d dispSize=[%.1f,%.1f]\n",
+            wd->Width, wd->Height,
+            wd->ClearValue.color.float32[0], wd->ClearValue.color.float32[1], wd->ClearValue.color.float32[2], wd->ClearValue.color.float32[3],
+            draw_data ? draw_data->CmdListsCount : -1,
+            draw_data ? draw_data->TotalVtxCount : -1,
+            draw_data ? draw_data->DisplaySize.x : 0.0f,
+            draw_data ? draw_data->DisplaySize.y : 0.0f);
+    }
     vkCmdBeginRenderPass(fd->CommandBuffer, &rp_info, VK_SUBPASS_CONTENTS_INLINE);
 
     ImGui_ImplVulkan_RenderDrawData(draw_data, fd->CommandBuffer);
@@ -203,11 +243,16 @@ static void VkFrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
     submit_info.pSignalSemaphores = &render_complete_semaphore;
 
     vkEndCommandBuffer(fd->CommandBuffer);
-    vkQueueSubmit(g_VkQueue, 1, &submit_info, fd->Fence);
+    err = vkQueueSubmit(g_VkQueue, 1, &submit_info, fd->Fence);
+    if (s_DbgFrameCount < 5) { LogVk("[VkDbg] vkQueueSubmit returned %d\n", err); }
 }
 
 static void VkFramePresent(ImGui_ImplVulkanH_Window* wd) {
-    if (g_VkSwapChainRebuild || !wd || wd->Swapchain == VK_NULL_HANDLE)
+    if (g_VkSwapChainRebuild) {
+        if (s_DbgFrameCount < 5) { LogVk("[VkDbg] VkFramePresent early-out: g_VkSwapChainRebuild is true\n"); }
+        return;
+    }
+    if (!wd || wd->Swapchain == VK_NULL_HANDLE)
         return;
     if (Hphl_IsWindowMinimized())
         return;
@@ -220,9 +265,11 @@ static void VkFramePresent(ImGui_ImplVulkanH_Window* wd) {
     info.pSwapchains = &wd->Swapchain;
     info.pImageIndices = &wd->FrameIndex;
     VkResult err = vkQueuePresentKHR(g_VkQueue, &info);
+    if (s_DbgFrameCount < 5) { LogVk("[VkDbg] vkQueuePresentKHR returned %d\n", err); }
     if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR)
         g_VkSwapChainRebuild = true;
     wd->SemaphoreIndex = (wd->SemaphoreIndex + 1) % wd->SemaphoreCount;
+    s_DbgFrameCount++;
 }
 
 #ifdef __cplusplus
@@ -248,7 +295,17 @@ __declspec(dllexport) bool Hphl_ImGui_ShouldClose() {
 }
 
 __declspec(dllexport) bool Hphl_ImGui_IsMinimized() {
-    return Hphl_IsWindowMinimized();
+    bool min = Hphl_IsWindowMinimized();
+    static int minCount = 0;
+    if (minCount < 5 || (min && minCount < 20)) {
+        RECT r = {0};
+        GetClientRect(g_hWnd, &r);
+        printf("[VkDbg] Hphl_ImGui_IsMinimized=%d (iconic=%d, rect=[%ld,%ld,%ld,%ld])\n",
+            min ? 1 : 0, IsIconic(g_hWnd) ? 1 : 0, r.left, r.top, r.right, r.bottom);
+        fflush(stdout);
+        minCount++;
+    }
+    return min;
 }
 
 __declspec(dllexport) void Hphl_ImGui_SetShouldClose(bool close) {
@@ -320,10 +377,29 @@ static bool Hphl_HasDeviceExtension(VkPhysicalDevice phys, const char* name) {
     return found;
 }
 
+static VkDebugUtilsMessengerEXT g_VkDebugMessenger = VK_NULL_HANDLE;
+
+static VKAPI_ATTR VkBool32 VKAPI_CALL Hphl_VkDebugCallback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+    VkDebugUtilsMessageTypeFlagsEXT type,
+    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    void* pUserData)
+{
+    (void)severity; (void)type; (void)pUserData;
+    if (pCallbackData && pCallbackData->pMessage) {
+        fprintf(stderr, "[vkdbg] %s\n", pCallbackData->pMessage);
+        fflush(stderr);
+        LogVk("[vkdbg] %s\n", pCallbackData->pMessage);
+    }
+    return VK_FALSE;
+}
+
 __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     g_hWnd = (HWND)hwnd;
     if (!g_hWnd) return false;
     g_bShouldClose = false;
+    timeBeginPeriod(1);
+    LogVk("[VkDbg] Hphl_ImGui_InitVulkan called hwnd=%p\n", hwnd);
 
     // 1. Instance. O renderer do viewport usa BDA, descriptor indexing e
     // ray query; a API 1.3 deixa BDA/sync2/dynamic rendering no core. O
@@ -340,20 +416,79 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.apiVersion = apiVer;
 
-    const char* instance_extensions[] = {
-        "VK_KHR_surface",
-        "VK_KHR_win32_surface"
-    };
+    const char* instance_extensions[4];
+    uint32_t inst_ext_count = 0;
+    instance_extensions[inst_ext_count++] = "VK_KHR_surface";
+    instance_extensions[inst_ext_count++] = "VK_KHR_win32_surface";
+
+    const char* instance_layers[2] = { "VK_LAYER_KHRONOS_validation" };
+    uint32_t inst_layer_count = 0;
+
+    char valBuf[8] = {0};
+    bool wantValidation = (GetEnvironmentVariableA("HPHL_VK_VALIDATION", valBuf, sizeof(valBuf)) > 0 && valBuf[0] == '1');
+    if (wantValidation) {
+        char lpBuf[512] = {0};
+        if (GetEnvironmentVariableA("VK_LAYER_PATH", lpBuf, sizeof(lpBuf)) == 0) {
+            const char* sdk = getenv("VULKAN_SDK");
+            if (sdk) {
+                char p[512];
+                snprintf(p, sizeof(p), "%s\\Bin", sdk);
+                SetEnvironmentVariableA("VK_LAYER_PATH", p);
+            } else if (GetFileAttributesA("C:\\VulkanSDK\\1.4.313.1\\Bin\\VkLayer_khronos_validation.json") != INVALID_FILE_ATTRIBUTES) {
+                SetEnvironmentVariableA("VK_LAYER_PATH", "C:\\VulkanSDK\\1.4.313.1\\Bin");
+            }
+        }
+        LogVk("[VkDbg] Validation layer requested. VK_LAYER_PATH configured.\n");
+        uint32_t layerCount = 0;
+        vkEnumerateInstanceLayerProperties(&layerCount, NULL);
+        if (layerCount > 0) {
+            VkLayerProperties* availLayers = (VkLayerProperties*)malloc(sizeof(VkLayerProperties) * layerCount);
+            if (availLayers) {
+                vkEnumerateInstanceLayerProperties(&layerCount, availLayers);
+                for (uint32_t li = 0; li < layerCount; li++) {
+                    if (strcmp(availLayers[li].layerName, "VK_LAYER_KHRONOS_validation") == 0) {
+                        instance_extensions[inst_ext_count++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+                        inst_layer_count = 1;
+                        LogVk("[VkDbg] Found and enabled VK_LAYER_KHRONOS_validation\n");
+                        break;
+                    }
+                }
+                free(availLayers);
+            }
+        }
+        if (inst_layer_count == 0) {
+            LogVk("[VkDbg] Aviso: HPHL_VK_VALIDATION=1 ativa, mas VK_LAYER_KHRONOS_validation nao encontrada nos layers disponiveis.\n");
+            printf("[HP-HL Vulkan] Aviso: HPHL_VK_VALIDATION=1 ativa, mas VK_LAYER_KHRONOS_validation nao esta instalada no sistema. Continuando em Vulkan nativo sem layer...\n");
+        }
+    }
+
     VkInstanceCreateInfo create_info = {};
     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create_info.pApplicationInfo = &appInfo;
-    create_info.enabledExtensionCount = 2;
+    create_info.enabledExtensionCount = inst_ext_count;
     create_info.ppEnabledExtensionNames = instance_extensions;
+    create_info.enabledLayerCount = inst_layer_count;
+    create_info.ppEnabledLayerNames = instance_layers;
 
     VkResult err = vkCreateInstance(&create_info, g_VkAllocator, &g_VkInstance);
     if (err != VK_SUCCESS) {
         printf("[HP-HL Vulkan] Falha ao criar VkInstance (código %d)\n", err);
         return false;
+    }
+
+    if (wantValidation) {
+        auto pfnCreateDbg = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_VkInstance, "vkCreateDebugUtilsMessengerEXT");
+        if (pfnCreateDbg) {
+            VkDebugUtilsMessengerCreateInfoEXT dbgCI = {};
+            dbgCI.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+            dbgCI.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            dbgCI.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+            dbgCI.pfnUserCallback = Hphl_VkDebugCallback;
+            if (pfnCreateDbg(g_VkInstance, &dbgCI, g_VkAllocator, &g_VkDebugMessenger) == VK_SUCCESS) {
+                fprintf(stderr, "[vkdbg] ImGui Vulkan debug messenger ativo — validation layers conectadas ao Editor\n");
+                fflush(stderr);
+            }
+        }
     }
 
     // 2. Win32 Surface
@@ -457,11 +592,16 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
     f12.descriptorBindingUpdateUnusedWhilePending = sup12.descriptorBindingUpdateUnusedWhilePending;
     f12.descriptorBindingPartiallyBound = sup12.descriptorBindingPartiallyBound;
     f12.descriptorBindingVariableDescriptorCount = sup12.descriptorBindingVariableDescriptorCount;
+    f12.shaderSampledImageArrayNonUniformIndexing = sup12.shaderSampledImageArrayNonUniformIndexing;
+    f12.shaderStorageImageArrayNonUniformIndexing = sup12.shaderStorageImageArrayNonUniformIndexing;
+    f12.shaderStorageBufferArrayNonUniformIndexing = sup12.shaderStorageBufferArrayNonUniformIndexing;
+    f12.samplerFilterMinmax = sup12.samplerFilterMinmax;
 
     VkPhysicalDeviceVulkan13Features f13 = {};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.synchronization2 = sup13.synchronization2;
     f13.dynamicRendering = sup13.dynamicRendering;
+    f13.shaderDemoteToHelperInvocation = sup13.shaderDemoteToHelperInvocation;
 
     VkPhysicalDeviceAccelerationStructureFeaturesKHR fAS = {};
     fAS.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
@@ -532,10 +672,26 @@ __declspec(dllexport) bool Hphl_ImGui_InitVulkan(void* hwnd) {
 
     const VkFormat requestFormats[] = { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM };
     g_VkMainWindowData.SurfaceFormat = ImGui_ImplVulkanH_SelectSurfaceFormat(g_VkPhysicalDevice, g_VkMainWindowData.Surface, requestFormats, 2, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
-    VkPresentModeKHR present_modes[] = { VK_PRESENT_MODE_FIFO_KHR };
-    g_VkMainWindowData.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(g_VkPhysicalDevice, g_VkMainWindowData.Surface, present_modes, 1);
+    
+    // V-Sync OFF por padrão (máxima responsividade sem lock de taxa): prioriza IMMEDIATE ou MAILBOX
+    VkPresentModeKHR present_modes[] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_KHR };
+    g_VkMainWindowData.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(g_VkPhysicalDevice, g_VkMainWindowData.Surface, present_modes, 3);
+    printf("[HP-HL Vulkan] Swapchain PresentMode selecionado: %d (0=IMMEDIATE, 1=MAILBOX, 2=FIFO)\n", (int)g_VkMainWindowData.PresentMode);
+
+    g_VkMainWindowData.AttachmentDesc.format = VK_FORMAT_UNDEFINED;
+    g_VkMainWindowData.AttachmentDesc.samples = VK_SAMPLE_COUNT_1_BIT;
+    g_VkMainWindowData.AttachmentDesc.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    g_VkMainWindowData.AttachmentDesc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    g_VkMainWindowData.AttachmentDesc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    g_VkMainWindowData.AttachmentDesc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    g_VkMainWindowData.AttachmentDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    g_VkMainWindowData.AttachmentDesc.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
     ImGui_ImplVulkanH_CreateOrResizeWindow(g_VkInstance, g_VkPhysicalDevice, g_VkDevice, &g_VkMainWindowData, g_VkQueueFamily, g_VkAllocator, width, height, g_VkMinImageCount, 0);
+    LogVk("[VkDbg] MainWindowData initialized: format=%d presentMode=%d renderPass=%p swapchain=%p extent=%dx%d\n",
+        (int)g_VkMainWindowData.SurfaceFormat.format, (int)g_VkMainWindowData.PresentMode,
+        (void*)g_VkMainWindowData.RenderPass, (void*)g_VkMainWindowData.Swapchain,
+        g_VkMainWindowData.Width, g_VkMainWindowData.Height);
 
     // 7. Context & Style
     ImGui::CreateContext();
@@ -643,6 +799,13 @@ __declspec(dllexport) void Hphl_ImGui_Resize(int width, int height) {
 
 __declspec(dllexport) void Hphl_ImGui_NewFrame() {
     if (g_Backend == BACKEND_VULKAN) {
+        if (s_DbgFrameCount < 5) {
+            RECT r = {0};
+            GetClientRect(g_hWnd, &r);
+            printf("[VkDbg] Hphl_ImGui_NewFrame: rebuild=%d, rect=[%ld,%ld,%ld,%ld]\n",
+                g_VkSwapChainRebuild ? 1 : 0, r.left, r.top, r.right, r.bottom);
+            fflush(stdout);
+        }
         if (g_VkSwapChainRebuild) {
             RECT rect;
             GetClientRect(g_hWnd, &rect);
@@ -668,6 +831,12 @@ __declspec(dllexport) void Hphl_ImGui_NewFrame() {
 }
 
 __declspec(dllexport) void Hphl_ImGui_Render(double r, double g, double b, double a) {
+    static int renderCount = 0;
+    if (renderCount < 5) {
+        printf("[VkDbg] Hphl_ImGui_Render: backend=%d clear=[%.2f,%.2f,%.2f]\n", (int)g_Backend, (float)r, (float)g, (float)b);
+        fflush(stdout);
+        renderCount++;
+    }
     ImGui::Render();
     if (g_Backend == BACKEND_VULKAN) {
         g_VkMainWindowData.ClearValue.color.float32[0] = (float)r;
@@ -685,9 +854,36 @@ __declspec(dllexport) void Hphl_ImGui_Render(double r, double g, double b, doubl
     }
 }
 
+static void VkUpdatePresentMode(int vsync) {
+    if (g_CurrentVSync == vsync) return;
+    g_CurrentVSync = vsync;
+
+    VkPresentModeKHR present_modes[3];
+    int count = 0;
+    if (vsync == 0) {
+        present_modes[0] = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        present_modes[1] = VK_PRESENT_MODE_MAILBOX_KHR;
+        present_modes[2] = VK_PRESENT_MODE_FIFO_KHR;
+        count = 3;
+    } else {
+        present_modes[0] = VK_PRESENT_MODE_FIFO_KHR;
+        present_modes[1] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+        count = 2;
+    }
+
+    VkPresentModeKHR selectedMode = ImGui_ImplVulkanH_SelectPresentMode(g_VkPhysicalDevice, g_VkMainWindowData.Surface, present_modes, count);
+    if (g_VkMainWindowData.PresentMode != selectedMode) {
+        printf("[HP-HL Vulkan] Alterando Swapchain PresentMode de %d para %d (vsync=%d)\n",
+               (int)g_VkMainWindowData.PresentMode, (int)selectedMode, vsync);
+        g_VkMainWindowData.PresentMode = selectedMode;
+        g_VkSwapChainRebuild = true;
+    }
+}
+
 __declspec(dllexport) void Hphl_ImGui_Present(int vsync) {
     if (g_Backend == BACKEND_VULKAN) {
         VkFramePresent(&g_VkMainWindowData);
+        VkUpdatePresentMode(vsync);
     } else if (g_Backend == BACKEND_DX11) {
         if (g_pSwapChain) {
             g_pSwapChain->Present(vsync ? 1 : 0, 0);
@@ -769,6 +965,11 @@ __declspec(dllexport) void Hphl_ImGui_Shutdown() {
             ImGui_ImplVulkanH_DestroyWindow(g_VkInstance, g_VkDevice, &g_VkMainWindowData, g_VkAllocator);
             vkDestroyDescriptorPool(g_VkDevice, g_VkDescriptorPool, g_VkAllocator);
             vkDestroyDevice(g_VkDevice, g_VkAllocator);
+            if (g_VkDebugMessenger != VK_NULL_HANDLE) {
+                auto pfnDestroyDbg = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_VkInstance, "vkDestroyDebugUtilsMessengerEXT");
+                if (pfnDestroyDbg) pfnDestroyDbg(g_VkInstance, g_VkDebugMessenger, g_VkAllocator);
+                g_VkDebugMessenger = VK_NULL_HANDLE;
+            }
             vkDestroyInstance(g_VkInstance, g_VkAllocator);
             g_VkDevice = VK_NULL_HANDLE;
             g_VkInstance = VK_NULL_HANDLE;
@@ -1105,42 +1306,42 @@ __declspec(dllexport) void Hphl_igEndStatusBar() {
 }
 
 // ==== InputText & Modal Helpers ====
-static char g_InputTextBuffers[16][1024];
-static bool g_BoolStates[16];
+static char g_InputTextBuffers[64][1024];
+static bool g_BoolStates[64];
 
 __declspec(dllexport) bool Hphl_igInputText(const char* label, int buf_id, int flags) {
-    if (buf_id < 0 || buf_id >= 16) return false;
+    if (buf_id < 0 || buf_id >= 64) return false;
     return ImGui::InputText(label, g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
 }
 
 __declspec(dllexport) bool Hphl_igInputTextWithHint(const char* label, const char* hint, int buf_id, int flags) {
-    if (buf_id < 0 || buf_id >= 16) return false;
+    if (buf_id < 0 || buf_id >= 64) return false;
     return ImGui::InputTextWithHint(label, hint ? hint : "", g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
 }
 
 __declspec(dllexport) const char* Hphl_igGetInputText(int buf_id) {
-    if (buf_id < 0 || buf_id >= 16) return "";
+    if (buf_id < 0 || buf_id >= 64) return "";
     return g_InputTextBuffers[buf_id];
 }
 
 __declspec(dllexport) void Hphl_igSetInputText(int buf_id, const char* text) {
-    if (buf_id < 0 || buf_id >= 16) return;
+    if (buf_id < 0 || buf_id >= 64) return;
     strncpy(g_InputTextBuffers[buf_id], text ? text : "", sizeof(g_InputTextBuffers[buf_id]) - 1);
     g_InputTextBuffers[buf_id][sizeof(g_InputTextBuffers[buf_id]) - 1] = '\0';
 }
 
 __declspec(dllexport) bool Hphl_igCheckboxSlot(const char* label, int slot) {
-    if (slot < 0 || slot >= 16) return false;
+    if (slot < 0 || slot >= 64) return false;
     return ImGui::Checkbox(label, &g_BoolStates[slot]);
 }
 
 __declspec(dllexport) bool Hphl_igGetBoolSlot(int slot) {
-    if (slot < 0 || slot >= 16) return false;
+    if (slot < 0 || slot >= 64) return false;
     return g_BoolStates[slot];
 }
 
 __declspec(dllexport) void Hphl_igSetBoolSlot(int slot, bool val) {
-    if (slot < 0 || slot >= 16) return;
+    if (slot < 0 || slot >= 64) return;
     g_BoolStates[slot] = val;
 }
 
@@ -1153,7 +1354,7 @@ __declspec(dllexport) bool Hphl_igBeginPopupModal(const char* name, int flags) {
 }
 
 __declspec(dllexport) bool Hphl_igBeginPopupModalClosable(const char* name, int slot, int flags) {
-    if (slot < 0 || slot >= 16) return ImGui::BeginPopupModal(name, NULL, flags);
+    if (slot < 0 || slot >= 64) return ImGui::BeginPopupModal(name, NULL, flags);
     return ImGui::BeginPopupModal(name, &g_BoolStates[slot], flags);
 }
 
@@ -1179,6 +1380,7 @@ __declspec(dllexport) bool Hphl_igIsItemClicked(int mouse_button) {
 }
 
 __declspec(dllexport) bool Hphl_igIsKeyPressed(int key, bool repeat) {
+    if (key < ImGuiKey_NamedKey_BEGIN || key >= ImGuiKey_NamedKey_END) return false;
     return ImGui::IsKeyPressed((ImGuiKey)key, repeat);
 }
 
@@ -1904,6 +2106,7 @@ __declspec(dllexport) double Hphl_igGetItemRectMaxY() {
 // ==== Input Queries ====
 
 __declspec(dllexport) bool Hphl_igIsKeyReleased(int key) {
+    if (key < ImGuiKey_NamedKey_BEGIN || key >= ImGuiKey_NamedKey_END) return false;
     return ImGui::IsKeyReleased((ImGuiKey)key);
 }
 

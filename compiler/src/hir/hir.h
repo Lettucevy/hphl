@@ -23,12 +23,13 @@ enum class HirExprKind {
   IntLit, FloatLit, StringLit, CharLit, BoolLit, NullLit,
   Var, Member, Index, ArrayLit, TupleLit, Call, Binary, Unary, Assign,
   Cast, New, This, CellTag, LoadAt, OptCtor, Spawn, Await, Lambda,
+  PtrAsOffset,
 };
 
 enum class HirStmtKind {
   Block, VarDecl, ExprStmt, Return, If, While, DoWhile, For,
   Break, Continue, Panic, Assert, Throw, Try, Lock, Spawn, Parallel,
-  ParallelForeach,
+  ParallelForeach, Scratch,
 };
 
 enum class HirCallKind {
@@ -37,7 +38,7 @@ enum class HirCallKind {
   EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, AddrOfFunc, Runtime, ArenaReset, Sqrt,
   ResultIsOk, ResultIsErr, ResultUnwrap, ResultUnwrapErr, ResultUnwrapOr,
   OptionIsSome, OptionIsNone, OptionUnwrap, OptionUnwrapOr, Indirect,
-  RawIndirect,
+  RawIndirect, MakeSpan, SpanSlice,
 };
 
 struct HirExpr {
@@ -60,6 +61,8 @@ struct HirFloatLit : HirExpr {
 
 struct HirStringLit : HirExpr {
   std::string value;
+  bool isCString = false;
+  bool isByteString = false;
   HirStringLit() : HirExpr(HirExprKind::StringLit) {}
 };
 
@@ -89,6 +92,7 @@ struct HirVar : HirExpr {
   bool isThisField = false; // campo do `this` sem qualificação
   long long thisFieldOffset = 0;
   bool atomic = false;      // destino atomic (xchg/lock xadd)
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   HirVar() : HirExpr(HirExprKind::Var) {}
 };
 
@@ -101,6 +105,7 @@ struct HirMember : HirExpr {
   bool isArrayLength = false;  // arr.Length (arraySize constante)
   long long arraySize = 0;
   bool isListLength = false;   // list.Length (runtime)
+  bool isStringLength = false; // str.Length (runtime)
   bool isMapLength = false;    // map.Length (runtime)
   bool isGlobalRef = false;    // Mod.global (resolvedGlobal)
   VarDecl* resolvedGlobal = nullptr;
@@ -113,6 +118,7 @@ struct HirMember : HirExpr {
   FunctionDecl* propGet = nullptr;
   FunctionDecl* propSet = nullptr;
   bool fieldAtomic = false;
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   bool isWait = false;         // task.Wait()
   bool isTaskCancelled = false;
   bool isResultIsOk = false;
@@ -122,6 +128,13 @@ struct HirMember : HirExpr {
   bool isOptionHasValue = false;
   bool isOptionIsNone = false;
   bool isOptionValue = false;
+  bool isVectorSwizzle = false; // SIMD swizzling
+  std::vector<int> swizzleIndices;
+  bool isSpanLength = false;    // span.Length
+  bool isSpanData = false;      // span.Data / span.Address
+  bool isSoaField = false;      // particulas[i].x em SoA
+  int soaFieldOffset = 0;       // offset do buffer deste campo dentro do SoA
+  int soaFieldStride = 0;       // sizeof do elemento deste campo
   HirMember() : HirExpr(HirExprKind::Member) {}
 };
 
@@ -129,6 +142,9 @@ struct HirIndex : HirExpr {
   std::unique_ptr<HirExpr> object;
   std::unique_ptr<HirExpr> index;
   bool isListBuffer = false;  // foreach: objeto = ponteiro do list (list_data)
+  bool isSoaElement = false;  // particulas[i] em SoA
+  int soaCapacity = 0;
+  std::string soaStructName;
   HirIndex() : HirExpr(HirExprKind::Index) {}
 };
 
@@ -231,6 +247,14 @@ struct HirLoadAt : HirExpr {
   HirLoadAt() : HirExpr(HirExprKind::LoadAt) {}
 };
 
+// `ptr.as<Tipo>(offset)` — reinterpretação tipada em ponteiro bruto (Fase 6.1)
+struct HirPtrAsOffset : HirExpr {
+  std::unique_ptr<HirExpr> base;
+  std::unique_ptr<HirExpr> offset;
+  Type targetType;
+  HirPtrAsOffset() : HirExpr(HirExprKind::PtrAsOffset) {}
+};
+
 struct HirOptCtor : HirExpr {
   std::string variant;  // Some | None | Ok | Err
   std::unique_ptr<HirExpr> arg;
@@ -281,6 +305,7 @@ struct HirVarDecl : HirStmt {
   std::unique_ptr<HirExpr> init;
   StoragePolicy storage = StoragePolicy::Stack;
   bool atomic = false;          // declaração `atomic`
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   long long primitiveInit = 0;  // semaphore/barrier: contador inicial
   bool opaqueSlot = false;      // temp: slot guarda o valor, sem alocar/registrar
   HirVarDecl() : HirStmt(HirStmtKind::VarDecl) {}
@@ -382,6 +407,11 @@ struct HirParallelForeach : HirStmt {
   std::unique_ptr<HirBlock> body;
   int batchSize = 0;
   HirParallelForeach() : HirStmt(HirStmtKind::ParallelForeach) {}
+};
+
+struct HirScratch : HirStmt {
+  std::unique_ptr<HirBlock> body;
+  HirScratch() : HirStmt(HirStmtKind::Scratch) {}
 };
 
 struct HirFunction {

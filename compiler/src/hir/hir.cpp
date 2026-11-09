@@ -9,6 +9,18 @@ namespace hphl {
 namespace {
 
 std::string hirTypeName(const Type& t) {
+  if (t.isVector()) {
+    std::string base;
+    if (t.kind == Type::Kind::Float) base = "float";
+    else if (t.kind == Type::Kind::UInt) base = "uint";
+    else base = "int";
+    std::string s = base + "<" + std::to_string(t.bits) + ", " + std::to_string(t.vectorLanes);
+    if (t.mathPolicy == MathPolicy::Fast) s += ", fast";
+    else if (t.mathPolicy == MathPolicy::Strict) s += ", strict";
+    if (t.policy != OverflowPolicy::Default) s += ", " + std::string(overflowPolicyName(t.policy));
+    s += ">";
+    return s;
+  }
   switch (t.kind) {
     case Type::Kind::Void: return "void";
     case Type::Kind::Int: return "int<" + std::to_string(t.bits) + ">";
@@ -21,6 +33,12 @@ std::string hirTypeName(const Type& t) {
     case Type::Kind::Enum: return "enum " + t.name;
     case Type::Kind::Array:
       return "[" + hirTypeName(*t.elem) + " x " + std::to_string(t.arraySize) + "]";
+    case Type::Kind::Span:
+      return "Span<" + (t.elem ? hirTypeName(*t.elem) : "?") + ">";
+    case Type::Kind::Ptr:
+      return "ptr<" + (t.elem ? hirTypeName(*t.elem) : "") + ">";
+    case Type::Kind::Tensor:
+      return "tensor<" + (t.elem ? hirTypeName(*t.elem) : "?") + ">";
     case Type::Kind::List: return "list<" + hirTypeName(*t.elem) + ">";
     case Type::Kind::Option: return "option<" + hirTypeName(*t.elem) + ">";
     case Type::Kind::Result:
@@ -208,6 +226,15 @@ std::unique_ptr<HirExpr> cloneSubject(const HirExpr& e) {
       n->type = la.type;
       return n;
     }
+    case HirExprKind::PtrAsOffset: {
+      const auto& pa = static_cast<const HirPtrAsOffset&>(e);
+      auto n = std::make_unique<HirPtrAsOffset>();
+      n->base = cloneSubject(*pa.base);
+      n->offset = cloneSubject(*pa.offset);
+      n->targetType = pa.targetType;
+      n->type = pa.type;
+      return n;
+    }
     case HirExprKind::Call: {
       const auto& c = static_cast<const HirCall&>(e);
       auto n = std::make_unique<HirCall>();
@@ -258,6 +285,19 @@ private:
   std::string newTemp() { return "__h" + std::to_string(++temp_); }
 
   std::set<FunctionDecl*> lowered_;
+  std::vector<std::vector<Stmt*>> deferScopes_;
+
+  void emitDefersInScope(const std::vector<Stmt*>& scope) {
+    for (auto it = scope.rbegin(); it != scope.rend(); ++it) {
+      lowerStmt(*it);
+    }
+  }
+
+  void emitAllActiveDefers() {
+    for (auto it = deferScopes_.rbegin(); it != deferScopes_.rend(); ++it) {
+      emitDefersInScope(*it);
+    }
+  }
 
   bool switchSuppressed() const {
     return !switchStack_.empty() && loopDepth_ == switchStack_.back();
@@ -317,6 +357,7 @@ private:
       target->isGlobal = true;
       target->label = ".Lg_" + g->name;
       target->atomic = g->atomic;
+      target->memoryOrder = g->memoryOrder;
       auto as = hAssign(std::move(target), std::move(value), g->type);
       auto st = hExpr(std::move(as));
       static_cast<HirExprStmt*>(st.get())->line = g->line;
@@ -344,6 +385,10 @@ private:
       auto* ue = static_cast<const UnaryExpr*>(e);
       return (ue->op == UnOp::Neg || ue->op == UnOp::BitNot) &&
              ue->operand->kind == ExprKind::IntLit;
+    }
+    case ExprKind::Comptime: {
+      auto* ce = static_cast<const ComptimeExpr*>(e);
+      return ce->isEvaluated;
     }
     default:
       return false;
@@ -392,9 +437,19 @@ private:
       out_->push_back(std::move(a));
     }
     if (fn->body) {
+      deferScopes_.clear();
+      deferScopes_.emplace_back();
       // corpo no mesmo fluxo (equivale ao lowerBlock isolado, mas permite
       // os asserts acima; escopos são resolvidos no codegen)
       for (auto& s : fn->body->stmts) lowerStmt(s.get());
+      if (out_->empty() || (out_->back()->kind != HirStmtKind::Return &&
+                            out_->back()->kind != HirStmtKind::Break &&
+                            out_->back()->kind != HirStmtKind::Continue &&
+                            out_->back()->kind != HirStmtKind::Throw &&
+                            out_->back()->kind != HirStmtKind::Panic)) {
+        emitDefersInScope(deferScopes_.back());
+      }
+      deferScopes_.pop_back();
       // A4: funções sem valor de retorno (void/ctor) também checam ensures
       // ao cair do fim do corpo (`return;` explícito já foi instrumentado;
       // `result` aqui é impossível — rejeitado na semântica)
@@ -423,7 +478,16 @@ private:
     auto blk = std::make_unique<HirBlock>();
     auto* prev = out_;
     out_ = &blk->stmts;
+    deferScopes_.emplace_back();
     for (auto& s : b->stmts) lowerStmt(s.get());
+    if (out_->empty() || (out_->back()->kind != HirStmtKind::Return &&
+                          out_->back()->kind != HirStmtKind::Break &&
+                          out_->back()->kind != HirStmtKind::Continue &&
+                          out_->back()->kind != HirStmtKind::Throw &&
+                          out_->back()->kind != HirStmtKind::Panic)) {
+      emitDefersInScope(deferScopes_.back());
+    }
+    deferScopes_.pop_back();
     out_ = prev;
     return blk;
   }
@@ -508,18 +572,36 @@ private:
       }
       case StmtKind::Return: {
         auto st = static_cast<ReturnStmt*>(s);
-        // A4: postconditions — { T result = e; assert(e1); ...; return result; }
-        // O bloco aninhado (scope) faz `result` sombrear qualquer local do
-        // usuário; sem valor (void) só os asserts (`result` já foi rejeitado).
+        std::string retVarName;
+        Type retVarType;
+        bool hasRetVar = false;
+        if (st->value) {
+          auto val = lowerExpr(st->value.get());
+          retVarName = newTemp();
+          retVarType = st->value->exprType;
+          if (retVarType.kind == Type::Kind::Void && curFn_ && curFn_->hasReturnType &&
+              curFn_->returnType.kind != Type::Kind::Void) {
+            retVarType = curFn_->returnType;
+          }
+          if (val) val->type = retVarType;
+          hasRetVar = true;
+          auto vd = std::make_unique<HirVarDecl>();
+          vd->line = st->line;
+          vd->name = retVarName;
+          vd->type = retVarType;
+          vd->init = std::move(val);
+          out_->push_back(std::move(vd));
+        }
+        emitAllActiveDefers();
         if (curFn_ && !curFn_->ensures.empty()) {
           auto blk = std::make_unique<HirBlock>();
           blk->line = st->line;
-          if (st->value) {
+          if (hasRetVar) {
             auto vd = std::make_unique<HirVarDecl>();
             vd->line = st->line;
             vd->name = "result";
-            vd->type = st->value->exprType;
-            vd->init = lowerExpr(st->value.get());
+            vd->type = retVarType;
+            vd->init = hVar(retVarName, retVarType);
             blk->stmts.push_back(std::move(vd));
           }
           for (auto& e : curFn_->ensures) {
@@ -530,14 +612,14 @@ private:
           }
           auto r = std::make_unique<HirReturn>();
           r->line = st->line;
-          if (st->value) r->value = hVar("result", st->value->exprType);
+          if (hasRetVar) r->value = hVar("result", retVarType);
           blk->stmts.push_back(std::move(r));
           out_->push_back(std::move(blk));
           break;
         }
         auto r = std::make_unique<HirReturn>();
         r->line = st->line;
-        if (st->value) r->value = lowerExpr(st->value.get());
+        if (hasRetVar) r->value = hVar(retVarName, retVarType);
         out_->push_back(std::move(r));
         break;
       }
@@ -556,8 +638,28 @@ private:
           vd->type = decl->type;
           vd->storage = decl->storage;
           vd->atomic = decl->atomic;
+          vd->memoryOrder = decl->memoryOrder;
           vd->primitiveInit = decl->primitiveInit;
-          if (decl->init) vd->init = lowerExpr(decl->init.get());
+          if (decl->init) {
+            auto val = lowerExpr(decl->init.get());
+            if (vd->type.kind == Type::Kind::Span && val->type.kind != Type::Kind::Span) {
+              auto mk = std::make_unique<HirCall>();
+              mk->kind = HirCallKind::MakeSpan;
+              mk->type = vd->type;
+              if (val->type.kind == Type::Kind::Array) {
+                auto lenLit = std::make_unique<HirIntLit>();
+                lenLit->value = val->type.arraySize;
+                lenLit->type = Type::makeInt(32);
+                mk->args.push_back(std::move(val));
+                mk->args.push_back(std::move(lenLit));
+              } else {
+                mk->args.push_back(std::move(val));
+              }
+              vd->init = std::move(mk);
+            } else {
+              vd->init = std::move(val);
+            }
+          }
           out_->push_back(std::move(vd));
         }
         break;
@@ -645,11 +747,22 @@ private:
         out_->push_back(std::move(l));
         break;
       }
+      case StmtKind::Scratch: {
+        auto st = static_cast<ScratchBlockStmt*>(s);
+        auto sc = std::make_unique<HirScratch>();
+        sc->line = st->line;
+        sc->body = lowerBlock(st->block.get());
+        out_->push_back(std::move(sc));
+        break;
+      }
       case StmtKind::Spawn: {
         auto st = static_cast<SpawnStmt*>(s);
         auto sp = std::make_unique<HirSpawn>();
         sp->line = st->line;
+        auto prevDefers = std::move(deferScopes_);
+        deferScopes_.clear();
         sp->body = lowerBlock(st->body.get());
+        deferScopes_ = std::move(prevDefers);
         sp->captures = st->captures;
         out_->push_back(std::move(sp));
         break;
@@ -660,8 +773,20 @@ private:
         p->line = st->line;
         p->isDeterministic = st->isDeterministic;
         p->partCaptures = st->partCaptures;
-        for (auto& part : st->parts) p->parts.push_back(lowerBranch(part.get()));
+        auto prevDefers = std::move(deferScopes_);
+        for (auto& part : st->parts) {
+          deferScopes_.clear();
+          p->parts.push_back(lowerBranch(part.get()));
+        }
+        deferScopes_ = std::move(prevDefers);
         out_->push_back(std::move(p));
+        break;
+      }
+      case StmtKind::Defer: {
+        auto st = static_cast<DeferStmt*>(s);
+        if (st->body && !deferScopes_.empty()) {
+          deferScopes_.back().push_back(st->body.get());
+        }
         break;
       }
     }
@@ -732,8 +857,9 @@ private:
       return;
     }
     bool isList = st->collection->exprType.kind == Type::Kind::List;
+    bool isSpan = st->collection->exprType.kind == Type::Kind::Span;
     std::string base = newTemp();
-    std::string len = isList ? newTemp() : "";
+    std::string len = (isList || isSpan) ? newTemp() : "";
     std::string idx = newTemp();
 
     auto blk = std::make_unique<HirBlock>();
@@ -747,11 +873,18 @@ private:
       out_->push_back(hVarDecl(len, Type::makeInt(64),
                                hRuntimeCall("hphl_list_len", std::move(args),
                                             Type::makeInt(64))));
+    } else if (isSpan) {
+      auto mem = std::make_unique<HirMember>();
+      mem->object = hVar(base, st->collection->exprType);
+      mem->member = "Length";
+      mem->isSpanLength = true;
+      mem->type = Type::makeInt(32);
+      out_->push_back(hVarDecl(len, Type::makeInt(64), std::move(mem)));
     }
     out_->push_back(hVarDecl(idx, Type::makeInt(64), hInt(0, Type::makeInt(64))));
 
     auto f = std::make_unique<HirFor>();
-    std::unique_ptr<HirExpr> condR = isList ? hVar(len, Type::makeInt(64))
+    std::unique_ptr<HirExpr> condR = (isList || isSpan) ? hVar(len, Type::makeInt(64))
                                             : hInt(st->collection->exprType.arraySize,
                                                    Type::makeInt(64));
     f->cond = hBin(BinOp::Lt, hVar(idx, Type::makeInt(64)), std::move(condR),
@@ -1547,7 +1680,8 @@ private:
         c->isActorCall || c->isSerialize || c->primOp != CallExpr::PrimOp::None ||
         c->isListAdd || c->isListPop || c->isMapPut || c->isMapGet || c->isMapContains || c->isMapRemove || c->isMapClear ||
         c->isResultIsOk || c->isResultIsErr || c->isResultUnwrap || c->isResultUnwrapErr || c->isResultUnwrapOr ||
-        c->isOptionIsSome || c->isOptionIsNone || c->isOptionUnwrap || c->isOptionUnwrapOr)
+        c->isOptionIsSome || c->isOptionIsNone || c->isOptionUnwrap || c->isOptionUnwrapOr || c->isStringMethod ||
+        c->isSpanSlice)
       needsReceiver = true;
     else if (c->resolved && c->resolved->isMethod && !c->resolved->isStatic)
       needsReceiver = true;
@@ -1595,6 +1729,10 @@ private:
     } else if (c->isListNew) {
       // B11: list<T>(n) — construtor com capacidade
       call->kind = HirCallKind::ListNew;
+    } else if (c->isSpanNew) {
+      call->kind = HirCallKind::MakeSpan;
+    } else if (c->isSpanSlice) {
+      call->kind = HirCallKind::SpanSlice;
     } else if (c->isArenaReset) {
       call->kind = HirCallKind::ArenaReset;
     } else if (c->stdBuiltin >= 0) {
@@ -1703,6 +1841,8 @@ private:
         auto st = static_cast<StringLitExpr*>(e);
         auto s = std::make_unique<HirStringLit>();
         s->value = st->value;
+        s->isCString = st->isCString;
+        s->isByteString = st->isByteString;
         s->type = st->exprType;
         return s;
       }
@@ -1737,6 +1877,7 @@ private:
           v->thisFieldOffset = st->symbol.slotIndex;
         }
         v->atomic = st->symbol.atomic;
+        v->memoryOrder = st->symbol.memoryOrder;
         return v;
       }
       case ExprKind::Member: {
@@ -1750,7 +1891,10 @@ private:
         m->isArrayLength = st->isArrayLength;
         m->arraySize = st->isArrayLength ? st->enumValue : 0;
         m->isListLength = st->isListLength;
+        m->isStringLength = st->isStringLength;
         m->isMapLength = st->isMapLength;
+        m->isSpanLength = st->isSpanLength;
+        m->isSpanData = st->isSpanData;
         m->isGlobalRef = st->isGlobalRef;
         m->resolvedGlobal = st->resolvedGlobal;
         m->isModuleTypeRef = st->isModuleTypeRef;
@@ -1762,6 +1906,7 @@ private:
         m->propGet = st->propGet;
         m->propSet = st->propSet;
         m->fieldAtomic = st->fieldAtomic;
+        m->memoryOrder = st->memoryOrder;
         m->isWait = st->isWait;
         m->isTaskCancelled = st->isTaskCancelled;
         m->isResultIsOk = st->isResultIsOk;
@@ -1771,7 +1916,20 @@ private:
         m->isOptionHasValue = st->isOptionHasValue;
         m->isOptionIsNone = st->isOptionIsNone;
         m->isOptionValue = st->isOptionValue;
+        m->isVectorSwizzle = st->isVectorSwizzle;
+        m->swizzleIndices = st->swizzleIndices;
         m->type = st->exprType;
+        if (m->object->kind == HirExprKind::Index) {
+          auto* ix = static_cast<HirIndex*>(m->object.get());
+          if (ix->object->type.isSoa && ix->object->type.elem && ix->object->type.elem->kind == Type::Kind::Class) {
+            std::string clsName = ix->object->type.elem->name;
+            int cap = ix->object->type.arraySize > 0 ? ix->object->type.arraySize : 1;
+            m->isSoaField = true;
+            m->soaFieldOffset = sem_.soaFieldBaseOffset(clsName, m->member, cap);
+            m->soaFieldStride = typeSizeC(m->type);
+            if (m->soaFieldStride < 1) m->soaFieldStride = 1;
+          }
+        }
         return m;
       }
       case ExprKind::OptMember:
@@ -1780,10 +1938,80 @@ private:
         return lowerOptIndex(static_cast<OptIndexExpr*>(e));
       case ExprKind::Index: {
         auto st = static_cast<IndexExpr*>(e);
+        if (st->isRange) {
+          auto call = std::make_unique<HirCall>();
+          call->kind = HirCallKind::SpanSlice;
+          call->type = st->exprType;
+          auto obj = lowerExpr(st->object.get());
+          auto start = lowerExpr(st->index.get());
+          std::unique_ptr<HirExpr> len;
+          if (st->rangeEnd) {
+            auto end = lowerExpr(st->rangeEnd.get());
+            if (st->index->kind == ExprKind::IntLit && st->rangeEnd->kind == ExprKind::IntLit) {
+              long long sVal = static_cast<IntLitExpr*>(st->index.get())->value;
+              long long eVal = static_cast<IntLitExpr*>(st->rangeEnd.get())->value;
+              auto lit = std::make_unique<HirIntLit>();
+              lit->value = eVal - sVal;
+              lit->type = Type::makeInt(64);
+              len = std::move(lit);
+            } else {
+              auto sub = std::make_unique<HirBinary>();
+              sub->op = BinOp::Sub;
+              sub->type = Type::makeInt(64);
+              sub->lhs = std::move(end);
+              sub->rhs = cloneSubject(*start);
+              len = std::move(sub);
+            }
+          } else {
+            // st->rangeEnd is null: buffer[start..]
+            if (st->object->exprType.kind == Type::Kind::Array && st->object->exprType.arraySize > 0) {
+              if (st->index->kind == ExprKind::IntLit) {
+                long long sVal = static_cast<IntLitExpr*>(st->index.get())->value;
+                auto lit = std::make_unique<HirIntLit>();
+                lit->value = st->object->exprType.arraySize - sVal;
+                lit->type = Type::makeInt(64);
+                len = std::move(lit);
+              } else {
+                auto tot = std::make_unique<HirIntLit>();
+                tot->value = st->object->exprType.arraySize;
+                tot->type = Type::makeInt(64);
+                auto sub = std::make_unique<HirBinary>();
+                sub->op = BinOp::Sub;
+                sub->type = Type::makeInt(64);
+                sub->lhs = std::move(tot);
+                sub->rhs = cloneSubject(*start);
+                len = std::move(sub);
+              }
+            } else {
+              auto m = std::make_unique<HirMember>();
+              m->object = cloneSubject(*obj);
+              m->member = "Length";
+              m->type = Type::makeInt(64);
+              if (st->object->exprType.kind == Type::Kind::Span) m->isSpanLength = true;
+              else if (st->object->exprType.kind == Type::Kind::List) m->isListLength = true;
+              else if (st->object->exprType.kind == Type::Kind::String) m->isStringLength = true;
+              auto sub = std::make_unique<HirBinary>();
+              sub->op = BinOp::Sub;
+              sub->type = Type::makeInt(64);
+              sub->lhs = std::move(m);
+              sub->rhs = cloneSubject(*start);
+              len = std::move(sub);
+            }
+          }
+          call->args.push_back(std::move(obj));
+          call->args.push_back(std::move(start));
+          call->args.push_back(std::move(len));
+          return call;
+        }
         auto ix = std::make_unique<HirIndex>();
         ix->object = lowerExpr(st->object.get());
         ix->index = lowerExpr(st->index.get());
         ix->type = st->exprType;
+        if (ix->object->type.isSoa && ix->object->type.elem && ix->object->type.elem->kind == Type::Kind::Class) {
+          ix->isSoaElement = true;
+          ix->soaCapacity = ix->object->type.arraySize > 0 ? ix->object->type.arraySize : 1;
+          ix->soaStructName = ix->object->type.elem->name;
+        }
         return ix;
       }
       case ExprKind::ArrayLit: {
@@ -1828,7 +2056,24 @@ private:
         auto a = std::make_unique<HirAssign>();
         a->op = st->op;
         a->target = lowerExpr(st->target.get());
-        a->value = lowerExpr(st->value.get());
+        auto val = lowerExpr(st->value.get());
+        if (a->target->type.kind == Type::Kind::Span && val->type.kind != Type::Kind::Span) {
+          auto mk = std::make_unique<HirCall>();
+          mk->kind = HirCallKind::MakeSpan;
+          mk->type = a->target->type;
+          if (val->type.kind == Type::Kind::Array) {
+            auto lenLit = std::make_unique<HirIntLit>();
+            lenLit->value = val->type.arraySize;
+            lenLit->type = Type::makeInt(32);
+            mk->args.push_back(std::move(val));
+            mk->args.push_back(std::move(lenLit));
+          } else {
+            mk->args.push_back(std::move(val));
+          }
+          a->value = std::move(mk);
+        } else {
+          a->value = std::move(val);
+        }
         a->type = st->exprType;
         return a;
       }
@@ -1901,7 +2146,10 @@ private:
       case ExprKind::Spawn: {
         auto st = static_cast<SpawnExpr*>(e);
         auto sp = std::make_unique<HirSpawnExpr>();
+        auto prevDefers = std::move(deferScopes_);
+        deferScopes_.clear();
         sp->body = lowerBlock(st->body.get());
+        deferScopes_ = std::move(prevDefers);
         sp->captures = st->captures;
         sp->type = st->exprType;
         return sp;
@@ -1913,7 +2161,10 @@ private:
         for (auto& p : st->params) lm->params.emplace_back(p.name, p.type);
         lm->retType = st->returnType;
         lambdaDepth_++;
+        auto prevDefers = std::move(deferScopes_);
+        deferScopes_.clear();
         lm->body = lowerBlock(st->body.get());
+        deferScopes_ = std::move(prevDefers);
         lambdaDepth_--;
         lm->captures = st->captures;
         lm->selfName = st->selfName;
@@ -1926,6 +2177,36 @@ private:
         a->operand = lowerExpr(st->operand.get());
         a->type = st->exprType;
         return a;
+      }
+      case ExprKind::PtrAsOffset: {
+        auto st = static_cast<const PtrAsOffsetExpr*>(e);
+        auto pa = std::make_unique<HirPtrAsOffset>();
+        pa->base = lowerExpr(st->base.get());
+        pa->offset = lowerExpr(st->offset.get());
+        pa->targetType = st->targetType;
+        pa->type = st->exprType;
+        return pa;
+      }
+      case ExprKind::Comptime: {
+        auto st = static_cast<const ComptimeExpr*>(e);
+        if (st->isEvaluated) {
+          if (st->expr && st->expr->kind == ExprKind::ArrayLit) {
+            return lowerExpr(st->expr.get());
+          }
+          if (st->exprType.isInteger() || st->exprType.kind == Type::Kind::Char) {
+            return hInt(st->intVal, st->exprType);
+          } else if (st->exprType.kind == Type::Kind::Bool) {
+            return hBool(st->boolVal || (st->intVal != 0), st->exprType);
+          } else if (st->exprType.kind == Type::Kind::Float) {
+            return hFloat(st->floatVal, st->exprType);
+          } else if (st->exprType.kind == Type::Kind::String) {
+            auto s = std::make_unique<HirStringLit>();
+            s->type = st->exprType;
+            s->value = st->strVal;
+            return s;
+          }
+        }
+        return lowerExpr(st->expr.get());
       }
     }
     return hNull(e->exprType);
@@ -1941,6 +2222,7 @@ std::string binOpName(BinOp op) {
     case BinOp::Add: return "+";
     case BinOp::Sub: return "-";
     case BinOp::Mul: return "*";
+    case BinOp::MatMul: return "@";
     case BinOp::Div: return "/";
     case BinOp::Mod: return "%";
     case BinOp::Eq: return "==";
@@ -2044,6 +2326,8 @@ std::string hirCallStr(const HirCall& c) {
     case HirCallKind::ToStr: name = "to_str"; break;
     case HirCallKind::AddrOf: name = "addr_of"; break;
     case HirCallKind::Runtime: name = c.runtimeName; break;
+    case HirCallKind::MakeSpan: name = "make_span"; break;
+    case HirCallKind::SpanSlice: name = "span_slice"; break;
   }
   std::string out = name + "(";
   for (size_t i = 0; i < c.args.size(); i++) {
@@ -2095,6 +2379,9 @@ std::string hirExprStr(const HirExpr& e) {
       if (m.isProperty) out += "[prop]";
       if (m.isWait) out += "[wait]";
       if (m.isTaskCancelled) out += "[cancelled]";
+      if (m.isVectorSwizzle) out += "[swizzle]";
+      if (m.isSpanLength) out += "[span_len]";
+      if (m.isSpanData) out += "[span_data]";
       return out;
     }
     case HirExprKind::Index: {
@@ -2171,6 +2458,10 @@ std::string hirExprStr(const HirExpr& e) {
     case HirExprKind::LoadAt: {
       auto& l = static_cast<const HirLoadAt&>(e);
       return "*(" + hirExprStr(*l.subject) + " + " + std::to_string(l.offset) + ")";
+    }
+    case HirExprKind::PtrAsOffset: {
+      auto& pa = static_cast<const HirPtrAsOffset&>(e);
+      return (pa.base ? hirExprStr(*pa.base) : "?") + ".as<" + hirTypeName(pa.targetType) + ">(" + (pa.offset ? hirExprStr(*pa.offset) : "0") + ")";
     }
     case HirExprKind::OptCtor: {
       auto& o = static_cast<const HirOptCtor&>(e);
@@ -2331,6 +2622,10 @@ std::string hirStmtStr(const HirStmt& s, int d) {
       if (pf.batchSize > 0) out += " [batch " + std::to_string(pf.batchSize) + "]";
       out += " " + hirBlockStr(pf.body.get(), d);
       return out;
+    }
+    case HirStmtKind::Scratch: {
+      auto& sc = static_cast<const HirScratch&>(s);
+      return out + "scratch " + hirBlockStr(sc.body.get(), d);
     }
   }
   return "?\n";

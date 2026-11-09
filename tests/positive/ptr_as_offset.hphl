@@ -1,0 +1,74 @@
+// tests/positive/ptr_as_offset.hphl
+// Fase 6.1: Reinterpretação Tipada em Ponteiro Bruto (ptr.as<Tipo>(offset))
+
+[layout(C)]
+struct Vec2 {
+    int x;
+    int y;
+}
+
+void Main() {
+    ptr p = mem_alloc(256);
+
+    // 1. Escrita e leitura de tipos inteiros primitivos
+    p.as<u8>(0) = 42;
+    p.as<u8>(1) = 255;
+    p.as<u16>(2) = 12345;
+    p.as<u32>(4) = 3000000000;
+    p.as<int>(8) = -55555;
+    p.as<u64>(16) = 9876543210123;
+
+    assert(p.as<u8>(0) == 42);
+    assert(p.as<u8>(1) == 255);
+    assert(p.as<u16>(2) == 12345);
+    assert(p.as<u32>(4) == 3000000000);
+    assert(p.as<int>(8) == -55555);
+    assert(p.as<u64>(16) == 9876543210123);
+
+    // 2. Defaulting do offset (p.as<Tipo>() equivale a p.as<Tipo>(0))
+    p.as<u8>() = 99;
+    assert(p.as<u8>() == 99);
+
+    // 3. Operador composto
+    p.as<int>(8) += 100;
+    assert(p.as<int>(8) == -55455);
+
+    // 4. Ponto flutuante escalar (float e double)
+    p.as<float>(32) = 3.5;
+    p.as<double>(40) = 123.456;
+    assert(p.as<float>(32) == 3.5);
+    assert(p.as<double>(40) == 123.456);
+
+    // 5. Vetor SIMD
+    float<32, 4> v = {10.0, 20.0, 30.0, 40.0};
+    p.as<float<32, 4>>(64) = v;
+    float<32, 4> v2 = p.as<float<32, 4>>(64);
+    assert(v2.x == 10.0);
+    assert(v2.y == 20.0);
+    assert(v2.z == 30.0);
+    assert(v2.w == 40.0);
+
+    // 6. Struct C in-place
+    Vec2 pt;
+    pt.x = 77;
+    pt.y = 88;
+    p.as<Vec2>(128) = pt;
+
+    Vec2 loaded = p.as<Vec2>(128);
+    assert(loaded.x == 77);
+    assert(loaded.y == 88);
+
+    // 7. Acesso direto a membros via .as<Struct>()
+    assert(p.as<Vec2>(128).x == 77);
+    assert(p.as<Vec2>(128).y == 88);
+
+    // 8. Span bridge
+    u8[32] stackArr;
+    Span<u8> sp = stackArr;
+    ptr spData = sp.Data;
+    spData.as<u32>(0) = 0xCAFEBABE;
+    assert(spData.as<u32>(0) == 0xCAFEBABE);
+
+    mem_free(p);
+    print("ptr.as<Tipo>(offset) test passed!");
+}

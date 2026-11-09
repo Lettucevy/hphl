@@ -1,0 +1,13 @@
+// null_deref_smart_cast.hphl
+// Teste negativo: acessar método em T? sem o if (x != null) deve falhar na compilação
+
+class Mesh {
+  public void Draw() {}
+}
+
+void Process(Mesh? optionalMesh) {
+  // Erro: optionalMesh pode ser null! Exige guarda 'if (optionalMesh != null)'
+  optionalMesh.Draw();
+}
+
+void Main() {}

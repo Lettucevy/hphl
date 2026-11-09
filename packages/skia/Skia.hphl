@@ -34,6 +34,9 @@ extern "hphl_skia" void Hphl_Skia_DrawPixels(ptr pixels, int srcW, int srcH, dou
 extern "hphl_skia" void Hphl_Skia_ClipRect(double x, double y, double w, double h);
 extern "hphl_skia" double Hphl_Skia_MeasureText(string text, double fontSize);
 extern "hphl_skia" bool Hphl_Skia_SaveImagePng(ptr pixels, int w, int h, string filePath);
+extern "hphl_skia" bool Hphl_Skia_DecodeImageMemory(ptr data, int length, ptr outW, ptr outH, ptr outPixels);
+extern "hphl_skia" bool Hphl_Skia_DecodeImageFile(string path, ptr outW, ptr outH, ptr outPixels);
+extern "hphl_skia" void Hphl_Skia_FreeBuffer(ptr buffer);
 extern "hphl_skia" void Hphl_Skia_Present(ptr hwnd);
 extern "hphl_skia" void Hphl_Skia_Shutdown();
 

@@ -7,22 +7,38 @@ static const TextEditor::LanguageDefinition& HPHL_LanguageDefinition() {
     static TextEditor::LanguageDefinition langDef;
     if (!inited) {
         static const char* const keywords[] = {
-            "module", "import", "class", "struct", "fn", "void", "int", "float", "double", "bool", "string", "ptr", "char",
-            "return", "if", "else", "while", "for", "in", "switch", "case", "default", "break", "continue",
-            "new", "null", "true", "false", "extern", "public", "private", "static", "this", "super", "const", "let"
+            "module", "import", "class", "struct", "interface", "fn", "void",
+            "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+            "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+            "float", "float32", "float64", "f32", "f64", "double", "bool", "byte", "char", "string", "ptr",
+            "float4", "float8", "double2", "double4", "int4", "simd", "span", "slice", "tensor", "channel", "task",
+            "atomic", "threadlocal", "shared", "scratch", "spawn", "parallel", "foreach", "await", "async", "lock", "defer",
+            "mutex", "semaphore", "barrier", "event",
+            "wrap", "saturate", "checked", "fast", "ieee", "soa", "layout",
+            "return", "if", "else", "while", "for", "in", "switch", "case", "default", "break", "continue", "match", "when",
+            "try", "catch", "throw", "assert", "panic",
+            "new", "null", "true", "false", "extern", "public", "private", "protected",
+            "static", "this", "super", "const", "let", "var",
+            "in", "out", "ref", "comptime", "abstract", "virtual", "override", "final"
         };
         for (auto& k : keywords)
             langDef.mKeywords.insert(k);
 
         static const char* const identifiers[] = {
-            "print", "toString", "mem_alloc", "mem_free", "mem_copy", "mem_zero",
+            "print", "println", "toString", "mem_alloc", "mem_free", "mem_copy", "mem_zero",
             "mem_peek_u8", "mem_poke_u8", "mem_peek_i32", "mem_poke_i32", "mem_peek_u32", "mem_poke_u32",
-            "mem_peek_ptr", "mem_poke_ptr", "file_exists", "read_file", "write_file", "remove_file",
-            "list_dir", "read_lines", "str_len", "sub_str", "index_of", "last_index_of", "starts_with", "ends_with"
+            "mem_peek_i64", "mem_poke_i64", "mem_peek_f32", "mem_poke_f32", "mem_peek_f64", "mem_poke_f64",
+            "mem_peek_ptr", "mem_poke_ptr", "mem_peek_str",
+            "file_exists", "read_file", "write_file", "remove_file",
+            "list_dir", "read_lines", "str_len", "sub_str", "index_of", "last_index_of",
+            "starts_with", "ends_with", "replace", "split", "trim", "up_case", "down_case",
+            "parse_int", "parse_double", "now_ms", "clock_ns", "ord", "chr", "contains",
+            "SystemRun", "task_spawn", "task_join", "channel_create", "channel_send", "channel_recv",
+            "Window", "InputState", "ImGui", "Path"
         };
         for (auto& k : identifiers) {
             TextEditor::Identifier id;
-            id.mDeclaration = "Builtin HP-HL function";
+            id.mDeclaration = "Símbolo Builtin / Padrão HP-HL v2";
             langDef.mIdentifiers.insert(std::make_pair(std::string(k), id));
         }
 

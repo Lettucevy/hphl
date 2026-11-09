@@ -161,3 +161,19 @@ trap de hardware + tabela de PC para linha + modo estrito opcional para dev.
   mínimo de `STACK_OVERFLOW` (RIP Offset, RSP, RuntimeTag, hint). Validado
   end-to-end em binário HP-HL real (`Boom` recursivo → `Classification: STACK_OVERFLOW`).
 - Suites: **134/134 positive, 134/134 llvm**. Commit `Fase 1`.
+
+## 7. Resultado da Fase 2.1 e Roadmap Futuro de Diagnósticos (08/11/2026)
+- **Fase 2.1 Concluída**:
+  - `crash.log` v2.1 com diagnósticos concretos e human-readable primeiro (Overview, Call Stack simbolizado, Telemetria do GC/Scratchpad/Pool, Recomendações acionáveis) e dados de hardware no fim (Registradores, Proteção de Páginas, Bytes RIP, RSP Quadwords).
+  - Tabela passiva de símbolos em `.rdata` com zero custo de CPU em execução normal.
+  - Suporte multilíngue completo (`pt`, `en`, `es`) respeitando `HPHL_LANG` / `--language`.
+  - Banner limpo e em caixa no `stderr` com o caminho absoluto do log.
+- **Roadmap Futuro Anotado**:
+  - *Runtime*: Backtrace simbolizado em `panic` e `assert` via `RtlCaptureContext`.
+  - *Runtime*: Geração de Minidump (`crash.dmp`) a custo zero via `MiniDumpWriteDump`.
+  - *Runtime*: Mapeamento de linha exata por frame (`SymGetLineFromAddr64`).
+  - *Runtime*: Crash handler enriquecido para Linux / macOS (`sigaction` + `dladdr`).
+  - *Compilador*: Mensagens de erro coloridas (estilo Rust/Clang) com gutter e sublinhado (`^^^^^`).
+  - *Compilador*: Catálogo de códigos de erro (`[E0142]`) e flag `hphlc --explain <código>`.
+  - *Compilador*: Recuperação de erros sintáticos para múltiplos erros por compilação.
+  - *Linguagem*: Tipo `Result<T, E>` nativo e operador de propagação `?`.

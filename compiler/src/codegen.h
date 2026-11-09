@@ -41,14 +41,17 @@ private:
     int tlsOffset = -1; // global `threadlocal`: offset no bloco por thread (8*i)
     bool byRef = false; // parâmetro ref/out/in: o slot guarda o endereço
     bool atomic = false; // declaração `atomic`: escrita via lock xchg/xadd
+    MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   };
 
   std::vector<std::map<std::string, Local>> scopes_;
   std::map<FunctionDecl*, std::string> fnLabels_;
   std::map<std::string, std::string> stringPool_;
+  std::map<std::string, std::string> byteStringPool_;
   std::map<std::string, int> tlsOffsets_; // global threadlocal → offset (8*i)
   int tlsSizeBytes_ = 0;         // bloco por thread (globais threadlocal, 8*i)
   int stringCounter_ = 0;
+  int byteStringCounter_ = 0;
   int labelCounter_ = 0;
   int nextSlot_ = 0;
   struct HeapSlotInfo {
@@ -66,6 +69,7 @@ private:
   std::vector<int> gcRefSlots_;
   // M20-A 4.1: tracking de locks ativos para cleanup em exception path
   std::vector<int> lockStack_;  // slots onde guardamos ptrs de objetos locados
+  std::vector<int> scratchStack_; // slots de scratch marks ativos
   int retSlot_ = -1;           // slot temporário com o valor de retorno
   bool retIsFloat_ = false;    // retorno é float (xmm0)
   FunctionDecl* curFn_ = nullptr;
@@ -217,6 +221,7 @@ private:
   void genHirPrint(HirCall* c);
   void genHirBinary(HirBinary* b);
   void genHirUnary(HirUnary* u);
+  void genHirPtrAsOffset(HirPtrAsOffset* po);
   void genHirCast(HirCast* c);
   void genHirNew(HirNew* n);
   void genHirOptCtor(HirOptCtor* o);
@@ -324,6 +329,7 @@ private:
   void genCondTrue(Expr* e, const std::string& trueLabel);
   void genGlobal(VarDecl* v);
   std::string internString(const std::string& value);
+  std::string internByteString(const std::string& value);
 
   void genCallMalloc(long long size);
   void genCallCalloc(long long size);
@@ -350,6 +356,7 @@ private:
   int classSize(const std::string& name);
   int fieldOffset(const std::string& className, const std::string& field);
   bool isStructType(const Type& t) const;
+  bool isLayoutCType(const Type& t) const;
   // M24 10.2: AArch64 native emitter stub (cross-compile check)
   bool isAArch64Target() const { return false; } // true quando --target aarch64*
   std::string emitAArch64() { return "// AArch64 native: via LLVM backend (cross)\n"; }

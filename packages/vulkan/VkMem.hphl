@@ -3,1638 +3,1353 @@ module vulkan.VkMem;
 import vulkan.VkTypes;
 
 public ptr VkAllocAppInfo(string appName, int<64> apiVer) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_APPLICATION_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, appName);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_ptr(p, 32, null);
-  mem_poke_u32(p, 40, 1);
-  mem_poke_u32(p, 44, apiVer);
+  VkApplicationInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkApplicationInfo));
+  info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO();
+  info.pApplicationName = appName;
+  info.applicationVersion = 1;
+  info.engineVersion = 1;
+  info.apiVersion = apiVer;
+  ptr p = mem_alloc(sizeof(VkApplicationInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkApplicationInfo));
+
   return p;
 }
 
 public ptr VkAllocInstCI(ptr appInfo, int extCount, ptr ppExt) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, appInfo);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_u32(p, 48, extCount);
-  mem_poke_ptr(p, 56, ppExt);
+  VkInstanceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkInstanceCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO();
+  info.pApplicationInfo = appInfo;
+  info.enabledExtensionCount = extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkInstanceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkInstanceCreateInfo));
+
   return p;
 }
 
-// Igual, mas com enabledLayerCount/ppEnabledLayerNames: o RenderCheck e o
-// PixelCheck abrem com a Khronos validation para traduzir erro de driver
-// em mensagem em vez de deadlock.
 public ptr VkAllocInstCILayers(ptr appInfo, int extCount, ptr ppExt, int layerCount, ptr ppLayers) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  // flags@16 = 0. Antes aqui ia layerCount, e 1 = ENUMERATE_PORTABILITY_BIT_KHR
-  // sem VK_KHR_portability_enumeration — a validation layer apontava
-  // VUID-VkInstanceCreateInfo-flags-06559.
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, appInfo);
-  // enabledLayerCount@32 e enabledLayerNames@40: e' AQUI que a layer entra.
-  // Antes ficavam 0/null, entao a layer nunca era habilitada pela struct e so
-  // funcionava com VK_INSTANCE_LAYERS na env var.
-  mem_poke_u32(p, 32, layerCount);
-  mem_poke_ptr(p, 40, ppLayers);
-  mem_poke_u32(p, 48, extCount);
-  mem_poke_ptr(p, 56, ppExt);
+  VkInstanceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkInstanceCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO();
+  info.pApplicationInfo = appInfo;
+  info.enabledLayerCount = layerCount;
+  info.ppEnabledLayerNames = ppLayers;
+  info.enabledExtensionCount = extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkInstanceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkInstanceCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocWin32SurfaceCI(ptr hinst, ptr hwnd) {
-  ptr p = mem_alloc(40);
-  mem_zero(p, 40);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, hinst);
-  mem_poke_ptr(p, 32, hwnd);
+  VkWin32SurfaceCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkWin32SurfaceCreateInfoKHR));
+  info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR();
+  info.hinstance = hinst;
+  info.hwnd = hwnd;
+  ptr p = mem_alloc(sizeof(VkWin32SurfaceCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkWin32SurfaceCreateInfoKHR));
+
   return p;
 }
 
-// As três de Linux/macOS. Todas têm a mesma forma de VkSurfaceCreateInfoKHR
-// (sType, pNext, flags) e 48 bytes no total; o que muda é o par
-// (display, handle) que a plataforma exige no lugar do (hinst, hwnd).
-// group=0 é X11, 1 é Wayland, 2 é Metal.
 public ptr VkAllocPlatformSurfaceCI(int group, ptr display, ptr handle) {
   int st = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR();
   if (group == 1) st = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR();
   if (group == 2) st = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT();
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, st);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, display);
-  mem_poke_ptr(p, 32, handle);
+  VkPlatformSurfaceCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPlatformSurfaceCreateInfoKHR));
+  info.sType = st;
+  info.display = display;
+  info.handle = handle;
+  ptr p = mem_alloc(sizeof(VkPlatformSurfaceCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPlatformSurfaceCreateInfoKHR));
+
   return p;
 }
 
 public ptr VkAllocDevQueueCI(int qfi, ptr pPriority) {
-  ptr p = mem_alloc(40);
-  mem_zero(p, 40);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, qfi);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_ptr(p, 32, pPriority);
+  VkDeviceQueueCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDeviceQueueCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO();
+  info.queueFamilyIndex = qfi;
+  info.queueCount = 1;
+  info.pQueuePriorities = pPriority;
+  ptr p = mem_alloc(sizeof(VkDeviceQueueCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDeviceQueueCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocDevCI(ptr qci, int extCount, ptr ppExt) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_ptr(p, 24, qci);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_u32(p, 48, extCount);
-  mem_poke_ptr(p, 56, ppExt);
-  mem_poke_ptr(p, 64, null);
-  return p;
+  return VkAllocDevCINext(qci, extCount, ppExt, null);
 }
 
-// VkDeviceCreateInfo com pNext — necessario para habilitar features
-// estruturadas (ray query, bufferDeviceAddress) na criacao do device.
-// Sem isso o driver cria o device sem RT e vkGetDeviceProcAddr devolve
-// null para toda funcao de VK_KHR_acceleration_structure.
 public ptr VkAllocDevCINext(ptr qci, int extCount, ptr ppExt, ptr pNextChain) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO());
-  mem_poke_ptr(p, 8, pNextChain);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_ptr(p, 24, qci);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_u32(p, 48, extCount);
-  mem_poke_ptr(p, 56, ppExt);
-  mem_poke_ptr(p, 64, null);
+  VkDeviceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDeviceCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO();
+  info.pNext = pNextChain;
+  info.queueCreateInfoCount = 1;
+  info.pQueueCreateInfos = qci;
+  info.enabledExtensionCount = extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkDeviceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDeviceCreateInfo));
+
   return p;
 }
 
-// VkPhysicalDeviceRayQueryFeaturesKHR (sType 1000348013, 24B) com
-// rayQuery = VK_TRUE. pNext encadeia o proximo struct de features.
 public ptr VkAllocRayQueryFeatures(ptr pNext) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, 1000348013); // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
-  mem_poke_ptr(p, 8, pNext);
-  mem_poke_i32(p, 16, 1);         // rayQuery = VK_TRUE
+  VkPhysicalDeviceRayQueryFeaturesKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+  info.sType = 1000348013;
+  info.pNext = pNext;
+  info.rayQuery = 1;
+  ptr p = mem_alloc(sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+
   return p;
 }
 
-// VkPhysicalDeviceBufferDeviceAddressFeaturesKHR (sType 1000257000, 24B) com
-// bufferDeviceAddress = VK_TRUE (base do BDA do pipeline hibrido).
 public ptr VkAllocBufferDeviceAddressFeatures(ptr pNext) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, 1000257000); // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR
-  mem_poke_ptr(p, 8, pNext);
-  mem_poke_i32(p, 16, 1);         // bufferDeviceAddress = VK_TRUE
+  VkPhysicalDeviceBufferDeviceAddressFeaturesKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+  info.sType = 1000257000;
+  info.pNext = pNext;
+  info.bufferDeviceAddress = 1;
+  ptr p = mem_alloc(sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+
+  return p;
+}
+
+public ptr VkAllocCommandPoolFlagsCI(int qfi, int flags) {
+  VkCommandPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandPoolCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO();
+  info.flags = flags;
+  info.queueFamilyIndex = qfi;
+  ptr p = mem_alloc(sizeof(VkCommandPoolCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandPoolCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocCommandPoolCI(int qfi) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 2); // VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
-  mem_poke_u32(p, 20, qfi);
+  VkCommandPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandPoolCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO();
+  info.flags = 2;
+  info.queueFamilyIndex = qfi;
+  ptr p = mem_alloc(sizeof(VkCommandPoolCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandPoolCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocCommandBufferAI(ptr pool, int count) {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, pool);
-  mem_poke_u32(p, 24, 0); // VK_COMMAND_BUFFER_LEVEL_PRIMARY
-  mem_poke_u32(p, 28, count);
+  VkCommandBufferAllocateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandBufferAllocateInfo));
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO();
+  info.commandPool = pool;
+  info.level = 0;
+  info.commandBufferCount = count;
+  ptr p = mem_alloc(sizeof(VkCommandBufferAllocateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandBufferAllocateInfo));
+
   return p;
 }
 
 public ptr VkAllocCommandBufferBI() {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, null);
+  VkCommandBufferBeginInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandBufferBeginInfo));
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO();
+  ptr p = mem_alloc(sizeof(VkCommandBufferBeginInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandBufferBeginInfo));
+
   return p;
 }
 
 public ptr VkAllocFenceCI(bool signaled) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_FENCE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, signaled ? 1 : 0); // VK_FENCE_CREATE_SIGNALED_BIT
+  VkFenceCreateInfo info;
+  mem_zero(addr_of(info), sizeof(VkFenceCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO();
+  if (signaled) {
+    info.flags = 1;
+  }
+  ptr p = mem_alloc(sizeof(VkFenceCreateInfo));
+  mem_copy(p, addr_of(info), sizeof(VkFenceCreateInfo));
   return p;
 }
 
 public ptr VkAllocSemaphoreCI() {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
+  VkSemaphoreCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSemaphoreCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO();
+  ptr p = mem_alloc(sizeof(VkSemaphoreCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSemaphoreCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocBufferCI(int<64> sizeBytes, int usage) {
-  ptr p = mem_alloc(56);
-  mem_zero(p, 56);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_i64(p, 24, sizeBytes);
-  mem_poke_u32(p, 32, usage);
-  mem_poke_u32(p, 36, 0); // VK_SHARING_MODE_EXCLUSIVE
+  VkBufferCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkBufferCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO();
+  info.size = sizeBytes;
+  info.usage = usage;
+  info.sharingMode = 0;
+  ptr p = mem_alloc(sizeof(VkBufferCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkBufferCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocMemoryAI(int<64> sizeBytes, int memTypeIndex) {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO());
-  mem_poke_ptr(p, 8, null);
-  mem_poke_i64(p, 16, sizeBytes);
-  mem_poke_u32(p, 24, memTypeIndex);
+  VkMemoryAllocateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkMemoryAllocateInfo));
+  info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO();
+  info.allocationSize = sizeBytes;
+  info.memoryTypeIndex = memTypeIndex;
+  ptr p = mem_alloc(sizeof(VkMemoryAllocateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkMemoryAllocateInfo));
+
   return p;
 }
 
-// Igual, com pNext -> VkMemoryAllocateFlagsInfo (sType 1000060000).
-// OBRIGATORIO para buffers com SHADER_DEVICE_ADDRESS_BIT: sem o flag
-// DEVICE_ADDRESS_BIT (2), o bind passa mas o endereco BDA e invalido
-// (VUID-03339) e o shader le lixo/crasha.
 public ptr VkAllocMemoryAIFlags(int<64> sizeBytes, int memTypeIndex, int flags) {
-  ptr f = mem_alloc(24);
-  mem_zero(f, 24);
-  mem_poke_i32(f, 0, 1000060000);
-  mem_poke_ptr(f, 8, null);
-  mem_poke_u32(f, 16, flags);
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO());
-  mem_poke_ptr(p, 8, f);
-  mem_poke_i64(p, 16, sizeBytes);
-  mem_poke_u32(p, 24, memTypeIndex);
+  VkMemoryAllocateAIFlagsData d;
+  mem_zero(addr_of(d), sizeof(VkMemoryAllocateAIFlagsData));
+  d.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO();
+  d.allocationSize = sizeBytes;
+  d.memoryTypeIndex = memTypeIndex;
+  ptr p = mem_alloc(sizeof(VkMemoryAllocateAIFlagsData));
+  int<64> base = p;
+  d.pNext = base + offsetof(VkMemoryAllocateAIFlagsData, flagsSType);
+  d.flagsSType = 1000060000;
+  d.flags = flags;
+  mem_copy(p, addr_of(d), sizeof(VkMemoryAllocateAIFlagsData));
   return p;
 }
 
-// ==== Swapchain -> pipeline (frame path) ====
-// Layouts de bytes provados no exemplo FPS da Prokion (VkMem.hphl próprio).
-// sTypes como inteiros crus de propósito: são exatamente os bytes que já
-// funcionaram; helpers VK_*() existem para a maioria mas o inteiro cru não
-// depende de nenhum deles existir.
-
-// VkSwapchainCreateInfoKHR (sType 1000001000)
-// Layout deste SDK (1.4.313.1) e' o "field order" novo: preTransform@80,
-// compositeAlpha@84, presentMode@88 (enum unico, sem array), clipped@92,
-// oldSwapchain@96. sizeof = 104.
 public ptr VkAllocSwapchainCI2(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage) {
-  ptr p = mem_alloc(104);
-  mem_zero(p, 104);
-  mem_poke_i32(p, 0, 1000001000);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, surface);
-  mem_poke_u32(p, 32, imgCount);
-  mem_poke_u32(p, 36, fmt);
-  mem_poke_u32(p, 40, cs);
-  mem_poke_u32(p, 44, w);
-  mem_poke_u32(p, 48, h);
-  mem_poke_u32(p, 52, 1);
-  mem_poke_u32(p, 56, imageUsage);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 0);
-  mem_poke_ptr(p, 72, null);
-  mem_poke_u32(p, 80, 1);
-  mem_poke_u32(p, 84, 1);
-  mem_poke_u32(p, 88, present);
-  mem_poke_u32(p, 92, 1);
-  mem_poke_ptr(p, 96, null);
-  return p;
+  return VkAllocSwapchainCI2Old(surface, imgCount, fmt, cs, w, h, present, imageUsage, null);
 }
 
-// Variante para RECREATE de swapchain (resize/OUT_OF_DATE): passa a swapchain
-// antiga em oldSwapchain@96 — o driver pode transferir as imagens de graca e
-// ela so' pode ser destruida depois do create novo dar certo.
 public ptr VkAllocSwapchainCI2Old(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage, ptr oldSwap) {
-  ptr p = VkAllocSwapchainCI2(surface, imgCount, fmt, cs, w, h, present, imageUsage);
-  mem_poke_ptr(p, 96, oldSwap);
+  VkSwapchainCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkSwapchainCreateInfoKHR));
+  info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR();
+  info.surface = surface;
+  info.minImageCount = imgCount;
+  info.imageFormat = fmt;
+  info.imageColorSpace = cs;
+  info.imageExtentWidth = w;
+  info.imageExtentHeight = h;
+  info.imageArrayLayers = 1;
+  info.imageUsage = imageUsage;
+  info.preTransform = 1;
+  info.compositeAlpha = 1;
+  info.presentMode = present;
+  info.clipped = 1;
+  info.oldSwapchain = oldSwap;
+  ptr p = mem_alloc(sizeof(VkSwapchainCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkSwapchainCreateInfoKHR));
+
   return p;
 }
 
-// Swapchain com imageUsage implicito COLOR_ATTACHMENT (16) — o caminho
-// normal. Quem precisa copiar a imagem da swapchain (diagnostico do
-// reticulo) usa a CI2 com 16|1.
 public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present) {
   return VkAllocSwapchainCI2(surface, imgCount, fmt, cs, w, h, present, 16);
 }
 
-// VkImageViewCreateInfo color 2D (sType 15)
 public ptr VkAllocImageViewCI(ptr image, int fmt) {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 15);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, image);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, fmt);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_u32(p, 44, 0);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, 1);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 1);
-  mem_poke_u32(p, 68, 0);
-  mem_poke_u32(p, 72, 1);
-  return p;
+  return VkAllocImageViewAspectCI(image, fmt, 1);
 }
 
-// VkImageViewCreateInfo com aspect explícito (depth usa aspect 2)
 public ptr VkAllocImageViewAspectCI(ptr image, int fmt, int aspect) {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 15);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, image);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, fmt);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_u32(p, 44, 0);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, aspect);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 1);
-  mem_poke_u32(p, 68, 0);
-  mem_poke_u32(p, 72, 1);
-  return p;
+  return VkAllocImageViewMipCI(image, fmt, aspect, 0, 1);
 }
 
-// Igual, com faixa de mips (baseMip, levelCount): cadeia Hi-Z precisa de
-// 1 view por nivel (downsample) + 1 view da cadeia inteira (amostragem lod).
 public ptr VkAllocImageViewMipCI(ptr image, int fmt, int aspect, int baseMip, int levelCount) {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 15);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, image);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, fmt);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_u32(p, 44, 0);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, aspect);
-  mem_poke_u32(p, 60, baseMip);
-  mem_poke_u32(p, 64, levelCount);
-  mem_poke_u32(p, 68, 0);
-  mem_poke_u32(p, 72, 1);
+  VkImageViewCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkImageViewCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO();
+  info.image = image;
+  info.viewType = 1;
+  info.format = fmt;
+  info.subresourceAspectMask = aspect;
+  info.subresourceBaseMipLevel = baseMip;
+  info.subresourceLevelCount = levelCount;
+  info.subresourceLayerCount = 1;
+  ptr p = mem_alloc(sizeof(VkImageViewCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkImageViewCreateInfo));
+
   return p;
 }
 
-// VkImageCreateInfo 2D (sType 14)
 public ptr VkAllocImage2DCI(int fmt, int w, int h, int usage) {
   return VkAllocImage2DCI2(fmt, w, h, usage, 0);
 }
 
-// Igual, com tiling parametrizado: 0 = OPTIMAL (default, com tiles de
-// memoria), 1 = LINEAR (rows contiguas). Usado no diagnostico do reticulo —
-// um clear que so grava 1/8 dos pixels num padrao de tile 8x8 e' assinatura
-// de tiling OPTIMAL, e forcar LINEAR deve resolver.
 public ptr VkAllocImage2DCI2(int fmt, int w, int h, int usage, int tiling) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 14);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, fmt);
-  mem_poke_u32(p, 28, w);
-  mem_poke_u32(p, 32, h);
-  mem_poke_u32(p, 36, 1);
-  mem_poke_u32(p, 40, 1);
-  mem_poke_u32(p, 44, 1);
-  mem_poke_u32(p, 48, 1);
-  mem_poke_u32(p, 52, tiling);
-  mem_poke_u32(p, 56, usage);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 0);
-  mem_poke_ptr(p, 72, null);
-  mem_poke_u32(p, 80, 0);
-  return p;
+  return VkAllocImageMipCI(fmt, w, h, 1, usage, tiling);
 }
 
-// Igual, com mipLevels configuravel (cadeia Hi-Z: 9 niveis para 256).
 public ptr VkAllocImageMipCI(int fmt, int w, int h, int mips, int usage, int tiling) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 14);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, fmt);
-  mem_poke_u32(p, 28, w);
-  mem_poke_u32(p, 32, h);
-  mem_poke_u32(p, 36, 1);
-  mem_poke_u32(p, 40, mips);
-  mem_poke_u32(p, 44, 1);
-  mem_poke_u32(p, 48, 1);
-  mem_poke_u32(p, 52, tiling);
-  mem_poke_u32(p, 56, usage);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 0);
-  mem_poke_ptr(p, 72, null);
-  mem_poke_u32(p, 80, 0);
+  VkImageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkImageCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO();
+  info.imageType = 1;
+  info.format = fmt;
+  info.extentWidth = w;
+  info.extentHeight = h;
+  info.extentDepth = 1;
+  info.mipLevels = mips;
+  info.arrayLayers = 1;
+  info.samples = 1;
+  info.tiling = tiling;
+  info.usage = usage;
+  ptr p = mem_alloc(sizeof(VkImageCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkImageCreateInfo));
+
   return p;
 }
 
-// VkShaderModuleCreateInfo (sType 16)
 public ptr VkAllocShaderModuleCI(int<64> codeSize, ptr code) {
-  ptr p = mem_alloc(40);
-  mem_zero(p, 40);
-  mem_poke_i32(p, 0, 16);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_i64(p, 24, codeSize);
-  mem_poke_ptr(p, 32, code);
+  VkShaderModuleCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkShaderModuleCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO();
+  info.codeSize = codeSize;
+  info.pCode = code;
+  ptr p = mem_alloc(sizeof(VkShaderModuleCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkShaderModuleCreateInfo));
+
   return p;
 }
 
-// VkPipelineLayoutCreateInfo + push-constant range embutido (48 + 12).
-// stageFlags: 1 = vertex (é onde o MVP/tint é lido).
 public ptr VkAllocPipelineLayoutPushCI(int stageFlags, int size) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 30);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 0);
-  mem_poke_ptr(p, 24, null);
-  mem_poke_u32(p, 32, 1);
-  int<64> layBase = p;
-  mem_poke_i64(p, 40, layBase + 48);
-  mem_poke_u32(p, 48, stageFlags);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, size);
+  VkPipelineLayoutPushCIData d;
+  mem_zero(addr_of(d), sizeof(VkPipelineLayoutPushCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO();
+  d.pushConstantRangeCount = 1;
+  ptr p = mem_alloc(sizeof(VkPipelineLayoutPushCIData));
+  int<64> base = p;
+  d.pPushConstantRanges = base + offsetof(VkPipelineLayoutPushCIData, stageFlags);
+  d.stageFlags = stageFlags;
+  d.offset = 0;
+  d.size = size;
+  mem_copy(p, addr_of(d), sizeof(VkPipelineLayoutPushCIData));
   return p;
 }
 
-// VkPipelineShaderStageCreateInfo (sType 18)
 public ptr VkAllocShaderStageCI(int stage, ptr mod, ptr name) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 18);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, stage);
-  mem_poke_ptr(p, 24, mod);
-  mem_poke_ptr(p, 32, name);
-  mem_poke_ptr(p, 40, null);
+  VkPipelineShaderStageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO();
+  info.stage = stage;
+  info.module_ = mod;
+  info.pName = name;
+  ptr p = mem_alloc(sizeof(VkPipelineShaderStageCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+
   return p;
 }
 
-// Vertex input pos+color (stride 24): loc0 RGB32F @0, loc1 RGB32F @12.
 public ptr VkAllocVertexInputMeshCI() {
-  // 48 CI + 12 binding + 32 attrs (2x16) = 92, arredonda 96.
-  ptr p = mem_alloc(96);
-  mem_zero(p, 96);
-  mem_poke_i32(p, 0, 19);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  int<64> viBase = p;
-  mem_poke_i64(p, 24, viBase + 48);
-  mem_poke_u32(p, 32, 2);
-  mem_poke_i64(p, 40, viBase + 60);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 24);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 0);
-  mem_poke_u32(p, 68, 106);
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 1);
-  mem_poke_u32(p, 80, 0);
-  mem_poke_u32(p, 84, 106);
-  mem_poke_u32(p, 88, 12);
+  VkVertexInputMeshCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 1;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = base + offsetof(VkVertexInputMeshCIData, b0_binding);
+  d.vertexAttributeDescriptionCount = 2;
+  d.pVertexAttributeDescriptions = base + offsetof(VkVertexInputMeshCIData, a0_location);
+
+  d.b0_binding = 0;
+  d.b0_stride = 24;
+  d.b0_inputRate = 0;
+
+  d.a0_location = 0;
+  d.a0_binding = 0;
+  d.a0_format = 106; // VK_FORMAT_R32G32B32_SFLOAT
+  d.a0_offset = 0;
+
+  d.a1_location = 1;
+  d.a1_binding = 0;
+  d.a1_format = 106;
+  d.a1_offset = 12;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshCIData));
   return p;
 }
 
-// Vertex input pos+color (stride 24) + matriz model por instância (stride 64):
-// binding0 rate0 (loc0 RGB32F @0, loc1 RGB32F @12), binding1 rate1 (loc3..6,
-// uma coluna vec4 cada, offsets 0/16/32/48). Usado pelo pipeline instanced.
-// Tamanho: CI 48 + bindings 2x12 + attrs 6x16 = 168.
 public ptr VkAllocVertexInputMeshInstancedCI() {
-  ptr p = mem_alloc(176);
-  mem_zero(p, 176);
-  mem_poke_i32(p, 0, 19);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);
-  int<64> viBase = p;
-  mem_poke_i64(p, 24, viBase + 48);
-  mem_poke_u32(p, 32, 6);
-  mem_poke_i64(p, 40, viBase + 72);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 24);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_u32(p, 60, 1);
-  mem_poke_u32(p, 64, 64);
-  mem_poke_u32(p, 68, 1);
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 0);
-  mem_poke_u32(p, 80, 106);
-  mem_poke_u32(p, 84, 0);
-  mem_poke_u32(p, 88, 1);
-  mem_poke_u32(p, 92, 0);
-  mem_poke_u32(p, 96, 106);
-  mem_poke_u32(p, 100, 12);
-  mem_poke_u32(p, 104, 3);
-  mem_poke_u32(p, 108, 1);
-  mem_poke_u32(p, 112, 109);
-  mem_poke_u32(p, 116, 0);
-  mem_poke_u32(p, 120, 4);
-  mem_poke_u32(p, 124, 1);
-  mem_poke_u32(p, 128, 109);
-  mem_poke_u32(p, 132, 16);
-  mem_poke_u32(p, 136, 5);
-  mem_poke_u32(p, 140, 1);
-  mem_poke_u32(p, 144, 109);
-  mem_poke_u32(p, 148, 32);
-  mem_poke_u32(p, 152, 6);
-  mem_poke_u32(p, 156, 1);
-  mem_poke_u32(p, 160, 109);
-  mem_poke_u32(p, 164, 48);
+  VkVertexInputMeshInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshInstancedCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = base + offsetof(VkVertexInputMeshInstancedCIData, b0_binding);
+  d.vertexAttributeDescriptionCount = 6;
+  d.pVertexAttributeDescriptions = base + offsetof(VkVertexInputMeshInstancedCIData, a0_loc);
+
+  d.b0_binding = 0;
+  d.b0_stride = 24;
+  d.b0_inputRate = 0;
+  d.b1_binding = 1;
+  d.b1_stride = 64;
+  d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 3; d.a2_bind = 1; d.a2_fmt = 109; d.a2_off = 0;
+  d.a3_loc = 4; d.a3_bind = 1; d.a3_fmt = 109; d.a3_off = 16;
+  d.a4_loc = 5; d.a4_bind = 1; d.a4_fmt = 109; d.a4_off = 32;
+  d.a5_loc = 6; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshInstancedCIData));
   return p;
 }
 
-// Vertex input baked v2 (stride 44: pos@0 + normal@12 + cor@24 + ao@36 + sun@40)
-// + matriz model por instancia (stride 64, loc5..8).
-// Usado pelo pipeline SDF baked (.pkmesh v2, smooth shading + AO/sol por vertice).
-// Tamanho: CI 48 + bindings 2x12 + attrs 9x16 = 216.
 public ptr VkAllocVertexInputMeshNrmAoInstancedCI() {
-  ptr p = mem_alloc(224);
-  mem_zero(p, 224);
-  mem_poke_i32(p, 0, 19);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);
-  int<64> viBase = p;
-  mem_poke_i64(p, 24, viBase + 48);
-  mem_poke_u32(p, 32, 9);
-  mem_poke_i64(p, 40, viBase + 72);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 44);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_u32(p, 60, 1);
-  mem_poke_u32(p, 64, 64);
-  mem_poke_u32(p, 68, 1);
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 0);
-  mem_poke_u32(p, 80, 106);
-  mem_poke_u32(p, 84, 0);
-  mem_poke_u32(p, 88, 1);
-  mem_poke_u32(p, 92, 0);
-  mem_poke_u32(p, 96, 106);
-  mem_poke_u32(p, 100, 12);
-  mem_poke_u32(p, 104, 2);
-  mem_poke_u32(p, 108, 0);
-  mem_poke_u32(p, 112, 106);
-  mem_poke_u32(p, 116, 24);
-  mem_poke_u32(p, 120, 3);
-  mem_poke_u32(p, 124, 0);
-  mem_poke_u32(p, 128, 103);
-  mem_poke_u32(p, 132, 36);
-  mem_poke_u32(p, 136, 4);
-  mem_poke_u32(p, 140, 0);
-  mem_poke_u32(p, 144, 103);
-  mem_poke_u32(p, 148, 40);
-  mem_poke_u32(p, 152, 5);
-  mem_poke_u32(p, 156, 1);
-  mem_poke_u32(p, 160, 109);
-  mem_poke_u32(p, 164, 0);
-  mem_poke_u32(p, 168, 6);
-  mem_poke_u32(p, 172, 1);
-  mem_poke_u32(p, 176, 109);
-  mem_poke_u32(p, 180, 16);
-  mem_poke_u32(p, 184, 7);
-  mem_poke_u32(p, 188, 1);
-  mem_poke_u32(p, 192, 109);
-  mem_poke_u32(p, 196, 32);
-  mem_poke_u32(p, 200, 8);
-  mem_poke_u32(p, 204, 1);
-  mem_poke_u32(p, 208, 109);
-  mem_poke_u32(p, 212, 48);
+  VkVertexInputMeshNrmAoInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshNrmAoInstancedCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshNrmAoInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = base + offsetof(VkVertexInputMeshNrmAoInstancedCIData, b0_binding);
+  d.vertexAttributeDescriptionCount = 9;
+  d.pVertexAttributeDescriptions = base + offsetof(VkVertexInputMeshNrmAoInstancedCIData, a0_loc);
+
+  d.b0_binding = 0; d.b0_stride = 44; d.b0_inputRate = 0;
+  d.b1_binding = 1; d.b1_stride = 64; d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 106; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 0; d.a3_fmt = 103; d.a3_off = 36;
+  d.a4_loc = 4; d.a4_bind = 0; d.a4_fmt = 103; d.a4_off = 40;
+  d.a5_loc = 5; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 0;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 16;
+  d.a7_loc = 7; d.a7_bind = 1; d.a7_fmt = 109; d.a7_off = 32;
+  d.a8_loc = 8; d.a8_bind = 1; d.a8_fmt = 109; d.a8_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshNrmAoInstancedCIData));
   return p;
 }
 
-// Vertex input tex-baked v3 (stride 52: pos@0 + normal@12 + cor@24 + uv@36 +
-// ao@44 + sun@48) + matriz model por instancia (stride 64, loc6..9).
-// attrs: [location, binding, format, offset]. Usado pelo pipeline texb.
-// Tamanho: CI 48 + bindings 2x12 + attrs 10x16 = 232.
 public ptr VkAllocVertexInputMeshTexBakedInstancedCI() {
-  ptr p = mem_alloc(240);
-  mem_zero(p, 240);
-  mem_poke_i32(p, 0, 19);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);
-  int<64> viBase = p;
-  mem_poke_i64(p, 24, viBase + 48);
-  mem_poke_u32(p, 32, 10);
-  mem_poke_i64(p, 40, viBase + 72);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 52);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_u32(p, 60, 1);
-  mem_poke_u32(p, 64, 64);
-  mem_poke_u32(p, 68, 1);
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 0);
-  mem_poke_u32(p, 80, 106);
-  mem_poke_u32(p, 84, 0);
-  mem_poke_u32(p, 88, 1);
-  mem_poke_u32(p, 92, 0);
-  mem_poke_u32(p, 96, 106);
-  mem_poke_u32(p, 100, 12);
-  mem_poke_u32(p, 104, 2);
-  mem_poke_u32(p, 108, 0);
-  mem_poke_u32(p, 112, 106);
-  mem_poke_u32(p, 116, 24);
-  mem_poke_u32(p, 120, 3);
-  mem_poke_u32(p, 124, 0);
-  mem_poke_u32(p, 128, 107);
-  mem_poke_u32(p, 132, 36);
-  mem_poke_u32(p, 136, 4);
-  mem_poke_u32(p, 140, 0);
-  mem_poke_u32(p, 144, 103);
-  mem_poke_u32(p, 148, 44);
-  mem_poke_u32(p, 152, 5);
-  mem_poke_u32(p, 156, 0);
-  mem_poke_u32(p, 160, 103);
-  mem_poke_u32(p, 164, 48);
-  mem_poke_u32(p, 168, 6);
-  mem_poke_u32(p, 172, 1);
-  mem_poke_u32(p, 176, 109);
-  mem_poke_u32(p, 180, 0);
-  mem_poke_u32(p, 184, 7);
-  mem_poke_u32(p, 188, 1);
-  mem_poke_u32(p, 192, 109);
-  mem_poke_u32(p, 196, 16);
-  mem_poke_u32(p, 200, 8);
-  mem_poke_u32(p, 204, 1);
-  mem_poke_u32(p, 208, 109);
-  mem_poke_u32(p, 212, 32);
-  mem_poke_u32(p, 216, 9);
-  mem_poke_u32(p, 220, 1);
-  mem_poke_u32(p, 224, 109);
-  mem_poke_u32(p, 228, 48);
+  VkVertexInputMeshTexBakedInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshTexBakedInstancedCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshTexBakedInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = base + offsetof(VkVertexInputMeshTexBakedInstancedCIData, b0_binding);
+  d.vertexAttributeDescriptionCount = 10;
+  d.pVertexAttributeDescriptions = base + offsetof(VkVertexInputMeshTexBakedInstancedCIData, a0_loc);
+
+  d.b0_binding = 0; d.b0_stride = 52; d.b0_inputRate = 0;
+  d.b1_binding = 1; d.b1_stride = 64; d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 106; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 0; d.a3_fmt = 107; d.a3_off = 36;
+  d.a4_loc = 4; d.a4_bind = 0; d.a4_fmt = 103; d.a4_off = 44;
+  d.a5_loc = 5; d.a5_bind = 0; d.a5_fmt = 103; d.a5_off = 48;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 0;
+  d.a7_loc = 7; d.a7_bind = 1; d.a7_fmt = 109; d.a7_off = 16;
+  d.a8_loc = 8; d.a8_bind = 1; d.a8_fmt = 109; d.a8_off = 32;
+  d.a9_loc = 9; d.a9_bind = 1; d.a9_fmt = 109; d.a9_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshTexBakedInstancedCIData));
   return p;
 }
 
-// VkPipelineInputAssemblyStateCreateInfo: triângulos (topology 3)
 public ptr VkAllocInputAssemblyCI() {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, 20);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 3);
-  mem_poke_u32(p, 24, 0);
+  VkPipelineInputAssemblyStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineInputAssemblyStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO();
+  info.topology = 3;
+  ptr p = mem_alloc(sizeof(VkPipelineInputAssemblyStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineInputAssemblyStateCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocViewportCI(ptr viewport, ptr scissor) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 22);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_ptr(p, 24, viewport);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_ptr(p, 40, scissor);
+  VkPipelineViewportStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineViewportStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO();
+  info.viewportCount = 1;
+  info.pViewports = viewport;
+  info.scissorCount = 1;
+  info.pScissors = scissor;
+  ptr p = mem_alloc(sizeof(VkPipelineViewportStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineViewportStateCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocViewport(float<64> w, float<64> h) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_f32(p, 0, 0.0);
-  mem_poke_f32(p, 4, 0.0);
-  mem_poke_f32(p, 8, w);
-  mem_poke_f32(p, 12, h);
-  mem_poke_f32(p, 16, 0.0);
-  mem_poke_f32(p, 20, 1.0);
+  VkViewport vp;
+
+  mem_zero(addr_of(vp), sizeof(VkViewport));
+  vp.x = 0.0;
+  vp.y = 0.0;
+  vp.width = (float)w;
+  vp.height = (float)h;
+  vp.minDepth = 0.0;
+  vp.maxDepth = 1.0;
+  ptr p = mem_alloc(sizeof(VkViewport));
+
+  mem_copy(p, addr_of(vp), sizeof(VkViewport));
+
   return p;
 }
 
 public ptr VkAllocScissor(int w, int h) {
-  ptr p = mem_alloc(16);
-  mem_zero(p, 16);
-  mem_poke_i32(p, 0, 0);
-  mem_poke_i32(p, 4, 0);
-  mem_poke_u32(p, 8, w);
-  mem_poke_u32(p, 12, h);
+  VkRect2D sc;
+
+  mem_zero(addr_of(sc), sizeof(VkRect2D));
+  sc.offsetX = 0;
+  sc.offsetY = 0;
+  sc.extentWidth = w;
+  sc.extentHeight = h;
+  ptr p = mem_alloc(sizeof(VkRect2D));
+
+  mem_copy(p, addr_of(sc), sizeof(VkRect2D));
+
   return p;
 }
 
 public ptr VkAllocRasterCI() {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 23);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 0);
-  mem_poke_u32(p, 24, 0);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_u32(p, 36, 1);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_f32(p, 44, 0.0);
-  mem_poke_f32(p, 48, 0.0);
-  mem_poke_f32(p, 52, 0.0);
-  mem_poke_f32(p, 56, 1.0);
+  VkPipelineRasterizationStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO();
+  info.polygonMode = 0;
+  info.cullMode = 0;
+  info.frontFace = 1;
+  info.lineWidth = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+
   return p;
 }
 
-// Raster com cull back (provado no FPS: com Y flip da projeção Vulkan, o
-// depth test ativo resolve a visibilidade; CCW como front).
 public ptr VkAllocRasterCullBackCI() {
-  ptr p = VkAllocRasterCI();
-  mem_poke_u32(p, 32, 2);
-  mem_poke_u32(p, 36, 0);
+  VkPipelineRasterizationStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO();
+  info.polygonMode = 0;
+  info.cullMode = 2;
+  info.frontFace = 0;
+  info.lineWidth = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+
   return p;
 }
 
-// VkPipelineDepthStencilStateCreateInfo com depth LESS (112 bytes)
 public ptr VkAllocDepthStencilCI() {
-  ptr p = mem_alloc(112);
-  mem_zero(p, 112);
-  mem_poke_i32(p, 0, 25);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_u32(p, 28, 1);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_u32(p, 36, 0);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_u32(p, 44, 0);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 0);
-  mem_poke_u32(p, 68, 0);
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 0);
-  mem_poke_u32(p, 80, 0);
-  mem_poke_u32(p, 84, 0);
-  mem_poke_u32(p, 88, 0);
-  mem_poke_u32(p, 92, 0);
-  mem_poke_u32(p, 96, 0);
-  mem_poke_u32(p, 100, 0);
-  mem_poke_f32(p, 104, 0.0);
-  mem_poke_f32(p, 108, 1.0);
+  VkPipelineDepthStencilStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+  info.sType = 25;
+  info.depthTestEnable = 1;
+  info.depthWriteEnable = 1;
+  info.depthCompareOp = 1;
+  info.maxDepthBounds = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+
   return p;
 }
 
-// VkPipelineDepthStencilStateCreateInfo com depth LESS sem escrita
-// (transparencias testam mas nao gravam profundidade).
 public ptr VkAllocDepthStencilNoWriteCI() {
-  ptr p = VkAllocDepthStencilCI();
-  mem_poke_u32(p, 24, 0);
+  VkPipelineDepthStencilStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+  info.sType = 25;
+  info.depthTestEnable = 1;
+  info.depthWriteEnable = 0;
+  info.depthCompareOp = 1;
+  info.maxDepthBounds = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+
   return p;
 }
 
 public ptr VkAllocMultisampleCI() {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 24);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, 0);
-  mem_poke_f32(p, 28, 0.0);
-  mem_poke_ptr(p, 32, null);
-  mem_poke_u32(p, 40, 0);
-  mem_poke_u32(p, 44, 0);
-  return p;
-}
-public ptr VkAllocBlendAttach() {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, 2);
-  mem_poke_u32(p, 8, 1);
-  mem_poke_u32(p, 12, 0);
-  mem_poke_u32(p, 16, 2);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, 0);
-  mem_poke_u32(p, 28, 15);
+  VkPipelineMultisampleStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineMultisampleStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO();
+  info.rasterizationSamples = 1;
+  ptr p = mem_alloc(sizeof(VkPipelineMultisampleStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineMultisampleStateCreateInfo));
+
   return p;
 }
 
-// Blend alpha classico (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) para transparencias
-// como vidros. Mesmo layout de 32B do VkAllocBlendAttach.
+public ptr VkAllocBlendAttach() {
+  VkPipelineColorBlendAttachmentState att;
+
+  mem_zero(addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+  att.blendEnable = 0;
+  att.srcColorBlendFactor = 2;
+  att.dstColorBlendFactor = 1;
+  att.srcAlphaBlendFactor = 2;
+  att.dstAlphaBlendFactor = 1;
+  att.colorWriteMask = 15;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendAttachmentState));
+
+  mem_copy(p, addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+
+  return p;
+}
+
 public ptr VkAllocBlendAttachAlpha() {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_u32(p, 0, 1);
-  mem_poke_u32(p, 4, 6);
-  mem_poke_u32(p, 8, 7);
-  mem_poke_u32(p, 12, 0);
-  mem_poke_u32(p, 16, 6);
-  mem_poke_u32(p, 20, 7);
-  mem_poke_u32(p, 24, 0);
-  mem_poke_u32(p, 28, 15);
+  VkPipelineColorBlendAttachmentState att;
+
+  mem_zero(addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+  att.blendEnable = 1;
+  att.srcColorBlendFactor = 6;
+  att.dstColorBlendFactor = 7;
+  att.srcAlphaBlendFactor = 6;
+  att.dstAlphaBlendFactor = 7;
+  att.colorWriteMask = 15;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendAttachmentState));
+
+  mem_copy(p, addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+
   return p;
 }
 
 public ptr VkAllocColorBlendCI(ptr attach) {
-  ptr p = mem_alloc(56);
-  mem_zero(p, 56);
-  mem_poke_i32(p, 0, 26);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 0);
-  mem_poke_u32(p, 24, 3);
-  mem_poke_u32(p, 28, 1);
-  mem_poke_ptr(p, 32, attach);
-  mem_poke_f32(p, 40, 0.0);
-  mem_poke_f32(p, 44, 0.0);
-  mem_poke_f32(p, 48, 0.0);
-  mem_poke_f32(p, 52, 0.0);
+  VkPipelineColorBlendStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineColorBlendStateCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO();
+  info.logicOp = 3;
+  info.attachmentCount = 1;
+  info.pAttachments = attach;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineColorBlendStateCreateInfo));
+
   return p;
 }
 
-// VkGraphicsPipelineCreateInfo (sType 28) com depth
 public ptr VkAllocGraphicsPipelineDepthCI(ptr stages, ptr vi, ptr ia, ptr vpci, ptr rast, ptr ms, ptr depth, ptr blend, ptr layout, ptr pass) {
-  ptr p = mem_alloc(144);
-  mem_zero(p, 144);
-  mem_poke_i32(p, 0, 28);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);
-  mem_poke_ptr(p, 24, stages);
-  mem_poke_ptr(p, 32, vi);
-  mem_poke_ptr(p, 40, ia);
-  mem_poke_ptr(p, 48, null);
-  mem_poke_ptr(p, 56, vpci);
-  mem_poke_ptr(p, 64, rast);
-  mem_poke_ptr(p, 72, ms);
-  mem_poke_ptr(p, 80, depth);
-  mem_poke_ptr(p, 88, blend);
-  mem_poke_ptr(p, 96, null);
-  mem_poke_ptr(p, 104, layout);
-  mem_poke_ptr(p, 112, pass);
-  mem_poke_u32(p, 120, 0);
-  mem_poke_ptr(p, 128, null);
-  mem_poke_i32(p, 136, -1);
+  VkGraphicsPipelineCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkGraphicsPipelineCreateInfo));
+  info.sType = 28;
+  info.stageCount = 2;
+  info.pStages = stages;
+  info.pVertexInputState = vi;
+  info.pInputAssemblyState = ia;
+  info.pViewportState = vpci;
+  info.pRasterizationState = rast;
+  info.pMultisampleState = ms;
+  info.pDepthStencilState = depth;
+  info.pColorBlendState = blend;
+  info.layout = layout;
+  info.renderPass = pass;
+  info.subpass = 0;
+  info.basePipelineIndex = -1;
+  ptr p = mem_alloc(sizeof(VkGraphicsPipelineCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkGraphicsPipelineCreateInfo));
+
   return p;
 }
 
-// VkAttachmentDescription: sizeof = 36 (9 x u32). O stride do array em
-// pAttachments e' 36, nao 40.
-//
-// storeOp tem de ser 0 (STORE). Aqui estava 1 = DONT_CARE, que diz ao driver
-// "depois do pass o conteudo deste attachment e' indefinido, pode nao
-// gravar". Ele limpa o attachment e depois se autoriza a nao escrever o
-// resultado: o que sai e' um padrao periodico de tiles (o "reticulo"), que
-// aparecia tanto no readback offscreen quanto na imagem da swapchain, porque
-// os dois compartilham estes helpers. Custo de STORE: nada, o attachment ja'
-// precisa ser gravado. Custo de DONT_CARE: rasterizar de novo. Ver
-// docs/render-reticle.md na ProkionEngine.
 public ptr VkAllocAttachDesc(int fmt) {
-  ptr p = mem_alloc(36);
-  mem_zero(p, 36);
-  mem_poke_u32(p, 0, 0);       // flags
-  mem_poke_u32(p, 4, fmt);     // format
-  mem_poke_u32(p, 8, 1);       // samples = 1_BIT
-  mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — DONT_CARE (1) = reticulo
-  mem_poke_u32(p, 20, 1);      // stencilLoadOp = DONT_CARE (formato nao tem stencil)
-  mem_poke_u32(p, 24, 1);      // stencilStoreOp = DONT_CARE
-  mem_poke_u32(p, 28, 0);      // initialLayout = UNDEFINED
-  mem_poke_u32(p, 32, 1000001002); // finalLayout = PRESENT_SRC_KHR
-  return p;
+  return VkAllocAttachDescFinal(fmt, 1000001002);
 }
 
-// VkAttachmentDescription depth D32_SFLOAT (126), clear, final DEPTH_OPTIMAL.
-// initialLayout = UNDEFINED (0): GENERAL (1) obrigaria a imagem ja estar
-// transitioned antes do primeiro render pass.
 public ptr VkAllocAttachDepthDesc() {
-  ptr p = mem_alloc(36);
-  mem_zero(p, 36);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, 126);
-  mem_poke_u32(p, 8, 1);
-  mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — ver VkAllocAttachDesc
-  mem_poke_u32(p, 20, 1);      // stencilLoadOp = DONT_CARE (D32 nao tem stencil)
-  mem_poke_u32(p, 24, 1);      // stencilStoreOp = DONT_CARE
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, 3);
-  return p;
+  return VkAllocAttachDepthDescFinal(3);
 }
 
-// Variantes com finalLayout parametrizado, para render pass offscreen de
-// readback: a cor precisa de terminar em TRANSFER_SRC_OPTIMAL (**6**, nao 7:
-// 7 e' TRANSFER_*DST*_OPTIMAL) para o vkCmdCopyImageToBuffer rodar sem
-// vkCmdPipelineBarrier — e sem grid 8x8 silencioso. DST como src do copy
-// viola a VUID (src tem de ser SRC/GENERAL) e o driver le compressao/tiling
-// errado em imagem >= 16x16. Ver docs/render-reticle.md na ProkionEngine.
 public ptr VkAllocAttachDescFinal(int fmt, int finalLayout) {
-  ptr p = mem_alloc(36);
-  mem_zero(p, 36);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, fmt);
-  mem_poke_u32(p, 8, 1);
-  mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0) — ver VkAllocAttachDesc
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, finalLayout);
+  VkAttachmentDescription desc;
+
+  mem_zero(addr_of(desc), sizeof(VkAttachmentDescription));
+  desc.format = fmt;
+  desc.samples = 1;
+  desc.loadOp = 1;
+  desc.storeOp = 0;
+  desc.stencilLoadOp = 1;
+  desc.stencilStoreOp = 1;
+  desc.initialLayout = 0;
+  desc.finalLayout = finalLayout;
+  ptr p = mem_alloc(sizeof(VkAttachmentDescription));
+
+  mem_copy(p, addr_of(desc), sizeof(VkAttachmentDescription));
+
   return p;
 }
 
 public ptr VkAllocAttachDepthDescFinal(int finalLayout) {
-  ptr p = mem_alloc(36);
-  mem_zero(p, 36);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, 126);
-  mem_poke_u32(p, 8, 1);
-  mem_poke_u32(p, 12, 1);      // loadOp = CLEAR
-  mem_poke_u32(p, 16, 0);      // storeOp = STORE (0)
-  mem_poke_u32(p, 20, 1);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, finalLayout);
+  VkAttachmentDescription desc;
+
+  mem_zero(addr_of(desc), sizeof(VkAttachmentDescription));
+  desc.format = 126;
+  desc.samples = 1;
+  desc.loadOp = 1;
+  desc.storeOp = 0;
+  desc.stencilLoadOp = 1;
+  desc.stencilStoreOp = 1;
+  desc.initialLayout = 0;
+  desc.finalLayout = finalLayout;
+  ptr p = mem_alloc(sizeof(VkAttachmentDescription));
+
+  mem_copy(p, addr_of(desc), sizeof(VkAttachmentDescription));
+
   return p;
 }
 
 public ptr VkAllocAttachRef() {
-  ptr p = mem_alloc(8);
-  mem_zero(p, 8);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, 2);
+  VkAttachmentReference attRef;
+
+  mem_zero(addr_of(attRef), sizeof(VkAttachmentReference));
+  attRef.attachment = 0;
+  attRef.layout = 2;
+  ptr p = mem_alloc(sizeof(VkAttachmentReference));
+
+  mem_copy(p, addr_of(attRef), sizeof(VkAttachmentReference));
+
   return p;
 }
 
 public ptr VkAllocAttachDepthRef() {
-  ptr p = mem_alloc(8);
-  mem_zero(p, 8);
-  mem_poke_u32(p, 0, 1);
-  mem_poke_u32(p, 4, 3);
+  VkAttachmentReference attRef;
+
+  mem_zero(addr_of(attRef), sizeof(VkAttachmentReference));
+  attRef.attachment = 1;
+  attRef.layout = 3;
+  ptr p = mem_alloc(sizeof(VkAttachmentReference));
+
+  mem_copy(p, addr_of(attRef), sizeof(VkAttachmentReference));
+
   return p;
 }
 
 public ptr VkAllocSubpassColorDepth(ptr colorRef, ptr depthRef) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_u32(p, 0, 0);
-  mem_poke_u32(p, 4, 0);
-  mem_poke_u32(p, 8, 0);
-  mem_poke_ptr(p, 16, null);
-  mem_poke_u32(p, 24, 1);
-  mem_poke_ptr(p, 32, colorRef);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_ptr(p, 48, depthRef);
-  mem_poke_u32(p, 56, 0);
-  mem_poke_ptr(p, 64, null);
+  VkSubpassDescription sub;
+
+  mem_zero(addr_of(sub), sizeof(VkSubpassDescription));
+  sub.pipelineBindPoint = 0;
+  sub.colorAttachmentCount = 1;
+  sub.pColorAttachments = colorRef;
+  sub.pDepthStencilAttachment = depthRef;
+  ptr p = mem_alloc(sizeof(VkSubpassDescription));
+
+  mem_copy(p, addr_of(sub), sizeof(VkSubpassDescription));
+
   return p;
 }
 
-// VkRenderPassCreateInfo (sType 38) com 2 attachments (color + depth)
 public ptr VkAllocRenderPassColorDepthCI(ptr attachArr, ptr subpass) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 38);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);
-  mem_poke_ptr(p, 24, attachArr);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_ptr(p, 40, subpass);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_ptr(p, 56, null);
+  VkRenderPassCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkRenderPassCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO();
+  info.attachmentCount = 2;
+  info.pAttachments = attachArr;
+  info.subpassCount = 1;
+  info.pSubpasses = subpass;
+  ptr p = mem_alloc(sizeof(VkRenderPassCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkRenderPassCreateInfo));
+
   return p;
 }
 
-// Framebuffer color+depth (64 CI + 16 de 2 views)
 public ptr VkAllocFramebuffer2CI(ptr pass, ptr colorView, ptr depthView, int w, int h) {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 37);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_ptr(p, 24, pass);
-  mem_poke_u32(p, 32, 2);
-  mem_poke_ptr(p, 64, colorView);
-  mem_poke_ptr(p, 72, depthView);
-  int<64> arrBase = p;
-  mem_poke_i64(p, 40, arrBase + 64);
-  mem_poke_u32(p, 48, w);
-  mem_poke_u32(p, 52, h);
-  mem_poke_u32(p, 56, 1);
+  VkFramebuffer2CIData d;
+  mem_zero(addr_of(d), sizeof(VkFramebuffer2CIData));
+  d.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO();
+  d.renderPass = pass;
+  d.attachmentCount = 2;
+  ptr p = mem_alloc(sizeof(VkFramebuffer2CIData));
+  int<64> base = p;
+  d.pAttachments = base + offsetof(VkFramebuffer2CIData, colorView);
+  d.width = w;
+  d.height = h;
+  d.layers = 1;
+  d.colorView = colorView;
+  d.depthView = depthView;
+  mem_copy(p, addr_of(d), sizeof(VkFramebuffer2CIData));
   return p;
 }
 
-// VkBufferImageCopy (56 bytes) para vkCmdCopyImageToBuffer: copia a cor
-// inteira de uma imagem 2D para um buffer linear. bufferRowLength e
-// bufferImageHeight em 0 = tightly packed (o driver assume w / h).
-//  0: bufferOffset i64 | 8: bufferRowLength u32 | 12: bufferImageHeight u32
-// 16: aspectMask | 20: mipLevel | 24: baseArrayLayer | 28: layerCount
-// 32: imageOffset i32[3] | 44: imageExtent u32[3]
 public ptr VkAllocBufferImageCopy(int w, int h) {
-  ptr p = mem_alloc(56);
-  mem_zero(p, 56);
-  mem_poke_i64(p, 0, 0);          // bufferOffset
-  // Tightly packed (0, 0) e' a forma canonica e a unica legal alem de
-  // (w, h) explicito: a spec exige bufferImageHeight 0 ou >= height do
-  // extent. A forma anterior (rowLength = w, imageHeight = 1) violava isso
-  // com h > 1 — comportamento indefinido. (O comentario antigo dizia que 0/0
-  // "saia com pitch errado a partir de 16x16", mas essa observacao era de
-  // quando o copy lia de DST_OPTIMAL — ver o reticulo. Com SRC_OPTIMAL, 0/0
-  // e' exato.)
-  mem_poke_u32(p, 8, 0);           // bufferRowLength (0 = tight)
-  mem_poke_u32(p, 12, 0);          // bufferImageHeight (0 = tight)
-  mem_poke_u32(p, 16, 1);         // aspectMask = COLOR
-  mem_poke_u32(p, 20, 0);         // mipLevel
-  mem_poke_u32(p, 24, 0);         // baseArrayLayer
-  mem_poke_u32(p, 28, 1);         // layerCount
-  mem_poke_i32(p, 32, 0);         // imageOffset.x
-  mem_poke_i32(p, 36, 0);         // imageOffset.y
-  mem_poke_i32(p, 40, 0);         // imageOffset.z
-  mem_poke_u32(p, 44, w);         // imageExtent.width
-  mem_poke_u32(p, 48, h);         // imageExtent.height
-  mem_poke_u32(p, 52, 1);         // imageExtent.depth
-  return p;
+  return VkAllocBufferImageCopyAspect(w, h, 1);
 }
 
-// Variante com aspectMask explicito (2 = DEPTH) para upload/readback de
-// imagens de profundidade (D32_SFLOAT); o restante e' igual ao COLOR.
 public ptr VkAllocBufferImageCopyAspect(int w, int h, int aspect) {
-  ptr p = VkAllocBufferImageCopy(w, h);
-  mem_poke_u32(p, 16, aspect);
+  VkBufferImageCopy copy;
+
+  mem_zero(addr_of(copy), sizeof(VkBufferImageCopy));
+  copy.imageSubresourceAspectMask = aspect;
+  copy.imageSubresourceLayerCount = 1;
+  copy.imageExtentWidth = w;
+  copy.imageExtentHeight = h;
+  copy.imageExtentDepth = 1;
+  ptr p = mem_alloc(sizeof(VkBufferImageCopy));
+
+  mem_copy(p, addr_of(copy), sizeof(VkBufferImageCopy));
+
   return p;
 }
 
-// VkImageMemoryBarrier (sType 45, 72 bytes — medido no SDK 1.4.313.1 via
-// offsetof, nao chutado) para vkCmdPipelineBarrier. Caso de uso: transicao
-// PRESENT_SRC_KHR (1000001002) -> TRANSFER_SRC_OPTIMAL (6) antes de copiar a
-// imagem apresentada da swapchain para um buffer de readback.
-// srcQ/dstQ usam VK_QUEUE_FAMILY_IGNORED (-1) quando nao ha transferencia de
-// fila. subresource cobre a imagem 2D inteira (aspect COLOR, 1 mip, 1 layer).
 public ptr VkAllocImageBarrier(ptr image, int oldLayout, int newLayout, int srcAccess, int dstAccess) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, 45);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, srcAccess);
-  mem_poke_u32(p, 20, dstAccess);
-  mem_poke_u32(p, 24, oldLayout);
-  mem_poke_u32(p, 28, newLayout);
-  mem_poke_u32(p, 32, -1);
-  mem_poke_u32(p, 36, -1);
-  mem_poke_ptr(p, 40, image);
-  mem_poke_u32(p, 48, 1);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, 1);
-  mem_poke_u32(p, 60, 0);
-  mem_poke_u32(p, 64, 1);
+  VkImageMemoryBarrier bar;
+
+  mem_zero(addr_of(bar), sizeof(VkImageMemoryBarrier));
+  bar.sType = 45;
+  bar.srcAccessMask = srcAccess;
+  bar.dstAccessMask = dstAccess;
+  bar.oldLayout = oldLayout;
+  bar.newLayout = newLayout;
+  bar.srcQueueFamilyIndex = -1;
+  bar.dstQueueFamilyIndex = -1;
+  bar.image = image;
+  bar.subresourceAspectMask = 1;
+  bar.subresourceLevelCount = 1;
+  bar.subresourceLayerCount = 1;
+  ptr p = mem_alloc(sizeof(VkImageMemoryBarrier));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(bar), sizeof(VkImageMemoryBarrier));
+
   return p;
 }
 
-// VkCommandBufferBeginInfo + render-pass begin color+depth (2 clears)
 public ptr VkAllocPassBeginColorDepth(ptr pass, ptr fb, int w, int h) {
-  ptr p = mem_alloc(96);
-  mem_zero(p, 96);
-  mem_poke_i32(p, 0, 43);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, pass);
-  mem_poke_ptr(p, 24, fb);
-  mem_poke_i32(p, 32, 0);
-  mem_poke_i32(p, 36, 0);
-  mem_poke_u32(p, 40, w);
-  mem_poke_u32(p, 44, h);
-  mem_poke_u32(p, 48, 2);
-  mem_poke_f32(p, 64, 0.08);
-  mem_poke_f32(p, 68, 0.09);
-  mem_poke_f32(p, 72, 0.14);
-  mem_poke_f32(p, 76, 1.0);
-  mem_poke_f32(p, 80, 1.0);
-  mem_poke_u32(p, 84, 0);
-  mem_poke_u32(p, 88, 0);
-  mem_poke_u32(p, 92, 0);
-  int<64> clrBase = p;
-  mem_poke_i64(p, 56, clrBase + 64);
+  VkRenderPassBeginColorDepthData d;
+  mem_zero(addr_of(d), sizeof(VkRenderPassBeginColorDepthData));
+  d.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO();
+  d.renderPass = pass;
+  d.framebuffer = fb;
+  d.renderAreaExtentWidth = w;
+  d.renderAreaExtentHeight = h;
+  d.clearValueCount = 2;
+  ptr p = mem_alloc(sizeof(VkRenderPassBeginColorDepthData));
+  int<64> base = p;
+  d.pClearValues = base + offsetof(VkRenderPassBeginColorDepthData, c0_0);
+  d.c0_0 = 0.08;
+  d.c0_1 = 0.09;
+  d.c0_2 = 0.14;
+  d.c0_3 = 1.0;
+  d.c1_0 = 1.0;
+  mem_copy(p, addr_of(d), sizeof(VkRenderPassBeginColorDepthData));
   return p;
 }
 
-// VkCommandPoolCreateInfo com flags explícitas (2 = RESET_COMMAND_BUFFER,
-// sem o qual vkResetCommandBuffer por frame é inválido).
-public ptr VkAllocCommandPoolFlagsCI(int qfi, int flags) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, 39);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, flags);
-  mem_poke_u32(p, 20, qfi);
+public ptr VkAllocSubmitInfo(ptr<VkSemaphore> waitSem, ptr<u32> waitMask, ptr<VkCommandBuffer> cmd, ptr<VkSemaphore> sigSem) {
+  VkSubmitInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSubmitInfo));
+  info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO();
+  info.waitSemaphoreCount = 1;
+  info.pWaitSemaphores = waitSem;
+  info.pWaitDstStageMask = waitMask;
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = cmd;
+  info.signalSemaphoreCount = 1;
+  info.pSignalSemaphores = sigSem;
+  ptr p = mem_alloc(sizeof(VkSubmitInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSubmitInfo));
+
   return p;
 }
 
-// VkSubmitInfo (1 wait, 1 cmd, 1 signal)
-public ptr VkAllocSubmitInfo(ptr waitSem, ptr waitMask, ptr cmd, ptr sigSem) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, 4);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 1);
-  mem_poke_ptr(p, 24, waitSem);
-  mem_poke_ptr(p, 32, waitMask);
-  mem_poke_u32(p, 40, 1);
-  mem_poke_ptr(p, 48, cmd);
-  mem_poke_u32(p, 56, 1);
-  mem_poke_ptr(p, 64, sigSem);
+public ptr VkAllocSubmitInfoNoSem(ptr<VkCommandBuffer> cmd) {
+  VkSubmitInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSubmitInfo));
+  info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO();
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = cmd;
+  ptr p = mem_alloc(sizeof(VkSubmitInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSubmitInfo));
+
   return p;
 }
 
-// Submit sem semaforos de espera nem de sinal: 1 comando, fence no lugar
-// do pSignalFence. Precisa das contagens em 0 — passar array null com
-// contagem 1 faz o driver desreferenciar NULL e o processo trava.
-public ptr VkAllocSubmitInfoNoSem(ptr cmd) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, 4);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);       // waitSemaphoreCount = 0
-  mem_poke_ptr(p, 24, null);
-  mem_poke_ptr(p, 32, null);
-  mem_poke_u32(p, 40, 1);       // commandBufferCount = 1
-  mem_poke_ptr(p, 48, cmd);
-  mem_poke_u32(p, 56, 0);       // signalSemaphoreCount = 0
-  mem_poke_ptr(p, 64, null);
+public ptr VkAllocPresentInfo(ptr<VkSemaphore> waitSem, ptr<VkSwapchainKHR> swap, ptr<u32> imgIdx) {
+  VkPresentInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPresentInfoKHR));
+  info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR();
+  info.waitSemaphoreCount = 1;
+  info.pWaitSemaphores = waitSem;
+  info.swapchainCount = 1;
+  info.pSwapchains = swap;
+  info.pImageIndices = imgIdx;
+  ptr p = mem_alloc(sizeof(VkPresentInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPresentInfoKHR));
+
   return p;
 }
 
-// VkPresentInfoKHR (sType 1000001001)
-public ptr VkAllocPresentInfo(ptr waitSem, ptr swap, ptr imgIdx) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 1000001001);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 1);
-  mem_poke_ptr(p, 24, waitSem);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_ptr(p, 40, swap);
-  mem_poke_ptr(p, 48, imgIdx);
-  mem_poke_ptr(p, 56, null);
-  return p;
-}
-
-// VkSamplerCreateInfo (sType 31)
 public ptr VkAllocSamplerCI() {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 31);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);       // magFilter = VK_FILTER_LINEAR (1)
-  mem_poke_u32(p, 24, 1);       // minFilter = VK_FILTER_LINEAR (1)
-  mem_poke_u32(p, 28, 1);       // mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR (1)
-  mem_poke_u32(p, 32, 0);       // addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT (0)
-  mem_poke_u32(p, 36, 0);       // addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT (0)
-  mem_poke_u32(p, 40, 0);       // addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT (0)
-  mem_poke_f32(p, 44, 0.0);     // mipLodBias
-  mem_poke_u32(p, 48, 0);       // anisotropyEnable = 0
-  mem_poke_f32(p, 52, 1.0);     // maxAnisotropy = 1.0
-  mem_poke_u32(p, 56, 0);       // compareEnable = 0
-  mem_poke_u32(p, 60, 0);       // compareOp = 0
-  mem_poke_f32(p, 64, 0.0);     // minLod
-  mem_poke_f32(p, 68, 0.0);     // maxLod
-  mem_poke_u32(p, 72, 0);       // borderColor = 0
-  mem_poke_u32(p, 76, 0);       // unnormalizedCoordinates = 0
+  VkSamplerCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSamplerCreateInfo));
+  info.sType = 31;
+  info.magFilter = 1;
+  info.minFilter = 1;
+  info.mipmapMode = 1;
+  info.maxAnisotropy = 1.0;
+  ptr p = mem_alloc(sizeof(VkSamplerCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSamplerCreateInfo));
+
   return p;
 }
 
-// Sampler point + clamp-to-edge para Hi-Z (texelFetch com lod explicito).
-// maxLod alto: com 0.0 o lod explicito seria grampeado no nivel 0.
 public ptr VkAllocSamplerPointCI() {
-  ptr p = mem_alloc(80);
-  mem_zero(p, 80);
-  mem_poke_i32(p, 0, 31);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 0);       // magFilter = NEAREST
-  mem_poke_u32(p, 24, 0);       // minFilter = NEAREST
-  mem_poke_u32(p, 28, 0);       // mipmapMode = NEAREST
-  mem_poke_u32(p, 32, 2);       // addressModeU = CLAMP_TO_EDGE
-  mem_poke_u32(p, 36, 2);       // addressModeV = CLAMP_TO_EDGE
-  mem_poke_u32(p, 40, 2);       // addressModeW = CLAMP_TO_EDGE
-  mem_poke_f32(p, 44, 0.0);     // mipLodBias
-  mem_poke_u32(p, 48, 0);       // anisotropyEnable = 0
-  mem_poke_f32(p, 52, 1.0);     // maxAnisotropy = 1.0
-  mem_poke_u32(p, 56, 0);       // compareEnable = 0
-  mem_poke_u32(p, 60, 0);       // compareOp = 0
-  mem_poke_f32(p, 64, 0.0);     // minLod
-  mem_poke_f32(p, 68, 16.0);    // maxLod
-  mem_poke_u32(p, 72, 0);       // borderColor = 0
-  mem_poke_u32(p, 76, 0);       // unnormalizedCoordinates = 0
+  VkSamplerCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSamplerCreateInfo));
+  info.sType = 31;
+  info.addressModeU = 2;
+  info.addressModeV = 2;
+  info.addressModeW = 2;
+  info.maxAnisotropy = 1.0;
+  info.maxLod = 16.0;
+  ptr p = mem_alloc(sizeof(VkSamplerCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSamplerCreateInfo));
+
   return p;
 }
 
-// VkDescriptorSetLayoutBinding (24B)
 public ptr VkAllocDescriptorSetLayoutBinding(int binding, int descriptorType, int stageFlags) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_u32(p, 0, binding);
-  mem_poke_u32(p, 4, descriptorType);
-  mem_poke_u32(p, 8, 1);        // descriptorCount = 1
-  mem_poke_u32(p, 12, stageFlags);
-  mem_poke_ptr(p, 16, null);
+  VkDescriptorSetLayoutBinding b;
+
+  mem_zero(addr_of(b), sizeof(VkDescriptorSetLayoutBinding));
+  b.binding = binding;
+  b.descriptorType = descriptorType;
+  b.descriptorCount = 1;
+  b.stageFlags = stageFlags;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetLayoutBinding));
+
+  mem_copy(p, addr_of(b), sizeof(VkDescriptorSetLayoutBinding));
+
   return p;
 }
 
-// VkDescriptorSetLayoutCreateInfo (sType 32, 32B)
 public ptr VkAllocDescriptorSetLayoutCI(int bindingCount, ptr pBindings) {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, 32);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, bindingCount);
-  mem_poke_ptr(p, 24, pBindings);
+  VkDescriptorSetLayoutCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDescriptorSetLayoutCreateInfo));
+  info.sType = 32;
+  info.bindingCount = bindingCount;
+  info.pBindings = pBindings;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetLayoutCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkDescriptorSetLayoutCreateInfo));
+
   return p;
 }
 
-// VkDescriptorPoolCreateInfo (sType 33, 48B com inline VkDescriptorPoolSize)
 public ptr VkAllocDescriptorPoolCI(int maxSets, int type, int count) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 33);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 1);       // VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT
-  mem_poke_u32(p, 20, maxSets);
-  mem_poke_u32(p, 24, 1);       // poolSizeCount = 1
+  VkDescriptorPoolCIData d;
+  mem_zero(addr_of(d), sizeof(VkDescriptorPoolCIData));
+  d.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO();
+  d.flags = 1;
+  d.maxSets = maxSets;
+  d.poolSizeCount = 1;
+  ptr p = mem_alloc(sizeof(VkDescriptorPoolCIData));
   int<64> base = p;
-  mem_poke_i64(p, 32, base + 40);
-  mem_poke_u32(p, 40, type);
-  mem_poke_u32(p, 44, count);
+  d.pPoolSizes = base + offsetof(VkDescriptorPoolCIData, poolType);
+  d.poolType = type;
+  d.poolCount = count;
+  mem_copy(p, addr_of(d), sizeof(VkDescriptorPoolCIData));
   return p;
 }
 
-// VkDescriptorSetAllocateInfo (sType 34, 48B com inline pSetLayouts)
 public ptr VkAllocDescriptorSetAI(ptr pool, ptr pSetLayout) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 34);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, pool);
-  mem_poke_u32(p, 24, 1);       // descriptorSetCount = 1
+  VkDescriptorSetAIData d;
+  mem_zero(addr_of(d), sizeof(VkDescriptorSetAIData));
+  d.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO();
+  d.descriptorPool = pool;
+  d.descriptorSetCount = 1;
+  d.setLayout = pSetLayout;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetAIData));
   int<64> base = p;
-  mem_poke_i64(p, 32, base + 40);
-  mem_poke_ptr(p, 40, pSetLayout);
+  d.pSetLayouts = base + offsetof(VkDescriptorSetAIData, setLayout);
+  mem_copy(p, addr_of(d), sizeof(VkDescriptorSetAIData));
   return p;
 }
 
-// VkWriteDescriptorSet (sType 35, 88B com inline VkDescriptorImageInfo de 24B)
 public ptr VkAllocWriteDescriptorSetImage(ptr dstSet, int binding, ptr sampler, ptr view, int imageLayout) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 35);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, dstSet);
-  mem_poke_u32(p, 24, binding);
-  mem_poke_u32(p, 28, 0);       // dstArrayElement = 0
-  mem_poke_u32(p, 32, 1);       // descriptorCount = 1
-  mem_poke_u32(p, 36, 1);       // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER (1)
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 1;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
   int<64> base = p;
-  mem_poke_i64(p, 40, base + 64);
-  mem_poke_ptr(p, 48, null);
-  mem_poke_ptr(p, 56, null);
-  // VkDescriptorImageInfo inline @64
-  mem_poke_ptr(p, 64, sampler);
-  mem_poke_ptr(p, 72, view);
-  mem_poke_u32(p, 80, imageLayout);
-  mem_poke_u32(p, 84, 0);
+  d.pImageInfo = base + offsetof(VkWriteDescriptorSetImageData, sampler);
+  d.sampler = sampler;
+  d.imageView = view;
+  d.imageLayout = imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
   return p;
 }
 
-// Variante STORAGE_IMAGE (tipo 3): sampler sempre NULL, layout GENERAL.
 public ptr VkAllocWriteDescriptorSetStorageImage(ptr dstSet, int binding, ptr view, int imageLayout) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 35);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, dstSet);
-  mem_poke_u32(p, 24, binding);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, 3);       // VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 3;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
   int<64> base = p;
-  mem_poke_i64(p, 40, base + 64);
-  mem_poke_ptr(p, 48, null);
-  mem_poke_ptr(p, 56, null);
-  mem_poke_ptr(p, 64, null);    // sampler = NULL
-  mem_poke_ptr(p, 72, view);
-  mem_poke_u32(p, 80, imageLayout);
-  mem_poke_u32(p, 84, 0);
+  d.pImageInfo = base + offsetof(VkWriteDescriptorSetImageData, sampler);
+  d.imageView = view;
+  d.imageLayout = imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
   return p;
 }
 
-// Variante SAMPLED_IMAGE (tipo 2, bindless sem sampler): texelFetch.
-// element = indice no array (bindless: textura N).
 public ptr VkAllocWriteDescriptorSetSampledImage(ptr dstSet, int binding, int element, ptr view, int imageLayout) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 35);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, dstSet);
-  mem_poke_u32(p, 24, binding);
-  mem_poke_u32(p, 28, element);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, 2);       // VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = binding;
+  d.dstArrayElement = element;
+  d.descriptorCount = 1;
+  d.descriptorType = 2;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
   int<64> base = p;
-  mem_poke_i64(p, 40, base + 64);
-  mem_poke_ptr(p, 48, null);
-  mem_poke_ptr(p, 56, null);
-  mem_poke_ptr(p, 64, null);
-  mem_poke_ptr(p, 72, view);
-  mem_poke_u32(p, 80, imageLayout);
-  mem_poke_u32(p, 84, 0);
+  d.pImageInfo = base + offsetof(VkWriteDescriptorSetImageData, sampler);
+  d.imageView = view;
+  d.imageLayout = imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
   return p;
 }
 
-// VkWriteDescriptorSetAccelerationStructureKHR embutido (sType 1000150007,
-// 32B: count + ponteiro p/ array de 1 handle) + write apontando para ele.
-// Uso: TLAS no set do vis (Fase 4). pNext do write -> info; o update
-// consome na hora (info+array vazam 40B no processo do check, documentado).
 public ptr VkAllocWriteDescriptorSetAS(ptr dstSet, int binding, ptr accel) {
-  ptr arr = mem_alloc(8);
-  mem_poke_ptr(arr, 0, accel);
-  ptr info = mem_alloc(32);
-  mem_zero(info, 32);
-  mem_poke_i32(info, 0, 1000150007);
-  mem_poke_ptr(info, 8, null);
-  mem_poke_u32(info, 16, 1);
-  mem_poke_ptr(info, 24, arr);
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 35);
-  mem_poke_ptr(p, 8, info);
-  mem_poke_ptr(p, 16, dstSet);
-  mem_poke_u32(p, 24, binding);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, 1);
-  mem_poke_u32(p, 36, 1000150000); // VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
-  mem_poke_ptr(p, 40, null);
-  mem_poke_ptr(p, 48, null);
-  mem_poke_ptr(p, 56, null);
-  return p;
-}
-
-// VkQueryPoolCreateInfo (sType 11, 32B) para COMPACTED_SIZE (1 query/BLAS).
-public ptr VkAllocQueryPoolCI(int count) {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, 11);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1000150000); // QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR
-  mem_poke_u32(p, 24, count);
-  mem_poke_u32(p, 28, 0);
-  return p;
-}
-
-// Variante com tipo explicito (ex.: SERIALIZATION_SIZE = 1000150001).
-public ptr VkAllocQueryPoolCIT(int queryType, int count) {
-  ptr p = mem_alloc(32);
-  mem_zero(p, 32);
-  mem_poke_i32(p, 0, 11);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, queryType);
-  mem_poke_u32(p, 24, count);
-  mem_poke_u32(p, 28, 0);
-  return p;
-}
-
-// VkWriteDescriptorSet para buffer (sType 35, 88B com VkDescriptorBufferInfo
-// inline @64). ATENCAO a ordem real dos ponteiros no struct (vulkan_core.h):
-// pImageInfo @40, pBufferInfo @48, pTexelBufferView @56. A variante de
-// imagem funciona com 48/56 nulos; para buffer, pBufferInfo TEM de ir em 48.
-public ptr VkAllocWriteDescriptorSetBuffer(ptr dstSet, int binding, ptr buffer, int<64> offset, int<64> range) {
-  ptr p = mem_alloc(88);
-  mem_zero(p, 88);
-  mem_poke_i32(p, 0, 35);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, dstSet);
-  mem_poke_u32(p, 24, binding);
-  mem_poke_u32(p, 28, 0);
-  mem_poke_u32(p, 32, 1);   // descriptorCount = 1
-  mem_poke_u32(p, 36, 7);   // VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+  VkWriteDescriptorSetASData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetASData));
+  d.sType = 35; // VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetASData));
   int<64> base = p;
-  mem_poke_i64(p, 48, base + 64); // pBufferInfo -> inline @64
-  mem_poke_ptr(p, 64, buffer);
-  mem_poke_i64(p, 72, offset);
-  mem_poke_i64(p, 80, range);
+  d.pNext = base + offsetof(VkWriteDescriptorSetASData, asSType);
+  d.dstSet = dstSet;
+  d.dstBinding = binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 1000150000;
+  d.asSType = 1000150007;
+  d.asCount = 1;
+  d.pAccelerationStructures = base + offsetof(VkWriteDescriptorSetASData, accelHandle);
+  d.accelHandle = accel;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetASData));
   return p;
 }
 
-// VkPipelineShaderStageCreateInfo (sType 18, 48B) para COMPUTE (stage 32).
-// Entry "main" embutido como C-string: literais HP-HL nao sao
-// null-terminated e o driver le alem do fim (crash). 8B por pipeline.
+public ptr VkAllocQueryPoolCI(int count) {
+  return VkAllocQueryPoolCIT(1000150000, count);
+}
+
+public ptr VkAllocQueryPoolCIT(int queryType, int count) {
+  VkQueryPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkQueryPoolCreateInfo));
+  info.sType = 11;
+  info.queryType = queryType;
+  info.queryCount = count;
+  ptr p = mem_alloc(sizeof(VkQueryPoolCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkQueryPoolCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetBuffer(ptr dstSet, int binding, ptr buffer, int<64> offset, int<64> range) {
+  VkWriteDescriptorSetBufferData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetBufferData));
+  d.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 7;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetBufferData));
+  int<64> base = p;
+  d.pBufferInfo = base + offsetof(VkWriteDescriptorSetBufferData, buffer);
+  d.buffer = buffer;
+  d.offset = offset;
+  d.range = range;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetBufferData));
+  return p;
+}
+
 public ptr VkAllocComputeStageCI(ptr mod) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 18);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 32); // VK_SHADER_STAGE_COMPUTE_BIT
-  mem_poke_ptr(p, 24, mod);
-  ptr ename = mem_alloc(8);
-  mem_poke_u32(ename, 0, 1852399981); // "main"
-  mem_poke_u32(ename, 4, 0);
-  mem_poke_ptr(p, 32, ename);
-  mem_poke_ptr(p, 40, null);
+  VkPipelineShaderStageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO();
+  info.stage = 32;
+  info.module_ = mod;
+  info.pName = "main";
+  ptr p = mem_alloc(sizeof(VkPipelineShaderStageCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+
   return p;
 }
 
-// VkComputePipelineCreateInfo (sType 29, 96B) com o stage inline @24.
-// O stage (48B) e copiado campo a campo: ptr + int nao e expressao valida
-// na linguagem, e o stage precisa ficar DENTRO do CI (ponteiro interno).
 public ptr VkAllocComputePipelineCI(ptr stageCI, ptr layout) {
-  ptr p = mem_alloc(96);
-  mem_zero(p, 96);
-  mem_poke_i32(p, 0, 29);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  int k = 0;
-  while (k < 6) {
-    mem_poke_i64(p, 24 + 8 * k, mem_peek_i64(stageCI, 8 * k));
-    k = k + 1;
-  }
-  mem_poke_ptr(p, 72, layout);
-  mem_poke_ptr(p, 80, null);     // basePipelineHandle
-  mem_poke_i32(p, 88, -1);       // basePipelineIndex
+  VkComputePipelineCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkComputePipelineCreateInfo));
+  info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO();
+  mem_copy(addr_of(info.stageSType), stageCI, 48);
+  info.layout = layout;
+  info.basePipelineIndex = -1;
+  ptr p = mem_alloc(sizeof(VkComputePipelineCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkComputePipelineCreateInfo));
+
   return p;
 }
-// VkImageMemoryBarrier2 (sType 1000314002, 96B com subresource inline @72).
-// Stage/access em u64 (sync2). queueFamily: use VK_QUEUE_FAMILY_IGNORED (0xFFFFFFFF).
+
 public ptr VkAllocImageMemoryBarrier2(int<64> srcStage, int<64> srcAccess, int<64> dstStage, int<64> dstAccess, int oldLayout, int newLayout, int srcQfam, int dstQfam, ptr image, int aspect, int baseMip, int levelCount, int baseLayer, int layerCount) {
-  ptr p = mem_alloc(96);
-  mem_zero(p, 96);
-  mem_poke_i32(p, 0, 1000314002);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_i64(p, 16, srcStage);
-  mem_poke_i64(p, 24, srcAccess);
-  mem_poke_i64(p, 32, dstStage);
-  mem_poke_i64(p, 40, dstAccess);
-  mem_poke_u32(p, 48, oldLayout);
-  mem_poke_u32(p, 52, newLayout);
-  mem_poke_u32(p, 56, srcQfam);
-  mem_poke_u32(p, 60, dstQfam);
-  mem_poke_ptr(p, 64, image);
-  mem_poke_u32(p, 72, aspect);
-  mem_poke_u32(p, 76, baseMip);
-  mem_poke_u32(p, 80, levelCount);
-  mem_poke_u32(p, 84, baseLayer);
-  mem_poke_u32(p, 88, layerCount);
+  VkImageMemoryBarrier2 bar;
+
+  mem_zero(addr_of(bar), sizeof(VkImageMemoryBarrier2));
+  bar.sType = 1000314002;
+  bar.srcStageMask = srcStage;
+  bar.srcAccessMask = srcAccess;
+  bar.dstStageMask = dstStage;
+  bar.dstAccessMask = dstAccess;
+  bar.oldLayout = oldLayout;
+  bar.newLayout = newLayout;
+  bar.srcQueueFamilyIndex = srcQfam;
+  bar.dstQueueFamilyIndex = dstQfam;
+  bar.image = image;
+  bar.subresourceAspectMask = aspect;
+  bar.subresourceBaseMipLevel = baseMip;
+  bar.subresourceLevelCount = levelCount;
+  bar.subresourceBaseArrayLayer = baseLayer;
+  bar.subresourceLayerCount = layerCount;
+  ptr p = mem_alloc(sizeof(VkImageMemoryBarrier2));
+
+  mem_copy(p, addr_of(bar), sizeof(VkImageMemoryBarrier2));
+
   return p;
 }
 
-// VkDependencyInfo (sType 1000314003, 64B) referenciando arrays do caller.
 public ptr VkAllocDependencyInfo(int imgCount, ptr pImgBars) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 1000314003);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 0);
-  mem_poke_ptr(p, 24, null);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_u32(p, 48, imgCount);
-  mem_poke_ptr(p, 56, pImgBars);
+  VkDependencyInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDependencyInfo));
+  info.sType = 1000314003;
+  info.imageMemoryBarrierCount = imgCount;
+  info.pImageMemoryBarriers = pImgBars;
+  ptr p = mem_alloc(sizeof(VkDependencyInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDependencyInfo));
+
   return p;
 }
 
-// Variante com 1 VkMemoryBarrier2 (para dependencias sem troca de layout,
-// ex.: entre dispatches de compute que escrevem/leem a mesma imagem em
-// GENERAL, ou escrita indireta -> draw indireto).
 public ptr VkAllocDependencyInfoMem(ptr pMemBar) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 1000314003);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 1);
-  mem_poke_ptr(p, 24, pMemBar);
-  mem_poke_u32(p, 32, 0);
-  mem_poke_ptr(p, 40, null);
-  mem_poke_u32(p, 48, 0);
-  mem_poke_ptr(p, 56, null);
+  VkDependencyInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDependencyInfo));
+  info.sType = 1000314003;
+  info.memoryBarrierCount = 1;
+  info.pMemoryBarriers = pMemBar;
+  ptr p = mem_alloc(sizeof(VkDependencyInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDependencyInfo));
+
   return p;
 }
 
-// VkMemoryBarrier2 (sType 1000314000, 48B): stages/access em 64 bits.
-// pNext deve apontar para ela via VkAllocDependencyInfoMem.
 public ptr VkAllocMemoryBarrier2(int<64> srcStage, int<64> srcAccess, int<64> dstStage, int<64> dstAccess) {
-  ptr p = mem_alloc(48);
-  mem_zero(p, 48);
-  mem_poke_i32(p, 0, 1000314000);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_i64(p, 16, srcStage);
-  mem_poke_i64(p, 24, srcAccess);
-  mem_poke_i64(p, 32, dstStage);
-  mem_poke_i64(p, 40, dstAccess);
+  VkMemoryBarrier2 bar;
+
+  mem_zero(addr_of(bar), sizeof(VkMemoryBarrier2));
+  bar.sType = 1000314000;
+  bar.srcStageMask = srcStage;
+  bar.srcAccessMask = srcAccess;
+  bar.dstStageMask = dstStage;
+  bar.dstAccessMask = dstAccess;
+  ptr p = mem_alloc(sizeof(VkMemoryBarrier2));
+
+  mem_copy(p, addr_of(bar), sizeof(VkMemoryBarrier2));
+
   return p;
 }
 
-// VkRenderingAttachmentInfo (sType 1000044001, 68B).
 public ptr VkAllocRenderingAttachmentInfo(ptr view, int loadOp, int storeOp, int layout) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, 1000044001);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_ptr(p, 16, view);
-  mem_poke_u32(p, 24, layout);
-  mem_poke_u32(p, 28, 0);    // resolveMode NONE
-  mem_poke_ptr(p, 32, null); // resolveImageView
-  mem_poke_u32(p, 40, 0);    // resolveImageLayout
-  mem_poke_u32(p, 44, loadOp);
-  mem_poke_u32(p, 48, storeOp);
-  // clearValue @52 (16B zero = transparente/preto)
+  VkRenderingAttachmentInfo att;
+
+  mem_zero(addr_of(att), sizeof(VkRenderingAttachmentInfo));
+  att.sType = 1000044001;
+  att.imageView = view;
+  att.imageLayout = layout;
+  att.loadOp = loadOp;
+  att.storeOp = storeOp;
+  ptr p = mem_alloc(sizeof(VkRenderingAttachmentInfo));
+
+  mem_copy(p, addr_of(att), sizeof(VkRenderingAttachmentInfo));
+
   return p;
 }
 
-// VkRenderingInfo (sType 1000044000, 72B) com 1 color attachment inline.
 public ptr VkAllocRenderingInfo(ptr colorAtt, int w, int h, ptr depthAtt) {
-  ptr p = mem_alloc(72);
-  mem_zero(p, 72);
-  mem_poke_i32(p, 0, 1000044000);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  // renderArea @20: offset(0,0) + extent
-  mem_poke_u32(p, 20, 0);
-  mem_poke_u32(p, 24, 0);
-  mem_poke_u32(p, 28, w);
-  mem_poke_u32(p, 32, h);
-  mem_poke_u32(p, 36, 1); // layerCount
-  mem_poke_u32(p, 40, 0); // viewMask
-  mem_poke_u32(p, 44, 1); // colorAttachmentCount
-  mem_poke_ptr(p, 48, colorAtt);
-  mem_poke_ptr(p, 56, depthAtt);
-  mem_poke_ptr(p, 64, null); // stencil
+  VkRenderingInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkRenderingInfo));
+  info.sType = 1000044000;
+  info.renderAreaWidth = w;
+  info.renderAreaHeight = h;
+  info.layerCount = 1;
+  info.colorAttachmentCount = 1;
+  info.pColorAttachments = colorAtt;
+  info.pDepthAttachment = depthAtt;
+  ptr p = mem_alloc(sizeof(VkRenderingInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkRenderingInfo));
+
   return p;
 }
 
-// VkPipelineLayoutCreateInfo (sType 30, 64B) com descriptor set layouts e
-// UM push constant range inline @48 (stageFlags, offset 0, size).
 public ptr VkAllocPipelineLayoutSetsPushCI(int setCount, ptr pSetLayouts, int stageFlags, int pushSize) {
-  ptr p = mem_alloc(64);
-  mem_zero(p, 64);
-  mem_poke_i32(p, 0, 30);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, setCount);
-  mem_poke_ptr(p, 24, pSetLayouts);
-  int pushCount = 0;
-  if (pushSize > 0) pushCount = 1;
-  mem_poke_u32(p, 32, pushCount);
-  int<64> layBase = p;
-  mem_poke_i64(p, 40, layBase + 48);
-  mem_poke_u32(p, 48, stageFlags);
-  mem_poke_u32(p, 52, 0);
-  mem_poke_u32(p, 56, pushSize);
+  VkPipelineLayoutSetsPushCIData d;
+  mem_zero(addr_of(d), sizeof(VkPipelineLayoutSetsPushCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO();
+  d.setLayoutCount = setCount;
+  d.pSetLayouts = pSetLayouts;
+  ptr p = mem_alloc(sizeof(VkPipelineLayoutSetsPushCIData));
+  int<64> base = p;
+  if (pushSize > 0) {
+    d.pushConstantRangeCount = 1;
+    d.pPushConstantRanges = base + offsetof(VkPipelineLayoutSetsPushCIData, pushStageFlags);
+    d.pushStageFlags = stageFlags;
+    d.pushOffset = 0;
+    d.pushSize = pushSize;
+  }
+  mem_copy(p, addr_of(d), sizeof(VkPipelineLayoutSetsPushCIData));
   return p;
 }
 
-// Vertex input pos+color+UV (stride 32: pos vec3 @0, color vec3 @12, uv vec2 @24)
-// + matriz model por instancia (stride 64: loc 3..6).
 public ptr VkAllocVertexInputTexturedMeshInstancedCI() {
-  ptr p = mem_alloc(192);
-  mem_zero(p, 192);
-  mem_poke_i32(p, 0, 19);
-  mem_poke_ptr(p, 8, null);
-  mem_poke_u32(p, 16, 0);
-  mem_poke_u32(p, 20, 2);       // 2 bindings
-  int<64> viBase = p;
-  mem_poke_i64(p, 24, viBase + 48);
-  mem_poke_u32(p, 32, 7);       // 7 attributes
-  mem_poke_i64(p, 40, viBase + 72);
-  // Binding 0: per-vertex pos+col+uv (stride 32)
-  mem_poke_u32(p, 48, 0);
-  mem_poke_u32(p, 52, 32);
-  mem_poke_u32(p, 56, 0);
-  // Binding 1: per-instance model matrix (stride 64)
-  mem_poke_u32(p, 60, 1);
-  mem_poke_u32(p, 64, 64);
-  mem_poke_u32(p, 68, 1);
-  // Attr 0: loc 0 (pos vec3)
-  mem_poke_u32(p, 72, 0);
-  mem_poke_u32(p, 76, 0);
-  mem_poke_u32(p, 80, 106);     // VK_FORMAT_R32G32B32_SFLOAT
-  mem_poke_u32(p, 84, 0);
-  // Attr 1: loc 1 (color vec3)
-  mem_poke_u32(p, 88, 1);
-  mem_poke_u32(p, 92, 0);
-  mem_poke_u32(p, 96, 106);     // VK_FORMAT_R32G32B32_SFLOAT
-  mem_poke_u32(p, 100, 12);
-  // Attr 2: loc 2 (uv vec2)
-  mem_poke_u32(p, 104, 2);
-  mem_poke_u32(p, 108, 0);
-  mem_poke_u32(p, 112, 103);    // VK_FORMAT_R32G32_SFLOAT
-  mem_poke_u32(p, 116, 24);
-  // Attr 3: loc 3 (model col 0)
-  mem_poke_u32(p, 120, 3);
-  mem_poke_u32(p, 124, 1);
-  mem_poke_u32(p, 128, 109);    // VK_FORMAT_R32G32B32A32_SFLOAT
-  mem_poke_u32(p, 132, 0);
-  // Attr 4: loc 4 (model col 1)
-  mem_poke_u32(p, 136, 4);
-  mem_poke_u32(p, 140, 1);
-  mem_poke_u32(p, 144, 109);
-  mem_poke_u32(p, 148, 16);
-  // Attr 5: loc 5 (model col 2)
-  mem_poke_u32(p, 152, 5);
-  mem_poke_u32(p, 156, 1);
-  mem_poke_u32(p, 160, 109);
-  mem_poke_u32(p, 164, 32);
-  // Attr 6: loc 6 (model col 3)
-  mem_poke_u32(p, 168, 6);
-  mem_poke_u32(p, 172, 1);
-  mem_poke_u32(p, 176, 109);
-  mem_poke_u32(p, 180, 48);
+  VkVertexInputTexturedMeshInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputTexturedMeshInstancedCIData));
+  d.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputTexturedMeshInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = base + offsetof(VkVertexInputTexturedMeshInstancedCIData, b0_binding);
+  d.vertexAttributeDescriptionCount = 7;
+  d.pVertexAttributeDescriptions = base + offsetof(VkVertexInputTexturedMeshInstancedCIData, a0_loc);
+
+  d.b0_binding = 0;
+  d.b0_stride = 32;
+  d.b0_inputRate = 0;
+  d.b1_binding = 1;
+  d.b1_stride = 64;
+  d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 103; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 1; d.a3_fmt = 109; d.a3_off = 0;
+  d.a4_loc = 4; d.a4_bind = 1; d.a4_fmt = 109; d.a4_off = 16;
+  d.a5_loc = 5; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 32;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputTexturedMeshInstancedCIData));
   return p;
 }
-

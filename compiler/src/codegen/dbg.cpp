@@ -407,9 +407,11 @@ void Codegen::peepholeX64InPlace(std::vector<std::string> &lines) {
     Op o;
     if (!parse(lines[i], o))
       continue;
-    // R1: self-move.
-    if ((o.mnem == "movq" || o.mnem == "movsd" || o.mnem == "movl") && o.hasB &&
-        o.a == o.b) {
+    // R1: self-move. `movl %eax, %eax` NAO e no-op: a forma de 32 bits zera
+    // os bits altos de %rax (zero-extensao). E justamente o que o codegen
+    // usa para truncar UInt<32>; apagar a instrucao reintroduzia o bug de
+    // `u32 x = a << 26` guardar 58 bits no slot de 64 bits.
+    if ((o.mnem == "movq" || o.mnem == "movsd") && o.hasB && o.a == o.b) {
       drop[i] = true;
       continue;
     }

@@ -1,0 +1,126 @@
+module main;
+
+// ============================================================================
+// HP-HL SAMPLES - MINI-TRANSFORMER TEXT GENERATOR AUTO-REGRESSIVO
+// Demonstração da Fundação LLM: Self-Attention Causal, RMSNorm, Tokenizer e Sampler
+// ============================================================================
+
+import "../../packages/llm/lib.hphl";
+import "../../packages/tensor/lib.hphl";
+
+void Main() {
+    print("==============================================================\n");
+    print("   HP-HL SAMPLES: MINI-TRANSFORMER TEXT GENERATOR (v0.1.0)\n");
+    print("   Arquitetura: Causal Self-Attention + RMSNorm + Top-P Sampler\n");
+    print("==============================================================\n\n");
+
+    // Vocabulário de caracteres do mini-modelo de linguagem
+    string vocab = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,!?-";
+    int vocabSize = str_len(vocab);
+    int dModel = 8; // Dimensão dos embeddings
+    print("Vocabulario Carregado: " + toString(vocabSize) + " tokens | Dimensao de Embedding: " + toString(dModel) + "\n");
+
+    // Pesos do Embedding e da Atenção (inicializados deterministicamente com He/Normal)
+    list<double> embeddingTable;
+    int v = 0;
+    while (v < vocabSize) {
+        int d = 0;
+        while (d < dModel) {
+            embeddingTable.Add(RandomNormal(0.0, 0.4));
+            d = d + 1;
+        }
+        v = v + 1;
+    }
+
+    list<double> rmsWeights;
+    int d = 0;
+    while (d < dModel) {
+        rmsWeights.Add(1.0);
+        d = d + 1;
+    }
+
+    // Prompt Inicial do Usuário
+    string prompt = "HP-HL AI";
+    print("Prompt Inicial: \"" + prompt + "\"\n");
+    print("Gerando continuacao auto-regressiva token por token:\n\n>>> " + prompt);
+
+    list<int> contextTokens;
+    int pLen = str_len(prompt);
+    int pIdx = 0;
+    while (pIdx < pLen) {
+        string ch = char_at(prompt, pIdx);
+        int token = index_of(vocab, ch);
+        if (token < 0) token = 0;
+        contextTokens.Add(token);
+        pIdx = pIdx + 1;
+    }
+
+    // Loop Auto-Regressivo de Geração (Gera 24 tokens)
+    int maxNewTokens = 24;
+    int step = 0;
+    while (step < maxNewTokens) {
+        int seqLen = contextTokens.Length;
+
+        // 1. Extração dos Embeddings para a sequência atual [seqLen, dModel]
+        list<double> q;
+        list<double> k;
+        list<double> val;
+
+        int s = 0;
+        while (s < seqLen) {
+            int tok = contextTokens[s];
+            int embOffset = tok * dModel;
+            int dim = 0;
+            while (dim < dModel) {
+                double embVal = embeddingTable[embOffset + dim];
+                // Q, K, V derivados com projeções simples
+                q.Add(embVal);
+                k.Add(embVal * 0.95);
+                val.Add(embVal * 1.05);
+                dim = dim + 1;
+            }
+            s = s + 1;
+        }
+
+        // 2. RMSNorm sobre a sequência de embeddings
+        list<double> normQ;
+        RMSNormSequence(q, rmsWeights, seqLen, dModel, 1e-5, normQ);
+
+        // 3. Scaled Dot-Product Self-Attention com Máscara Causal
+        list<double> attnOut;
+        ScaledDotProductAttention(normQ, k, val, seqLen, dModel, true, attnOut);
+
+        // 4. Projeção LM Head: Gera Logits para o próximo token usando o último vetor de atenção
+        list<double> logits;
+        int lastTokenOffset = (seqLen - 1) * dModel;
+        v = 0;
+        while (v < vocabSize) {
+            double logit = 0.0;
+            int dim = 0;
+            while (dim < dModel) {
+                logit = logit + attnOut[lastTokenOffset + dim] * embeddingTable[v * dModel + dim];
+                dim = dim + 1;
+            }
+            // Suave viés para pontuação e caracteres comuns
+            if (v == 0) logit = logit + 0.2; // espaço
+            logits.Add(logit);
+            v = v + 1;
+        }
+
+        // 5. Amostragem Estocástica com Temperatura
+        int nextToken = SampleWithTemperature(logits, 0.7);
+        if (nextToken < 0 || nextToken >= vocabSize) nextToken = 0;
+
+        string genChar = char_at(vocab, nextToken);
+        print(genChar);
+
+        contextTokens.Add(nextToken);
+        step = step + 1;
+
+        // Pacing animado estilo typewriter
+        sleep_ms(35);
+    }
+
+    print(" <<<\n\n");
+    print("[LLM] Geracao auto-regressiva concluida com sucesso via pacotes nativos HP-HL!\n");
+}

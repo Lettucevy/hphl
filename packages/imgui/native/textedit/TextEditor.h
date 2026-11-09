@@ -256,6 +256,8 @@ public:
 	// Registra tudo como uma única transação de undo.
 	int RenameSymbol(const std::string& aOldName, const std::string& aNewName);
 
+	Coordinates ScreenPosToCoordinates(const ImVec2& aPosition) const;
+
 	inline void SetHandleMouseInputs    (bool aValue){ mHandleMouseInputs    = aValue;}
 	inline bool IsHandleMouseInputsEnabled() const { return mHandleKeyboardInputs; }
 
@@ -271,6 +273,14 @@ public:
 	inline void SetFontScale(float aScale) { mFontScale = aScale; }
 	inline float GetFontScale() const { return mFontScale; }
 	ImVec2 GetLastCursorScreenPos() const { return mLastCursorScreenPos; }
+
+	uint64_t GetDocumentVersion() const { return mDocumentVersion; }
+	std::string GetLineTextAt(int aLine) const;
+	int GetLineMaxCol(int aLine) const { return GetLineMaxColumn(aLine); }
+	float GetTextDistance(int aLine, int aColumn) const { return TextDistanceToLineStart(Coordinates(aLine, aColumn)); }
+	Coordinates ScreenPosToCoords(const ImVec2& aPos) const { return ScreenPosToCoordinates(aPos); }
+	Coordinates FindWordStartAt(const Coordinates& aFrom) const { return FindWordStart(aFrom); }
+	Coordinates FindWordEndAt(const Coordinates& aFrom) const { return FindWordEnd(aFrom); }
 
 	void SetTabSize(int aValue);
 	inline int GetTabSize() const { return mTabSize; }
@@ -374,7 +384,6 @@ private:
 	void DeleteRange(const Coordinates& aStart, const Coordinates& aEnd);
 	int InsertTextAt(Coordinates& aWhere, const char* aValue);
 	void AddUndo(UndoRecord& aValue);
-	Coordinates ScreenPosToCoordinates(const ImVec2& aPosition) const;
 	Coordinates FindWordStart(const Coordinates& aFrom) const;
 	Coordinates FindWordEnd(const Coordinates& aFrom) const;
 	Coordinates FindNextWord(const Coordinates& aFrom) const;
@@ -451,6 +460,8 @@ private:
 	bool mShowWhitespaces;
 	float mFontScale;
 	ImVec2 mLastCursorScreenPos;
+	mutable ImVec2 mContentOrigin;
+	std::unordered_set<std::string> mDynamicClasses;
 
 	Palette mPaletteBase;
 	Palette mPalette;
@@ -464,6 +475,7 @@ private:
 	Coordinates mInteractiveStart, mInteractiveEnd;
 	std::string mLineBuffer;
 	uint64_t mStartTime;
+	uint64_t mDocumentVersion = 1;
 
 	float mLastClick;
 };

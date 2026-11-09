@@ -1,0 +1,38 @@
+module nn.Activations;
+
+// Funções de Ativação Vetorizáveis e Otimizadas para Redes Neurais
+
+// Rectified Linear Unit: rápida e esparsa
+public double ReLU(double x) {
+    if (x < 0.0) return 0.0;
+    return x;
+}
+
+// Leaky ReLU: evita o problema de neurônios mortos
+public double LeakyReLU(double x, double alpha) {
+    if (x < 0.0) return x * alpha;
+    return x;
+}
+
+// Sigmoid: mapeia valores para o intervalo [0.0, 1.0]
+public double Sigmoid(double x) {
+    if (x > 45.0) return 1.0;
+    if (x < -45.0) return 0.0;
+    return 1.0 / (1.0 + exp(0.0 - x));
+}
+
+// Tangente Hiperbólica: mapeia valores para o intervalo [-1.0, 1.0] (ideal para aceleração e esterçamento)
+public double Tanh(double x) {
+    return tanh(x);
+}
+
+// Sigmoid Linear Unit (SiLU / Swish): x * Sigmoid(x)
+public double SiLU(double x) {
+    return x * Sigmoid(x);
+}
+
+// Função degrau suave (Step)
+public double Step(double x) {
+    if (x >= 0.0) return 1.0;
+    return 0.0;
+}

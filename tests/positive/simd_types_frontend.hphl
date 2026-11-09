@@ -1,0 +1,41 @@
+// Teste de front-end: tipos SIMD, swizzling e broadcasting
+void Main() {
+  float<32, 4, fast> pos = { 10.0, 20.0, 30.0, 1.0 };
+  f32x4 vel = { 1.0, 0.0, -1.0, 0.0 };
+  var dt = 0.016;
+
+  // Broadcasting escalar * vetor
+  var scaled = vel * dt;
+
+  // Adição vetorial
+  var novaPos = pos + scaled;
+
+  // Swizzling leitura componente escalar
+  var px = novaPos.x;
+
+  // Swizzling leitura multi-componente
+  var swiz = novaPos.wzyx;
+  var splat = novaPos.xxxx;
+
+  // Operação entre vetores derivados de swizzle
+  novaPos = swiz + splat;
+
+  // Atribuição componente escalar
+  pos.y = 50.0;
+
+  // Tipos inteiros com políticas
+  u8<8, 16, saturate> pixels = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+  u8<8, 16, saturate> delta = { 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 };
+  var satPixels = pixels + delta;
+
+  int<32, 4, wrap> indices = { 100, 200, 300, 400 };
+  indices = indices * 2;
+
+  // Igualdade vetorial (retorna bool)
+  var isSame = (novaPos == pos);
+
+  print(px);
+  print(satPixels.Length);
+  print(isSame ? "mesmo" : "diferente");
+  print("SIMD frontend OK");
+}

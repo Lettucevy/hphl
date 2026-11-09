@@ -22,7 +22,7 @@ HP-HL is a compiled, statically-typed systems programming language designed spec
 
 | Section | Description |
 | :--- | :--- |
-| [Installation & SDK](installation.md) | How to download SDK v1.0.0, configure your environment, and use the compiler. |
+| [Installation & SDK](installation.md) | How to download the SDK, configure your environment, and use the compiler. |
 | [HP-HL in 30 Minutes](tutorial/30min.md) | Practical walkthrough covering syntax, types, classes, concurrency, and builds. |
 | [Performance Guide](performance_guide.md) | In-depth analysis of `struct` vs `class`, memory layouts, and benchmarks vs C++. |
 | [Game Engines & Vulkan](vulkan_game_engines.md) | How to build graphics engines and simulations with Vulkan and FFI v2. |

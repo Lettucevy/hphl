@@ -1,0 +1,17 @@
+{
+  "name": "llm",
+  "version": "0.1.0",
+  "description": "Large Language Model & Transformer foundation for HP-HL: Scaled Dot-Product Self-Attention, RMSNorm, Tokenizers, and Top-P Sampling",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Tokenizer.hphl",
+    "Attention.hphl",
+    "Sampler.hphl"
+  ],
+  "dependencies": [
+    "tensor",
+    "nn"
+  ]
+}

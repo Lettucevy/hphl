@@ -75,7 +75,7 @@ bool pureExpr(const HirExpr* e) {
     }
     case HirExprKind::Member: {
       const HirMember* m = static_cast<const HirMember*>(e);
-      if (m->isProperty || m->isListLength || m->isWait || m->isTaskCancelled ||
+      if (m->isProperty || m->isListLength || m->isStringLength || m->isWait || m->isTaskCancelled ||
           m->isEnumCtor || m->isModuleTypeRef ||
           m->isResultValue || m->isResultError || m->isOptionValue)
         return false; // chamadas/alocações implícitas
@@ -97,7 +97,8 @@ bool pureExpr(const HirExpr* e) {
       return pureExpr(static_cast<const HirCast*>(e)->operand.get());
     case HirExprKind::LoadAt:
     case HirExprKind::CellTag:
-      return true; // leituras de célula/struct
+    case HirExprKind::PtrAsOffset:
+      return true; // leituras de célula/struct/ponteiro
     default:
       // B1: Call, New, Index (bounds check), ArrayLit (alloc), Assign,
       // OptCtor (alloc), Spawn, Await, HirSpawnExpr, List.Add, Node.ctor —
@@ -334,6 +335,12 @@ void foldExpr(std::unique_ptr<HirExpr>& e) {
       foldExpr(la->subject);
       break;
     }
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<HirPtrAsOffset*>(e.get());
+      foldExpr(pa->base);
+      foldExpr(pa->offset);
+      break;
+    }
     case HirExprKind::OptCtor: {
       auto* o = static_cast<HirOptCtor*>(e.get());
       foldExpr(o->arg);
@@ -518,6 +525,11 @@ std::unique_ptr<HirStmt> simplifyStmt(std::unique_ptr<HirStmt> s, bool& changed)
       simplifyList(pf->body->stmts, changed);
       break;
     }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<HirScratch*>(s.get());
+      if (sc->body) simplifyList(sc->body->stmts, changed);
+      break;
+    }
     default:
       break; // Break/Continue
   }
@@ -598,6 +610,12 @@ void collectNamesExpr(const HirExpr* e, std::set<std::string>& used) {
     case HirExprKind::LoadAt:
       collectNamesExpr(static_cast<const HirLoadAt*>(e)->subject.get(), used);
       break;
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<const HirPtrAsOffset*>(e);
+      if (pa->base) collectNamesExpr(pa->base.get(), used);
+      if (pa->offset) collectNamesExpr(pa->offset.get(), used);
+      break;
+    }
     case HirExprKind::OptCtor:
       collectNamesExpr(static_cast<const HirOptCtor*>(e)->arg.get(), used);
       break;
@@ -690,6 +708,11 @@ void collectNames(const HirStmt* s, std::set<std::string>& used) {
       collectNames(pf->body.get(), used);
       break;
     }
+    case HirStmtKind::Scratch: {
+      const HirScratch* sc = static_cast<const HirScratch*>(s);
+      if (sc->body) collectNames(sc->body.get(), used);
+      break;
+    }
     default:
       break;
   }
@@ -774,6 +797,11 @@ void dceStmt(HirStmt* s, const std::set<std::string>& used) {
     case HirStmtKind::ParallelForeach: {
       auto* pf = static_cast<HirParallelForeach*>(s);
       dceStmt(pf->body.get(), used);
+      break;
+    }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<HirScratch*>(s);
+      if (sc->body) dceStmt(sc->body.get(), used);
       break;
     }
     default:

@@ -1,0 +1,15 @@
+{
+  "name": "rl",
+  "version": "1.0.0",
+  "description": "Reinforcement Learning, Neuroevolution and Genetic Optimization engine for HP-HL Game Bots",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Genetic.hphl"
+  ],
+  "dependencies": [
+    "tensor",
+    "nn"
+  ]
+}

@@ -2374,7 +2374,7 @@ public class Parser {
                    this.cur.text == "static" || this.cur.text == "readonly" ||
                    this.cur.text == "const" || this.cur.text == "volatile" ||
                    this.cur.text == "async" || this.cur.text == "override" ||
-                   this.cur.text == "virtual" || this.cur.text == "atomic" ||
+                   this.cur.text == "virtual" || this.cur.text == "abstract" || this.cur.text == "atomic" ||
                    this.cur.text == "threadlocal") {
                 if (this.cur.text == "async") memAsync = true;
                 this.Advance();
@@ -2768,7 +2768,7 @@ if (this.cur.text == "module") {
                     this.cur.text == "volatile" || this.cur.text == "compiletime" ||
                     this.cur.text == "shared" || this.cur.text == "threadlocal" ||
                     this.cur.text == "atomic" || this.cur.text == "static" ||
-                    this.cur.text == "inline" || this.cur.text == "async")) {
+                    this.cur.text == "inline" || this.cur.text == "async" || this.cur.text == "abstract")) {
                 if (this.cur.text == "async") modAsync = true;
                 if (this.cur.text == "atomic") modAtomic = true;
                 if (this.cur.text == "threadlocal") modTls = true;

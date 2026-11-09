@@ -60,6 +60,12 @@ void Irgen::emitNullCheck(const std::string& aPtr, const std::string& aWhat, int
 // Tipo HP-HL → tipo LLVM IR
 // ---------------------------------------------------------------------------
 std::string Irgen::llvmType(const Type& t) {
+  if (t.isVector()) {
+    int lanes = t.vectorLanes > 0 ? t.vectorLanes : 4;
+    bool isFloatVec = (t.kind == Type::Kind::Float || (t.elem && t.elem->kind == Type::Kind::Float));
+    std::string el = isFloatVec ? (t.bits <= 32 ? "float" : "double") : ("i" + std::to_string(t.bits > 0 ? t.bits : 32));
+    return "<" + std::to_string(lanes) + " x " + el + ">";
+  }
   switch (t.kind) {
     case Type::Kind::Void:    return "void";
     case Type::Kind::Int:
@@ -90,7 +96,8 @@ std::string Irgen::llvmType(const Type& t) {
     case Type::Kind::Array:
     case Type::Kind::List:
     case Type::Kind::Map:
-    case Type::Kind::Tuple:   return "ptr";
+    case Type::Kind::Tuple:
+    case Type::Kind::Span:    return "ptr";
     case Type::Kind::Option:
     case Type::Kind::Result:  return "ptr";
     case Type::Kind::Task:    return "ptr";
@@ -104,8 +111,64 @@ std::string Irgen::llvmType(const Type& t) {
   }
 }
 
+std::string Irgen::broadcastToVector(const std::string& scalarVal, const Type& scalarType, const Type& vecType) {
+  std::string vecTy = llvmType(vecType);
+  bool isFloatVec = (vecType.kind == Type::Kind::Float || (vecType.elem && vecType.elem->kind == Type::Kind::Float));
+  std::string elTy = isFloatVec ? (vecType.bits <= 32 ? "float" : "double") : ("i" + std::to_string(vecType.bits > 0 ? vecType.bits : 32));
+  std::string conv = convertForStore(scalarVal, scalarType, elTy);
+  std::string ins = newTemp();
+  out_ << "  " << ins << " = insertelement " << vecTy << " undef, " << elTy << " " << conv << ", i32 0\n";
+  int lanes = vecType.vectorLanes > 0 ? vecType.vectorLanes : 4;
+  std::string mask = "<";
+  for (int i = 0; i < lanes; i++) {
+    if (i > 0) mask += ", ";
+    mask += "i32 0";
+  }
+  mask += ">";
+  std::string maskTy = "<" + std::to_string(lanes) + " x i32>";
+  std::string shuf = newTemp();
+  out_ << "  " << shuf << " = shufflevector " << vecTy << " " << ins << ", " << vecTy << " undef, " << maskTy << " " << mask << "\n";
+  return shuf;
+}
+
 std::string Irgen::llvmReturnType(const Type& t) {
   return llvmType(t);
+}
+
+std::string Irgen::llvmFieldType(const Type& t) {
+  if (t.isVector()) {
+    int lanes = t.vectorLanes > 0 ? t.vectorLanes : 4;
+    bool isFloatVec = (t.kind == Type::Kind::Float || (t.elem && t.elem->kind == Type::Kind::Float));
+    std::string el = isFloatVec ? (t.bits <= 32 ? "float" : "double") : ("i" + std::to_string(t.bits > 0 ? t.bits : 32));
+    return "<" + std::to_string(lanes) + " x " + el + ">";
+  }
+  switch (t.kind) {
+    case Type::Kind::Int:
+    case Type::Kind::UInt: {
+      int bits = t.bits;
+      if (bits <= 8) return "i8";
+      if (bits <= 16) return "i16";
+      if (bits <= 32) return "i32";
+      return "i64";
+    }
+    case Type::Kind::Float: {
+      if (t.bits <= 16) return "half";
+      if (t.bits <= 32) return "float";
+      if (t.bits >= 128) return "fp128";
+      return "double";
+    }
+    case Type::Kind::Bool: {
+      if (t.bits == 1) return "i1";
+      return "i8";
+    }
+    case Type::Kind::Char: {
+      if (t.bits == 16) return "i16";
+      if (t.bits == 32) return "i32";
+      return "i8";
+    }
+    default:
+      return llvmType(t);
+  }
 }
 
 // Returns the LLVM type string for a pointer to the given type string.
@@ -225,7 +288,7 @@ bool Irgen::isPointerType(const Type& t) {
 }
 
 std::string Irgen::llvmBinOp(BinOp op, const Type& t) {
-  bool isFloat = t.kind == Type::Kind::Float;
+  bool isFloat = t.kind == Type::Kind::Float || (t.isVector() && t.elem && t.elem->kind == Type::Kind::Float);
   bool isUnsigned = t.kind == Type::Kind::UInt;
   switch (op) {
     case BinOp::Add: return isFloat ? "fadd nnan ninf nsz contract" : "add";
@@ -388,6 +451,7 @@ std::string Irgen::generate() {
   // cujo ponteiro é registrado uma vez no runtime. O runtime anexa
   // "arquivo:linha" às mensagens de bounds/null check e panic.
   out_ << "declare void @hphl_err_register(ptr, ptr)\n";
+  out_ << "declare void @hphl_register_fn_symbols(i64, ptr, ptr)\n";
   out_ << "declare void @hphl_err_set_location(ptr, i32)\n";
   out_ << "declare void @hphl_array_check(i64, i64)\n";
   {
@@ -576,6 +640,7 @@ std::string Irgen::generate() {
   out_ << "declare ptr @hphl_tls_block()\n";
   out_ << "declare noalias ptr @hphl_struct_alloc(i64) nounwind allockind(\"alloc,zeroed\") allocsize(0)\n";
   out_ << "declare noalias ptr @hphl_struct_copy(ptr nocapture readonly, i64) nounwind\n";
+  out_ << "declare noalias ptr @hphl_struct_copy_pod(ptr nocapture readonly, i64) nounwind\n";
   out_ << "declare ptr @hphl_struct_save()\n";
   out_ << "declare void @hphl_struct_restore(ptr)\n";
   out_ << "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) willreturn nounwind\n";
@@ -605,9 +670,16 @@ std::string Irgen::generate() {
     std::string gname = "@.Lg_" + g->name;
     if (g->type.kind == Type::Kind::Array) {
       long long total = globalSizeBytes(g->type);
-      if (g->init && g->init->kind == ExprKind::ArrayLit) {
+      Expr* arrInit = g->init ? g->init.get() : nullptr;
+      if (arrInit && arrInit->kind == ExprKind::Comptime) {
+        auto* ct = static_cast<ComptimeExpr*>(arrInit);
+        if (ct->isEvaluated && ct->expr && ct->expr->kind == ExprKind::ArrayLit) {
+          arrInit = ct->expr.get();
+        }
+      }
+      if (arrInit && arrInit->kind == ExprKind::ArrayLit) {
         std::vector<uint8_t> bytes;
-        collectArrayBytes(g->init.get(), g->type, bytes);
+        collectArrayBytes(arrInit, g->type, bytes);
         out_ << gname << " = global [" << total << " x i8] [";
         for (size_t bi = 0; bi < bytes.size(); bi++) {
           if (bi > 0) out_ << ", ";
@@ -681,6 +753,41 @@ std::string Irgen::generate() {
           }
           std::string label = sit->second.substr(0, sit->second.find(' '));
           initVal = "bitcast (ptr " + label + " to ptr)";
+        } else if (auto* ct = dynamic_cast<ComptimeExpr*>(g->init.get())) {
+          if (ct->isEvaluated) {
+            if (ct->exprType.kind == Type::Kind::Bool) {
+              initVal = (ct->boolVal || ct->intVal != 0) ? "1" : "0";
+            } else if (ct->exprType.kind == Type::Kind::Char) {
+              initVal = std::to_string(ct->intVal);
+            } else if (ct->exprType.kind == Type::Kind::Float) {
+              initVal = doubleIrLit(llvmType(g->type) == "float" ? (double)(float)ct->floatVal : ct->floatVal);
+            } else if (ct->exprType.kind == Type::Kind::String) {
+              std::string lit = ct->strVal;
+              auto sit = stringLiterals_.find(lit);
+              if (sit == stringLiterals_.end()) {
+                std::string escaped;
+                for (char ch : lit) {
+                  switch (ch) {
+                  case '\n': escaped += "\\0a"; break;
+                  case '\r': escaped += "\\0d"; break;
+                  case '\t': escaped += "\\09"; break;
+                  case '\\': escaped += "\\\\"; break;
+                  case '\"': escaped += "\\22"; break;
+                  default: escaped += ch; break;
+                  }
+                }
+                std::string gname2 = "@.Lgstr_" + g->name;
+                stringLiterals_[lit] = gname2 + " = private unnamed_addr constant [" +
+                                       std::to_string(lit.size() + 1) + " x i8] c\"" +
+                                       escaped + "\\00\"";
+                sit = stringLiterals_.find(lit);
+              }
+              std::string label = sit->second.substr(0, sit->second.find(' '));
+              initVal = "bitcast (ptr " + label + " to ptr)";
+            } else {
+              initVal = std::to_string(ct->intVal);
+            }
+          }
         }
       }
       out_ << gname << " = global " << llvmType(g->type) << " " << initVal << "\n";
@@ -752,6 +859,35 @@ std::string Irgen::generate() {
   // o codegen x64 emite o mesmo stub (.quad 0, 0) sem --debug.
   if (debug_) emitDebugMeta();
   else out_ << "@hphl_dbg_meta = global [2 x i64] zeroinitializer\n";
+  out_ << "@.hphl_default_lang = internal constant [" << (language_.size() + 1) << " x i8] c\"" << language_ << "\\00\"\n";
+
+  // v2.2 Crash Diagnostics: tabela estática de símbolos de funções LLVM (.rdata)
+  if (!wasmEh_) {
+    out_ << "\ndefine internal void @.hphl_module_text_end() noinline {\n  ret void\n}\n";
+    for (size_t i = 0; i < llvmFnSymbols_.size(); i++) {
+      std::string safe;
+      for (char ch : llvmFnSymbols_[i].displayName) {
+        if (ch == '"' || ch == '\\' || (unsigned char)ch < 0x20 || (unsigned char)ch >= 0x7f) {
+          char hex[5];
+          snprintf(hex, sizeof(hex), "\\%02X", (unsigned char)ch);
+          safe += hex;
+        } else {
+          safe += ch;
+        }
+      }
+      size_t byteLen = llvmFnSymbols_[i].displayName.size() + 1;
+      out_ << "@.hphl_fnsym_str_" << i << " = private unnamed_addr constant ["
+           << byteLen << " x i8] c\"" << safe << "\\00\"\n";
+    }
+    size_t totalSyms = llvmFnSymbols_.size() + 1;
+    out_ << "@.hphl_fn_symbol_count = internal constant i64 " << totalSyms << "\n";
+    out_ << "@.hphl_fn_symbol_entries = internal constant [" << totalSyms << " x { ptr, ptr, ptr }] [\n";
+    for (size_t i = 0; i < llvmFnSymbols_.size(); i++) {
+      out_ << "  { ptr, ptr, ptr } { ptr " << llvmFnSymbols_[i].irName << ", ptr null, ptr @.hphl_fnsym_str_" << i << " },\n";
+    }
+    out_ << "  { ptr, ptr, ptr } { ptr @.hphl_module_text_end, ptr null, ptr null }\n";
+    out_ << "]\n";
+  }
 
   // M33/v2 Fase 1: bitmaps de descritores de classe (GC preciso)
   emitClassDescGlobals();
@@ -808,6 +944,10 @@ static bool hasLoop(const HirStmt* s) {
         if (hasLoop(child.get())) return true;
       }
       return false;
+    }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<const HirScratch*>(s);
+      return sc->body ? hasLoop(sc->body.get()) : false;
     }
     case HirStmtKind::If: {
       auto* ifs = static_cast<const HirIf*>(s);
@@ -886,6 +1026,11 @@ static void collectIndexedListVars(const HirStmt* s, std::set<std::string>& out)
     case HirStmtKind::Block: {
       auto* b = static_cast<const HirBlock*>(s);
       for (const auto& child : b->stmts) collectIndexedListVars(child.get(), out);
+      break;
+    }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<const HirScratch*>(s);
+      if (sc->body) collectIndexedListVars(sc->body.get(), out);
       break;
     }
     case HirStmtKind::ExprStmt:
@@ -1000,6 +1145,11 @@ static void collectReadVarsInStmt(const HirStmt* s, std::set<std::string>& out) 
     case HirStmtKind::Block: {
       auto* b = static_cast<const HirBlock*>(s);
       for (const auto& child : b->stmts) collectReadVarsInStmt(child.get(), out);
+      break;
+    }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<const HirScratch*>(s);
+      if (sc->body) collectReadVarsInStmt(sc->body.get(), out);
       break;
     }
     case HirStmtKind::ExprStmt:
@@ -1117,6 +1267,10 @@ static bool isVarModifiedInStmt(const HirStmt* s, const std::string& varName) {
       }
       return false;
     }
+    case HirStmtKind::Scratch: {
+      auto* sc = static_cast<const HirScratch*>(s);
+      return sc->body ? isVarModifiedInStmt(sc->body.get(), varName) : false;
+    }
     case HirStmtKind::ExprStmt:
       return isVarModifiedInExpr(static_cast<const HirExprStmt*>(s)->expr.get(), varName);
     case HirStmtKind::VarDecl: {
@@ -1185,6 +1339,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   if (definedFns_.count(fname)) return;   // dedup: já emitimos esta função
   definedFns_.insert(fname);
   returned_ = false;
+  scratchStack_.clear();
 
   // slots são por função (nomes .lN não podem vazar entre funções)
   localSlots_.clear();
@@ -1287,7 +1442,7 @@ void Irgen::genFunction(const HirFunction& hf) {
 
   // o corpo é gerado num buffer temporário: as allocas das variáveis locais só
   // são conhecidas DURANTE a geração do corpo (genHirVarDecl dentro de loops
-  // e blocos), mas precisam sair no bloco de entrada — a montagem final �
+  // e blocos), mas precisam sair no bloco de entrada — a montagem final é
   // [define][entry+spills+tls][ALLOCAS hoisted][corpo]
   std::ostringstream moduleBuf;
   out_.swap(moduleBuf);
@@ -1296,7 +1451,15 @@ void Irgen::genFunction(const HirFunction& hf) {
   headBuf << entryLabel << ":\n";
   // Registra o global de linha de erro UMA vez, no entry point, para que o
   // runtime consiga anexar "arquivo:linha" às mensagens de erro.
-  headBuf << "  call void @hphl_err_register(ptr @.hphl_err_file, ptr @.hphl_err_line)\n";
+  if (isEntry) {
+    headBuf << "  call void @hphl_err_register(ptr @.hphl_err_file, ptr @.hphl_err_line)\n";
+    if (!wasmEh_) {
+      headBuf << "  %.fnsym_cnt = load i64, ptr @.hphl_fn_symbol_count, align 8\n";
+      headBuf << "  call void @hphl_register_fn_symbols(i64 %.fnsym_cnt, ptr @.hphl_fn_symbol_entries, ptr @.hphl_default_lang)\n";
+    } else {
+      headBuf << "  call void @hphl_register_fn_symbols(i64 0, ptr null, ptr @.hphl_default_lang)\n";
+    }
+  }
   // M34: roots permanentes dos globais, antes de args/init/TLS (qualquer um
   // deles pode alocar e disparar GC).
   if (isEntry && globalRootCount_ > 0) {
@@ -1455,6 +1618,7 @@ void Irgen::genFunction(const HirFunction& hf) {
   gcFrameEnd(); // M33/v2 Fase 2: array+call register_addrs (N aqui conhecido)
   std::string fnBody = out_.str();
   out_.swap(moduleBuf);
+  llvmFnSymbols_.push_back({fname, hf.name});
   out_ << "\n; Function: " << hf.name << "\n";
   out_ << "define " << retType << " " << fname << "(" << params << ")" << fnAttrs << " {\n";
   out_ << headBuf.str();
@@ -1537,6 +1701,7 @@ void Irgen::genHirStmt(const HirStmt* s) {
     case HirStmtKind::Throw:         genHirThrow(static_cast<const HirThrow*>(s)); break;
     case HirStmtKind::Try:           genHirTry(static_cast<const HirTry*>(s)); break;
     case HirStmtKind::Lock:          genHirLock(static_cast<const HirLock*>(s)); break;
+    case HirStmtKind::Scratch:       genHirScratch(static_cast<const HirScratch*>(s)); break;
     case HirStmtKind::Spawn:         genHirSpawnStmt(static_cast<const HirSpawn*>(s)); break;
     case HirStmtKind::Parallel:      genHirParallel(static_cast<const HirParallel*>(s)); break;
     case HirStmtKind::ParallelForeach:
@@ -2020,9 +2185,12 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
   if (vd->type.kind == Type::Kind::Array && !vd->init) {
     // v0.46: array local sem inicializador — aloca bloco zerado (calloc);
     // antes o slot ficava SEM bloco nenhum e indexar era ponteiro selvagem
+    int totalBytes = (vd->type.isSoa && vd->type.elem && vd->type.elem->kind == Type::Kind::Class)
+                         ? sem_.soaTotalBytes(vd->type.elem->name, vd->type.arraySize)
+                         : typeSize(vd->type);
     std::string p2 = newTemp();
     out_ << "  " << p2 << " = call noalias ptr @calloc(i64 1, i64 "
-         << typeSize(vd->type) << ")\n";
+         << totalBytes << ")\n";
     out_ << "  store ptr " << p2 << ", ptr " << allocaName << ", align 8\n";
     dbgMirrorStore(vd->name, p2, vd->type);
     if (isPointerPolicy(vd->storage)) {
@@ -2037,7 +2205,7 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
       }
     }
     std::string val = toI8Store(genHirExpr(vd->init.get()), vd->init.get(), vd->type);
-    // struct: cópia por valor, exceto quando o init já é bloco fresco
+    // struct: cópia por valor, exceto quando o init jÃ¡ é bloco fresco
     // (new / chamada de ctor) — cópia na stack para variáveis locais.
     //
     // Init NULO em struct: em vez de copiar de um ponteiro nulo (o
@@ -2197,7 +2365,7 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
-    if (isStructType(curFnRetType_)) {
+    if (isStructType(curFnRetType_) && !curFnAlwaysInline_) {
       converted = genStructCopy(curFnRetType_, converted);
     }
     emitScopeReleases(excludeVar); // M33/v2 Fase 3: libera antes do pop e ret
@@ -2430,6 +2598,9 @@ void Irgen::genHirFor(const HirFor* f) {
 
 void Irgen::genHirPanic(const HirPanic* p) {
   std::string msg = genHirExpr(p->message.get());
+  if (p->line > 0) {
+    out_ << "  store i32 " << p->line << ", ptr @.hphl_err_line, align 4\n";
+  }
   out_ << "  call void @hphl_panic(" << llvmCallOperand(msg, llvmType(p->message->type)) << ")\n";
   out_ << "  unreachable\n";
 }
@@ -2442,6 +2613,9 @@ void Irgen::genHirAssert(const HirAssert* a) {
   emitCondBranch(a->cond.get(), okLabel, failLabel);
 
   out_ << failLabel << ":\n";
+  if (a->line > 0) {
+    out_ << "  store i32 " << a->line << ", ptr @.hphl_err_line, align 4\n";
+  }
   // mensagem "assert falhou (linha N)"
   std::string msgStr = "assert falhou (linha " + std::to_string(a->line) + ")";
   // reusa o mecanismo de genHirStringLit (interns no mapa de string literals)
@@ -2503,7 +2677,7 @@ void Irgen::genHirThrow(const HirThrow* t) {
     payload = newTemp();
     out_ << "  " << payload << " = call ptr @hphl_box_i64(i64 " << ext << ")\n";
   } else {
-    // ponteiro/objeto (string, classe, list, ...): o valor já é um ponteiro
+    // ponteiro/objeto (string, classe, list, ...): o valor jÃ¡ é um ponteiro
     std::string ptr = newTemp();
     out_ << "  " << ptr << " = bitcast " << llvmType(vt) << " " << val << " to ptr\n";
     payload = ptr;
@@ -2631,7 +2805,7 @@ void Irgen::genHirTry(const HirTry* t) {
       out_ << "  store " << catchTy << " " << castTmp << ", " << ptrTo(catchTy) << " "
            << catchSlot << ", align 8\n";
     } else {
-      // ponteiro/objeto: o payload já é o ponteiro
+      // ponteiro/objeto: o payload jÃ¡ é o ponteiro
       std::string ptr = newTemp();
       out_ << "  " << ptr << " = bitcast ptr " << payload << " to " << catchTy << "\n";
       std::string catchPtrTy = (catchTy == "ptr") ? "ptr" : (catchTy + "*");
@@ -2695,6 +2869,25 @@ void Irgen::genHirLock(const HirLock* l) {
   std::string target2 = genHirExpr(l->target.get());
   out_ << "  call void @hphl_lock_end(" << llvmCallOperand(target2, targetTy)
        << ")\n";
+}
+
+void Irgen::genHirScratch(const HirScratch* s) {
+  std::string mark = newTemp();
+  out_ << "  " << mark << " = call ptr @hphl_scratch_mark()\n";
+  scratchStack_.push_back(mark);
+  localSlots_.push_back({});
+  if (s->body) {
+    for (auto& st : s->body->stmts) genHirStmt(st.get());
+  }
+  for (auto& [name, slot] : localSlots_.back()) {
+    out_ << "  store ptr null, ptr " << slot << ", align 8\n";
+    auto it = slotStack_.find(name);
+    if (it != slotStack_.end() && it->second.size() > 1 && it->second.back().first == slot)
+      it->second.pop_back();
+  }
+  localSlots_.pop_back();
+  scratchStack_.pop_back();
+  out_ << "  call void @hphl_scratch_reset(ptr " << mark << ")\n";
 }
 
 void Irgen::genHirSpawnStmt(const HirSpawn* s) {
@@ -3016,6 +3209,17 @@ std::string Irgen::genHirExpr(const HirExpr* e) {
     case HirExprKind::This:      return genHirThis(static_cast<const HirThis*>(e));
     case HirExprKind::Member:    return genHirMember(static_cast<const HirMember*>(e));
     case HirExprKind::Index:     return genHirIndex(static_cast<const HirIndex*>(e));
+    case HirExprKind::PtrAsOffset: {
+      const HirPtrAsOffset* pa = static_cast<const HirPtrAsOffset*>(e);
+      std::string addr = genLValueAddress(pa);
+      if (pa->targetType.kind == Type::Kind::Class && isStructType(pa->targetType)) {
+        return addr;
+      }
+      std::string targetTy = llvmType(pa->targetType);
+      std::string tmp = newTemp();
+      out_ << "  " << tmp << " = load " << targetTy << ", ptr " << addr << ", align 8\n";
+      return tmp;
+    }
     case HirExprKind::ArrayLit:  return genHirArrayLit(static_cast<const HirArrayLit*>(e));
     case HirExprKind::TupleLit:  return genHirTupleLit(static_cast<const HirTupleLit*>(e));
     case HirExprKind::Call:      return genHirCall(static_cast<const HirCall*>(e));    case HirExprKind::Binary:    return genHirBinary(static_cast<const HirBinary*>(e));
@@ -3061,46 +3265,55 @@ std::string Irgen::genHirBoolLit(const HirBoolLit* l) {
 }
 
 std::string Irgen::genHirStringLit(const HirStringLit* l) {
+  std::string globalName;
+  int totalLen = (int)(l->value.size() + 1);
   // check if we already have this string literal
   if (stringLiterals_.count(l->value)) {
-    // extract the global name from the stored declaration
     const std::string& decl = stringLiterals_[l->value];
     size_t nameEnd = decl.find(' ');
-    return decl.substr(0, nameEnd);
-  }
-
-  // escape special chars for LLVM IR string literal (c"..." format uses \HH hex escapes)
-  std::string escaped;
-  for (char c : l->value) {
-    switch (c) {
-      case '\n':  escaped += "\\0a"; break;
-      case '\r':  escaped += "\\0d"; break;
-      case '\t':  escaped += "\\09"; break;
-      case '\"':  escaped += "\\22"; break;
-      case '\\':  escaped += "\\\\"; break;
-      default:
-        if ((unsigned char)c < 0x20 || (unsigned char)c >= 0x7f) {
-          char buf[5];
-          snprintf(buf, sizeof(buf), "\\%02x", (unsigned char)c);
-          escaped += buf;
-        } else {
-          escaped += c;
-        }
+    globalName = decl.substr(0, nameEnd);
+  } else {
+    // escape special chars for LLVM IR string literal (c"..." format uses \HH hex escapes)
+    std::string escaped;
+    for (char c : l->value) {
+      switch (c) {
+        case '\n':  escaped += "\\0a"; break;
+        case '\r':  escaped += "\\0d"; break;
+        case '\t':  escaped += "\\09"; break;
+        case '\"':  escaped += "\\22"; break;
+        case '\\':  escaped += "\\\\"; break;
+        default:
+          if ((unsigned char)c < 0x20 || (unsigned char)c >= 0x7f) {
+            char buf[5];
+            snprintf(buf, sizeof(buf), "\\%02x", (unsigned char)c);
+            escaped += buf;
+          } else {
+            escaped += c;
+          }
+      }
     }
+
+    globalName = "@.str." + std::to_string(tempCounter_++);
+    std::string constDecl = globalName + " = private unnamed_addr constant [" +
+                            std::to_string(totalLen) + " x i8] c\"" + escaped + "\\00\"";
+
+    // store declaration for module-level emission
+    stringLiterals_[l->value] = constDecl;
   }
-
-  std::string globalName = "@.str." + std::to_string(tempCounter_++);
-  int totalLen = (int)(l->value.size() + 1);
-  std::string constDecl = globalName + " = private unnamed_addr constant [" +
-                          std::to_string(totalLen) + " x i8] c\"" + escaped + "\\00\"";
-
-  // store declaration for module-level emission
-  stringLiterals_[l->value] = constDecl;
 
   // generate GEP to get pointer to string data
   std::string gepTmp = newTemp();
   out_ << "  " << gepTmp << " = getelementptr inbounds [" << totalLen << " x i8], [" << totalLen
        << " x i8]* " << globalName << ", i64 0, i64 0\n";
+  if (l->isByteString) {
+    std::string spanPtr = newTemp();
+    out_ << "  " << spanPtr << " = call noalias ptr @hphl_shared_alloc(i64 16)\n";
+    out_ << "  store ptr " << gepTmp << ", ptr " << spanPtr << "\n";
+    std::string lenPtr = newTemp();
+    out_ << "  " << lenPtr << " = getelementptr inbounds i8, ptr " << spanPtr << ", i64 8\n";
+    out_ << "  store i64 " << (long long)l->value.size() << ", ptr " << lenPtr << "\n";
+    return spanPtr;
+  }
   return gepTmp;
 }
 
@@ -3231,8 +3444,8 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
         }
         return globalName;
       }
-      // Parâmetro por valor sem slot de spill: o próprio SSA já é o
-      // endereço. Para array, `llvmType` = ptr e o param JÁ é o ponteiro do
+      // Parâmetro por valor sem slot de spill: o próprio SSA jÃ¡ é o
+      // endereço. Para array, `llvmType` = ptr e o param JÃ é o ponteiro do
       // bloco de dados (por isso `a[0]` funciona); sem isso, addr_of de
       // parâmetro array devolvia string vazia.
       if (paramNames_.count(v->name) && slotStack_.find(v->name) == slotStack_.end())
@@ -3268,6 +3481,32 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
         out_ << "  " << idx64 << " = sext " << llvmType(ix->index->type) << " "
              << idxv << " to i64\n";
       }
+      if (ix->object->type.kind == Type::Kind::Span) {
+        emitNullCheck(obj, "span nulo");
+        std::string lenPtr = newTemp();
+        out_ << "  " << lenPtr << " = getelementptr inbounds i8, ptr " << obj << ", i64 8\n";
+        std::string lenVal = newTemp();
+        out_ << "  " << lenVal << " = load i64, ptr " << lenPtr << "\n";
+        std::string inB = newTemp();
+        out_ << "  " << inB << " = icmp ult i64 " << idx64 << ", " << lenVal << "\n";
+        std::string okL = newLabel("span.ok");
+        std::string badL = newLabel("span.oob");
+        out_ << "  br i1 " << inB << ", label %" << okL << ", label %" << badL << "\n";
+        out_ << badL << ":\n";
+        out_ << "  call i64 @hphl_bounds_check(i64 " << idx64 << ", i64 " << lenVal << ")\n";
+        out_ << "  unreachable\n";
+        out_ << okL << ":\n";
+
+        std::string dataVal = newTemp();
+        out_ << "  " << dataVal << " = load ptr, ptr " << obj << "\n";
+        int elemStride = spanElementStride(*ix->object->type.elem);
+        if (elemStride <= 0) elemStride = 8;
+        std::string scaledIdx = newTemp();
+        out_ << "  " << scaledIdx << " = mul i64 " << idx64 << ", " << elemStride << "\n";
+        std::string elemPtr = newTemp();
+        out_ << "  " << elemPtr << " = getelementptr inbounds i8, ptr " << dataVal << ", i64 " << scaledIdx << "\n";
+        return elemPtr;
+      }
       std::string base = obj;
       if (ix->object->type.kind == Type::Kind::List) {
         std::string varName = (ix->object->kind == HirExprKind::Var)
@@ -3285,8 +3524,46 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
            << llvmInstrOperand(base, "ptr") << ", i64 " << scaled << "\n";
       return addr;
     }
+    case HirExprKind::PtrAsOffset: {
+      const HirPtrAsOffset* pa = static_cast<const HirPtrAsOffset*>(e);
+      std::string base = genHirExpr(pa->base.get());
+      std::string off = genHirExpr(pa->offset.get());
+      std::string off64 = off;
+      if (llvmType(pa->offset->type) != "i64") {
+        off64 = newTemp();
+        out_ << "  " << off64 << " = sext " << llvmType(pa->offset->type) << " " << off << " to i64\n";
+      }
+      std::string addr = newTemp();
+      out_ << "  " << addr << " = getelementptr inbounds i8, ptr "
+           << llvmInstrOperand(base, "ptr") << ", i64 " << off64 << "\n";
+      return addr;
+    }
     case HirExprKind::Member: {
       const HirMember* m = static_cast<const HirMember*>(e);
+      if (m->isSoaField && m->object->kind == HirExprKind::Index) {
+        const HirIndex* ix = static_cast<const HirIndex*>(m->object.get());
+        std::string base = genHirExpr(ix->object.get());
+        if (ix->object->type.kind == Type::Kind::List) {
+          std::string itemsPtr = newTemp();
+          out_ << "  " << itemsPtr << " = getelementptr inbounds i8, ptr " << base << ", i64 16\n";
+          std::string itPtr = newTemp();
+          out_ << "  " << itPtr << " = load ptr, ptr " << itemsPtr << ", align 8\n";
+          base = itPtr;
+        }
+        std::string idxv = genHirExpr(ix->index.get());
+        std::string idx64 = idxv;
+        if (llvmType(ix->index->type) != "i64") {
+          idx64 = newTemp();
+          out_ << "  " << idx64 << " = sext " << llvmType(ix->index->type) << " " << idxv << " to i64\n";
+        }
+        std::string scaled = newTemp();
+        out_ << "  " << scaled << " = mul i64 " << idx64 << ", " << m->soaFieldStride << "\n";
+        std::string totalOff = newTemp();
+        out_ << "  " << totalOff << " = add i64 " << scaled << ", " << m->soaFieldOffset << "\n";
+        std::string addr = newTemp();
+        out_ << "  " << addr << " = getelementptr inbounds i8, ptr " << base << ", i64 " << totalOff << "\n";
+        return addr;
+      }
       std::string obj = genHirExpr(m->object.get());
       std::string objTy = llvmType(m->object->type);
       // Ponteiro de struct/campo nulo: o GEP abaixo leria memória arbitrária.
@@ -3312,6 +3589,71 @@ std::string Irgen::genHirThis(const HirThis* t) {
 }
 
 std::string Irgen::genHirMember(const HirMember* m) {
+  if (m->isSpanLength) {
+    std::string spanObj = genHirExpr(m->object.get());
+    emitNullCheck(spanObj, "span.Length");
+    std::string lenPtr = newTemp();
+    out_ << "  " << lenPtr << " = getelementptr inbounds i8, ptr " << spanObj << ", i64 8\n";
+    std::string lenVal = newTemp();
+    out_ << "  " << lenVal << " = load i64, ptr " << lenPtr << "\n";
+    return lenVal;
+  }
+  if (m->isSpanData) {
+    std::string spanObj = genHirExpr(m->object.get());
+    emitNullCheck(spanObj, "span.Data");
+    std::string dataVal = newTemp();
+    out_ << "  " << dataVal << " = load ptr, ptr " << spanObj << "\n";
+    return dataVal;
+  }
+  if (m->object && m->object->type.isVector() && m->member == "Length") {
+    int lanes = m->object->type.vectorLanes > 0 ? m->object->type.vectorLanes : 4;
+    return std::to_string(lanes);
+  }
+  if (m->isVectorSwizzle) {
+    std::string obj = genHirExpr(m->object.get());
+    std::string vecTy = llvmType(m->object->type);
+    bool isFloatVec = (m->object->type.kind == Type::Kind::Float || (m->object->type.elem && m->object->type.elem->kind == Type::Kind::Float));
+    std::string elTy = isFloatVec ? (m->object->type.bits <= 32 ? "float" : "double") : ("i" + std::to_string(m->object->type.bits > 0 ? m->object->type.bits : 32));
+    if (m->type.isVector()) {
+      std::string mask = "<";
+      for (size_t k = 0; k < m->swizzleIndices.size(); k++) {
+        if (k > 0) mask += ", ";
+        mask += "i32 " + std::to_string(m->swizzleIndices[k]);
+      }
+      mask += ">";
+      std::string maskTy = "<" + std::to_string(m->swizzleIndices.size()) + " x i32>";
+      std::string res = newTemp();
+      out_ << "  " << res << " = shufflevector " << vecTy << " " << obj << ", " << vecTy << " undef, " << maskTy << " " << mask << "\n";
+      return res;
+    } else {
+      int idx = m->swizzleIndices.empty() ? 0 : m->swizzleIndices[0];
+      std::string res = newTemp();
+      out_ << "  " << res << " = extractelement " << vecTy << " " << obj << ", i32 " << idx << "\n";
+      return res;
+    }
+  }
+  if (m->isSoaField) {
+    std::string addr = genLValueAddress(m);
+    std::string ty = llvmFieldType(m->type);
+    std::string tmp = newTemp();
+    int align = typeAlignC(m->type);
+    if (align <= 0) align = 1;
+    out_ << "  " << tmp << " = load " << ty << ", ptr " << addr << ", align " << align << "\n";
+    std::string expectedTy = llvmType(m->type);
+    if (ty != expectedTy) {
+      std::string ext = newTemp();
+      if (m->type.kind == Type::Kind::Float) {
+        std::string castOp = (expectedTy == "double" && ty == "float") ? "fpext" : "fptrunc";
+        out_ << "  " << ext << " = " << castOp << " " << ty << " " << tmp << " to " << expectedTy << "\n";
+      } else if (m->type.kind == Type::Kind::UInt || m->type.kind == Type::Kind::Bool || m->type.kind == Type::Kind::Char) {
+        out_ << "  " << ext << " = zext " << ty << " " << tmp << " to " << expectedTy << "\n";
+      } else {
+        out_ << "  " << ext << " = sext " << ty << " " << tmp << " to " << expectedTy << "\n";
+      }
+      return ext;
+    }
+    return tmp;
+  }
   if (m->isProperty && m->propGet) {
     std::string fname = fnLabel(m->propGet);
     std::string objArg = genHirExpr(m->object.get());
@@ -3569,6 +3911,63 @@ std::string Irgen::emitListIndexBase(const std::string& listPtr, const std::stri
 }
 
 std::string Irgen::genHirIndex(const HirIndex* i) {
+  if (i->isSoaElement) {
+    auto cit = sem_.classes().find(i->soaStructName);
+    int sz = (cit != sem_.classes().end()) ? cit->second.size : 64;
+    std::string tempStruct = emitAllocaBytes(sz);
+    std::string base = genHirExpr(i->object.get());
+    if (i->object->type.kind == Type::Kind::List) {
+      std::string itemsPtr = newTemp();
+      out_ << "  " << itemsPtr << " = getelementptr inbounds i8, ptr " << base << ", i64 16\n";
+      std::string itPtr = newTemp();
+      out_ << "  " << itPtr << " = load ptr, ptr " << itemsPtr << ", align 8\n";
+      base = itPtr;
+    }
+    std::string idxv = genHirExpr(i->index.get());
+    std::string idx64 = idxv;
+    if (llvmType(i->index->type) != "i64") {
+      idx64 = newTemp();
+      out_ << "  " << idx64 << " = sext " << llvmType(i->index->type) << " " << idxv << " to i64\n";
+    }
+    if (cit != sem_.classes().end() && cit->second.decl) {
+      for (auto& f : cit->second.decl->fields) {
+        auto fit = cit->second.fields.find(f->name);
+        int structOff = (fit != cit->second.fields.end()) ? fit->second.second : 0;
+        int soaOff = sem_.soaFieldBaseOffset(i->soaStructName, f->name, i->soaCapacity);
+        int stride = typeSizeC(f->type);
+        if (stride < 1) stride = 1;
+        std::string scaled = newTemp();
+        out_ << "  " << scaled << " = mul i64 " << idx64 << ", " << stride << "\n";
+        std::string totOff = newTemp();
+        out_ << "  " << totOff << " = add i64 " << scaled << ", " << soaOff << "\n";
+        std::string srcAddr = newTemp();
+        out_ << "  " << srcAddr << " = getelementptr inbounds i8, ptr " << base << ", i64 " << totOff << "\n";
+        std::string dstAddr = newTemp();
+        out_ << "  " << dstAddr << " = getelementptr inbounds i8, ptr " << tempStruct << ", i64 " << structOff << "\n";
+        bool isLayoutC = cit->second.decl->isLayoutC;
+        std::string structFieldTy = isLayoutC ? llvmFieldType(f->type) : llvmType(f->type);
+        std::string soaFieldTy = llvmFieldType(f->type);
+        std::string loaded = newTemp();
+        int align = typeAlignC(f->type);
+        if (align <= 0) align = 1;
+        out_ << "  " << loaded << " = load " << soaFieldTy << ", ptr " << srcAddr << ", align " << align << "\n";
+        std::string storeVal = loaded;
+        if (soaFieldTy != structFieldTy) {
+          storeVal = newTemp();
+          if (f->type.kind == Type::Kind::Float) {
+            std::string castOp = (structFieldTy == "double" && soaFieldTy == "float") ? "fpext" : "fptrunc";
+            out_ << "  " << storeVal << " = " << castOp << " " << soaFieldTy << " " << loaded << " to " << structFieldTy << "\n";
+          } else if (f->type.kind == Type::Kind::UInt || f->type.kind == Type::Kind::Bool || f->type.kind == Type::Kind::Char) {
+            out_ << "  " << storeVal << " = zext " << soaFieldTy << " " << loaded << " to " << structFieldTy << "\n";
+          } else {
+            out_ << "  " << storeVal << " = sext " << soaFieldTy << " " << loaded << " to " << structFieldTy << "\n";
+          }
+        }
+        out_ << "  store " << structFieldTy << " " << storeVal << ", ptr " << dstAddr << ", align " << align << "\n";
+      }
+    }
+    return tempStruct;
+  }
   std::string obj = genHirExpr(i->object.get());
   std::string idx = genHirExpr(i->index.get());
   std::string objType = llvmType(i->object->type);
@@ -3576,6 +3975,13 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
   if (llvmType(i->index->type) != "i64") {
     idx64 = newTemp();
     out_ << "  " << idx64 << " = sext " << llvmType(i->index->type) << " " << idx << " to i64\n";
+  }
+  if (i->object->type.kind == Type::Kind::Span) {
+    std::string addr = genLValueAddress(i);
+    std::string valTmp = newTemp();
+    std::string elemType = llvmType(i->type);
+    out_ << "  " << valTmp << " = load " << elemType << ", ptr " << addr << "\n";
+    return valTmp;
   }
   if (!i->isListBuffer && i->object->type.kind == Type::Kind::String) {
     // s[i] — byte stride + OOB devolve 0, via runtime (igual ao x64 —
@@ -3630,12 +4036,25 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
 }
 
 std::string Irgen::genHirArrayLit(const HirArrayLit* a) {
+  if (a->type.isVector()) {
+    std::string vecTy = llvmType(a->type);
+    std::string vec = "undef";
+    bool isFloatVec = (a->type.kind == Type::Kind::Float || (a->type.elem && a->type.elem->kind == Type::Kind::Float));
+    std::string elTy = isFloatVec ? (a->type.bits <= 32 ? "float" : "double") : ("i" + std::to_string(a->type.bits > 0 ? a->type.bits : 32));
+    for (size_t i = 0; i < a->elements.size(); i++) {
+      std::string val = genHirExpr(a->elements[i].get());
+      std::string casted = convertForStore(val, a->elements[i]->type, elTy);
+      std::string nextVec = newTemp();
+      out_ << "  " << nextVec << " = insertelement " << vecTy << " " << vec << ", " << elTy << " " << casted << ", i32 " << i << "\n";
+      vec = nextVec;
+    }
+    return vec;
+  }
   int count = (int)a->elements.size();
   std::string mallocTmp = newTemp();
   out_ << "  " << mallocTmp << " = call noalias ptr @malloc(i64 " << (count * 8) << ")\n";
   if (count == 0) return mallocTmp;
-  std::string tmp = newTemp();
-  out_ << "  " << tmp << " = bitcast ptr " << mallocTmp << " to " << llvmType(a->type) << "\n";
+  std::string tmp = mallocTmp;
   for (int i = 0; i < count; i++) {
     std::string val = genHirExpr(a->elements[i].get());
     std::string elemType = llvmType(a->elements[i]->type);
@@ -3763,7 +4182,74 @@ std::string Irgen::genHirCall(const HirCall* c) {
       // 'arena' vivem no heap comum) — o reset é um no-op seguro
       out_ << "  call void @hphl_arena_reset(ptr null)\n";
       return "";
-    }    case HirCallKind::StrEq:
+    }
+    case HirCallKind::MakeSpan: {
+      std::string spanPtr = newTemp();
+      out_ << "  " << spanPtr << " = call noalias ptr @hphl_shared_alloc(i64 16)\n";
+      std::string dataPtr;
+      if (c->args[0]->type.kind == Type::Kind::List) {
+        std::string listObj = genHirExpr(c->args[0].get());
+        dataPtr = newTemp();
+        out_ << "  " << dataPtr << " = call ptr @hphl_list_data(ptr " << listObj << ")\n";
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        dataPtr = genLValueAddress(c->args[0].get());
+      } else {
+        dataPtr = genHirExpr(c->args[0].get());
+      }
+      out_ << "  store ptr " << dataPtr << ", ptr " << spanPtr << "\n";
+
+      std::string lenVal;
+      if (c->args.size() > 1 && c->args[1]) {
+        lenVal = genHirExpr(c->args[1].get());
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        lenVal = std::to_string(c->args[0]->type.arraySize);
+      } else if (c->args[0]->type.kind == Type::Kind::List) {
+        std::string listObj = genHirExpr(c->args[0].get());
+        lenVal = newTemp();
+        out_ << "  " << lenVal << " = call i64 @hphl_list_len(ptr " << listObj << ")\n";
+      } else {
+        lenVal = "0";
+      }
+      std::string lenPtr = newTemp();
+      out_ << "  " << lenPtr << " = getelementptr inbounds i8, ptr " << spanPtr << ", i64 8\n";
+      out_ << "  store i64 " << lenVal << ", ptr " << lenPtr << "\n";
+      return spanPtr;
+    }
+    case HirCallKind::SpanSlice: {
+      int elemSize = spanElementStride(*c->type.elem);
+      if (elemSize <= 0) elemSize = 8;
+      std::string spanPtr = newTemp();
+      out_ << "  " << spanPtr << " = call noalias ptr @hphl_shared_alloc(i64 16)\n";
+
+      std::string baseData;
+      if (c->args[0]->type.kind == Type::Kind::Span) {
+        std::string targetSpan = genHirExpr(c->args[0].get());
+        baseData = newTemp();
+        out_ << "  " << baseData << " = load ptr, ptr " << targetSpan << "\n";
+      } else if (c->args[0]->type.kind == Type::Kind::List) {
+        std::string listObj = genHirExpr(c->args[0].get());
+        baseData = newTemp();
+        out_ << "  " << baseData << " = call ptr @hphl_list_data(ptr " << listObj << ")\n";
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        baseData = genLValueAddress(c->args[0].get());
+      } else {
+        baseData = genHirExpr(c->args[0].get());
+      }
+
+      std::string startVal = genHirExpr(c->args[1].get());
+      std::string offsetBytes = newTemp();
+      out_ << "  " << offsetBytes << " = mul i64 " << startVal << ", " << elemSize << "\n";
+      std::string sliceData = newTemp();
+      out_ << "  " << sliceData << " = getelementptr inbounds i8, ptr " << baseData << ", i64 " << offsetBytes << "\n";
+      out_ << "  store ptr " << sliceData << ", ptr " << spanPtr << "\n";
+
+      std::string lenVal = genHirExpr(c->args[2].get());
+      std::string lenPtr = newTemp();
+      out_ << "  " << lenPtr << " = getelementptr inbounds i8, ptr " << spanPtr << ", i64 8\n";
+      out_ << "  store i64 " << lenVal << ", ptr " << lenPtr << "\n";
+      return spanPtr;
+    }
+    case HirCallKind::StrEq:
     case HirCallKind::StrCmp: {
       std::string a = genHirExpr(c->args[0].get());
       std::string b = genHirExpr(c->args[1].get());
@@ -3798,7 +4284,7 @@ std::string Irgen::genHirCall(const HirCall* c) {
         out_ << "  " << z64 << " = zext i8 " << v << " to i64\n";
         out_ << "  " << tmp << " = call ptr @hphl_str_from_char(i64 " << z64 << ")\n";
       } else if (at.kind == Type::Kind::Float) {
-        // f32 precisa fpext p/ double; f64 já é double (arg já vem "double v")
+        // f32 precisa fpext p/ double; f64 jÃ¡ é double (arg já vem "double v")
         if (at.bits < 64) {
           std::string d = newTemp();
           out_ << "  " << d << " = fpext float " << arg << " to double\n";
@@ -4536,7 +5022,7 @@ std::string Irgen::genHirCall(const HirCall* c) {
             // LLVM: `call i8 @foo()` devolve i8 correto (não há bits altos
             // indefinidos como no x64). Manter i8 evita quebras em contextos
             // que esperam i8 (return de função char/bool, argumentos,
-            // armazenamento em variável). O zext p/ i64 só é necessário no
+            // armazenamento em variável). O zext p/ i64 sÃ³ é necessário no
             // x64 (emitExternRetNormalize, movzbl %al).
             ffiNarrow = false;
           }
@@ -4780,6 +5266,23 @@ if (b->op == BinOp::Ne) {
       out_ << "  " << i1res << " = icmp " << pred << " i64 " << c << ", 0\n";
       return i1res;
     }
+    if (lhsT.isVector() && rhsT.isVector()) {
+      bool isFloatVec = (lhsT.kind == Type::Kind::Float || (lhsT.elem && lhsT.elem->kind == Type::Kind::Float));
+      std::string cmpPred = isFloatVec ? "fcmp oeq" : "icmp eq";
+      std::string vecCmp = newTemp();
+      out_ << "  " << vecCmp << " = " << cmpPred << " " << llvmType(lhsT) << " " << lhs << ", " << rhs << "\n";
+      int lanes = lhsT.vectorLanes > 0 ? lhsT.vectorLanes : 4;
+      std::string acc = newTemp();
+      out_ << "  " << acc << " = extractelement <" + std::to_string(lanes) + " x i1> " << vecCmp << ", i32 0\n";
+      for (int k = 1; k < lanes; k++) {
+        std::string elem = newTemp();
+        out_ << "  " << elem << " = extractelement <" + std::to_string(lanes) + " x i1> " << vecCmp << ", i32 " << k << "\n";
+        std::string nextAcc = newTemp();
+        out_ << "  " << nextAcc << " = and i1 " << acc << ", " << elem << "\n";
+        acc = nextAcc;
+      }
+      return acc;
+    }
     Type lhsTFixed = lhsT;
     if (lhsTFixed.kind == Type::Kind::Int && lhsTFixed.bits == 0) lhsTFixed.bits = b->rhs->type.bits;
     if (lhsTFixed.bits == 0) lhsTFixed.bits = 64;
@@ -4869,6 +5372,17 @@ out_ << "  " << tmp << " = " << cmpInst << " " << pred << " " << lhsTy << " " <<
   }
 
   // arithmetic ops
+  if (lhsT.isVector() || rhsT.isVector()) {
+    if (lhsT.isVector() != rhsT.isVector()) {
+      if (lhsT.isVector()) {
+        rhs = broadcastToVector(rhs, rhsT, lhsT);
+        rhsT = lhsT;
+      } else {
+        lhs = broadcastToVector(lhs, lhsT, rhsT);
+        lhsT = rhsT;
+      }
+    }
+  }
   std::string opStr = llvmBinOp(b->op, t.kind != Type::Kind::Unknown ? t : lhsT);
   std::string lhsTy = llvmType(lhsT);
   std::string rhsTy = llvmType(rhsT);
@@ -5027,10 +5541,16 @@ std::string Irgen::genHirUnary(const HirUnary* u) {
 
       // detect atomic target
       bool uAtomic = false;
-      if (u->operand->kind == HirExprKind::Var)
-        uAtomic = static_cast<const HirVar*>(u->operand.get())->atomic;
-      else if (u->operand->kind == HirExprKind::Member)
-        uAtomic = static_cast<const HirMember*>(u->operand.get())->fieldAtomic;
+      MemoryOrder uOrder = MemoryOrder::SeqCst;
+      if (u->operand->kind == HirExprKind::Var) {
+        auto* v = static_cast<const HirVar*>(u->operand.get());
+        uAtomic = v->atomic;
+        uOrder = v->memoryOrder;
+      } else if (u->operand->kind == HirExprKind::Member) {
+        auto* m = static_cast<const HirMember*>(u->operand.get());
+        uAtomic = m->fieldAtomic;
+        uOrder = m->memoryOrder;
+      }
 
       if (uAtomic) {
         // atomicrmw for atomic i32 ++/--
@@ -5056,7 +5576,7 @@ std::string Irgen::genHirUnary(const HirUnary* u) {
         }
         std::string atomicOp = inc ? "add" : "sub";
         std::string rmw = newTemp();
-        out_ << "  " << rmw << " = atomicrmw " << atomicOp << " " << ptrTo(opType) << " " << addr << ", " << opType << " 1 seq_cst\n";
+        out_ << "  " << rmw << " = atomicrmw " << atomicOp << " " << ptrTo(opType) << " " << addr << ", " << opType << " 1 " << llvmMemoryOrder(uOrder) << "\n";
         if (u->op == UnOp::PreInc || u->op == UnOp::PreDec) {
           std::string adj = newTemp();
           out_ << "  " << adj << " = " << (inc ? "add" : "sub") << " " << opType << " " << rmw << ", 1\n";
@@ -5306,6 +5826,59 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
           dbgMirrorStore(v->name, storeVal, v->type);
         }
       }
+    } else if (a->target->kind == HirExprKind::Index && static_cast<const HirIndex*>(a->target.get())->isSoaElement) {
+      const HirIndex* ix = static_cast<const HirIndex*>(a->target.get());
+      std::string rhsPtr = value;
+      std::string base = genHirExpr(ix->object.get());
+      if (ix->object->type.kind == Type::Kind::List) {
+        std::string itemsPtr = newTemp();
+        out_ << "  " << itemsPtr << " = getelementptr inbounds i8, ptr " << base << ", i64 16\n";
+        std::string itPtr = newTemp();
+        out_ << "  " << itPtr << " = load ptr, ptr " << itemsPtr << ", align 8\n";
+        base = itPtr;
+      }
+      std::string idxv = genHirExpr(ix->index.get());
+      std::string idx64 = idxv;
+      if (llvmType(ix->index->type) != "i64") {
+        idx64 = newTemp();
+        out_ << "  " << idx64 << " = sext " << llvmType(ix->index->type) << " " << idxv << " to i64\n";
+      }
+      auto cit = sem_.classes().find(ix->soaStructName);
+      if (cit != sem_.classes().end() && cit->second.decl) {
+        for (auto& f : cit->second.decl->fields) {
+          auto fit = cit->second.fields.find(f->name);
+          int structOff = (fit != cit->second.fields.end()) ? fit->second.second : 0;
+          int soaOff = sem_.soaFieldBaseOffset(ix->soaStructName, f->name, ix->soaCapacity);
+          int stride = typeSizeC(f->type);
+          if (stride < 1) stride = 1;
+          std::string scaled = newTemp();
+          out_ << "  " << scaled << " = mul i64 " << idx64 << ", " << stride << "\n";
+          std::string totOff = newTemp();
+          out_ << "  " << totOff << " = add i64 " << scaled << ", " << soaOff << "\n";
+          std::string dstAddr = newTemp();
+          out_ << "  " << dstAddr << " = getelementptr inbounds i8, ptr " << base << ", i64 " << totOff << "\n";
+          std::string srcAddr = newTemp();
+          out_ << "  " << srcAddr << " = getelementptr inbounds i8, ptr " << rhsPtr << ", i64 " << structOff << "\n";
+          bool isLayoutC = cit->second.decl->isLayoutC;
+          std::string structFieldTy = isLayoutC ? llvmFieldType(f->type) : llvmType(f->type);
+          std::string soaFieldTy = llvmFieldType(f->type);
+          std::string loaded = newTemp();
+          int align = typeAlignC(f->type);
+          if (align <= 0) align = 1;
+          out_ << "  " << loaded << " = load " << structFieldTy << ", ptr " << srcAddr << ", align " << align << "\n";
+          std::string storeVal = loaded;
+          if (structFieldTy != soaFieldTy) {
+            storeVal = newTemp();
+            if (f->type.kind == Type::Kind::Float) {
+              out_ << "  " << storeVal << " = fptrunc " << structFieldTy << " " << loaded << " to " << soaFieldTy << "\n";
+            } else {
+              out_ << "  " << storeVal << " = trunc " << structFieldTy << " " << loaded << " to " << soaFieldTy << "\n";
+            }
+          }
+          out_ << "  store " << soaFieldTy << " " << storeVal << ", ptr " << dstAddr << ", align " << align << "\n";
+        }
+      }
+      return rhsPtr;
     } else if (a->target->kind == HirExprKind::Member) {
       if (a->value->kind == HirExprKind::Var) {
         const HirVar* sv = static_cast<const HirVar*>(a->value.get());
@@ -5315,6 +5888,28 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       }
       // For member targets (this.field), compute the address directly
       const HirMember* m = static_cast<const HirMember*>(a->target.get());
+      if (m->isVectorSwizzle) {
+        std::string obj = genHirExpr(m->object.get());
+        std::string vecTy = llvmType(m->object->type);
+        bool isFloatVec = (m->object->type.kind == Type::Kind::Float || (m->object->type.elem && m->object->type.elem->kind == Type::Kind::Float));
+        std::string elTy = isFloatVec ? (m->object->type.bits <= 32 ? "float" : "double") : ("i" + std::to_string(m->object->type.bits > 0 ? m->object->type.bits : 32));
+        std::string convVal = convertForStore(value, actualTypeOf(a->value.get()), elTy);
+        int idx = m->swizzleIndices.empty() ? 0 : m->swizzleIndices[0];
+        std::string updated = newTemp();
+        out_ << "  " << updated << " = insertelement " << vecTy << " " << obj << ", " << elTy << " " << convVal << ", i32 " << idx << "\n";
+        std::string addr = genLValueAddress(m->object.get());
+        out_ << "  store " << vecTy << " " << updated << ", ptr " << addr << ", align 8\n";
+        return convVal;
+      }
+      if (m->isSoaField) {
+        std::string addr = genLValueAddress(m);
+        std::string fTy = llvmFieldType(m->type);
+        std::string convVal = convertForStore(value, actualTypeOf(a->value.get()), fTy);
+        int align = typeAlignC(m->type);
+        if (align <= 0) align = 1;
+        out_ << "  store " << fTy << " " << convVal << ", ptr " << addr << ", align " << align << "\n";
+        return convVal;
+      }
       std::string targetType = llvmType(m->type);
       std::string obj = genHirExpr(m->object.get());
       std::string objType = llvmType(m->object->type);
@@ -5380,6 +5975,18 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       if (isGcPointerField(idx->type)) {
         emitWriteBarrier(obj, ptrTmp);
       }
+    } else if (a->target->kind == HirExprKind::PtrAsOffset) {
+      const HirPtrAsOffset* pa = static_cast<const HirPtrAsOffset*>(a->target.get());
+      std::string addr = genLValueAddress(pa);
+      if (pa->targetType.kind == Type::Kind::Class && isStructType(pa->targetType)) {
+        out_ << "  call void @llvm.memcpy.p0.p0.i64(ptr " << addr << ", ptr " << value << ", i64 "
+             << sem_.classes().at(pa->targetType.name).size << ", i1 false)\n";
+      } else {
+        std::string targetType = llvmType(pa->targetType);
+        std::string storeVal = convertForStore(value, actualTypeOf(a->value.get()), targetType);
+        out_ << "  store " << targetType << " " << storeVal << ", ptr " << addr << ", align 8\n";
+      }
+      return value;
     } else {
       std::string targetType = llvmType(a->target->type);
       std::string addr = genHirExpr(a->target.get());
@@ -5397,10 +6004,16 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
 
   // detect atomic target
   bool tAtomic = false;
-  if (a->target->kind == HirExprKind::Var)
-    tAtomic = static_cast<const HirVar*>(a->target.get())->atomic;
-  else if (a->target->kind == HirExprKind::Member)
-    tAtomic = static_cast<const HirMember*>(a->target.get())->fieldAtomic;
+  MemoryOrder tOrder = MemoryOrder::SeqCst;
+  if (a->target->kind == HirExprKind::Var) {
+    auto* v = static_cast<const HirVar*>(a->target.get());
+    tAtomic = v->atomic;
+    tOrder = v->memoryOrder;
+  } else if (a->target->kind == HirExprKind::Member) {
+    auto* m = static_cast<const HirMember*>(a->target.get());
+    tAtomic = m->fieldAtomic;
+    tOrder = m->memoryOrder;
+  }
 
   std::string atomicOp;
   switch (a->op) {
@@ -5441,7 +6054,7 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       rhsAdj = neg;
     }
     std::string rmw = newTemp();
-    out_ << "  " << rmw << " = atomicrmw " << atomicOp << " " << ptrTo(lType) << " " << addr << ", " << lType << " " << rhsAdj << " seq_cst\n";
+    out_ << "  " << rmw << " = atomicrmw " << atomicOp << " " << ptrTo(lType) << " " << addr << ", " << lType << " " << rhsAdj << " " << llvmMemoryOrder(tOrder) << "\n";
     return rmw;
   }
 
@@ -5507,7 +6120,17 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       }
     }
   } else if (a->target->kind == HirExprKind::Member ||
-             a->target->kind == HirExprKind::Index) {
+             a->target->kind == HirExprKind::Index ||
+             a->target->kind == HirExprKind::PtrAsOffset) {
+    if (a->target->kind == HirExprKind::Member && static_cast<const HirMember*>(a->target.get())->isSoaField) {
+      std::string addr = genLValueAddress(a->target.get());
+      std::string fTy = llvmFieldType(a->target->type);
+      std::string convVal = convertForStore(result, a->target->type, fTy);
+      int align = typeAlignC(a->target->type);
+      if (align <= 0) align = 1;
+      out_ << "  store " << fTy << " " << convVal << ", ptr " << addr << ", align " << align << "\n";
+      return convVal;
+    }
     std::string addr = genLValueAddress(a->target.get());
     out_ << "  store " << lType << " " << result << ", ptr " << addr << ", align 8\n";
   }
@@ -5538,9 +6161,13 @@ std::string Irgen::genHirCast(const HirCast* cs) {
   }
   // float to float
   if (srcT.kind == Type::Kind::Float && dstT.kind == Type::Kind::Float) {
-    if (dstT.bits > srcT.bits)
+    if (srcTy == "double" && dstTy == "float")
+      out_ << "  " << tmp << " = fptrunc " << srcTy << " " << src << " to " << dstTy << "\n";
+    else if (srcTy == "float" && dstTy == "double")
       out_ << "  " << tmp << " = fpext " << srcTy << " " << src << " to " << dstTy << "\n";
-    else if (dstT.bits < srcT.bits)
+    else if (dstT.bits > srcT.bits && srcT.bits > 0)
+      out_ << "  " << tmp << " = fpext " << srcTy << " " << src << " to " << dstTy << "\n";
+    else if (dstT.bits < srcT.bits && dstT.bits > 0)
       out_ << "  " << tmp << " = fptrunc " << srcTy << " " << src << " to " << dstTy << "\n";
     else
       out_ << "  " << tmp << " = bitcast " << srcTy << " " << src << " to " << dstTy << "\n";
@@ -5864,7 +6491,20 @@ bool Irgen::typeMayHoldRef(const Type& t, int depth) const {
   if (depth > 8) return true;
   switch (t.kind) {
     case Type::Kind::String:
-    case Type::Kind::Class:
+      return true;
+    case Type::Kind::Class: {
+      if (depth > 0) return true; // campo struct/classe dentro de container e' ponteiro GC no heap
+      std::string canon = canonClassName(t.name);
+      auto it = sem_.classes().find(canon);
+      if (it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct) {
+        if (it->second.decl->isLayoutC) return false;
+        for (const auto& f : it->second.fields) {
+          if (typeMayHoldRef(f.second.first, depth + 1)) return true;
+        }
+        return false;
+      }
+      return true;
+    }
     case Type::Kind::List:
     case Type::Kind::Map:
     case Type::Kind::Channel:
@@ -6140,7 +6780,8 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
         if (c->kind == HirCallKind::ListNew || c->kind == HirCallKind::MapPut ||
             c->kind == HirCallKind::ToStr || c->kind == HirCallKind::Serialize ||
             c->kind == HirCallKind::FromInt || c->kind == HirCallKind::Indirect ||
-            c->kind == HirCallKind::Async || c->kind == HirCallKind::ActorCall) {
+            c->kind == HirCallKind::Async || c->kind == HirCallKind::ActorCall ||
+            c->kind == HirCallKind::MakeSpan || c->kind == HirCallKind::SpanSlice) {
           directAlloc = true;
         } else if (c->kind == HirCallKind::Runtime) {
           if (c->runtimeName.rfind("hphl_shared_alloc", 0) == 0 ||
@@ -6230,6 +6871,7 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
       case HirStmtKind::Try:
       case HirStmtKind::Throw:
       case HirStmtKind::Lock:
+      case HirStmtKind::Scratch:
       case HirStmtKind::Spawn:
       case HirStmtKind::Parallel:
       case HirStmtKind::ParallelForeach:
@@ -6399,6 +7041,9 @@ void Irgen::emitClassFieldDestructors(const std::string& objPtr, const std::stri
 }
 
 void Irgen::emitScopeReleases(const std::string& excludeName) {
+  for (int i = (int)scratchStack_.size() - 1; i >= 0; i--) {
+    out_ << "  call void @hphl_scratch_reset(ptr " << scratchStack_[i] << ")\n";
+  }
   for (auto it = trackedLocals_.rbegin(); it != trackedLocals_.rend(); ++it) {
     if (it->isEscaped) continue;
     if (!excludeName.empty() && it->name == excludeName) continue;
@@ -6768,6 +7413,21 @@ void Irgen::collectArrayBytes(Expr* el, const Type& arrayType, std::vector<uint8
       collectArrayBytes(c.get(), elemType, bytes);
     return;
   }
+  if (el->kind == ExprKind::Comptime) {
+    auto* ct = static_cast<ComptimeExpr*>(el);
+    if (ct->isEvaluated) {
+      if (ct->expr && ct->expr->kind == ExprKind::ArrayLit) {
+        collectArrayBytes(ct->expr.get(), arrayType, bytes);
+        return;
+      }
+      long long val = ct->intVal;
+      for (int i = 0; i < 8; i++) {
+        bytes.push_back(static_cast<uint8_t>(val & 0xFF));
+        val >>= 8;
+      }
+      return;
+    }
+  }
   // always 8-byte stride per element (matches x64 .quad layout)
   if (el->kind == ExprKind::IntLit) {
     long long val = static_cast<IntLitExpr*>(el)->value;
@@ -6866,30 +7526,37 @@ std::unique_ptr<HirExpr> Irgen::hirLocal(const std::string& name, const Type& t)
 // Capturas recarregadas do env em allocas; params com spill como em genFunction.
 void Irgen::genPendingLambdas() {
   for (size_t i = 0; i < pendingLambdas_.size(); i++) {
-    PendingLambda& l = pendingLambdas_[i];
+    std::string fnLabel = pendingLambdas_[i].fnLabel;
+    std::vector<std::pair<std::string, Type>> paramsList = pendingLambdas_[i].params;
+    Type retType = pendingLambdas_[i].retType;
+    std::vector<std::pair<std::string, Type>> captures = pendingLambdas_[i].captures;
+    std::unique_ptr<HirBlock> body = std::move(pendingLambdas_[i].body);
     // contexto de função: return usa curFnRetType_; lambda nunca é task
     Type prevRet = curFnRetType_;
     FunctionDecl* prevDecl = curFnDecl_;
     bool prevTask = inTask_;
-    curFnRetType_ = l.retType;
+    curFnRetType_ = retType;
     curFnDecl_ = nullptr;
     inTask_ = false;
     std::string retTy = "void";
-    if (l.retType.kind != Type::Kind::Void) retTy = llvmReturnType(l.retType);
+    if (retType.kind != Type::Kind::Void) retTy = llvmReturnType(retType);
     std::string params = "ptr %.env";
-    for (size_t k = 0; k < l.params.size(); k++)
-      params += ", " + llvmType(l.params[k].second) + " %." + l.params[k].first;
+    for (size_t k = 0; k < paramsList.size(); k++)
+      params += ", " + llvmType(paramsList[k].second) + " %." + paramsList[k].first;
     std::ostringstream moduleBuf;
     out_.swap(moduleBuf);
+    localSlots_.clear();
+    slotStack_.clear();
+    scratchStack_.clear();
     paramNames_.clear();
     prologue_.str("");
     prologue_.clear();
     trackedLocals_.clear(); // M33/v2 Fase 3
     gcFrameBegin(); // M33/v2 Fase 2
     // capturas do env → allocas locais
-    for (size_t k = 0; k < l.captures.size(); k++) {
-      const Type& ct = l.captures[k].second;
-      std::string capSlot = emitAllocaSlot(l.captures[k].first, ct);
+    for (size_t k = 0; k < captures.size(); k++) {
+      const Type& ct = captures[k].second;
+      std::string capSlot = emitAllocaSlot(captures[k].first, ct);
       std::string slotPtr = newTemp();
       out_ << "  " << slotPtr << " = getelementptr inbounds i8, ptr %.env, i64 "
            << (k * 8) << "\n";
@@ -6910,9 +7577,9 @@ void Irgen::genPendingLambdas() {
       }
     }
     // params: spill em allocas (leituras passam pelos slots)
-    for (size_t k = 0; k < l.params.size(); k++) {
-      const std::string& pName = l.params[k].first;
-      Type pT = l.params[k].second;
+    for (size_t k = 0; k < paramsList.size(); k++) {
+      const std::string& pName = paramsList[k].first;
+      Type pT = paramsList[k].second;
       std::string slot = emitAllocaSlot(pName, pT);
       std::string llvmTy = llvmType(pT);
       out_ << "  store " << llvmTy << " %." << pName << ", "
@@ -6921,7 +7588,7 @@ void Irgen::genPendingLambdas() {
     returned_ = false;
     wasmCatchStack_.clear();
     wasmPropLabel_.clear();
-    genBlock(l.body.get());
+    genBlock(body.get());
     if (!wasmPropLabel_.empty()) {
       if (!curBlockTerminated())
         out_ << "  br label %" << wasmPropLabel_ << "\n";
@@ -6943,8 +7610,9 @@ void Irgen::genPendingLambdas() {
     gcFrameEnd(); // M33/v2 Fase 2
     std::string lambdaBody = out_.str();
     out_.swap(moduleBuf);
-    out_ << "\n; Lambda: " << l.fnLabel << "\n";
-    out_ << "define " << retTy << " " << l.fnLabel << "(" << params << ") {\n";
+    llvmFnSymbols_.push_back({fnLabel, fnLabel.size() > 1 && fnLabel[0] == '@' ? fnLabel.substr(1) : fnLabel});
+    out_ << "\n; Lambda: " << fnLabel << "\n";
+    out_ << "define " << retTy << " " << fnLabel << "(" << params << ") {\n";
     out_ << prologue_.str();
     out_ << lambdaBody;
     curFnRetType_ = prevRet;
@@ -7015,6 +7683,7 @@ void Irgen::genPendingTasks() {
     gcFrameEnd(); // M33/v2 Fase 2
     std::string taskBody = out_.str();
     out_.swap(moduleBuf);
+    llvmFnSymbols_.push_back({label, label.size() > 1 && label[0] == '@' ? label.substr(1) : label});
     out_ << "\n; Task: " << label << "\n";
     out_ << "define void " << label << "(ptr %.env, ptr %.res) {\n";
     out_ << prologue_.str();
@@ -7030,6 +7699,7 @@ void Irgen::genPendingTasks() {
     wasmCatchStack_.clear();
     wasmPropLabel_.clear();
     out_ << "\n; Async wrapper: " << fname << "\n";
+    llvmFnSymbols_.push_back({w.fnLabel, w.fnLabel.size() > 1 && w.fnLabel[0] == '@' ? w.fnLabel.substr(1) : w.fnLabel});
     out_ << "define void " << w.fnLabel << "(ptr %.env, ptr %.res) {\n";
     // lê os parâmetros do env (por valor, mesmo desenho do prólogo async x64)
     std::string innerArgs;
@@ -7116,12 +7786,14 @@ bool Irgen::isInterfaceType(const Type& t) const {
          it->second.decl->isInterface;
 }
 
-// envolve o valor (ponteiro do bloco) em hphl_struct_copy → bloco independente
+// envolve o valor (ponteiro do bloco) em hphl_struct_copy / hphl_struct_copy_pod → bloco independente
 std::string Irgen::genStructCopy(const Type& t, const std::string& val) {
   std::string canon = canonClassName(t.name);
   auto& ci = sem_.classes().at(canon);
   std::string tmp = newTemp();
-  out_ << "  " << tmp << " = call noalias ptr @hphl_struct_copy(ptr " << val
+  bool holdsRef = typeMayHoldRef(t);
+  std::string fn = holdsRef ? "@hphl_struct_copy" : "@hphl_struct_copy_pod";
+  out_ << "  " << tmp << " = call noalias ptr " << fn << "(ptr " << val
        << ", i64 " << ci.size << ")\n";
   return tmp;
 }

@@ -20,6 +20,7 @@ import ide.views.GoToLineModal;
 import ide.views.RenameModal;
 import ide.views.StartScreenView;
 import ide.views.AutoCompletePopup;
+import ide.views.ProjectSettingsModal;
 
 public class IdeApp {
   public IdeViewModel vm;
@@ -34,6 +35,7 @@ public class IdeApp {
 
   // Dialogs & Modals
   public PreferencesModal preferencesModal;
+  public ProjectSettingsModal projectSettingsModal;
   public NewProjectModal newProjectModal;
   public OpenFolderModal openFolderModal;
   public CommandPaletteModal commandPaletteModal;
@@ -55,6 +57,7 @@ public class IdeApp {
     this.menuView = new MenuView();
 
     this.preferencesModal = new PreferencesModal();
+    this.projectSettingsModal = new ProjectSettingsModal();
     this.newProjectModal = new NewProjectModal();
     this.openFolderModal = new OpenFolderModal();
     this.commandPaletteModal = new CommandPaletteModal();
@@ -80,6 +83,10 @@ public class IdeApp {
         this.vm.BuildProject();
       } else if (vk == KEY_F9()) {
         this.vm.ToggleActiveBreakpoint();
+      } else if (alt && vk == 13) {
+        this.vm.showProjectSettings = true;
+      } else if (ctrl && shift && vk == KEY_B()) {
+        this.vm.showPackageManager = true;
       } else if (ctrl && shift && vk == KEY_P()) {
         this.vm.showCommandPalette = true;
       } else if (ctrl && shift && vk == KEY_F()) {
@@ -123,6 +130,9 @@ public class IdeApp {
         this.vm.BrowseAndOpenFile();
       } else if (ctrl && shift && vk == 79) { // Ctrl+Shift+O = abrir pasta/projeto
         this.vm.BrowseAndOpenFolder();
+      } else if (vk == KEY_F12() || vk == 123) {
+        if (shift) this.vm.FindAllReferencesUnderCursor();
+        else this.vm.GoToDefinition();
       } else if (ctrl && vk == KEY_W()) {
         this.vm.CloseTab(this.vm.activeTab);
       }
@@ -159,6 +169,7 @@ public class IdeApp {
 
     // Diálogos & Modais
     this.preferencesModal.Render(this.vm, win);
+    this.projectSettingsModal.Render(this.vm, win);
     this.newProjectModal.Render(this.vm, win);
     this.openFolderModal.Render(this.vm, win);
     this.commandPaletteModal.Render(this.vm, win);
@@ -201,11 +212,13 @@ public class IdeApp {
       dispatchPath = dispatchTab.filePath;
       dispatchLine = dispatchTab.GetCursorLine() + 1;
     }
-    if (ctxAct == 1) vm.FormatActiveDocument();
-    else if (ctxAct == 2) vm.OpenGoToLineModal();
-    else if (ctxAct == 3) vm.TriggerAutoComplete();
-    else if (ctxAct == 4) vm.debug.ToggleBreakpoint(dispatchPath, dispatchLine);
-    else if (ctxAct == 5) vm.OpenFindBar();
-    else if (ctxAct == 6) vm.OpenReplaceBar();
+    if (ctxAct == 1) this.vm.FormatActiveDocument();
+    else if (ctxAct == 2) this.vm.OpenGoToLineModal();
+    else if (ctxAct == 3) this.vm.TriggerAutoComplete();
+    else if (ctxAct == 4) this.vm.debug.ToggleBreakpoint(dispatchPath, dispatchLine);
+    else if (ctxAct == 5) this.vm.OpenFindBar();
+    else if (ctxAct == 6) this.vm.OpenReplaceBar();
+    else if (ctxAct == 7) this.vm.GoToDefinition();
+    else if (ctxAct == 8) this.vm.FindAllReferencesUnderCursor();
   }
 }

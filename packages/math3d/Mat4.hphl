@@ -83,12 +83,12 @@ public struct Mat4 {
 
   public static Mat4 Perspective(double fovyRad, double aspect, double nearZ, double farZ) {
     double f = 1.0 / tan(fovyRad * 0.5);
-    double range = nearZ - farZ;
+    double fn = farZ - nearZ;
     return new Mat4(
-      f / aspect, 0.0,  0.0,                    0.0,
-      0.0,        -f,   0.0,                    0.0,
-      0.0,        0.0,  farZ / range,           (farZ * nearZ) / range,
-      0.0,        0.0,  -1.0,                   0.0
+      f / aspect, 0.0,  0.0,            0.0,
+      0.0,        -f,   0.0,            0.0,
+      0.0,        0.0,  nearZ / fn,     (nearZ * farZ) / fn,
+      0.0,        0.0,  -1.0,           0.0
     );
   }
 
@@ -97,10 +97,10 @@ public struct Mat4 {
     double tb = top - bottom;
     double fn = farZ - nearZ;
     return new Mat4(
-      2.0 / rl, 0.0,      0.0,       -(right + left) / rl,
-      0.0,      2.0 / tb, 0.0,       -(top + bottom) / tb,
-      0.0,      0.0,      -1.0 / fn, -nearZ / fn,
-      0.0,      0.0,      0.0,       1.0
+      2.0 / rl, 0.0,       0.0,       -(right + left) / rl,
+      0.0,      -2.0 / tb, 0.0,       -(top + bottom) / tb,
+      0.0,      0.0,       1.0 / fn,  farZ / fn,
+      0.0,      0.0,       0.0,       1.0
     );
   }
 

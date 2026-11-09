@@ -29,6 +29,10 @@ public class Path {
     return path_base(p);
   }
 
+  public static string GetFileName(string p) {
+    return path_base(p);
+  }
+
   public static string Extension(string p) {
     return path_ext(p);
   }

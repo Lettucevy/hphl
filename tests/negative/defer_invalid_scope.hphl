@@ -1,0 +1,6 @@
+// Teste negativo: 'return' não é permitido dentro de um bloco 'defer'
+void Main() {
+    defer {
+        return;
+    }
+}

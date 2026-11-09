@@ -23,6 +23,7 @@ $Sources = @(
   "cimgui/imgui/backends/imgui_impl_vulkan.cpp",
   "textedit/TextEditor.cpp",
   "cimgui_textedit.cpp",
+  "hphl_hover.cpp",
   "hphl_imgui_app.cpp"
 )
 
@@ -40,7 +41,8 @@ $Defines = @(
   "-DIMGUI_IMPL_API=__declspec(dllexport)",
   "-DCIMGUI_API=__declspec(dllexport)",
   "-DVK_USE_PLATFORM_WIN32_KHR",
-  "-D_WIN32_WINNT=0x0601"
+  "-D_WIN32_WINNT=0x0601",
+  "-DNDEBUG"
 )
 
 $Libs = @(
@@ -53,6 +55,7 @@ $Libs = @(
   "-lole32",
   "-lshell32",
   "-lpsapi",
+  "-lwinmm",
   "-LC:/VulkanSDK/1.4.313.1/Lib",
   "-lvulkan-1",
   "-static-libgcc",
@@ -76,7 +79,10 @@ if ($LASTEXITCODE -eq 0) {
   
   Copy-Item -Force $OutDll "..\..\..\ide\cimgui.dll"
   Copy-Item -Force $OutDll "..\..\..\cimgui.dll"
-  Write-Host "==> cimgui.dll copiada para ide/ e raiz." -ForegroundColor Green
+  if (Test-Path "C:\Projetos\ProkionEngine\build\bin") {
+    Copy-Item -Force $OutDll "C:\Projetos\ProkionEngine\build\bin\cimgui.dll"
+  }
+  Write-Host "==> cimgui.dll copiada para ide/, raiz e ProkionEngine." -ForegroundColor Green
 } else {
   Write-Host "==> Falha na compilação da cimgui.dll." -ForegroundColor Red
   Pop-Location

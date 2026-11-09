@@ -1,0 +1,91 @@
+module test_string_methods;
+
+void Main() {
+  println("--- Testing Native String Methods in HP-HL ---");
+
+  string s = "  Hello HP-HL World!  ";
+
+  // 1. Length property & method
+  int lenProp = s.Length;
+  int lenMeth = s.Length();
+  println("Original text: '" + s + "'");
+  println("Length (prop): " + toString(lenProp));
+  println("Length (meth): " + toString(lenMeth));
+  assert(lenProp == 22);
+  assert(lenMeth == 22);
+
+  // 2. Trim
+  string trimmed = s.Trim();
+  println("Trimmed: '" + trimmed + "' (Length: " + toString(trimmed.Length) + ")");
+  assert(trimmed == "Hello HP-HL World!");
+  assert(trimmed.Length == 18);
+
+  // 3. ToUpper & ToLower
+  string upper = trimmed.ToUpper();
+  string lower = trimmed.ToLower();
+  println("ToUpper: " + upper);
+  println("ToLower: " + lower);
+  assert(upper == "HELLO HP-HL WORLD!");
+  assert(lower == "hello hp-hl world!");
+
+  // 4. StartsWith & EndsWith & Contains
+  bool sw = trimmed.StartsWith("Hello");
+  bool ew = trimmed.EndsWith("World!");
+  bool ct = trimmed.Contains("HP-HL");
+  bool cf = trimmed.Contains("Python");
+  println("StartsWith('Hello'): " + toString(sw));
+  println("EndsWith('World!'): " + toString(ew));
+  println("Contains('HP-HL'): " + toString(ct));
+  println("Contains('Python'): " + toString(cf));
+  assert(sw == true);
+  assert(ew == true);
+  assert(ct == true);
+  assert(cf == false);
+
+  // 5. IndexOf & LastIndexOf
+  int idx = trimmed.IndexOf("HP-HL");
+  int lidx = trimmed.LastIndexOf("o");
+  println("IndexOf('HP-HL'): " + toString(idx));
+  println("LastIndexOf('o'): " + toString(lidx));
+  assert(idx == 6);
+  assert(lidx == 13);
+
+  // 6. Substring(start, len) & Substring(start)
+  string sub1 = trimmed.Substring(6, 5);
+  string sub2 = trimmed.Substring(12);
+  println("Substring(6, 5): '" + sub1 + "'");
+  println("Substring(12): '" + sub2 + "'");
+  assert(sub1 == "HP-HL");
+  assert(sub2 == "World!");
+
+  // 7. Replace
+  string rep = trimmed.Replace("World", "Universe");
+  println("Replace('World', 'Universe'): " + rep);
+  assert(rep == "Hello HP-HL Universe!");
+
+  // 8. CharAt & CharCodeAt
+  string ch = trimmed.CharAt(0);
+  int code = trimmed.CharCodeAt(0);
+  println("CharAt(0): '" + ch + "'");
+  println("CharCodeAt(0): " + toString(code));
+  assert(ch == "H");
+  assert(code == 72);
+
+  // 9. PadLeft & PadRight
+  string paddedL = "42".PadLeft(5, "0");
+  string paddedR = "AI".PadRight(6, ".");
+  println("PadLeft('42', 5, '0'): '" + paddedL + "'");
+  println("PadRight('AI', 6, '.'): '" + paddedR + "'");
+  assert(paddedL == "00042");
+  assert(paddedR == "AI....");
+
+  // 10. Split
+  list<string> parts = "apple,banana,cherry".Split(",");
+  println("Split('apple,banana,cherry', ','): count=" + toString(parts.Length));
+  assert(parts.Length == 3);
+  assert(parts[0] == "apple");
+  assert(parts[1] == "banana");
+  assert(parts[2] == "cherry");
+
+  println("[PASS] All native string methods and properties tested successfully!");
+}

@@ -18,20 +18,21 @@ extern "glfw3" int  glfwGetPlatform();
 extern "glfw3" void glfwSetErrorCallback(ptr cb);
 
 // --- hints ---------------------------------------------------------------
-// GLFW_CLIENT_API=0x0002200C, GLFW_NO_API=0, GLFW_OPENGL_API=0x00021001
-// GLFW_VULKAN=2, GLFW_OPENGL_ES_API=0x00021002
+// GLFW_CLIENT_API=0x00022001, GLFW_NO_API=0, GLFW_OPENGL_API=0x00030001
+// GLFW_OPENGL_ES_API=0x00030002
 // GLFW_RESIZABLE=0x00020003, GLFW_VISIBLE=0x00020004
-// GLFW_DECORATED=0x00020005, GLFW_FOCUSED=0x00020006
-// GLFW_SAMPLES=0x0002100D, GLFW_DOUBLEBUFFER=0x00021010
-public int GLFW_CLIENT_API() { return 0x0002200C; }
+// GLFW_DECORATED=0x00020005, GLFW_FOCUSED=0x00020001
+// GLFW_AUTO_ICONIFY=0x00020006, GLFW_SAMPLES=0x0002100D
+public int GLFW_CLIENT_API() { return 0x00022001; }
 public int GLFW_NO_API() { return 0; }
-public int GLFW_VULKAN() { return 2; }
+public int GLFW_OPENGL_API() { return 0x00030001; }
+public int GLFW_OPENGL_ES_API() { return 0x00030002; }
 public int GLFW_RESIZABLE() { return 0x00020003; }
 public int GLFW_VISIBLE() { return 0x00020004; }
 public int GLFW_DECORATED() { return 0x00020005; }
-public int GLFW_FOCUSED() { return 0x00020006; }
+public int GLFW_FOCUSED() { return 0x00020001; }
+public int GLFW_AUTO_ICONIFY() { return 0x00020006; }
 public int GLFW_SAMPLES() { return 0x0002100D; }
-public int GLFW_AUTO_ICONIFY() { return 0x00021006; }
 public int GLFW_CENTER_CURSOR() { return 0x00033001; }
 public int GLFW_CURSOR_MODE() { return 0x00033001; }
 public int GLFW_CURSOR_NORMAL() { return 0x00034001; }

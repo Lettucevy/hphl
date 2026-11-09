@@ -1,0 +1,147 @@
+// net_iocp_async.hphl - Validacao de E/S orientada a eventos (Windows IOCP e Linux io_uring/epoll)
+module main;
+
+import net;
+
+void Main() {
+  int driver = (int)hphl_net_driver_type();
+  print("Driver de eventos ativo: ");
+  if (driver == 1) {
+    print("Windows IOCP\n");
+  } else if (driver == 2) {
+    print("Linux io_uring / epoll\n");
+  } else {
+    print("Fallback POSIX\n");
+  }
+
+  if (driver <= 0) {
+    panic("driver de eventos nao inicializado");
+  }
+
+  // 1. TCP Assincrono orientado a eventos
+  TcpSocket listener = new TcpSocket();
+  if (!listener.Listen(0, 8)) {
+    panic("falha no listen");
+  }
+  int port = listener.Port();
+  if (port <= 0) {
+    panic("porta invalida");
+  }
+
+  // Prepara accept assincrono antes do cliente conectar
+  task<int> acceptTask = listener.AcceptFdAsync();
+  if (acceptTask == null) {
+    panic("acceptTask nulo");
+  }
+
+  TcpSocket client = new TcpSocket();
+  if (!client.Connect("127.0.0.1", port)) {
+    panic("falha ao conectar cliente");
+  }
+
+  int serverFd = await acceptTask;
+  if (serverFd < 0) {
+    panic("falha ao aceitar conexao no IOCP");
+  }
+
+  TcpSocket server = new TcpSocket();
+  server.Adopt(serverFd);
+
+  // Buffer de dados
+  ptr txBuf = mem_alloc(64);
+  ptr rxBuf = mem_alloc(64);
+  int i = 0;
+  while (i < 32) {
+    mem_poke_u8(txBuf, i, 65 + (i % 26)); // 'A', 'B', 'C', ...
+    mem_poke_u8(rxBuf, i, 0);
+    i = i + 1;
+  }
+
+  // Dispara leitura e escrita assincronas simultaneas
+  task<int> recvTask = server.RecvAsync(rxBuf, 32);
+  task<int> sendTask = client.SendAsync(txBuf, 32);
+
+  int sent = await sendTask;
+  int recvd = await recvTask;
+
+  if (sent != 32 || recvd != 32) {
+    panic("tamanho de envio/recebimento assincrono incorreto");
+  }
+
+  // Valida integridade dos bytes transferidos
+  int okMatch = 1;
+  int j = 0;
+  while (j < 32) {
+    int b1 = (int)mem_peek_u8(txBuf, j);
+    int b2 = (int)mem_peek_u8(rxBuf, j);
+    if (b1 != b2) {
+      okMatch = 0;
+    }
+    j = j + 1;
+  }
+  if (okMatch != 1) {
+    panic("corrupcao de dados na transferencia IOCP");
+  }
+
+  // Echo de volta do servidor para o cliente
+  ptr echoRxBuf = mem_alloc(64);
+  task<int> clientRecvTask = client.RecvAsync(echoRxBuf, 32);
+  task<int> serverSendTask = server.SendAsync(rxBuf, 32);
+
+  int echoSent = await serverSendTask;
+  int echoRecvd = await clientRecvTask;
+
+  if (echoSent != 32 || echoRecvd != 32) {
+    panic("echo assincrono com tamanho incorreto");
+  }
+
+  mem_free(txBuf);
+  mem_free(rxBuf);
+  mem_free(echoRxBuf);
+
+  client.Close();
+  server.Close();
+  listener.Close();
+
+  print("TCP IOCP Async Echo: OK\n");
+
+  // 2. UDP Assincrono orientado a eventos
+  Socket u1 = new Socket();
+  Socket u2 = new Socket();
+  if (!u1.Listen(0) || !u2.Listen(0)) {
+    panic("falha no listen UDP");
+  }
+
+  Addr a2 = Addr.Loopback(u2.boundPort);
+  ptr udpTx = mem_alloc(48);
+  ptr udpRx = mem_alloc(48);
+  int k = 0;
+  while (k < 24) {
+    mem_poke_u8(udpTx, k, 100 + k);
+    mem_poke_u8(udpRx, k, 0);
+    k = k + 1;
+  }
+
+  Addr from = new Addr();
+  task<int> udpRecv = u2.RecvFromAsync(udpRx, 48, from);
+  task<int> udpSend = u1.SendToAsync(udpTx, 24, a2);
+
+  int sUdp = await udpSend;
+  int rUdp = await udpRecv;
+
+  if (sUdp != 24 || rUdp != 24) {
+    panic("tamanho UDP assincrono incorreto");
+  }
+
+  if (from.port != u1.boundPort) {
+    panic("porta de origem UDP incorreta");
+  }
+
+  mem_free(udpTx);
+  mem_free(udpRx);
+  u1.Close();
+  u2.Close();
+
+  print("UDP IOCP Async: OK\n");
+  print("net_iocp_async PASS\n");
+}

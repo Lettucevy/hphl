@@ -1,27 +1,66 @@
-# Referência do FFI v2 Nativo
+# Referência do FFI v2 Nativo e Interoperabilidade
 
-O subsistema Foreign Function Interface (FFI) do HP-HL permite vincular e invocar bibliotecas nativas de C, Win32, POSIX, Vulkan e DirectX diretamente a partir do código HP-HL, sem necessidade de escrever wrappers intermediários em C.
+O subsistema Foreign Function Interface (FFI v2) do HP-HL permite vincular e invocar bibliotecas nativas de C, Win32, POSIX, Vulkan e SQLite diretamente a partir do código HP-HL com **zero marshaling overhead** e custo zero de abstração.
 
 ---
 
-## Sintaxe da Cláusula `extern`
+## 1. Declaração de Funções Externas (`extern`)
 
 ```hphl
 module app.native;
 
-// Vinculação estática com DLL/so do sistema
-extern "user32" int MessageBoxA(int hwnd, string text, string caption, int type);
+// Vinculação com DLLs do sistema ou bibliotecas compartilhadas (.so / .dylib)
+extern "user32" int MessageBoxA(ptr hwnd, string text, string caption, int type);
 extern "kernel32" int GetTickCount();
+
+// Vulkan Core
+extern "vulkan-1" int vkCreateInstance(ptr pCreateInfo, ptr pAllocator, ptr pInstance);
+extern "vulkan-1" ptr vkGetInstanceProcAddr(ptr instance, string name);
+
+// SQLite
+extern "sqlite3" int sqlite3_open(string filename, ptr ppDb);
 ```
 
 ---
 
-## Passagem de Ponteiros Brutos (`ptr`)
+## 2. Tipo `ptr` e Operador `addr_of`
 
-Para manipular estruturas em C ou buffers alocados pelo sistema:
+O tipo `ptr` representa um endereço de memória de 64 bits (`void*`). O operador `addr_of` captura o endereço de lvalues (variáveis, campos, structs):
 
 ```hphl
-extern "vulkan-1" int vkCreateInstance(ptr pCreateInfo, ptr pAllocator, ptr pInstance);
+[layout(C)]
+struct Ponto {
+    int x;
+    int y;
+}
+
+Ponto p;
+p.x = 10;
+p.y = 20;
+
+ptr end = addr_of(p);
 ```
 
-Funções utilitárias como `hphl_mem_copy`, `hphl_mem_peek_*` e `hphl_mem_poke_*` operam diretamente sobre ponteiros brutos para máxima velocidade de transferência.
+---
+
+## 3. Ghost Handles de Custo Zero (`type Name = handle;`)
+
+Garante type safety em tempo de compilação para identificadores nativos de 64 bits (como `VkBuffer`, `VkImage`, descritores de arquivo) sem qualquer sobrecusto em tempo de execução:
+
+```hphl
+type VkBuffer = handle;
+type VkImage = handle;
+```
+
+---
+
+## 4. Primitivas Nativas de Memória (`mem_*`)
+
+O runtime disponibiliza 17 built-ins de memória ultra-otimizados:
+
+- **Alocação / Desalocação:** `mem_alloc(bytes) -> ptr`, `mem_free(p: ptr)`
+- **Leitura Inteira:** `mem_peek_u8`, `mem_peek_u16`, `mem_peek_u32`, `mem_peek_u64`
+- **Escrita Inteira:** `mem_poke_u8`, `mem_poke_u16`, `mem_poke_u32`, `mem_poke_u64`
+- **Ponto Flutuante:** `mem_peek_f32`, `mem_poke_f32`, `mem_peek_f64`, `mem_poke_f64`
+- **Blocos:** `mem_copy(dst, src, bytes)`, `mem_fill(dst, byteVal, bytes)`, `mem_zero(dst, bytes)`
+- **E/S Binária Bruta:** `read_bytes(path, dst, cap) -> int` (sem truncamento por caractere NUL) e `file_hash(path) -> int` (hashing FNV-1a 64 em streaming).

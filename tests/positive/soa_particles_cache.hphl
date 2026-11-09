@@ -1,0 +1,83 @@
+// tests/positive/soa_particles_cache.hphl
+// Fase 6.3: Transformação SoA Transparente (soa Tipo[] / soa list<T>)
+
+struct Particle {
+    float x;
+    float y;
+    float vx;
+    float vy;
+    int id;
+}
+
+[soa]
+struct ParticleSoa {
+    float x;
+    float y;
+}
+
+void Main() {
+    // 1. Array SoA estático
+    soa Particle[100] particles;
+
+    for (int i = 0; i < 100; i++) {
+        particles[i].x = (float)i * 1.5;
+        particles[i].y = (float)i * 2.5;
+        particles[i].vx = 0.5;
+        particles[i].vy = -0.5;
+        particles[i].id = i + 1;
+    }
+
+    // Leitura e verificação de integridade
+    for (int i = 0; i < 100; i++) {
+        assert(particles[i].id == i + 1);
+    }
+    assert(particles[0].x == 0.0);
+    assert(particles[10].x == 15.0);
+    assert(particles[10].y == 25.0);
+    assert(particles[10].vx == 0.5);
+    assert(particles[10].vy == -0.5);
+
+    // 2. Simulação física in-place com atribuição composta
+    float dt = 0.1;
+    for (int i = 0; i < 100; i++) {
+        particles[i].x += particles[i].vx * dt;
+        particles[i].y += particles[i].vy * dt;
+    }
+
+    // particles[0].x era 0, agora 0 + 0.5 * 0.1 = 0.05
+    assert(particles[0].x > 0.049 && particles[0].x < 0.051);
+    // particles[10].x era 15.0, agora 15.0 + 0.05 = 15.05
+    assert(particles[10].x > 15.049 && particles[10].x < 15.051);
+
+    // 3. Atribuição de struct inteira em elemento SoA
+    Particle p;
+    p.x = 999.0;
+    p.y = 888.0;
+    p.vx = 1.0;
+    p.vy = 2.0;
+    p.id = 777;
+    particles[42] = p;
+
+    assert(particles[42].x == 999.0);
+    assert(particles[42].y == 888.0);
+    assert(particles[42].vx == 1.0);
+    assert(particles[42].vy == 2.0);
+    assert(particles[42].id == 777);
+
+    // 4. Leitura de struct inteira de elemento SoA
+    Particle readBack = particles[42];
+    assert(readBack.x == 999.0);
+    assert(readBack.y == 888.0);
+    assert(readBack.vx == 1.0);
+    assert(readBack.vy == 2.0);
+    assert(readBack.id == 777);
+
+    // 5. Atributo [soa] em struct
+    ParticleSoa[10] ps;
+    ps[0].x = 10.0;
+    ps[0].y = 20.0;
+    assert(ps[0].x == 10.0);
+    assert(ps[0].y == 20.0);
+
+    print("soa particles cache test passed!");
+}

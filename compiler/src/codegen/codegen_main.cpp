@@ -31,6 +31,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
   gcRefSlots_.clear();
   retSlot_ = -1;
   arenaHandleSlot_ = -1;
+  scratchStack_.clear();
   retIsFloat_ = false;
   nextSlot_ = 0;
   regForSlot_.clear();
@@ -39,6 +40,15 @@ void Codegen::genFunction(FunctionDecl* fn) {
 
   std::string label = fnLabel(fn);
   bool entry = fn->isEntryPoint;
+  std::string disp = entry ? "Main" : (fn->isMethod ? fn->ownerClass + "." + fn->name : fn->name);
+  std::string endLabel = ".Lfe_" + label;
+  bool already = false;
+  for (const auto& s : fnSymbols_) {
+    if (s.startLabel == label) { already = true; break; }
+  }
+  if (!already) {
+    fnSymbols_.push_back({ label, endLabel, disp });
+  }
 
   // ---- 1) gera o corpo em buffer temporÃ¡rio (para conhecer o frame) ----
   std::ostringstream bodyBuf;
@@ -53,6 +63,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
     l.isGlobal = true;
     l.globalLabel = ".Lg_" + g->name;
     l.atomic = g->atomic;
+    l.memoryOrder = g->memoryOrder;
     auto it = tlsOffsets_.find(g->name);
     if (it != tlsOffsets_.end()) l.tlsOffset = it->second;
     scopes_.back()[g->name] = l;
@@ -93,7 +104,8 @@ void Codegen::genFunction(FunctionDecl* fn) {
     // A9 (async array): param array = ponteiro da base (ver genFunctionHir)
     if (l.type.kind == Type::Kind::Array) l.policy = StoragePolicy::Heap;
     l.slot = nextSlot_++;
-    l.byRef = fn->params[i]->isByRef();
+    bool isStructIn = fn->params[i]->byIn && isStructType(fn->params[i]->type);
+    l.byRef = fn->params[i]->isByRef() && !isStructIn;
     if (!l.byRef) tryAllocReg(l.slot, l.type, StoragePolicy::Stack, false); // C1: regalloc ON
     scopes_.back()[fn->params[i]->name] = l;
     if (fn->isAsync) {
@@ -195,9 +207,15 @@ void Codegen::genFunction(FunctionDecl* fn) {
   emitStackProbe(frame);
   /* M27: init runtime args for args() builtin */
   if (entry) {
-    emitText("movq 24(%rbp), %rcx");
-    emitText("leaq 32(%rbp), %rdx");
+    // O CRT entrega argc/argv em rcx/rdx (ABI Windows x64) para main().
+    // 24(%rbp)/32(%rbp) sao os argumentos de PILHA do quinto em diante
+    // (16(%rbp) e' o return address), nao argc/argv.
+    emitText("movl %ecx, %ecx");
     emitRuntimeCall("hphl_init_args");
+    emitText("movq .Lfn_symbol_count(%rip), %rcx");
+    emitText("leaq .Lfn_symbol_entries(%rip), %rdx");
+    emitText("leaq .Lfn_sym_lang(%rip), %r8");
+    emitRuntimeCall("hphl_register_fn_symbols");
   }
   // COMPAT-2 (Sprint 4): verifica ABI do runtime. Aborta se mismatch.
   // %rax = hphl_runtime_abi_version(); cmp %rax, $HPHL_RUNTIME_ABI_VERSION; je ok
@@ -478,6 +496,8 @@ void Codegen::genFunction(FunctionDecl* fn) {
   // M31: Main sempre retorna 0 (ver paridade em expr_hir.cpp).
   if (fn->isEntryPoint) emitText("xorl %eax, %eax");
   emitText("ret");
+  emitText(".globl " + endLabel);
+  emitText(endLabel + ":");
 
   curFn_ = nullptr;
   if (debug_) dbgEndFunction();
@@ -504,12 +524,14 @@ void Codegen::markListEscapeHir(const HirExpr* e) {
 // chamada, variável transferida) — liberar no epílogo deixa o dono dangling.
 bool Codegen::isFreshListInitHir(const HirExpr* e) const {
   if (!e) return true; // sem init: hphl_list_new
+  if (e->kind == HirExprKind::ArrayLit && e->type.kind == Type::Kind::List) return true;
   if (e->kind != HirExprKind::New) return false;
   return static_cast<const HirNew*>(e)->isList;
 }
 
 bool Codegen::isFreshListInitAst(const Expr* e) const {
   if (!e) return true; // sem init: hphl_list_new
+  if (e->kind == ExprKind::ArrayLit && e->exprType.kind == Type::Kind::List) return true;
   if (e->kind != ExprKind::New) return false;
   return static_cast<const NewExpr*>(e)->isList;
 }
@@ -563,13 +585,26 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
   if (depth > 8) return true; // ciclo: assumir que referencia
   switch (t.kind) {
   case Type::Kind::String:
-  case Type::Kind::Class:   // instancia E struct (struct e Class + flag)
+    return true;
+  case Type::Kind::Class: {
+    if (depth > 0) return true; // campo struct/classe dentro de container e' ponteiro GC no heap
+    auto it = sem_.classes().find(t.name);
+    if (it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct) {
+      if (it->second.decl->isLayoutC) return false;
+      for (const auto& f : it->second.fields) {
+        if (typeMayHoldRef(f.second.first, depth + 1)) return true;
+      }
+      return false;
+    }
+    return true;
+  }
   case Type::Kind::List:
   case Type::Kind::Map:
   case Type::Kind::Channel:
   case Type::Kind::Task:
   case Type::Kind::Func:
     return true;
+  case Type::Kind::Tensor:
   case Type::Kind::Array:
     return t.elem && typeMayHoldRef(*t.elem, depth + 1);
   case Type::Kind::Tuple:
@@ -609,6 +644,10 @@ bool Codegen::isConstGlobalInit(const Expr* e) const {
     auto* ue = static_cast<const UnaryExpr*>(e);
     return (ue->op == UnOp::Neg || ue->op == UnOp::BitNot) &&
            ue->operand->kind == ExprKind::IntLit;
+  }
+  case ExprKind::Comptime: {
+    auto* ce = static_cast<const ComptimeExpr*>(e);
+    return ce->isEvaluated;
   }
   default:
     return false;
@@ -801,7 +840,7 @@ void Codegen::genGlobal(VarDecl* v) {
   // M20-A 4.4: registrar global no debug metadata
   if (debug_) dbgAddGlobal(v->name, v->type, lbl);
   if (!v->init) {
-    if (v->type.kind == Type::Kind::Array) {
+    if (v->type.kind == Type::Kind::Array || v->type.kind == Type::Kind::Tensor) {
       emitData(lbl + ": .zero " + std::to_string(typeSize(v->type)));
     } else if (isStructType(v->type)) {
       // Struct é representada por POINTER para um bloco. Sem init, o
@@ -867,6 +906,32 @@ void Codegen::genGlobal(VarDecl* v) {
         emitData(lbl + ": .quad " + std::to_string(-static_cast<IntLitExpr*>(ue->operand.get())->value));
       } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
         emitData(lbl + ": .quad " + std::to_string(~static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else {
+        emitData(lbl + ": .quad 0");
+      }
+      break;
+    }
+    case ExprKind::Comptime: {
+      auto ce = static_cast<ComptimeExpr*>(v->init.get());
+      if (ce->isEvaluated) {
+        if (ce->expr && ce->expr->kind == ExprKind::ArrayLit) {
+          std::vector<std::string> vals;
+          collectArrayValues(ce->expr.get(), vals);
+          std::string line = lbl + ": .quad";
+          for (auto& val : vals) line += " " + val + ",";
+          line.pop_back();
+          emitData(line);
+        } else if (ce->exprType.kind == Type::Kind::Float) {
+          double vd = ce->floatVal;
+          uint64_t bits;
+          std::memcpy(&bits, &vd, 8);
+          emitData(lbl + ": .quad " + std::to_string((long long)bits));
+        } else if (ce->exprType.kind == Type::Kind::String) {
+          std::string strLbl = internString(ce->strVal);
+          emitData(lbl + ": .quad " + strLbl);
+        } else {
+          emitData(lbl + ": .quad " + std::to_string(ce->intVal));
+        }
       } else {
         emitData(lbl + ": .quad 0");
       }

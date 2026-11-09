@@ -40,6 +40,15 @@ void OnScrollRaw(ptr win, double xoff, double yoff) {
 }
 
 list<string> gWindowDroppedPaths = new list<string>();
+list<int> gWindowPressedKeys = new list<int>();
+
+// void (*)(GLFWwindow*, int key, int scancode, int action, int mods)
+void OnWindowKeyRaw(ptr win, int key, int scancode, int action, int mods) {
+  if (action == 1) { // GLFW_PRESS
+    if (gWindowPressedKeys == null) gWindowPressedKeys = new list<int>();
+    gWindowPressedKeys.Add(key);
+  }
+}
 
 // void (*)(GLFWwindow*, int count, const char** paths)
 void OnWindowDropRaw(ptr win, int count, ptr paths) {
@@ -100,7 +109,7 @@ public class Window {
       return;
     }
     // Vulkan puro: sem contexto GL/OpenGL, o que evita arrastar opengl32.dll.
-    glfwWindowHint(GLFW_CLIENT_API(), GLFW_VULKAN());
+    glfwWindowHint(GLFW_CLIENT_API(), GLFW_NO_API());
     glfwWindowHint(GLFW_RESIZABLE(), 1);
     glfwWindowHint(GLFW_VISIBLE(), 1);
     this.handle = glfwCreateWindow(width, height, title, null, null);
@@ -119,9 +128,10 @@ public class Window {
     // fosse consultada sem estar na lista.
     this.input.winHandle = this.handle;
     glfwSetWindowUserPointer(this.handle, this.bufScroll);
-    // scroll: precisa de callback, e o `&fn` torna isso possível
+    // scroll/drop/key: precisam de callback, e o `&fn` torna isso possível
     glfwSetScrollCallback(this.handle, &OnScrollRaw);
     glfwSetDropCallback(this.handle, &OnWindowDropRaw);
+    glfwSetKeyCallback(this.handle, &OnWindowKeyRaw);
   }
 
   public static Window Create(string title, int width, int height) {
@@ -199,6 +209,13 @@ public class Window {
         this.droppedFiles.Add(gWindowDroppedPaths[di]);
       }
       gWindowDroppedPaths = new list<string>();
+    }
+
+    if (gWindowPressedKeys != null && gWindowPressedKeys.Length > 0) {
+      for (int ki = 0; ki < gWindowPressedKeys.Length; ki++) {
+        this.input.OnKeyDown(gWindowPressedKeys[ki]);
+      }
+      gWindowPressedKeys = new list<int>();
     }
 
     if (this.bufScroll != null) {

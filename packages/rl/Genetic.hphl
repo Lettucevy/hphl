@@ -1,0 +1,25 @@
+module rl.Genetic;
+
+import "../tensor/Random.hphl";
+
+// Mutação Gaussiana de um gene com taxa e desvio configuráveis
+public double MutateGene(double gene, double rate, double power) {
+    if (random() < rate) {
+        // Adiciona perturbação gaussiana com desvio 'power'
+        gene = gene + RandomNormal(0.0, power);
+    }
+    return gene;
+}
+
+// Crossover uniforme entre dois progenitores
+public double CrossoverGene(double pA, double pB) {
+    if (random() < 0.5) {
+        return pA;
+    }
+    return pB;
+}
+
+// Inicializa um peso com distribuição normal leve
+public double InitWeight(double stdDev) {
+    return RandomNormal(0.0, stdDev);
+}

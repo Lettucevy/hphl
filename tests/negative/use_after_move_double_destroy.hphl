@@ -1,0 +1,13 @@
+// use_after_move_double_destroy.hphl
+// Teste negativo: tentar destruir um recurso linear duas vezes (Double Free)
+// deve falhar na compilação com USE AFTER MOVE.
+
+type VkBuffer = handle;
+
+void VkDestroyBuffer(move VkBuffer buf) {}
+
+void Main() {
+  VkBuffer buf;
+  VkDestroyBuffer(buf); // Posse de 'buf' é consumida aqui
+  VkDestroyBuffer(buf); // ERRO: USE AFTER MOVE (Double-Free prevenido estaticamente!)
+}

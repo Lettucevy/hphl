@@ -1,0 +1,82 @@
+module cv.Filters;
+
+// ============================================================================
+// HP-HL COMPUTER VISION FOUNDATION (v0.1.0)
+// Convoluções Espaciais 2D e Filtros de Extração de Características
+// ============================================================================
+
+// Aplica uma convolução 2D com kernel 3x3 sobre um mapa de intensidade
+// in: buffer linear da imagem [height * width]
+// out: buffer linear do mapa de resposta convolucional [(height - 2) * (width - 2)]
+public void ApplyKernel3x3(list<double> input, int width, int height, list<double> k, list<double> output) {
+    if (width < 3 || height < 3) return;
+    int outW = width - 2;
+    int outH = height - 2;
+
+    int y = 0;
+    while (y < outH) {
+        int x = 0;
+        while (x < outW) {
+            double sum = 0.0;
+            int ky = 0;
+            while (ky < 3) {
+                int inY = y + ky;
+                int kRow = ky * 3;
+                int inRow = inY * width;
+                int kx = 0;
+                while (kx < 3) {
+                    sum = sum + input[inRow + x + kx] * k[kRow + kx];
+                    kx = kx + 1;
+                }
+                ky = ky + 1;
+            }
+            int outIdx = y * outW + x;
+            if (outIdx < output.Length) {
+                output[outIdx] = sum;
+            } else {
+                output.Add(sum);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+// Kernel Sobel Horizontal: Detecta transições verticais e linhas horizontais
+public list<double> GetSobelHorizontal() {
+    list<double> outK;
+    outK.Add(-1.0); outK.Add(-2.0); outK.Add(-1.0);
+    outK.Add( 0.0); outK.Add( 0.0); outK.Add( 0.0);
+    outK.Add( 1.0); outK.Add( 2.0); outK.Add( 1.0);
+    return outK;
+}
+
+// Kernel Sobel Vertical: Detecta transições horizontais e linhas verticais
+public list<double> GetSobelVertical() {
+    list<double> outK;
+    outK.Add(-1.0); outK.Add(0.0); outK.Add(1.0);
+    outK.Add(-2.0); outK.Add(0.0); outK.Add(2.0);
+    outK.Add(-1.0); outK.Add(0.0); outK.Add(1.0);
+    return outK;
+}
+
+// Kernel Gaussian Blur 3x3 normalizado (aproximação discreta)
+public list<double> GetGaussianBlur3x3() {
+    list<double> outK;
+    double f1 = 1.0 / 16.0;
+    double f2 = 2.0 / 16.0;
+    double f4 = 4.0 / 16.0;
+    outK.Add(f1); outK.Add(f2); outK.Add(f1);
+    outK.Add(f2); outK.Add(f4); outK.Add(f2);
+    outK.Add(f1); outK.Add(f2); outK.Add(f1);
+    return outK;
+}
+
+// Kernel Laplacian: Detector de bordas omnidirecional
+public list<double> GetLaplacian3x3() {
+    list<double> outK;
+    outK.Add( 0.0); outK.Add( 1.0); outK.Add( 0.0);
+    outK.Add( 1.0); outK.Add(-4.0); outK.Add( 1.0);
+    outK.Add( 0.0); outK.Add( 1.0); outK.Add( 0.0);
+    return outK;
+}

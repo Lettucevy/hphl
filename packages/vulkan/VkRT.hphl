@@ -112,40 +112,37 @@ public void VkCmdCopyAccelerationStructureKHR(ptr cmd, ptr pInfo) {
 // 220 e o nosso próximo struct fica intacto.
 public int PAD_FEATURES_2 = 256;
 
-// Aloca [FEATURES_2 header (312B no total até o 1o elo) + RQ features (16B)]
-// e devolve o bloco. rayQuery lido em VkRTRayQuerySupported.
+// Aloca VkPhysicalDeviceFeatures2 encadeado com VkPhysicalDeviceRayQueryFeaturesKHR
+// com layout C nativo e offsets calculados estaticamente sem mem_poke manual.
 public ptr VkAllocFeatures2RayQuery() {
-  ptr p = mem_alloc(512);
-  mem_zero(p, 512);
-  // VkPhysicalDeviceFeatures2 @0
-  mem_poke_i32(p, 0, 1000059000);   // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
-  // pNext @8 -> 56 + PAD_FEATURES_2 (depois do bloco de features)
+  VkFeatures2RayQueryData d;
+  mem_zero(addr_of(d), sizeof(VkFeatures2RayQueryData));
+  d.feat2_sType = 1000059000; // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
+  d.rq_sType = 1000348013;    // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
+  ptr p = mem_alloc(sizeof(VkFeatures2RayQueryData));
   int<64> base = p;
-  mem_poke_i64(p, 8, base + 56 + PAD_FEATURES_2);
-  // VkPhysicalDeviceRayQueryFeaturesKHR @312
-  int rq = 56 + PAD_FEATURES_2;
-  mem_poke_i32(p, rq + 0, 1000348013); // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
-  mem_poke_i64(p, rq + 8, 0);          // pNext = fim da cadeia
-  mem_poke_i32(p, rq + 16, 0);         // rayQuery = VK_FALSE até o driver escrever
+  d.feat2_pNext = base + offsetof(VkFeatures2RayQueryData, rq_sType);
+  mem_copy(p, addr_of(d), sizeof(VkFeatures2RayQueryData));
   return p;
 }
 
-// true se o physical device suporta rayQuery (VkBool32 em +16 do 1o elo).
+// true se o physical device suporta rayQuery (campo rayQuery lido com offsetof estático).
 public bool VkRTRayQuerySupported(ptr physicalDevice, ptr pFeatures2) {
   vkGetPhysicalDeviceFeatures2(physicalDevice, pFeatures2);
-  int rq = 56 + PAD_FEATURES_2;
-  return mem_peek_i32(pFeatures2, rq + 16) != 0;
+  return mem_peek_i32(pFeatures2, offsetof(VkFeatures2RayQueryData, rayQuery)) != 0;
 }
 
 // ---------------------------------------------------------------------------
 // Builder: VkBufferDeviceAddressInfo (sType 1000244001, 24B)
 // ---------------------------------------------------------------------------
 public ptr VkAllocBufferDeviceAddressInfo(ptr buffer) {
-  ptr p = mem_alloc(24);
-  mem_zero(p, 24);
-  mem_poke_i32(p, 0, 1000244001); // VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO
-  mem_poke_ptr(p, 8, null);       // pNext
-  mem_poke_ptr(p, 16, buffer);    // buffer
+  VkBufferDeviceAddressInfo info;
+  mem_zero(addr_of(info), sizeof(VkBufferDeviceAddressInfo));
+  info.sType = 1000244001; // VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO
+  info.pNext = null;
+  info.buffer = buffer;
+  ptr p = mem_alloc(sizeof(VkBufferDeviceAddressInfo));
+  mem_copy(p, addr_of(info), sizeof(VkBufferDeviceAddressInfo));
   return p;
 }
 

@@ -1,0 +1,8 @@
+// tests/negative/slice_out_of_bounds.hphl
+// Deve falhar na compilação: fim do slice range fora dos limites do array
+
+void Main() {
+    int[5] arr;
+    // O array tem tamanho 5, índice final 10 excede os limites em tempo de compilação
+    Span<int> sub = arr[2..10];
+}

@@ -91,13 +91,38 @@ public class ExplorerView {
           // local de lista, sem char_at por caractere).
           vm.EnsureExplorerCache();
 
+          // Dependências e Pacotes Vinculados (Visual Studio style)
+          int pkgCount = vm.project.packages.Length;
+          string pkgNodeLabel = vm.iconPackage + " Dependências (" + toString(pkgCount) + ")###ProjDependencies";
+          bool pkgOpen = ImGuiTreeNodeEx(pkgNodeLabel, 32);
+          if (pkgOpen) {
+            if (pkgCount == 0) {
+              ImGuiTextDisabled("  Nenhum pacote vinculado.");
+            } else {
+              for (int p = 0; p < vm.project.packages.Length; p++) {
+                string pRaw = vm.project.packages[p];
+                string pName = Path.FileName(pRaw);
+                string pItemLabel = "  " + vm.iconPackage + " " + pName + "##ExpPkg_" + toString(p);
+                if (ImGuiSelectable(pItemLabel, false)) {
+                  vm.showPackageManager = true;
+                }
+                ImGuiSetTooltip("Pacote '" + pName + "' vinculado. Clique para abrir no Navegador de Pacotes.");
+              }
+            }
+            if (ImGuiSmallButton("+ Gerenciar Pacotes...##ManagePkgsBtn")) {
+              vm.showPackageManager = true;
+            }
+            ImGuiTreePop();
+            ImGuiSeparator();
+          }
+
           // Renderizar Pastas em nós colapsáveis (Tree-View).
           // Zero construção de strings por frame: pastas, nomes e pertinência
           // vêm das listas paralelas do cache (mesma ordem de project.files).
           for (int fIdx = 0; fIdx < vm.explorerFolders.Length; fIdx++) {
             string fldName = vm.explorerFolders[fIdx];
             // 32 = ImGuiTreeNodeFlags_DefaultOpen
-            bool nodeOpen = ImGuiTreeNodeEx(vm.iconFolder + " " + fldName + "##Dir_" + fldName, 32);
+            bool nodeOpen = ImGuiTreeNodeEx(vm.explorerFolderLabels[fIdx], 32);
             if (nodeOpen) {
               for (int i = 0; i < vm.project.files.Length; i++) {
                 if (vm.explorerItemFolder[i] == fldName) {

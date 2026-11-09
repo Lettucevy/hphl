@@ -48,6 +48,7 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   gcRefSlots_.clear();
   retSlot_ = -1;
   arenaHandleSlot_ = -1;
+  scratchStack_.clear();
   retIsFloat_ = false;
   nextSlot_ = 0;
   regForSlot_.clear();
@@ -57,6 +58,15 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
 
   std::string label = fnLabel(fn);
   bool entry = fn->isEntryPoint;
+  std::string disp = entry ? "Main" : (fn->isMethod ? fn->ownerClass + "." + fn->name : fn->name);
+  std::string endLabel = ".Lfe_" + label;
+  bool already = false;
+  for (const auto& s : fnSymbols_) {
+    if (s.startLabel == label) { already = true; break; }
+  }
+  if (!already) {
+    fnSymbols_.push_back({ label, endLabel, disp });
+  }
 
   // ---- 1) corpo em buffer temporário (para conhecer o frame) ----
   std::ostringstream bodyBuf;
@@ -71,6 +81,7 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
     l.isGlobal = true;
     l.globalLabel = ".Lg_" + g->name;
     l.atomic = g->atomic;
+    l.memoryOrder = g->memoryOrder;
     auto it = tlsOffsets_.find(g->name);
     if (it != tlsOffsets_.end()) l.tlsOffset = it->second;
     scopes_.back()[g->name] = l;
@@ -115,7 +126,8 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
     // env. Indexação via genHirAddr/emitArrayBaseLoad (policy-aware).
     if (l.type.kind == Type::Kind::Array) l.policy = StoragePolicy::Heap;
     l.slot = nextSlot_++;
-    l.byRef = fn->params[i]->isByRef();
+    bool isStructIn = fn->params[i]->byIn && isStructType(fn->params[i]->type);
+    l.byRef = fn->params[i]->isByRef() && !isStructIn;
     if (!l.byRef) tryAllocReg(l.slot, l.type, StoragePolicy::Stack, false); // M14.4: regalloc ON
     scopes_.back()[fn->params[i]->name] = l;
     if (fn->isAsync) {
@@ -225,14 +237,16 @@ void Codegen::genFunctionHir(FunctionDecl* fn, HirBlock* body) {
   emitStackProbe(frame);
   /* M27: init runtime args for args() builtin */
   if (entry) {
-    // Registra o global de linha de erro: o runtime usa para anexar
-    // "arquivo:linha" às mensagens de bounds/null check e panic.
+    // O CRT entrega argc/argv em rcx/rdx para main() (ABI Windows x64).
+    emitText("movl %ecx, %ecx");
+    emitRuntimeCall("hphl_init_args");
     emitText("leaq .Lhphl_err_file(%rip), %rcx");
     emitText("leaq .Lhphl_err_line(%rip), %rdx");
     emitRuntimeCall("hphl_err_register");
-    emitText("movq 24(%rbp), %rcx");
-    emitText("leaq 32(%rbp), %rdx");
-    emitRuntimeCall("hphl_init_args");
+    emitText("movq .Lfn_symbol_count(%rip), %rcx");
+    emitText("leaq .Lfn_symbol_entries(%rip), %rdx");
+    emitText("leaq .Lfn_sym_lang(%rip), %r8");
+    emitRuntimeCall("hphl_register_fn_symbols");
   }
   // COMPAT-2 (Sprint 4): verifica ABI do runtime. Aborta se mismatch.
   if (entry) {
@@ -490,6 +504,8 @@ if (entry) emitText("xorl %eax, %eax");
   if (fn->isEntryPoint) emitText("xorl %eax, %eax");
   emitText("leave");
   emitText("ret");
+  emitText(".globl " + endLabel);
+  emitText(endLabel + ":");
 
   curFn_ = nullptr;
   if (debug_) dbgEndFunction();
@@ -698,12 +714,19 @@ void Codegen::genHirStmt(HirStmt* s) {
           else emitText("movq %rax, " + slotRef(retSlot_));
         }
       }
+      for (int i = (int)scratchStack_.size() - 1; i >= 0; i--) {
+        emitText("movq " + slotRef(scratchStack_[i]) + ", %rcx");
+        emitRuntimeCall("hphl_scratch_reset");
+      }
       emitText("jmp .Lret_" + fnLabel(curFn_));
       break;
     }
     case HirStmtKind::Panic: {
       auto st = static_cast<HirPanic*>(s);
       genHirExpr(st->message.get());
+      if (st->line > 0) {
+        emitText("movq $" + std::to_string(st->line) + ", .Lhphl_err_line(%rip)");
+      }
       emitText("movq %rax, %rcx");
       emitRuntimeCall("hphl_panic");
       break;
@@ -712,6 +735,9 @@ void Codegen::genHirStmt(HirStmt* s) {
       auto st = static_cast<HirAssert*>(s);
       std::string okL = newLabel("assert_ok");
       genHirCondTrue(st->cond.get(), okL);
+      if (st->line > 0) {
+        emitText("movq $" + std::to_string(st->line) + ", .Lhphl_err_line(%rip)");
+      }
       std::string msg = internString("assert falhou (linha " +
                                      std::to_string(st->line) + ")");
       emitText("xorl %ecx, %ecx");
@@ -728,6 +754,9 @@ void Codegen::genHirStmt(HirStmt* s) {
       emitText("movq hphl_exc_hdl(%rip), %rcx");
       emitText("testq %rcx, %rcx");
       emitText("jne " + okL);
+      if (st->line > 0) {
+        emitText("movq $" + std::to_string(st->line) + ", .Lhphl_err_line(%rip)");
+      }
       std::string msg = internString("throw sem 'catch' ativo");
       emitText("leaq " + msg + "(%rip), %rcx");
       emitRuntimeCall("hphl_panic");
@@ -801,6 +830,25 @@ void Codegen::genHirStmt(HirStmt* s) {
       emitRuntimeCall("hphl_lock_end");
       break;
     }
+    case HirStmtKind::Scratch: {
+      auto st = static_cast<HirScratch*>(s);
+      int markSlot = nextSlot_++;
+      emitRuntimeCall("hphl_scratch_mark");
+      emitText("movq %rax, " + slotRef(markSlot));
+      scratchStack_.push_back(markSlot);
+      scopes_.emplace_back();
+      if (st->body) {
+        for (auto& inner : st->body->stmts) genHirStmt(inner.get());
+      }
+      for (auto& [name, loc] : scopes_.back()) {
+        emitText("movq $0, " + slotRef(loc.slot));
+      }
+      scopes_.pop_back();
+      scratchStack_.pop_back();
+      emitText("movq " + slotRef(markSlot) + ", %rcx");
+      emitRuntimeCall("hphl_scratch_reset");
+      break;
+    }
     case HirStmtKind::Spawn: {
       auto st = static_cast<HirSpawn*>(s);
       programParallel_ = true;
@@ -852,6 +900,7 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
   l.policy = v->storage;
   l.slot = nextSlot_++;
   l.atomic = v->atomic;
+  l.memoryOrder = v->memoryOrder;
   // M14.4: regalloc de locais DESATIVADO — leaq de slot reg-backed (++/--,
   // ref/out, endereços) quebrava com `operand type mismatch for lea` em 9
   // testes da suíte x64. Infra (tryAllocReg/slotRef) mantida para retomada
@@ -862,7 +911,10 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
   }
 
   if (l.type.kind == Type::Kind::Array && !isPointerPolicy(v->storage)) {
-    int slots = (typeSize(l.type) + 7) / 8;
+    int totalBytes = (l.type.isSoa && l.type.elem && l.type.elem->kind == Type::Kind::Class)
+                         ? sem_.soaTotalBytes(l.type.elem->name, l.type.arraySize)
+                         : typeSize(l.type);
+    int slots = (totalBytes + 7) / 8;
     nextSlot_ += slots - 1;
     l.slot += slots - 1;
   }
@@ -888,71 +940,24 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
   }
 
   if (l.type.kind == Type::Kind::Array) {
+    int totalBytes = (l.type.isSoa && l.type.elem && l.type.elem->kind == Type::Kind::Class)
+                         ? sem_.soaTotalBytes(l.type.elem->name, l.type.arraySize)
+                         : typeSize(l.type);
     if (isPointerPolicy(v->storage)) {
-      genPolicyAlloc(v->storage, typeSize(l.type)); // M10.2: por política
+      genPolicyAlloc(v->storage, totalBytes); // M10.2: por política
       emitText("movq %rax, " + slotRef(l.slot));
-      heapSlots_.push_back({l.slot, v->storage, typeSize(l.type), l.type.kind==Type::Kind::Class?l.type.name:""});
+      heapSlots_.push_back({l.slot, v->storage, totalBytes, l.type.kind==Type::Kind::Class?l.type.name:""});
       gcRefSlots_.push_back(l.slot);  // M28 28.1
     } else if (!v->init) {
       // v0.46: array stack nasce ZERADO (antes ficava com lixo da frame)
-      long long zq = (typeSize(l.type) + 7) / 8;
+      long long zq = (totalBytes + 7) / 8;
       emitText("leaq " + slotRefMem(l.slot) + ", %rdi");
       emitText("xorl %eax, %eax");
       emitText("movq $" + std::to_string(zq) + ", %rcx");
       emitText("rep stosq");
     }
     if (v->init && v->init->kind == HirExprKind::ArrayLit) {
-      if (l.type.kind == Type::Kind::List) {
-        // B10: `list<T> xs = {e1, e2, ...}` — cria list e faz Add
-        auto* al = static_cast<HirArrayLit*>(v->init.get());
-        for (auto& el : al->elements) {
-          if (el->kind == HirExprKind::ArrayLit && l.type.elem &&
-              l.type.elem->kind == Type::Kind::List) {
-            // aninhado: list<list<T>> = {{...}, {...}}
-            auto* inner = static_cast<HirArrayLit*>(el.get());
-            int subSlot = nextSlot_++;
-            emitRuntimeCall("hphl_list_new");
-            emitText("movq %rax, " + slotRef(subSlot));
-            for (auto& e2 : inner->elements) {
-              emitText("subq $16, %rsp");
-              emitText("movq " + slotRef(subSlot) + ", (%rsp)");
-              genHirExpr(e2.get());
-              emitText("movq %rax, 8(%rsp)");
-              emitText("movq (%rsp), %rcx");
-              emitText("movq 8(%rsp), %rdx");
-              emitRuntimeCall("hphl_list_add_i");
-              emitText("addq $16, %rsp");
-            }
-            // adiciona sub-lista na lista externa
-            emitText("subq $16, %rsp");
-            emitText("movq " + slotRef(l.slot) + ", (%rsp)");
-            emitText("movq " + slotRef(subSlot) + ", %rax");
-            emitText("movq %rax, 8(%rsp)");
-            emitText("movq (%rsp), %rcx");
-            emitText("movq 8(%rsp), %rdx");
-            emitRuntimeCall("hphl_list_add_i");
-            emitText("addq $16, %rsp");
-          } else {
-            emitText("subq $16, %rsp");
-            emitText("movq " + slotRef(l.slot) + ", (%rsp)");
-            genHirExpr(el.get());
-            if (isFloatType(el->type)) {
-              emitText("movsd %xmm0, 8(%rsp)");
-              emitText("movq (%rsp), %rcx");
-              emitText("movsd 8(%rsp), %xmm1");
-              emitRuntimeCall("hphl_list_add_f");
-            } else {
-              emitText("movq %rax, 8(%rsp)");
-              emitText("movq (%rsp), %rcx");
-              emitText("movq 8(%rsp), %rdx");
-              emitRuntimeCall("hphl_list_add_i");
-            }
-            emitText("addq $16, %rsp");
-          }
-        }
-      } else {
-        genHirStoreArrayLit(l, l.type, static_cast<HirArrayLit*>(v->init.get()), 0);
-      }
+      genHirStoreArrayLit(l, l.type, static_cast<HirArrayLit*>(v->init.get()), 0);
     } else if (v->init) {
       // cópia de bloco (temp de foreach etc.): origem em rax após genHirExpr
       genHirExpr(v->init.get());
@@ -977,9 +982,48 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
   }
 
   if (l.type.kind == Type::Kind::List) {
-    // M_RV1 IMG: init com valor (ex.: retorno de função) — avalia e guarda
-    // o handle em vez de criar lista vazia (ArrayLit é rejeitado na semântica)
-    if (v->init) {
+    if (v->init && v->init->kind == HirExprKind::ArrayLit) {
+      // B10: `list<T> xs = {e1, e2, ...}` — cria list e adiciona elementos
+      auto* al = static_cast<HirArrayLit*>(v->init.get());
+      emitRuntimeCall("hphl_list_new");
+      emitText("movq %rax, " + slotRef(l.slot));
+      for (auto& el : al->elements) {
+        if (el->kind == HirExprKind::ArrayLit && l.type.elem &&
+            l.type.elem->kind == Type::Kind::List) {
+          // aninhado: list<list<T>> = {{...}, {...}}
+          auto* inner = static_cast<HirArrayLit*>(el.get());
+          int subSlot = nextSlot_++;
+          emitRuntimeCall("hphl_list_new");
+          emitText("movq %rax, " + slotRef(subSlot));
+          for (auto& e2 : inner->elements) {
+            genHirExpr(e2.get());
+            if (isFloatType(e2->type)) {
+              emitText("movsd %xmm0, %xmm1");
+              emitText("movq " + slotRef(subSlot) + ", %rcx");
+              emitRuntimeCall("hphl_list_add_f");
+            } else {
+              emitText("movq %rax, %rdx");
+              emitText("movq " + slotRef(subSlot) + ", %rcx");
+              emitRuntimeCall("hphl_list_add_i");
+            }
+          }
+          emitText("movq " + slotRef(subSlot) + ", %rdx");
+          emitText("movq " + slotRef(l.slot) + ", %rcx");
+          emitRuntimeCall("hphl_list_add_i");
+        } else {
+          genHirExpr(el.get());
+          if (isFloatType(el->type)) {
+            emitText("movsd %xmm0, %xmm1");
+            emitText("movq " + slotRef(l.slot) + ", %rcx");
+            emitRuntimeCall("hphl_list_add_f");
+          } else {
+            emitText("movq %rax, %rdx");
+            emitText("movq " + slotRef(l.slot) + ", %rcx");
+            emitRuntimeCall("hphl_list_add_i");
+          }
+        }
+      }
+    } else if (v->init) {
       genHirExpr(v->init.get());
       emitText("movq %rax, " + slotRef(l.slot));
     } else {
@@ -1111,6 +1155,43 @@ void Codegen::genHirVarDecl(HirVarDecl* v) {
     return;
   }
 
+  if (l.type.isVector()) {
+    if (v->init) {
+      if (v->init->kind == HirExprKind::ArrayLit) {
+        auto* al = static_cast<HirArrayLit*>(v->init.get());
+        int count = (int)al->elements.size();
+        int elemBytes = l.type.bits / 8;
+        for (int i = 0; i < count; i++) {
+          genHirExpr(al->elements[i].get());
+          int byteOffset = i * elemBytes;
+          std::string memRef = (byteOffset == 0) ? slotRefMem(l.slot) : ("-" + std::to_string(8 * (l.slot + 1) - byteOffset) + "(%rbp)");
+          if (l.type.kind == Type::Kind::Float) {
+            if (l.type.bits == 32) {
+              if (isFloatType(al->elements[i]->type)) emitText("cvtsd2ss %xmm0, %xmm0");
+              else emitText("cvtsi2ss %eax, %xmm0");
+              emitText("movss %xmm0, " + memRef);
+            } else {
+              if (!isFloatType(al->elements[i]->type)) emitText("cvtsi2sd %rax, %xmm0");
+              emitText("movsd %xmm0, " + memRef);
+            }
+          } else {
+            if (elemBytes == 1) emitText("movb %al, " + memRef);
+            else if (elemBytes == 2) emitText("movw %ax, " + memRef);
+            else if (elemBytes == 4) emitText("movl %eax, " + memRef);
+            else emitText("movq %rax, " + memRef);
+          }
+        }
+        return;
+      } else {
+        genHirExpr(v->init.get());
+        if (l.type.totalBits() <= 128) emitText("movups %xmm0, " + slotRefMem(l.slot));
+        else emitText("vmovups %ymm0, " + slotRefMem(l.slot));
+        return;
+      }
+    }
+    return;
+  }
+
   if (v->init) {
     genHirExpr(v->init.get());
     if (isFloatType(l.type)) {
@@ -1149,8 +1230,20 @@ void Codegen::genHirExpr(HirExpr* e) {
     }
     case HirExprKind::StringLit: {
       auto ex = static_cast<HirStringLit*>(e);
-      std::string lbl = internString(ex->value);
-      emitText("leaq " + lbl + "(%rip), %rax");
+      if (ex->isByteString) {
+        std::string lbl = internByteString(ex->value);
+        genPolicyAlloc(StoragePolicy::Heap, 16);
+        int spanSlot = nextSlot_++;
+        emitText("movq %rax, " + slotRef(spanSlot));
+        emitText("leaq " + lbl + "(%rip), %r11");
+        emitText("movq " + slotRef(spanSlot) + ", %r10");
+        emitText("movq %r11, (%r10)");
+        emitText("movq $" + std::to_string(ex->value.size()) + ", 8(%r10)");
+        emitText("movq " + slotRef(spanSlot) + ", %rax");
+      } else {
+        std::string lbl = internString(ex->value);
+        emitText("leaq " + lbl + "(%rip), %rax");
+      }
       break;
     }
     case HirExprKind::CharLit: {
@@ -1205,8 +1298,20 @@ void Codegen::genHirExpr(HirExpr* e) {
             if (off == 0) emitText("movsd (%rcx), %xmm0");
             else emitText("movsd " + std::to_string(off) + "(%rcx), %xmm0");
           } else {
-            if (off == 0) emitText("movq (%rcx), %rax");
-            else emitText("movq " + std::to_string(off) + "(%rcx), %rax");
+            int b = ex->type.bits;
+            std::string src = off == 0 ? "(%rcx)" : std::to_string(off) + "(%rcx)";
+            if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+              if (ex->type.kind == Type::Kind::UInt) emitText("movzbl " + src + ", %eax");
+              else emitText("movsbl " + src + ", %eax");
+            } else if (b <= 16) {
+              if (ex->type.kind == Type::Kind::UInt) emitText("movzwl " + src + ", %eax");
+              else emitText("movswl " + src + ", %eax");
+            } else if (b <= 32) {
+              if (ex->type.kind == Type::Kind::UInt) emitText("movl " + src + ", %eax");
+              else emitText("movslq " + src + ", %rax");
+            } else {
+              emitText("movq " + src + ", %rax");
+            }
           }
         } else {
           emitText("xorl %eax, %eax");
@@ -1238,6 +1343,9 @@ void Codegen::genHirExpr(HirExpr* e) {
           } else {
             emitText("movq " + std::to_string(l->tlsOffset) + "(%rax), %rax");
           }
+        } else if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups " + l->globalLabel + "(%rip), %xmm0");
+          else emitText("vmovups " + l->globalLabel + "(%rip), %ymm0");
         } else if (isFloatType(l->type)) {
           emitText("movsd " + l->globalLabel + "(%rip), %xmm0");
         } else {
@@ -1245,8 +1353,15 @@ void Codegen::genHirExpr(HirExpr* e) {
         }
       } else if (l->byRef) {
         emitText("movq " + slotRef(l->slot) + ", %rcx");
-        if (isFloatType(l->type)) {
+        if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups (%rcx), %xmm0");
+          else emitText("vmovups (%rcx), %ymm0");
+        } else if (isFloatType(l->type)) {
           emitText("movsd (%rcx), %xmm0");
+        } else if (l->type.kind == Type::Kind::Class || isStructType(l->type) ||
+                   l->type.kind == Type::Kind::List || l->type.kind == Type::Kind::Map ||
+                   l->type.kind == Type::Kind::Tuple || l->type.kind == Type::Kind::Array) {
+          emitText("movq %rcx, %rax");
         } else {
           emitText("movq (%rcx), %rax");
         }
@@ -1254,16 +1369,22 @@ void Codegen::genHirExpr(HirExpr* e) {
         emitText("movq " + slotRef(l->slot) + ", %rcx");
         if (l->type.kind == Type::Kind::Class || l->type.kind == Type::Kind::List ||
             l->type.kind == Type::Kind::Map || l->type.kind == Type::Kind::Tuple ||
-            l->type.kind == Type::Kind::Array) {
+            l->type.kind == Type::Kind::Array || isStructType(l->type)) {
           // v0.47 FIX: sem deref extra (ver nota no genExpr Ident)
           emitText("movq %rcx, %rax");
+        } else if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups (%rcx), %xmm0");
+          else emitText("vmovups (%rcx), %ymm0");
         } else if (isFloatType(l->type)) {
           emitText("movsd (%rcx), %xmm0");
         } else {
           emitText("movq (%rcx), %rax");
         }
       } else {
-        if (isFloatType(l->type)) {
+        if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups " + slotRefMem(l->slot) + ", %xmm0");
+          else emitText("vmovups " + slotRefMem(l->slot) + ", %ymm0");
+        } else if (isFloatType(l->type)) {
           emitText("movsd " + slotRef(l->slot) + ", %xmm0");
         } else {
           emitText("movq " + slotRef(l->slot) + ", %rax");
@@ -1305,6 +1426,49 @@ void Codegen::genHirExpr(HirExpr* e) {
       }
       if (ex->isTaskCancelled) {
         emitRuntimeCall("hphl_task_iscancelled");
+        break;
+      }
+      if (ex->isVectorSwizzle) {
+        genHirExpr(ex->object.get());
+        emitVectorSwizzle(ex->swizzleIndices, ex->object->type);
+        break;
+      }
+      if (ex->isSpanLength) {
+        genHirExpr(ex->object.get());
+        emitNullCheck("%rax", "span.Length");
+        emitText("movq 8(%rax), %rax");
+        break;
+      }
+      if (ex->isSpanData) {
+        genHirExpr(ex->object.get());
+        emitNullCheck("%rax", "span.Data");
+        emitText("movq (%rax), %rax");
+        break;
+      }
+      if (ex->isSoaField) {
+        genHirAddr(e);
+        if (isFloatType(ex->type)) {
+          if (ex->type.bits <= 32) {
+            emitText("movss (%rax), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else {
+            emitText("movsd (%rax), %xmm0");
+          }
+        } else if (ex->type.isVector()) {
+          if (ex->type.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+          else emitText("vmovups (%rax), %ymm0");
+        } else {
+          int b = ex->type.bits;
+          if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+            emitText("movsbl (%rax), %eax");
+          } else if (b <= 16) {
+            emitText("movswl (%rax), %eax");
+          } else if (b <= 32) {
+            emitText("movl (%rax), %eax");
+          } else {
+            emitText("movq (%rax), %rax");
+          }
+        }
         break;
       }
       if (ex->isArrayLength) {
@@ -1409,7 +1573,7 @@ void Codegen::genHirExpr(HirExpr* e) {
       } else if (ex->object->kind == HirExprKind::Var) {
         auto* vo = static_cast<HirVar*>(ex->object.get());
         Local* vl = (!vo->isProperty) ? findLocal(vo->name) : nullptr;
-        if (vl && !vl->isGlobal && vl->tlsOffset < 0 && !vl->byRef &&
+        if (vl && !vl->isGlobal && vl->tlsOffset < 0 &&
             !isRegSlot(vl->slot) &&
             (vl->type.kind == Type::Kind::Class || isStructType(vl->type))) {
           emitText("movq " + slotRef(vl->slot) + ", %rdx");
@@ -1427,10 +1591,76 @@ void Codegen::genHirExpr(HirExpr* e) {
                                   ? "this." + ex->member
                                   : (ex->member.size() ? ex->member : "campo"));
 
-      if (isFloatType(ex->type)) {
-        emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+      bool isLayoutC = false;
+      if (ex->object && ex->object->type.kind == Type::Kind::Class) {
+        auto it = sem_.classes().find(ex->object->type.name);
+        if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+          isLayoutC = true;
+      }
+
+      if (isLayoutC) {
+        if (isFloatType(ex->type)) {
+          if (ex->type.bits <= 32) {
+            emitText("movss " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else {
+            emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+          }
+        } else if (ex->type.isVector()) {
+          if (ex->type.totalBits() <= 128)
+            emitText("movups " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+          else
+            emitText("vmovups " + std::to_string(ex->fieldOffset) + "(%rdx), %ymm0");
+        } else {
+          int b = ex->type.bits;
+          if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movsbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          } else if (b <= 16) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movzwl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movswl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          } else if (b <= 32) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movslq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+          } else {
+            emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+          }
+        }
       } else {
-        emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        if (isFloatType(ex->type)) {
+          emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+        } else if (ex->type.isVector()) {
+          if (ex->type.totalBits() <= 128)
+            emitText("movups " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+          else
+            emitText("vmovups " + std::to_string(ex->fieldOffset) + "(%rdx), %ymm0");
+        } else {
+          int b = ex->type.bits;
+          if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movsbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          } else if (b <= 16) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movzwl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movswl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          } else if (b <= 32) {
+            if (ex->type.kind == Type::Kind::UInt)
+              emitText("movl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+            else
+              emitText("movslq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+          } else {
+            emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+          }
+        }
       }
       break;
     }
@@ -1446,6 +1676,139 @@ void Codegen::genHirExpr(HirExpr* e) {
     }
     case HirExprKind::Index: {
       auto ex = static_cast<HirIndex*>(e);
+      if (ex->object->type.kind == Type::Kind::Span) {
+        genHirAddr(e);
+        Type elemT = *ex->object->type.elem;
+        if (isFloatType(elemT)) {
+          if (elemT.bits <= 32) {
+            emitText("movss (%rax), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else {
+            emitText("movsd (%rax), %xmm0");
+          }
+        } else if (elemT.isVector()) {
+          if (elemT.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+          else emitText("vmovups (%rax), %ymm0");
+        } else {
+          int b = elemT.bits;
+          if (elemT.kind == Type::Kind::Bool || elemT.kind == Type::Kind::Char || b <= 8) {
+            if (elemT.kind == Type::Kind::UInt) emitText("movzbl (%rax), %eax");
+            else emitText("movsbl (%rax), %eax");
+          } else if (b <= 16) {
+            if (elemT.kind == Type::Kind::UInt) emitText("movzwl (%rax), %eax");
+            else emitText("movswl (%rax), %eax");
+          } else if (b <= 32) {
+            if (elemT.kind == Type::Kind::UInt) emitText("movl (%rax), %eax");
+            else emitText("movslq (%rax), %rax");
+          } else {
+            emitText("movq (%rax), %rax");
+          }
+        }
+        break;
+      }
+      if (ex->isSoaElement) {
+        auto cit = sem_.classes().find(ex->soaStructName);
+        int structSize = (cit != sem_.classes().end()) ? cit->second.size : 64;
+        int structSlots = (structSize + 7) / 8;
+        int tempStruct = nextSlot_;
+        nextSlot_ += structSlots;
+
+        emitText("leaq " + slotRefMem(tempStruct + structSlots - 1) + ", %rdi");
+        emitText("xorl %eax, %eax");
+        emitText("movq $" + std::to_string(structSlots) + ", %rcx");
+        emitText("rep stosq");
+
+        int baseSlot = nextSlot_++;
+        if (ex->object->type.kind == Type::Kind::List) {
+          genHirExpr(ex->object.get());
+          emitText("movq 16(%rax), %rax");
+        } else {
+          genHirAddr(ex->object.get());
+        }
+        emitText("movq %rax, " + slotRef(baseSlot));
+
+        int idxSlot = nextSlot_++;
+        genHirExpr(ex->index.get());
+        emitText("movq %rax, " + slotRef(idxSlot));
+
+        if (cit != sem_.classes().end() && cit->second.decl) {
+          for (auto& f : cit->second.decl->fields) {
+            auto fit = cit->second.fields.find(f->name);
+            int structOff = (fit != cit->second.fields.end()) ? fit->second.second : 0;
+            int soaOff = sem_.soaFieldBaseOffset(ex->soaStructName, f->name, ex->soaCapacity);
+            int stride = typeSizeC(f->type);
+            if (stride < 1) stride = 1;
+
+            emitText("movq " + slotRef(idxSlot) + ", %r10");
+            emitText("imulq $" + std::to_string(stride) + ", %r10, %r10");
+            emitText("addq $" + std::to_string(soaOff) + ", %r10");
+            emitText("addq " + slotRef(baseSlot) + ", %r10");
+
+            emitText("leaq " + slotRefMem(tempStruct + structSlots - 1) + ", %r11");
+            if (structOff != 0) emitText("addq $" + std::to_string(structOff) + ", %r11");
+
+            bool isLayoutC = cit->second.decl->isLayoutC;
+            if (isFloatType(f->type)) {
+              if (isLayoutC) {
+                if (f->type.bits <= 32) {
+                  emitText("movss (%r10), %xmm0");
+                  emitText("movss %xmm0, (%r11)");
+                } else {
+                  emitText("movsd (%r10), %xmm0");
+                  emitText("movsd %xmm0, (%r11)");
+                }
+              } else {
+                if (f->type.bits <= 32) {
+                  emitText("movss (%r10), %xmm0");
+                  emitText("cvtss2sd %xmm0, %xmm0");
+                  emitText("movsd %xmm0, (%r11)");
+                } else {
+                  emitText("movsd (%r10), %xmm0");
+                  emitText("movsd %xmm0, (%r11)");
+                }
+              }
+            } else if (f->type.isVector()) {
+              if (f->type.totalBits() <= 128) {
+                emitText("movups (%r10), %xmm0");
+                emitText("movups %xmm0, (%r11)");
+              } else {
+                emitText("vmovups (%r10), %ymm0");
+                emitText("vmovups %ymm0, (%r11)");
+              }
+            } else {
+              int b = f->type.bits;
+              if (isLayoutC) {
+                if (f->type.kind == Type::Kind::Bool || f->type.kind == Type::Kind::Char || b <= 8) {
+                  emitText("movb (%r10), %al");
+                  emitText("movb %al, (%r11)");
+                } else if (b <= 16) {
+                  emitText("movw (%r10), %ax");
+                  emitText("movw %ax, (%r11)");
+                } else if (b <= 32) {
+                  emitText("movl (%r10), %eax");
+                  emitText("movl %eax, (%r11)");
+                } else {
+                  emitText("movq (%r10), %rax");
+                  emitText("movq %rax, (%r11)");
+                }
+              } else {
+                if (f->type.kind == Type::Kind::Bool || f->type.kind == Type::Kind::Char || b <= 8) {
+                  emitText("movsbl (%r10), %eax");
+                } else if (b <= 16) {
+                  emitText("movswl (%r10), %eax");
+                } else if (b <= 32) {
+                  emitText("movslq (%r10), %rax");
+                } else {
+                  emitText("movq (%r10), %rax");
+                }
+                emitText("movq %rax, (%r11)");
+              }
+            }
+          }
+        }
+        emitText("leaq " + slotRefMem(tempStruct + structSlots - 1) + ", %rax");
+        break;
+      }
       if (ex->object->type.kind == Type::Kind::String) {
         // s[i] — retorna o char na posição i (bug 1.8). Spill do objeto:
         // a avaliação do índice pode usar rcx (ex.: campo do this) e
@@ -1485,13 +1848,34 @@ void Codegen::genHirExpr(HirExpr* e) {
         genHirListIndexAddr(ex->object.get(), ex->index.get());
         if (ex->type.kind == Type::Kind::Array) break;
         if (isFloatType(ex->type)) {
-          emitText("movsd (%rax), %xmm0");
+          if (ex->type.bits <= 32) {
+            emitText("movss (%rax), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else {
+            emitText("movsd (%rax), %xmm0");
+          }
+        } else if (ex->type.isVector()) {
+          if (ex->type.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+          else emitText("vmovups (%rax), %ymm0");
         } else {
-          emitText("movq (%rax), %rax");
+          int b = ex->type.bits;
+          if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+            if (ex->type.kind == Type::Kind::UInt) emitText("movzbl (%rax), %eax");
+            else emitText("movsbl (%rax), %eax");
+          } else if (b <= 16) {
+            if (ex->type.kind == Type::Kind::UInt) emitText("movzwl (%rax), %eax");
+            else emitText("movswl (%rax), %eax");
+          } else if (b <= 32) {
+            if (ex->type.kind == Type::Kind::UInt) emitText("movl (%rax), %eax");
+            else emitText("movslq (%rax), %rax");
+          } else {
+            emitText("movq (%rax), %rax");
+          }
         }
         break;
       }
-      int stride = typeSize(*ex->object->type.elem);
+      int stride = ex->object->type.isFixed ? typeSizeC(*ex->object->type.elem)
+                                            : typeSize(*ex->object->type.elem);
       genHirAddr(ex->object.get());
       emitText("subq $16, %rsp");
       emitText("movq %rax, (%rsp)");
@@ -1502,9 +1886,29 @@ void Codegen::genHirExpr(HirExpr* e) {
       emitText("addq $16, %rsp");
       if (ex->type.kind == Type::Kind::Array) break;
       if (isFloatType(ex->type)) {
-        emitText("movsd (%rax), %xmm0");
+        if (ex->type.bits <= 32) {
+          emitText("movss (%rax), %xmm0");
+          emitText("cvtss2sd %xmm0, %xmm0");
+        } else {
+          emitText("movsd (%rax), %xmm0");
+        }
+      } else if (ex->type.isVector()) {
+        if (ex->type.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+        else emitText("vmovups (%rax), %ymm0");
       } else {
-        emitText("movq (%rax), %rax");
+        int b = ex->type.bits;
+        if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movzbl (%rax), %eax");
+          else emitText("movsbl (%rax), %eax");
+        } else if (b <= 16) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movzwl (%rax), %eax");
+          else emitText("movswl (%rax), %eax");
+        } else if (b <= 32) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movl (%rax), %eax");
+          else emitText("movslq (%rax), %rax");
+        } else {
+          emitText("movq (%rax), %rax");
+        }
       }
       break;
     }
@@ -1546,10 +1950,114 @@ void Codegen::genHirExpr(HirExpr* e) {
         break;
       }
       bool tAtomic = false;
-      if (ex->target->kind == HirExprKind::Var)
-        tAtomic = static_cast<HirVar*>(ex->target.get())->atomic;
-      else if (ex->target->kind == HirExprKind::Member)
-        tAtomic = static_cast<HirMember*>(ex->target.get())->fieldAtomic;
+      MemoryOrder targetOrder = MemoryOrder::SeqCst;
+      if (ex->target->kind == HirExprKind::Var) {
+        auto* v = static_cast<HirVar*>(ex->target.get());
+        tAtomic = v->atomic;
+        targetOrder = v->memoryOrder;
+      } else if (ex->target->kind == HirExprKind::Member) {
+        auto* m = static_cast<HirMember*>(ex->target.get());
+        tAtomic = m->fieldAtomic;
+        targetOrder = m->memoryOrder;
+      }
+      if (ex->target->kind == HirExprKind::Index &&
+          static_cast<HirIndex*>(ex->target.get())->isSoaElement) {
+        auto* ix = static_cast<HirIndex*>(ex->target.get());
+        genHirExpr(ex->value.get());
+        int rhsSlot = nextSlot_++;
+        emitText("movq %rax, " + slotRef(rhsSlot));
+
+        int baseSlot = nextSlot_++;
+        if (ix->object->type.kind == Type::Kind::List) {
+          genHirExpr(ix->object.get());
+          emitText("movq 16(%rax), %rax");
+        } else {
+          genHirAddr(ix->object.get());
+        }
+        emitText("movq %rax, " + slotRef(baseSlot));
+
+        int idxSlot = nextSlot_++;
+        genHirExpr(ix->index.get());
+        emitText("movq %rax, " + slotRef(idxSlot));
+
+        auto cit = sem_.classes().find(ix->soaStructName);
+        if (cit != sem_.classes().end() && cit->second.decl) {
+          for (auto& f : cit->second.decl->fields) {
+            auto fit = cit->second.fields.find(f->name);
+            int structOff = (fit != cit->second.fields.end()) ? fit->second.second : 0;
+            int soaOff = sem_.soaFieldBaseOffset(ix->soaStructName, f->name, ix->soaCapacity);
+            int stride = typeSizeC(f->type);
+            if (stride < 1) stride = 1;
+
+            emitText("movq " + slotRef(idxSlot) + ", %r10");
+            emitText("imulq $" + std::to_string(stride) + ", %r10, %r10");
+            emitText("addq $" + std::to_string(soaOff) + ", %r10");
+            emitText("addq " + slotRef(baseSlot) + ", %r10");
+
+            emitText("movq " + slotRef(rhsSlot) + ", %r11");
+            if (structOff != 0) emitText("addq $" + std::to_string(structOff) + ", %r11");
+
+            bool isLayoutC = cit->second.decl->isLayoutC;
+            if (isFloatType(f->type)) {
+              if (isLayoutC) {
+                if (f->type.bits <= 32) {
+                  emitText("movss (%r11), %xmm0");
+                  emitText("movss %xmm0, (%r10)");
+                } else {
+                  emitText("movsd (%r11), %xmm0");
+                  emitText("movsd %xmm0, (%r10)");
+                }
+              } else {
+                emitText("movsd (%r11), %xmm0");
+                if (f->type.bits <= 32) {
+                  emitText("cvtsd2ss %xmm0, %xmm0");
+                  emitText("movss %xmm0, (%r10)");
+                } else {
+                  emitText("movsd %xmm0, (%r10)");
+                }
+              }
+            } else if (f->type.isVector()) {
+              if (f->type.totalBits() <= 128) {
+                emitText("movups (%r11), %xmm0");
+                emitText("movups %xmm0, (%r10)");
+              } else {
+                emitText("vmovups (%r11), %ymm0");
+                emitText("vmovups %ymm0, (%r10)");
+              }
+            } else {
+              int b = f->type.bits;
+              if (isLayoutC) {
+                if (f->type.kind == Type::Kind::Bool || f->type.kind == Type::Kind::Char || b <= 8) {
+                  emitText("movb (%r11), %al");
+                  emitText("movb %al, (%r10)");
+                } else if (b <= 16) {
+                  emitText("movw (%r11), %ax");
+                  emitText("movw %ax, (%r10)");
+                } else if (b <= 32) {
+                  emitText("movl (%r11), %eax");
+                  emitText("movl %eax, (%r10)");
+                } else {
+                  emitText("movq (%r11), %rax");
+                  emitText("movq %rax, (%r10)");
+                }
+              } else {
+                emitText("movq (%r11), %rax");
+                if (f->type.kind == Type::Kind::Bool || f->type.kind == Type::Kind::Char || b <= 8) {
+                  emitText("movb %al, (%r10)");
+                } else if (b <= 16) {
+                  emitText("movw %ax, (%r10)");
+                } else if (b <= 32) {
+                  emitText("movl %eax, (%r10)");
+                } else {
+                  emitText("movq %rax, (%r10)");
+                }
+              }
+            }
+          }
+        }
+        emitText("movq " + slotRef(rhsSlot) + ", %rax");
+        break;
+      }
       if (tAtomic) {
         if (ex->op == AssignOp::Plain) {
           int t = nextSlot_++;
@@ -1557,7 +2065,11 @@ void Codegen::genHirExpr(HirExpr* e) {
           emitText("movq %rax, " + slotRef(t));
           genHirAddr(ex->target.get());
           emitText("movq " + slotRef(t) + ", %rdx");
-          emitText("xchgq %rdx, (%rax)");
+          if (targetOrder == MemoryOrder::Relaxed) {
+            emitText("movq %rdx, (%rax)");
+          } else {
+            emitText("xchgq %rdx, (%rax)");
+          }
           emitText("movq %rdx, %rax");
         } else {
           genHirAddr(ex->target.get());
@@ -1590,7 +2102,7 @@ void Codegen::genHirExpr(HirExpr* e) {
           // Array só é "ref pointer" se a policy for pointer-based
           // (heap/arena/pool/shared) — caso contrário o slot contém os
           // elementos INLINE e a atribuição é cópia de bytes (B9).
-          if (l->type.kind == Type::Kind::Class ||
+          if ((l->type.kind == Type::Kind::Class && !isStructType(l->type)) ||
               l->type.kind == Type::Kind::List ||
               l->type.kind == Type::Kind::Map) return true;
           if (l->type.kind == Type::Kind::Array) {
@@ -1671,16 +2183,28 @@ void Codegen::genHirExpr(HirExpr* e) {
         // `movq %rdx, (%rax)` escreveria DENTRO do objeto — numa list isso
         // corrompe count/capacity, numa class o vptr. Atribuição de handle é
         // store no slot, como no caminho Var=Var acima.
-        if (ex->target->kind == HirExprKind::Var && !isFloatType(ex->type) &&
-            !isStructType(ex->type)) {
+        if (ex->target->kind == HirExprKind::Var && ex->target->type.isVector()) {
+          auto* vt = static_cast<HirVar*>(ex->target.get());
+          Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+          if (tl && !tl->isGlobal && !vt->isThisField && !tl->byRef && !isRegSlot(tl->slot)) {
+            genHirExpr(ex->value.get());
+            if (tl->type.totalBits() <= 128) emitText("movups %xmm0, " + slotRefMem(tl->slot));
+            else emitText("vmovups %ymm0, " + slotRefMem(tl->slot));
+            break;
+          }
+        }
+        if (ex->target->kind == HirExprKind::Var && !isFloatType(ex->type)) {
           auto* vt = static_cast<HirVar*>(ex->target.get());
           Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
           if (tl && !tl->isGlobal && !vt->isThisField && !tl->byRef &&
               !isRegSlot(tl->slot) &&
               (tl->type.kind == Type::Kind::List ||
                tl->type.kind == Type::Kind::Class ||
-               tl->type.kind == Type::Kind::Map)) {
+               tl->type.kind == Type::Kind::Map ||
+               isStructType(tl->type))) {
             genHirExpr(ex->value.get());
+            if (isStructType(tl->type) && !hirIsFreshAlloc(ex->value.get()))
+              genStructCopy(tl->type);
             emitText("movq %rax, " + slotRef(tl->slot));
             break;
           }
@@ -1736,7 +2260,13 @@ void Codegen::genHirExpr(HirExpr* e) {
             Local* base = nullptr;
             if (objIsThis) base = findLocal("this");
             else if (ol) base = ol;
-            if (base && mem && !mem->isProperty && !mem->fieldAtomic &&
+            bool isLayoutC = false;
+            if (base && base->type.kind == Type::Kind::Class) {
+              auto it = sem_.classes().find(base->type.name);
+              if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+                isLayoutC = true;
+            }
+            if (base && !isLayoutC && mem && !mem->isProperty && !mem->fieldAtomic &&
                 !mem->isGlobalRef && !mem->isModuleTypeRef) {
               genHirExpr(ex->value.get());
               if (isFloatType(ex->type)) {
@@ -1750,13 +2280,129 @@ void Codegen::genHirExpr(HirExpr* e) {
               std::string dst = (mem->fieldOffset == 0)
                                     ? std::string("(%rcx)")
                                     : std::to_string(mem->fieldOffset) + "(%rcx)";
-              if (isFloatType(ex->type))
+              if (isFloatType(ex->type)) {
                 emitText("movsd %xmm0, " + dst);
-              else
-                emitText("movq %rax, " + dst);
+              } else {
+                int b = ex->type.bits;
+                if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+                  emitText("movb %al, " + dst);
+                } else if (b <= 16) {
+                  emitText("movw %ax, " + dst);
+                } else if (b <= 32) {
+                  emitText("movl %eax, " + dst);
+                } else {
+                  emitText("movq %rax, " + dst);
+                }
+              }
               break;
             }
           }
+        }
+        if (ex->target->kind == HirExprKind::PtrAsOffset) {
+          auto* pa = static_cast<HirPtrAsOffset*>(ex->target.get());
+          const Type& t = pa->targetType;
+          genHirExpr(ex->value.get());
+          int vSlot = nextSlot_++;
+          if (isFloatType(t)) {
+            if (!isFloatType(ex->value->type)) emitText("cvtsi2sdq %rax, %xmm0");
+            emitText("movsd %xmm0, " + slotRef(vSlot));
+          } else if (t.isVector()) {
+            if (t.totalBits() <= 128) emitText("movups %xmm0, " + slotRefMem(vSlot));
+            else emitText("vmovups %ymm0, " + slotRefMem(vSlot));
+          } else {
+            emitText("movq %rax, " + slotRef(vSlot));
+          }
+          genHirAddr(pa);
+          emitText("movq %rax, %r10");
+          if (ex->op == AssignOp::Plain) {
+            if (isFloatType(t)) {
+              emitText("movsd " + slotRef(vSlot) + ", %xmm0");
+              if (t.bits <= 32) {
+                emitText("cvtsd2ss %xmm0, %xmm0");
+                emitText("movss %xmm0, (%r10)");
+              } else {
+                emitText("movsd %xmm0, (%r10)");
+              }
+            } else if (t.isVector()) {
+              if (t.totalBits() <= 128) {
+                emitText("movups " + slotRefMem(vSlot) + ", %xmm0");
+                emitText("movups %xmm0, (%r10)");
+              } else {
+                emitText("vmovups " + slotRefMem(vSlot) + ", %ymm0");
+                emitText("vmovups %ymm0, (%r10)");
+              }
+            } else if (isStructType(t)) {
+              int sz = classSize(t.name);
+              auto cit = sem_.classes().find(t.name);
+              if (cit != sem_.classes().end() && cit->second.decl && cit->second.decl->isLayoutC) {
+                int cSz = typeSizeC(t);
+                if (cSz > sz) sz = cSz;
+              }
+              emitText("movq " + slotRef(vSlot) + ", %rsi");
+              emitText("movq %r10, %rdi");
+              emitText("movq $" + std::to_string((sz + 7) / 8) + ", %rcx");
+              emitText("rep movsq");
+            } else {
+              emitText("movq " + slotRef(vSlot) + ", %rax");
+              int b = t.bits;
+              if (t.kind == Type::Kind::Bool || t.kind == Type::Kind::Char || b <= 8) {
+                emitText("movb %al, (%r10)");
+              } else if (b <= 16) {
+                emitText("movw %ax, (%r10)");
+              } else if (b <= 32) {
+                emitText("movl %eax, (%r10)");
+              } else {
+                emitText("movq %rax, (%r10)");
+              }
+            }
+            break;
+          }
+        }
+        if (ex->target->kind == HirExprKind::Member &&
+            static_cast<HirMember*>(ex->target.get())->isVectorSwizzle) {
+          auto* mem = static_cast<HirMember*>(ex->target.get());
+          int elemBytes = mem->object->type.bits / 8;
+          if (elemBytes <= 0) elemBytes = 4;
+          int lane = mem->swizzleIndices.empty() ? 0 : mem->swizzleIndices[0];
+          int byteOffset = lane * elemBytes;
+
+          genHirExpr(ex->value.get());
+          int vSlot = nextSlot_++;
+          if (mem->type.kind == Type::Kind::Float) {
+            if (!isFloatType(ex->value->type)) {
+              if (mem->type.bits == 32) emitText("cvtsi2ss %eax, %xmm0");
+              else emitText("cvtsi2sd %rax, %xmm0");
+            }
+            if (mem->type.bits == 32) emitText("movss %xmm0, " + slotRef(vSlot));
+            else emitText("movsd %xmm0, " + slotRef(vSlot));
+          } else {
+            emitText("movq %rax, " + slotRef(vSlot));
+          }
+
+          genHirAddr(mem->object.get());
+          if (byteOffset != 0) {
+            emitText("addq $" + std::to_string(byteOffset) + ", %rax");
+          }
+
+          if (ex->op == AssignOp::Plain) {
+            if (mem->type.kind == Type::Kind::Float) {
+              if (mem->type.bits == 32) {
+                emitText("movss " + slotRef(vSlot) + ", %xmm0");
+                if (isFloatType(ex->value->type)) emitText("cvtsd2ss %xmm0, %xmm0");
+                emitText("movss %xmm0, (%rax)");
+              } else {
+                emitText("movsd " + slotRef(vSlot) + ", %xmm0");
+                emitText("movsd %xmm0, (%rax)");
+              }
+            } else {
+              emitText("movq " + slotRef(vSlot) + ", %rdx");
+              if (elemBytes == 1) emitText("movb %dl, (%rax)");
+              else if (elemBytes == 2) emitText("movw %dx, (%rax)");
+              else if (elemBytes == 4) emitText("movl %edx, (%rax)");
+              else emitText("movq %rdx, (%rax)");
+            }
+          }
+          break;
         }
         // M10.1b: atribuição a variável tuple clona (semântica de valor);
         // o bloco antigo é liberado na hora (o slot já está em heapSlots_)
@@ -1853,7 +2499,12 @@ void Codegen::genHirExpr(HirExpr* e) {
           emitText("movsd %xmm0, " + slotRef(vt));
           genHirAddr(ex->target.get());
           emitText("movsd " + slotRef(vt) + ", %xmm0");
-          emitText("movsd %xmm0, (%rax)");
+          if (ex->type.bits <= 32) {
+            emitText("cvtsd2ss %xmm0, %xmm0");
+            emitText("movss %xmm0, (%rax)");
+          } else {
+            emitText("movsd %xmm0, (%rax)");
+          }
         } else {
       // Campo de objeto/container: o valor ganha dono que sobrevive à
       // função. Se for uma list local, marcar como escapada para o epílogo
@@ -1868,18 +2519,30 @@ void Codegen::genHirExpr(HirExpr* e) {
           emitText("movq %rax, " + slotRef(t));
           if (ex->target->kind == HirExprKind::Member) {
             auto* mem = static_cast<HirMember*>(ex->target.get());
-            int tb = nextSlot_++;
-            genHirExpr(mem->object.get());
-            emitText("movq %rax, " + slotRef(tb));
-            emitText("movq " + slotRef(tb) + ", %rax");
-            if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
-            emitText("movq %rax, %r12");
-            emitHirWriteBarrier(tb, mem->object->type);
+            if (mem->isSoaField) {
+              genHirAddr(ex->target.get());
+            } else {
+              int tb = nextSlot_++;
+              genHirExpr(mem->object.get());
+              emitText("movq %rax, " + slotRef(tb));
+              emitText("movq " + slotRef(tb) + ", %rax");
+              if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
+              emitText("movq %rax, %r12");
+              emitHirWriteBarrier(tb, mem->object->type);
+            }
           } else {
             genHirAddr(ex->target.get());
           }
           emitText("movq " + slotRef(t) + ", %rdx");
-          emitText("movq %rdx, (%rax)");
+          if (ex->type.bits <= 8) {
+            emitText("movb %dl, (%rax)");
+          } else if (ex->type.bits <= 16) {
+            emitText("movw %dx, (%rax)");
+          } else if (ex->type.bits <= 32) {
+            emitText("movl %edx, (%rax)");
+          } else {
+            emitText("movq %rdx, (%rax)");
+          }
           emitText("movq %rdx, %rax");
         }
       } else {
@@ -2011,7 +2674,12 @@ void Codegen::genHirExpr(HirExpr* e) {
             emitText("cvtsi2sdq %rax, %xmm0");
           emitText("movsd %xmm0, " + slotRef(t));
           genHirAddr(ex->target.get());
-          emitText("movsd (%rax), %xmm1");
+          if (ex->type.bits <= 32) {
+            emitText("movss (%rax), %xmm1");
+            emitText("cvtss2sd %xmm1, %xmm1");
+          } else {
+            emitText("movsd (%rax), %xmm1");
+          }
           emitText("movsd " + slotRef(t) + ", %xmm0");
           switch (ex->op) {
             case AssignOp::Add: emitText("addsd %xmm0, %xmm1"); break;
@@ -2020,25 +2688,42 @@ void Codegen::genHirExpr(HirExpr* e) {
             case AssignOp::Div: emitText("divsd %xmm0, %xmm1"); break;
             default: break;
           }
-          emitText("movsd %xmm1, (%rax)");
+          if (ex->type.bits <= 32) {
+            emitText("cvtsd2ss %xmm1, %xmm1");
+            emitText("movss %xmm1, (%rax)");
+          } else {
+            emitText("movsd %xmm1, (%rax)");
+          }
           emitText("movsd %xmm1, %xmm0");
         } else {
           genHirExpr(ex->value.get());
           emitText("movq %rax, " + slotRef(t));
           if (ex->target->kind == HirExprKind::Member) {
             auto* mem = static_cast<HirMember*>(ex->target.get());
-            int tb = nextSlot_++;
-            genHirExpr(mem->object.get());
-            emitText("movq %rax, " + slotRef(tb));
-            emitText("movq " + slotRef(tb) + ", %rax");
-      if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
-      emitText("movq %rax, %r12");
-      emitHirWriteBarrier(tb, mem->object->type);
-    } else {
-      genHirAddr(ex->target.get());
-    }
+            if (mem->isSoaField) {
+              genHirAddr(ex->target.get());
+            } else {
+              int tb = nextSlot_++;
+              genHirExpr(mem->object.get());
+              emitText("movq %rax, " + slotRef(tb));
+              emitText("movq " + slotRef(tb) + ", %rax");
+              if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
+              emitText("movq %rax, %r12");
+              emitHirWriteBarrier(tb, mem->object->type);
+            }
+          } else {
+            genHirAddr(ex->target.get());
+          }
           emitText("movq %rax, %r10");           // endereço preservado
-          emitText("movq (%r10), %rcx");         // antigo
+          if (ex->type.bits <= 8) {
+            emitText("movsbl (%r10), %ecx");
+          } else if (ex->type.bits <= 16) {
+            emitText("movswl (%r10), %ecx");
+          } else if (ex->type.bits <= 32) {
+            emitText("movl (%r10), %ecx");
+          } else {
+            emitText("movq (%r10), %rcx");
+          }
           emitText("movq " + slotRef(t) + ", %rdx"); // valor
           emitText("movq %rcx, %rax");
           switch (ex->op) {
@@ -2066,7 +2751,50 @@ void Codegen::genHirExpr(HirExpr* e) {
             default: break;
           }
           applyOverflowPolicy(ex->type);
-          emitText("movq %rax, (%r10)");
+          if (ex->type.bits <= 8) {
+            emitText("movb %al, (%r10)");
+          } else if (ex->type.bits <= 16) {
+            emitText("movw %ax, (%r10)");
+          } else if (ex->type.bits <= 32) {
+            emitText("movl %eax, (%r10)");
+          } else {
+            emitText("movq %rax, (%r10)");
+          }
+        }
+      }
+      break;
+    }
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<HirPtrAsOffset*>(e);
+      genHirAddr(pa);
+      const Type& t = pa->targetType;
+      if (isStructType(t)) {
+        // Struct in-place: %rax already holds the address of the struct.
+        break;
+      }
+      if (isFloatType(t)) {
+        if (t.bits <= 32) {
+          emitText("movss (%rax), %xmm0");
+          emitText("cvtss2sd %xmm0, %xmm0");
+        } else {
+          emitText("movsd (%rax), %xmm0");
+        }
+      } else if (t.isVector()) {
+        if (t.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+        else emitText("vmovups (%rax), %ymm0");
+      } else {
+        int b = t.bits;
+        if (t.kind == Type::Kind::Bool || t.kind == Type::Kind::Char || b <= 8) {
+          if (t.kind == Type::Kind::UInt) emitText("movzbl (%rax), %eax");
+          else emitText("movsbl (%rax), %eax");
+        } else if (b <= 16) {
+          if (t.kind == Type::Kind::UInt) emitText("movzwl (%rax), %eax");
+          else emitText("movswl (%rax), %eax");
+        } else if (b <= 32) {
+          if (t.kind == Type::Kind::UInt) emitText("movl (%rax), %eax");
+          else emitText("movslq (%rax), %rax");
+        } else {
+          emitText("movq (%rax), %rax");
         }
       }
       break;
@@ -2149,6 +2877,18 @@ bool Codegen::hirIsFreshAlloc(HirExpr* e) const {
 // endereço de um lvalue HIR em %rax
 void Codegen::genHirAddr(HirExpr* e) {
   switch (e->kind) {
+    case HirExprKind::PtrAsOffset: {
+      auto* pa = static_cast<HirPtrAsOffset*>(e);
+      genHirExpr(pa->base.get());
+      if (pa->offset) {
+        emitText("subq $16, %rsp");
+        emitText("movq %rax, (%rsp)");
+        genHirExpr(pa->offset.get());
+        emitText("addq (%rsp), %rax");
+        emitText("addq $16, %rsp");
+      }
+      return;
+    }
     case HirExprKind::Var: {
       auto ex = static_cast<HirVar*>(e);
       auto* l = findLocal(ex->name);
@@ -2162,7 +2902,7 @@ void Codegen::genHirAddr(HirExpr* e) {
         } else {
           emitText("leaq " + l->globalLabel + "(%rip), %rax");
         }
-      } else if (l && l->type.kind == Type::Kind::List) {
+      } else if (l && (l->type.kind == Type::Kind::List || isStructType(l->type))) {
         emitText("movq " + slotRef(l->slot) + ", %rax");
       } else if (l && isPointerPolicy(l->policy)) {
         emitText("movq " + slotRef(l->slot) + ", %rax");
@@ -2179,6 +2919,36 @@ void Codegen::genHirAddr(HirExpr* e) {
     }
     case HirExprKind::Member: {
       auto ex = static_cast<HirMember*>(e);
+      if (ex->isVectorSwizzle) {
+        int elemBytes = ex->object->type.bits / 8;
+        if (elemBytes <= 0) elemBytes = 4;
+        int lane = ex->swizzleIndices.empty() ? 0 : ex->swizzleIndices[0];
+        int byteOffset = lane * elemBytes;
+        genHirAddr(ex->object.get());
+        if (byteOffset != 0) emitText("addq $" + std::to_string(byteOffset) + ", %rax");
+        return;
+      }
+      if (ex->isSoaField && ex->object->kind == HirExprKind::Index) {
+        auto* ix = static_cast<HirIndex*>(ex->object.get());
+        if (ix->object->type.kind == Type::Kind::List) {
+          genHirExpr(ix->object.get());
+          emitText("movq 16(%rax), %rax");
+        } else {
+          genHirAddr(ix->object.get());
+        }
+        if (ex->soaFieldOffset != 0) {
+          emitText("addq $" + std::to_string(ex->soaFieldOffset) + ", %rax");
+        }
+        emitText("subq $16, %rsp");
+        emitText("movq %rax, (%rsp)");
+        genHirExpr(ix->index.get());
+        if (!canElideHirBoundsCheck(ix->index.get(), ix->object->type.arraySize))
+          emitBoundsCheck(ix->object->type.arraySize);
+        emitText("imulq $" + std::to_string(ex->soaFieldStride) + ", %rax, %rax");
+        emitText("addq (%rsp), %rax");
+        emitText("addq $16, %rsp");
+        return;
+      }
       if (ex->isGlobalRef) {
         auto tit = tlsOffsets_.find(ex->resolvedGlobal->name);
         if (tit != tlsOffsets_.end()) {
@@ -2204,6 +2974,29 @@ void Codegen::genHirAddr(HirExpr* e) {
     }
     case HirExprKind::Index: {
       auto ex = static_cast<HirIndex*>(e);
+      if (ex->object->type.kind == Type::Kind::Span) {
+        genHirExpr(ex->object.get());
+        int spanObjSlot = nextSlot_++;
+        emitText("movq %rax, " + slotRef(spanObjSlot));
+
+        int idxSlot = nextSlot_++;
+        genHirExpr(ex->index.get());
+        emitText("movq %rax, " + slotRef(idxSlot));
+
+        // Bounds check contra span.Length
+        emitText("movq " + slotRef(spanObjSlot) + ", %r10");
+        emitText("movq 8(%r10), %rdx");
+        emitText("movq " + slotRef(idxSlot) + ", %rcx");
+        emitRuntimeCall("hphl_bounds_check");
+
+        int elemSize = spanElementStride(*ex->object->type.elem);
+        if (elemSize <= 0) elemSize = 8;
+        emitText("movq " + slotRef(idxSlot) + ", %rax");
+        emitText("imulq $" + std::to_string(elemSize) + ", %rax, %rax");
+        emitText("movq " + slotRef(spanObjSlot) + ", %r10");
+        emitText("addq (%r10), %rax");
+        return;
+      }
       if (ex->isListBuffer) {
         int stride = typeSize(ex->type);
         emitText("subq $16, %rsp");
@@ -2221,7 +3014,8 @@ void Codegen::genHirAddr(HirExpr* e) {
         genHirListIndexAddr(ex->object.get(), ex->index.get());
         return;
       }
-      int stride = typeSize(*ex->object->type.elem);
+      int stride = ex->object->type.isFixed ? typeSizeC(*ex->object->type.elem)
+                                            : typeSize(*ex->object->type.elem);
       genHirAddr(ex->object.get());
       emitText("subq $16, %rsp");
       emitText("movq %rax, (%rsp)");
@@ -2291,6 +3085,83 @@ void Codegen::genHirCall(HirCall* c) {
     case HirCallKind::ClockNs:
       emitRuntimeCall("hphl_clock_ns");
       return;
+    case HirCallKind::MakeSpan: {
+      // Cria um objeto Span de 16 bytes: { ptr data, int length }
+      genPolicyAlloc(StoragePolicy::Heap, 16);
+      int spanSlot = nextSlot_++;
+      emitText("movq %rax, " + slotRef(spanSlot));
+
+      // data pointer em %rax
+      if (c->args[0]->type.kind == Type::Kind::List) {
+        genHirExpr(c->args[0].get());
+        emitText("movq %rax, %rcx");
+        emitRuntimeCall("hphl_list_data");
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        genHirAddr(c->args[0].get());
+      } else {
+        genHirExpr(c->args[0].get());
+      }
+      emitText("movq " + slotRef(spanSlot) + ", %r10");
+      emitText("movq %rax, (%r10)");
+
+      // length em %rax
+      if (c->args.size() > 1 && c->args[1]) {
+        genHirExpr(c->args[1].get());
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        emitText("movq $" + std::to_string(c->args[0]->type.arraySize) + ", %rax");
+      } else if (c->args[0]->type.kind == Type::Kind::List) {
+        genHirExpr(c->args[0].get());
+        emitText("movq %rax, %rcx");
+        emitRuntimeCall("hphl_list_len");
+      } else {
+        emitText("xorl %eax, %eax");
+      }
+      emitText("movq " + slotRef(spanSlot) + ", %r10");
+      emitText("movq %rax, 8(%r10)");
+      emitText("movq " + slotRef(spanSlot) + ", %rax");
+      return;
+    }
+    case HirCallKind::SpanSlice: {
+      // c->args[0] = target span/array/list
+      // c->args[1] = start
+      // c->args[2] = len
+      int elemSize = spanElementStride(*c->type.elem);
+      if (elemSize <= 0) elemSize = 8;
+
+      genPolicyAlloc(StoragePolicy::Heap, 16);
+      int spanSlot = nextSlot_++;
+      emitText("movq %rax, " + slotRef(spanSlot));
+
+      // Obter base data
+      if (c->args[0]->type.kind == Type::Kind::Span) {
+        genHirExpr(c->args[0].get());
+        emitText("movq (%rax), %rax");
+      } else if (c->args[0]->type.kind == Type::Kind::List) {
+        genHirExpr(c->args[0].get());
+        emitText("movq %rax, %rcx");
+        emitRuntimeCall("hphl_list_data");
+      } else if (c->args[0]->type.kind == Type::Kind::Array) {
+        genHirAddr(c->args[0].get());
+      } else {
+        genHirExpr(c->args[0].get());
+      }
+      int baseDataSlot = nextSlot_++;
+      emitText("movq %rax, " + slotRef(baseDataSlot));
+
+      // Avaliar start
+      genHirExpr(c->args[1].get());
+      emitText("imulq $" + std::to_string(elemSize) + ", %rax, %rax");
+      emitText("addq " + slotRef(baseDataSlot) + ", %rax");
+      emitText("movq " + slotRef(spanSlot) + ", %r10");
+      emitText("movq %rax, (%r10)");
+
+      // Avaliar len
+      genHirExpr(c->args[2].get());
+      emitText("movq " + slotRef(spanSlot) + ", %r10");
+      emitText("movq %rax, 8(%r10)");
+      emitText("movq " + slotRef(spanSlot) + ", %rax");
+      return;
+    }
     case HirCallKind::ListNew: {
       // B11: list<T>(n) — aloca list com capacidade inicial
       genHirExpr(c->args[0].get()); // capacidade em %rax
@@ -2884,7 +3755,8 @@ void Codegen::genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
     Param* p = (i < fn->params.size()) ? fn->params[i].get() : nullptr;
     bool pf = p && isFloatType(p->type);
     int k = (int)i + (thisArg ? 1 : 0);
-    if (p && p->isByRef()) {
+    bool isStructIn = p && p->byIn && isStructType(p->type);
+    if (p && p->isByRef() && !isStructIn) {
       if (p->byIn && !hirIsAddressable(a)) {
         int t = nextSlot_++;
         genHirExpr(a);
@@ -2901,7 +3773,7 @@ void Codegen::genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
       continue;
     }
     genHirExpr(a);
-    if (p && isStructType(p->type))
+    if (p && isStructType(p->type) && !p->byIn)
       genStructCopy(p->type);
     if (pf && !isFloatType(a->type))
       emitText("cvtsi2sdq %rax, %xmm0"); // arg int p/ param float (FFI v2 fix)
@@ -3370,6 +4242,11 @@ void Codegen::genHirBinary(HirBinary* b) {
       b->op == BinOp::Div || b->op == BinOp::Mod) {
     applyOverflowPolicy(b->type);
   }
+  if (b->type.kind == Type::Kind::UInt && b->type.bits > 0 && b->type.bits < 64) {
+    if (b->type.bits <= 8) emitText("movzbl %al, %eax");
+    else if (b->type.bits <= 16) emitText("movzwl %ax, %eax");
+    else if (b->type.bits <= 32) emitText("movl %eax, %eax");
+  }
 }
 
 void Codegen::genHirUnary(HirUnary* u) {
@@ -3400,10 +4277,16 @@ void Codegen::genHirUnary(HirUnary* u) {
     case UnOp::PreInc:
     case UnOp::PreDec: {
       bool uAtomic = false;
-      if (u->operand->kind == HirExprKind::Var)
-        uAtomic = static_cast<HirVar*>(u->operand.get())->atomic;
-      else if (u->operand->kind == HirExprKind::Member)
-        uAtomic = static_cast<HirMember*>(u->operand.get())->fieldAtomic;
+      MemoryOrder uOrder = MemoryOrder::SeqCst;
+      if (u->operand->kind == HirExprKind::Var) {
+        auto* v = static_cast<HirVar*>(u->operand.get());
+        uAtomic = v->atomic;
+        uOrder = v->memoryOrder;
+      } else if (u->operand->kind == HirExprKind::Member) {
+        auto* m = static_cast<HirMember*>(u->operand.get());
+        uAtomic = m->fieldAtomic;
+        uOrder = m->memoryOrder;
+      }
       if (uAtomic) {
         genHirAddr(u->operand.get());
         emitText("subq $16, %rsp");
@@ -3429,10 +4312,16 @@ void Codegen::genHirUnary(HirUnary* u) {
     case UnOp::PostInc:
     case UnOp::PostDec: {
       bool uAtomic = false;
-      if (u->operand->kind == HirExprKind::Var)
-        uAtomic = static_cast<HirVar*>(u->operand.get())->atomic;
-      else if (u->operand->kind == HirExprKind::Member)
-        uAtomic = static_cast<HirMember*>(u->operand.get())->fieldAtomic;
+      MemoryOrder uOrder = MemoryOrder::SeqCst;
+      if (u->operand->kind == HirExprKind::Var) {
+        auto* v = static_cast<HirVar*>(u->operand.get());
+        uAtomic = v->atomic;
+        uOrder = v->memoryOrder;
+      } else if (u->operand->kind == HirExprKind::Member) {
+        auto* m = static_cast<HirMember*>(u->operand.get());
+        uAtomic = m->fieldAtomic;
+        uOrder = m->memoryOrder;
+      }
       if (uAtomic) {
         genHirAddr(u->operand.get());
         emitText("subq $16, %rsp");
@@ -3467,6 +4356,34 @@ void Codegen::genHirCast(HirCast* c) {
     emitText("cvtsi2sdq %rax, %xmm0");
   } else if (from.kind == Type::Kind::Float && to.isInteger()) {
     emitText("cvttsd2siq %xmm0, %rax");
+  } else if ((from.isInteger() || from.kind == Type::Kind::Bool || from.kind == Type::Kind::Char || from.kind == Type::Kind::Enum) &&
+             (to.isInteger() || to.kind == Type::Kind::Bool || to.kind == Type::Kind::Char || to.kind == Type::Kind::Enum)) {
+    int toBits = to.bits == 0 ? 64 : to.bits;
+    int fromBits = from.bits == 0 ? 64 : from.bits;
+    bool fromUnsigned = from.kind == Type::Kind::UInt || from.kind == Type::Kind::Bool || from.kind == Type::Kind::Char;
+    bool toUnsigned = to.kind == Type::Kind::UInt || to.kind == Type::Kind::Bool || to.kind == Type::Kind::Char;
+
+    if (toBits >= 64) {
+      if (fromUnsigned) {
+        if (fromBits <= 8) emitText("movzbl %al, %eax");
+        else if (fromBits <= 16) emitText("movzwl %ax, %eax");
+        else if (fromBits <= 32) emitText("movl %eax, %eax");
+      } else {
+        if (fromBits <= 8) emitText("movsbq %al, %rax");
+        else if (fromBits <= 16) emitText("movswq %ax, %rax");
+        else if (fromBits <= 32) emitText("movslq %eax, %rax");
+      }
+    } else {
+      if (toUnsigned) {
+        if (toBits <= 8) emitText("movzbl %al, %eax");
+        else if (toBits <= 16) emitText("movzwl %ax, %eax");
+        else if (toBits <= 32) emitText("movl %eax, %eax");
+      } else {
+        if (toBits <= 8) emitText("movsbl %al, %eax");
+        else if (toBits <= 16) emitText("movswl %ax, %eax");
+        else if (toBits <= 32) emitText("movslq %eax, %rax");
+      }
+    }
   }
 }
 
@@ -3663,7 +4580,8 @@ void Codegen::genHirNew(HirNew* n) {
   for (size_t i = 0; i < args.size(); i++) {
     HirExpr* a = args[i];
     Param* p = !n->hasNamedArgs && n->ctor ? n->ctor->params[i].get() : nullptr;
-    bool byRef = p && p->isByRef();
+    bool isStructIn = p && p->byIn && isStructType(p->type);
+    bool byRef = p && p->isByRef() && !isStructIn;
     bool pf = p ? isFloatType(p->type) : isFloatType(a->type);
     int pos = (int)i + 1;
     if (byRef) {
@@ -3678,7 +4596,7 @@ void Codegen::genHirNew(HirNew* n) {
       emitText("movq %rax, " + std::to_string(pos < 4 ? 8 * pos : 32 + 8 * (pos - 4)) + "(%rsp)");
     } else {
       genHirExpr(a);
-      if (p && isStructType(p->type))
+      if (p && isStructType(p->type) && !p->byIn)
         genStructCopy(p->type);
       if (pf && p && !isFloatType(a->type))
         emitText("cvtsi2sdq %rax, %xmm0"); // arg int p/ param float do ctor (FFI v2 fix)

@@ -182,6 +182,10 @@ function Run-Test {
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.ll")) -ErrorAction SilentlyContinue
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name*.cross.o")) -ErrorAction SilentlyContinue
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.wasm")) -ErrorAction SilentlyContinue
+    Remove-Item "crash.log" -ErrorAction SilentlyContinue
+    Remove-Item "crash.dmp" -ErrorAction SilentlyContinue
+    Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "crash.log")) -ErrorAction SilentlyContinue
+    Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "crash.dmp")) -ErrorAction SilentlyContinue
 
     if ($success) {
         $script:pass++

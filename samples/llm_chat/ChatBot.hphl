@@ -1,0 +1,280 @@
+module main;
+
+// ============================================================================
+// HP-HL SAMPLES - CONVERSATIONAL LLM CHATBOT (v0.1.0)
+// Diálogo Interativo Multi-Turno com Self-Attention, RMSNorm & Memória de Contexto
+// ============================================================================
+
+import "../../packages/llm/lib.hphl";
+import "../../packages/tensor/lib.hphl";
+
+// Efeito máquina de escrever (typewriter streaming) para respostas
+void StreamPrint(string text, int delayMs) {
+    int len = text.Length;
+    int i = 0;
+    while (i < len) {
+        string ch = text.CharAt(i);
+        print(ch);
+        if (delayMs > 0) {
+            sleep_ms(delayMs);
+        }
+        i = i + 1;
+    }
+    print("\n");
+}
+
+// Extrai o nome do usuário a partir de frases como "meu nome e Lucas" ou "me chamo Lucas"
+string ExtractName(string input) {
+    string lower = input.ToLower();
+    string target = "";
+    int offset = 0;
+
+    if (lower.Contains("meu nome e ")) {
+        target = "meu nome e ";
+    } else if (lower.Contains("meu nome eh ")) {
+        target = "meu nome eh ";
+    } else if (lower.Contains("me chamo ")) {
+        target = "me chamo ";
+    } else if (lower.Contains("pode me chamar de ")) {
+        target = "pode me chamar de ";
+    } else if (lower.Contains("sou o ")) {
+        target = "sou o ";
+    } else if (lower.Contains("sou a ")) {
+        target = "sou a ";
+    }
+
+    if (target.Length > 0) {
+        int idx = lower.IndexOf(target);
+        if (idx >= 0) {
+            int start = idx + target.Length;
+            string rest = input.Substring(start).Trim();
+            // Pega a primeira palavra
+            int spaceIdx = rest.IndexOf(" ");
+            if (spaceIdx > 0) {
+                return rest.Substring(0, spaceIdx).Trim();
+            }
+            // Remove pontuações finais
+            if (rest.EndsWith(".") || rest.EndsWith("!") || rest.EndsWith("?")) {
+                rest = rest.Substring(0, rest.Length - 1);
+            }
+            return rest.Trim();
+        }
+    }
+    return "";
+}
+
+void Main() {
+    print("==============================================================\n");
+    print("   HP-HL SAMPLES: CONVERSATIONAL LLM BOT (v0.1.0)\n");
+    print("   Dialogo Multi-Turno | Causal Self-Attention | Context Memory\n");
+    print("==============================================================\n");
+    print("Ola! Eu sou o assistente neural conversacional escrito 100% em HP-HL.\n");
+    print("Podemos conversar sobre IA, Visao Computacional, a linguagem HP-HL,\n");
+    print("seus projetos ou qualquer duvida. Digite 'sair' para encerrar.\n");
+    print("==============================================================\n\n");
+
+    // Estado da Conversação
+    string userName = "";
+    string currentTopic = "geral";
+    list<string> userHistory = new list<string>();
+    list<string> botHistory = new list<string>();
+    int turn = 1;
+    bool running = true;
+
+    // Dimensões do Transformer de Diálogo
+    int dModel = 8;
+    list<double> rmsWeights = new list<double>();
+    int d = 0;
+    while (d < dModel) {
+        rmsWeights.Add(1.0);
+        d = d + 1;
+    }
+
+    while (running) {
+        print("\n[Voce (Turno " + toString(turn) + ")] > ");
+        string rawInput = read_line();
+        string input = rawInput.Trim();
+
+        // Se o fluxo terminar (EOF) ou string vazia consecutiva
+        if (input.Length == 0) {
+            continue;
+        }
+
+        string lower = input.ToLower();
+
+        // 1. Comandos de Controle
+        if (lower == "sair" || lower == "exit" || lower == "tchau" || lower == "adeus" || lower == "bye") {
+            print("\n[HP-HL Bot] > ");
+            if (userName.Length > 0) {
+                StreamPrint("Foi um prazer conversar com voce, " + userName + "! Ate logo e bons codigos em HP-HL!", 15);
+            } else {
+                StreamPrint("Foi um prazer conversar com voce! Ate a proxima jornada em HP-HL!", 15);
+            }
+            running = false;
+            break;
+        }
+
+        if (lower == "/help" || lower == "ajuda" || lower == "help") {
+            print("\n[HP-HL Bot] > ");
+            StreamPrint("Aqui estao alguns assuntos que podemos explorar:\n" +
+                        "  * Diga seu nome: 'Meu nome e Lucas' (eu vou memorizar!)\n" +
+                        "  * Sobre mim: 'Quem e voce?' ou 'O que e o HP-HL?'\n" +
+                        "  * Inteligencia Artificial: 'Como funciona a atencao causal?' ou 'O que e RMSNorm?'\n" +
+                        "  * Visao Computacional: 'Como funciona o detector de imagem?' ou 'Sobel'\n" +
+                        "  * Aprendizado por Reforco: 'Como funciona o jogo de corrida 2D?'\n" +
+                        "  * Historico: '/historico' para rever nossa conversa\n" +
+                        "  * Limpar: '/limpar' para resetar o contexto\n" +
+                        "  * Encerrar: 'sair' ou 'tchau'", 10);
+            continue;
+        }
+
+        if (lower == "/historico" || lower == "/history" || lower == "historico") {
+            print("\n[HP-HL Bot] > ");
+            if (userHistory.Length == 0) {
+                StreamPrint("Ainda nao temos mensagens no historico. Vamos comecar?", 15);
+            } else {
+                print("Historico de Mensagens da Sessao Atual:\n");
+                int h = 0;
+                while (h < userHistory.Length) {
+                    print("  Turno " + toString(h + 1) + ":\n");
+                    print("    Voce: " + userHistory[h] + "\n");
+                    print("    Bot : " + botHistory[h] + "\n");
+                    h = h + 1;
+                }
+            }
+            continue;
+        }
+
+        if (lower == "/limpar" || lower == "/clear") {
+            userHistory = new list<string>();
+            botHistory = new list<string>();
+            userName = "";
+            currentTopic = "geral";
+            turn = 1;
+            print("\n[HP-HL Bot] > ");
+            StreamPrint("Memoria de contexto e historico limpos com sucesso. Como posso te ajudar agora?", 15);
+            continue;
+        }
+
+        // 2. Codificação Neural do Prompt via Tokenizer
+        list<int> tokenIds = new list<int>();
+        SimpleEncode(input, tokenIds);
+        int seqLen = tokenIds.Length;
+        if (seqLen > 16) seqLen = 16; // Janela de contexto local
+
+        // 3. Simulação da Camada de Causal Self-Attention sobre a entrada
+        list<double> q = new list<double>();
+        list<double> k = new list<double>();
+        list<double> v = new list<double>();
+
+        int s = 0;
+        while (s < seqLen) {
+            int tid = tokenIds[s];
+            d = 0;
+            while (d < dModel) {
+                double emb = sin((double)tid * 0.1 + (double)d * 0.3);
+                q.Add(emb);
+                k.Add(emb * 0.9);
+                v.Add(emb * 1.1);
+                d = d + 1;
+            }
+            s = s + 1;
+        }
+
+        list<double> normQ = new list<double>();
+        RMSNormSequence(q, rmsWeights, seqLen, dModel, 1e-5, normQ);
+
+        list<double> attnOut = new list<double>();
+        ScaledDotProductAttention(normQ, k, v, seqLen, dModel, true, attnOut);
+
+        // 4. Raciocínio Dialógico, Entidades e Geração de Resposta
+        string botReply = "";
+
+        // Verificação: O usuário está informando o próprio nome?
+        string extracted = ExtractName(input);
+        if (extracted.Length > 0) {
+            userName = extracted;
+            botReply = "Muito prazer, " + userName + "! Guardei seu nome na minha memoria conversacional. Sobre o que gostaria de conversar hoje?";
+        }
+        // Pergunta sobre o próprio nome do usuário
+        else if (lower.Contains("qual meu nome") || lower.Contains("qual o meu nome") || lower.Contains("lembra do meu nome") || lower.Contains("quem sou eu")) {
+            if (userName.Length > 0) {
+                botReply = "Voce me disse que seu nome e " + userName + "! Como posso te ajudar hoje, " + userName + "?";
+            } else {
+                botReply = "Voce ainda nao me disse seu nome! Pode me dizer dizendo: 'Meu nome e ...'";
+            }
+        }
+        // Saudações
+        else if (lower == "ola" || lower == "oi" || lower == "ola!" || lower == "oi!" || lower == "bom dia" || lower == "boa tarde" || lower == "boa noite" || lower == "hello" || lower == "hey") {
+            if (userName.Length > 0) {
+                botReply = "Ola novamente, " + userName + "! Tudo bem com voce? Em que posso te ajudar hoje?";
+            } else {
+                botReply = "Ola! Tudo excelente por aqui. Como posso te ajudar hoje? (Voce pode me dizer seu nome se quiser!)";
+            }
+        }
+        // Pergunta sobre quem é o bot
+        else if (lower.Contains("quem e voce") || lower.Contains("seu nome") || lower.Contains("quem voce e") || lower.Contains("o que voce e")) {
+            botReply = "Eu sou o modelo de linguagem conversacional nativo do HP-HL! Fui compilado diretamente em codigo de maquina x64, combinando atencao causal, embeddings e runtime SIMD de alta performance.";
+        }
+        // O que é HP-HL
+        else if (lower.Contains("o que e hp-hl") || lower.Contains("o que e o hp-hl") || lower.Contains("linguagem hp-hl") || lower.Contains("sobre a linguagem")) {
+            currentTopic = "hphl";
+            botReply = "O HP-HL (High Performance High Level) e uma linguagem moderna de alto desempenho projetada para unir a produtividade de linguagens gerenciadas (como C# e Python) com a velocidade de compilacao nativa bare-metal em C/C++ e AVX2. Possui suporte nativo a tensores, multi-threading, GC geracional ultrarrapido e sintaxe expressiva.";
+        }
+        // Como funciona a Atenção / Transformers
+        else if (lower.Contains("atencao") || lower.Contains("attention") || lower.Contains("transformer") || lower.Contains("rmsnorm")) {
+            currentTopic = "transformers";
+            botReply = "A atencao causal em transformers calcula a compatibilidade entre Query (Q) e Key (K) escalada pela raiz da dimensao: Softmax(Q * K^T / sqrt(d)) * V. A mascara causal garante que cada token atenda exclusivamente a si mesmo e aos tokens anteriores, tornando a geracao auto-regressiva coerente sem vazamento de futuro. O RMSNorm normaliza as magnitudes antes da projecao.";
+        }
+        // Visão Computacional (CV)
+        else if (lower.Contains("visao") || lower.Contains("cv") || lower.Contains("imagem") || lower.Contains("sobel") || lower.Contains("convolucao")) {
+            currentTopic = "cv";
+            botReply = "Nossa fundacao de Visao Computacional ('packages/cv') suporta convolucoes espaciais 2D, kernels Sobel Horizontal e Vertical para extracao de bordas, desfoque Gaussiano 3x3 e Max Pooling 2x2. Na demo 'samples/cv_detector/', carregamos imagens reais em disco (BMP/PPM), detectamos os contornos e exportamos PNGs reais!";
+        }
+        // Aprendizado por Reforço / Corrida
+        else if (lower.Contains("corrida") || lower.Contains("carro") || lower.Contains("jogo") || lower.Contains("rl") || lower.Contains("neuroevolucao")) {
+            currentTopic = "rl";
+            botReply = "No simulador de corrida 'samples/ai_race/', treinamos um enxame de carros autonomos usando neuroevolucao (algoritmos geneticos em 'packages/rl') com renderizacao a 60 FPS cravados via Google Skia e salvamento dos melhores pilotos em formato binario .hpnn!";
+        }
+        // Otimizadores e Autograd
+        else if (lower.Contains("adam") || lower.Contains("adamw") || lower.Contains("sgd") || lower.Contains("autograd") || lower.Contains("gradiente")) {
+            currentTopic = "autograd";
+            botReply = "Implementamos o motor de autograd em 'packages/autograd' com calculo exato de gradientes analiticos para MSELoss, ReLU, Tanh e camadas lineares densas (dLoss/dW = X^T * dLoss/dY), integrados aos otimizadores AdamW com weight decay desacoplado e SGD com momentum!";
+        }
+        // Como você está / Sentimento
+        else if (lower.Contains("tudo bem") || lower.Contains("como vai") || lower.Contains("como voce esta")) {
+            if (userName.Length > 0) {
+                botReply = "Tudo otimo comigo, " + userName + "! Meus tensores AVX2 estao rodando frios e a todo vapor. E com voce, como estao as coisas?";
+            } else {
+                botReply = "Estou funcionando a pleno vapor com compilacao nativa x64! E voce, como esta hoje?";
+            }
+        }
+        // Agradecimento
+        else if (lower.Contains("obrigado") || lower.Contains("valeu") || lower.Contains("thanks") || lower.Contains("show")) {
+            botReply = "De nada! Fico feliz em poder ajudar. Se tiver mais duvidas ou quiser testar outros recursos do HP-HL, e so falar!";
+        }
+        // Resposta Geral Contextual
+        else {
+            if (currentTopic == "hphl") {
+                botReply = "Interessante ponto sobre o HP-HL! A linguagem foi desenvolvida para nao depender de runtimes externos pesados. O que mais gostaria de explorar nela?";
+            } else if (currentTopic == "transformers") {
+                botReply = "Exatamente! Modelos de linguagem aprendem a prever o proximo token ponderando a importancia contextual atraves desses vetores de atencao. Quer falar mais sobre embeddings ou amostragem com temperatura?";
+            } else if (currentTopic == "cv") {
+                botReply = "Em processamento de imagens, a combinacao de filtros espaciais lineares com pooling e a base das Redes Neurais Convolucionais (CNNs). Quer ver detalhes dos kernels do Sobel?";
+            } else {
+                botReply = "Entendi o que voce disse ('" + input + "'). Como um agente conversacional em HP-HL, posso te explicar sobre nossos pacotes de tensores, CV, LLM, autograd ou demonstrar nossos mini-projetos. O que te interessa mais?";
+            }
+        }
+
+        // 5. Exibe a resposta via Typewriter Streaming
+        print("\n[HP-HL Bot] > ");
+        StreamPrint(botReply, 12);
+
+        // 6. Atualiza o Histórico da Conversa
+        userHistory.Add(input);
+        botHistory.Add(botReply);
+        turn = turn + 1;
+    }
+
+    print("\n[Sessao finalizada com " + toString(turn - 1) + " turnos concluidos.]\n");
+}

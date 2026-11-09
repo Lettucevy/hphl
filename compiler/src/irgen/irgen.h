@@ -36,9 +36,18 @@ public:
   void setNullChecks(bool v) { nullChecks_ = v; }
   bool getNullChecks() const { return nullChecks_; }
 
+  // Idioma de runtime / crash reporting
+  void setLanguage(const std::string& lang) {
+    if (lang == "pt" || lang == "ptbr" || lang == "pt_BR") language_ = "pt";
+    else if (lang == "es" || lang == "es_ES") language_ = "es";
+    else language_ = "en";
+  }
+  const std::string& getLanguage() const { return language_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
+  std::string language_ = "pt";
   // Linha do statement HIR em codificação, usada nas mensagens de
   // NullReferenceError. -1 = desconhecida.
   int curLine_ = -1;
@@ -227,6 +236,7 @@ private:
 
   // tipo HP-HL → tipo LLVM IR
   std::string llvmType(const Type& t);
+  std::string llvmFieldType(const Type& t);
   // tipo de retorno (void → "void", etc.)
   std::string llvmReturnType(const Type& t);
 
@@ -274,6 +284,7 @@ private:
     bool isEscaped;
   };
   std::vector<TrackedLocal> trackedLocals_;
+  std::vector<std::string> scratchStack_;
   void trackLocal(const std::string& name, const std::string& slot, const Type& type, StoragePolicy policy);
   void escapeLocal(const std::string& name);
   // Ownership de `list<T>` local: `new list<T>()`/sem init é dono; qualquer
@@ -299,6 +310,16 @@ private:
   // M33/v2 Fase 4: write barrier p/ GC geracional
   void emitWriteBarrier(const std::string& objPtr, const std::string& fieldPtr);
 
+  // Fase 2.3: Frame-Arena no backend LLVM
+  std::string arenaSaveTemp_;
+  bool usesArena_ = false;
+  void ensureArenaFrame();
+
+  // SIMD & Intrinsics
+  std::set<std::string> declaredIntrinsics_;
+  void ensureIntrinsic(const std::string& decl) { declaredIntrinsics_.insert(decl); }
+  std::string broadcastToVector(const std::string& scalarVal, const Type& scalarType, const Type& vecType);
+
   // corpo HIR → IR
   void genFunction(const HirFunction& hf);
   void genBlock(const HirStmt* s);
@@ -318,6 +339,7 @@ private:
   void genHirThrow(const HirThrow* t);
   void genHirTry(const HirTry* t);
   void genHirLock(const HirLock* l);
+  void genHirScratch(const HirScratch* s);
   void genHirSpawnStmt(const HirSpawn* s);
   void genHirParallel(const HirParallel* p);
   void genHirParallelForeach(const HirParallelForeach* pf);
@@ -351,6 +373,12 @@ private:
 
   // expr HIR → IR: valor em nome temporário (%tmpN)
   std::string genHirExpr(const HirExpr* e);
+  // implementação sem a normalização final de UInt (chamada pelo wrapper)
+  std::string genHirExprRaw(const HirExpr* e);
+  // UInt de largura < 64 volta ao intervalo [0, 2^W). O backend LLVM também
+  // representa esses inteiros em i64; sem isto `u32 x = a << 26` mantém os
+  // bits altos e `>>`/comparações divergem do tipo declarado.
+  std::string normalizeUInt(const std::string& v, const Type& t);
   std::string genHirIntLit(const HirIntLit* l);
   std::string genHirFloatLit(const HirFloatLit* l);
   std::string genHirBoolLit(const HirBoolLit* l);
@@ -383,6 +411,7 @@ std::string genHirTupleLit(const HirTupleLit* a);
   std::string genHirCall(const HirCall* c);
   std::string genHirBinary(const HirBinary* b);
   std::string genHirUnary(const HirUnary* u);
+  std::string genHirPtrAsOffset(const HirPtrAsOffset* po);
   // endereço (slot ou i8*) de alvo de ++/-- (Var/Member/Index)
   std::string genHirIncAddr(const HirExpr* t);
   std::string genHirAssign(const HirAssign* a);
@@ -419,6 +448,7 @@ std::string genHirTupleLit(const HirTupleLit* a);
   std::string applyOverflowPolicy(const std::string& val, const Type& t);
   // struct: classe com semântica de valor — cópia nas fronteiras de passagem
   bool isStructType(const Type& t) const;
+  bool isLayoutCType(const Type& t) const;
   // A2 (interface como tipo): Class cujo decl é interface (ponteiro único)
   bool isInterfaceType(const Type& t) const;
   // envolve o valor (ponteiro do bloco) em hphl_struct_copy → bloco independente
@@ -427,6 +457,13 @@ std::string genHirTupleLit(const HirTupleLit* a);
   std::string genStructStackCopy(const Type& t, const std::string& val);
   // expr que já produz bloco fresco (New / chamada de ctor) — não aliam
   bool isFreshAlloc(const HirExpr* e) const;
+
+  // Crash Diagnostics v2.2: tabela estatica de simbolos no backend LLVM
+  struct LlvmFnSymEntry {
+    std::string irName;
+    std::string displayName;
+  };
+  std::vector<LlvmFnSymEntry> llvmFnSymbols_;
 };
 
 } // namespace hphl

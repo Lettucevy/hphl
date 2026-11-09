@@ -123,6 +123,15 @@ POST_RELEASE_ROADMAP.md
 DOCSLOCAIS/
 docs/DOCSLOCAIS/
 
+# Benchmarks
+bench/definitive/csharp/bin/
+bench/definitive/csharp/obj/
+*.class
+
+# Scratch / temporary
+scratch/
+test_vk.hphl
+
 # Distribuição e pacotes gerados
 dist/
 *.png

@@ -1,0 +1,1074 @@
+module main;
+
+// ============================================================================
+// HP-HL AI RACING SWARM - GOOGLE SKIA 2D REAL-TIME ENGINE (60 FPS)
+// Suporte a Múltiplos Mapas (Pista Treinada vs Pista Inédita Zero-Shot)
+// Física Aprimorada com Alto Poder de Curva e Resposta Rápida de Direção
+// ============================================================================
+
+import window;
+import skia;
+import "Track.hphl";
+import "../../packages/tensor/Random.hphl";
+import "../../packages/nn/Activations.hphl";
+import "../../packages/nn/Serialization.hphl";
+import "../../packages/rl/Genetic.hphl";
+
+// Constantes do Enxame
+// 32 bots concorrentes na pista
+// Arquitetura: 7 Entradas -> 8 Ocultos (ReLU) -> 2 Saídas (Tanh)
+// 82 parâmetros genéticos por indivíduo
+float<64>[32] posX;
+float<64>[32] posY;
+float<64>[32] angle;
+float<64>[32] speed;
+bool[32] dead;
+int[32] nextCP;
+float<64>[32] fitness;
+
+float<64>[2624] populationGenes; // 32 * 82 = 2624
+float<64>[82] championGenes;
+float<64> bestFitnessEver;
+int bestCPEver;
+int currentGen;
+int currentStep;
+int maxStepsPerGen;
+
+// Teto absoluto de velocidade da simulação física
+float<64> MAX_SPEED;
+
+// Estado do Modo 2: Time Attack Solo do Campeão
+int soloLap;
+int soloLapStartMs;
+int bestSoloLapMs;
+
+// Estado do Modo 3: Duelo Jogador vs IA
+float<64> playerX;
+float<64> playerY;
+float<64> playerAngle;
+float<64> playerSpeed;
+int playerCP;
+int playerLaps;
+
+// Modo ativo: 1 = Enxame 32 Bots, 2 = Time Attack Solo, 3 = Jogador vs IA
+int activeMode;
+
+// Mensagens dinâmicas de HUD e Persistência .hpnn
+string hudNotification;
+int hudNotificationExpireMs;
+
+int GeneIdx(int bot, int offset) {
+    return bot * 82 + offset;
+}
+
+// Formatação estrita de velocidade com teto garantido de 3.2 u/s
+string FormatSpeed(float<64> sp) {
+    if (sp > MAX_SPEED) sp = MAX_SPEED;
+    if (sp < 0.0) sp = 0.0;
+    int intPart = (int)sp;
+    int decPart = (int)((sp - (float<64>)intPart) * 10.0);
+    if (decPart < 0) decPart = 0;
+    if (decPart > 9) decPart = 9;
+    return toString(intPart) + "." + toString(decPart) + " u/s";
+}
+
+void InitPopulation() {
+    MAX_SPEED = 3.2;
+    bestFitnessEver = 0.0;
+    bestCPEver = 0;
+    currentGen = 1;
+    currentStep = 0;
+    maxStepsPerGen = 400;
+
+    int b = 0;
+    while (b < 32) {
+        int g = 0;
+        while (g < 82) {
+            populationGenes[GeneIdx(b, g)] = RandomNormal(0.0, 0.5);
+            g = g + 1;
+        }
+        b = b + 1;
+    }
+}
+
+void ResetCars() {
+    float<64> startX = GetCPX(0);
+    float<64> startY = GetCPY(0);
+
+    int b = 0;
+    while (b < 32) {
+        posX[b] = startX;
+        posY[b] = startY;
+        angle[b] = 0.0; // Virado para a direita na reta de largada
+        speed[b] = 0.6;
+        dead[b] = false;
+        nextCP[b] = 1;
+        fitness[b] = 0.0;
+        b = b + 1;
+    }
+    currentStep = 0;
+}
+
+void ResetPlayer() {
+    playerX = GetCPX(0);
+    playerY = GetCPY(0) + 3.0; // Lado a lado com o campeão na largada
+    playerAngle = 0.0;
+    playerSpeed = 0.0;
+    playerCP = 1;
+    playerLaps = 0;
+}
+
+void ResetSoloChampion() {
+    posX[0] = GetCPX(0);
+    posY[0] = GetCPY(0);
+    angle[0] = 0.0;
+    speed[0] = 0.6;
+    dead[0] = false;
+    nextCP[0] = 1;
+    soloLap = 1;
+    soloLapStartMs = now_ms();
+    bestSoloLapMs = 0;
+}
+
+// Executa inferência neural direta para o Campeão com alta capacidade de curva
+void ForwardChampion(float<64> px, float<64> py, float<64> th, float<64> sp, int cp) {
+    float<64> r1 = CastRay(px, py, th - 1.047, 30.0);
+    float<64> r2 = CastRay(px, py, th - 0.523, 30.0);
+    float<64> r3 = CastRay(px, py, th,         30.0);
+    float<64> r4 = CastRay(px, py, th + 0.523, 30.0);
+    float<64> r5 = CastRay(px, py, th + 1.047, 30.0);
+    float<64> r6 = sp / MAX_SPEED;
+
+    float<64> targetX = GetCPX(cp);
+    float<64> targetY = GetCPY(cp);
+    float<64> toAngle = atan2(targetY - py, targetX - px);
+    float<64> r7 = sin(toAngle - th);
+
+    float<64>[8] hidden;
+    int h = 0;
+    while (h < 8) {
+        float<64> sum = championGenes[56 + h];
+        sum = sum + r1 * championGenes[0 * 8 + h];
+        sum = sum + r2 * championGenes[1 * 8 + h];
+        sum = sum + r3 * championGenes[2 * 8 + h];
+        sum = sum + r4 * championGenes[3 * 8 + h];
+        sum = sum + r5 * championGenes[4 * 8 + h];
+        sum = sum + r6 * championGenes[5 * 8 + h];
+        sum = sum + r7 * championGenes[6 * 8 + h];
+        hidden[h] = ReLU(sum);
+        h = h + 1;
+    }
+
+    float<64> outAccel = championGenes[80];
+    float<64> outSteer = championGenes[81];
+    int j = 0;
+    while (j < 8) {
+        outAccel = outAccel + hidden[j] * championGenes[64 + j * 2 + 0];
+        outSteer = outSteer + hidden[j] * championGenes[64 + j * 2 + 1];
+        j = j + 1;
+    }
+    float<64> accel = Tanh(outAccel);
+    float<64> steer = Tanh(outSteer);
+
+    sp = sp + accel * 0.14;
+
+    // Frenagem aerodinâmica suave em curvas fechadas para manter o carro no traçado
+    float<64> steerMag = steer;
+    if (steerMag < 0.0) steerMag = -steerMag;
+    sp = sp - steerMag * 0.06 * (sp / MAX_SPEED);
+
+    if (sp < 0.25) sp = 0.25;
+    if (sp > MAX_SPEED) sp = MAX_SPEED;
+
+    // CAPACIDADE DE CURVA CALIBRADA: esterçamento equilibrado e progressivo
+    float<64> steerPower = 0.20;
+    float<64> spRatio = sp / 2.5;
+    if (spRatio < 0.45) spRatio = 0.45;
+    if (spRatio > 1.05) spRatio = 1.05;
+
+    th = th + steer * steerPower * spRatio;
+    px = px + cos(th) * sp;
+    py = py + sin(th) * sp;
+
+    // Colisão elástica suave em modo contínuo
+    if (CheckCollision(px, py, 1.2)) {
+        sp = sp * 0.5;
+        px = px - cos(th) * 1.5;
+        py = py - sin(th) * 1.5;
+        if (sp < 0.25) sp = 0.25;
+    }
+
+    // Verificação de Checkpoint
+    float<64> dX = targetX - px;
+    float<64> dY = targetY - py;
+    if (sqrt(dX * dX + dY * dY) < 8.5) {
+        nextCP[0] = nextCP[0] + 1;
+        if (nextCP[0] % GetTotalCP() == 0) {
+            soloLap = soloLap + 1;
+            int lapDuration = now_ms() - soloLapStartMs;
+            if (bestSoloLapMs <= 0 || lapDuration < bestSoloLapMs) {
+                bestSoloLapMs = lapDuration;
+            }
+            soloLapStartMs = now_ms();
+        }
+    }
+
+    posX[0] = px;
+    posY[0] = py;
+    angle[0] = th;
+    speed[0] = sp;
+}
+
+// Avança um passo da simulação de física e controle neural para todo o enxame
+int StepSimulation() {
+    int aliveCount = 0;
+    int b = 0;
+
+    while (b < 32) {
+        if (!dead[b]) {
+            aliveCount = aliveCount + 1;
+            float<64> px = posX[b];
+            float<64> py = posY[b];
+            float<64> th = angle[b];
+            float<64> sp = speed[b];
+
+            // 1. Leitura dos 7 sensores analíticos
+            float<64> r1 = CastRay(px, py, th - 1.047, 30.0); // -60 graus
+            float<64> r2 = CastRay(px, py, th - 0.523, 30.0); // -30 graus
+            float<64> r3 = CastRay(px, py, th,         30.0); // frente
+            float<64> r4 = CastRay(px, py, th + 0.523, 30.0); // +30 graus
+            float<64> r5 = CastRay(px, py, th + 1.047, 30.0); // +60 graus
+
+            // Sensor 6: velocidade normalizada
+            float<64> r6 = sp / MAX_SPEED;
+
+            // Sensor 7: ângulo relativo até o próximo checkpoint alvo
+            int cp = nextCP[b];
+            float<64> targetX = GetCPX(cp);
+            float<64> targetY = GetCPY(cp);
+            float<64> toAngle = atan2(targetY - py, targetX - px);
+            float<64> r7 = sin(toAngle - th);
+
+            // 2. Inferência Neural (Forward Pass)
+            float<64>[8] hidden;
+            int h = 0;
+            while (h < 8) {
+                float<64> sum = populationGenes[GeneIdx(b, 56 + h)];
+                sum = sum + r1 * populationGenes[GeneIdx(b, 0 * 8 + h)];
+                sum = sum + r2 * populationGenes[GeneIdx(b, 1 * 8 + h)];
+                sum = sum + r3 * populationGenes[GeneIdx(b, 2 * 8 + h)];
+                sum = sum + r4 * populationGenes[GeneIdx(b, 3 * 8 + h)];
+                sum = sum + r5 * populationGenes[GeneIdx(b, 4 * 8 + h)];
+                sum = sum + r6 * populationGenes[GeneIdx(b, 5 * 8 + h)];
+                sum = sum + r7 * populationGenes[GeneIdx(b, 6 * 8 + h)];
+                hidden[h] = ReLU(sum);
+                h = h + 1;
+            }
+
+            float<64> outAccel = populationGenes[GeneIdx(b, 80)];
+            float<64> outSteer = populationGenes[GeneIdx(b, 81)];
+            int j = 0;
+            while (j < 8) {
+                outAccel = outAccel + hidden[j] * populationGenes[GeneIdx(b, 64 + j * 2 + 0)];
+                outSteer = outSteer + hidden[j] * populationGenes[GeneIdx(b, 64 + j * 2 + 1)];
+                j = j + 1;
+            }
+            float<64> accel = Tanh(outAccel);
+            float<64> steer = Tanh(outSteer);
+
+            // 3. Cinemática do Veículo com Alta Capacidade de Curva
+            sp = sp + accel * 0.14;
+
+            float<64> steerMag = steer;
+            if (steerMag < 0.0) steerMag = -steerMag;
+            sp = sp - steerMag * 0.06 * (sp / MAX_SPEED);
+
+            if (sp < 0.25) sp = 0.25;
+            if (sp > MAX_SPEED) sp = MAX_SPEED;
+
+            // Ângulo de esterçamento calibrado e equilibrado
+            float<64> steerPower = 0.20;
+            float<64> spRatio = sp / 2.5;
+            if (spRatio < 0.45) spRatio = 0.45;
+            if (spRatio > 1.05) spRatio = 1.05;
+
+            th = th + steer * steerPower * spRatio;
+            px = px + cos(th) * sp;
+            py = py + sin(th) * sp;
+
+            posX[b] = px;
+            posY[b] = py;
+            angle[b] = th;
+            speed[b] = sp;
+
+            // 4. Detecção de Colisão com Paredes
+            if (CheckCollision(px, py, 1.2)) {
+                dead[b] = true;
+                aliveCount = aliveCount - 1;
+            } else {
+                fitness[b] = fitness[b] + sp * 0.8;
+
+                // 5. Verificação de Checkpoint
+                float<64> dX = targetX - px;
+                float<64> dY = targetY - py;
+                if (sqrt(dX * dX + dY * dY) < 8.5) {
+                    nextCP[b] = nextCP[b] + 1;
+                    fitness[b] = fitness[b] + 1200.0;
+                }
+            }
+        }
+        b = b + 1;
+    }
+
+    currentStep = currentStep + 1;
+    return aliveCount;
+}
+
+// Conclui a geração atual, seleciona os melhores genes e procria a nova linhagem
+void EvolveGeneration() {
+    int bestBot = 0;
+    float<64> maxFit = fitness[0];
+    int bIdx = 1;
+    while (bIdx < 32) {
+        if (fitness[bIdx] > maxFit) {
+            maxFit = fitness[bIdx];
+            bestBot = bIdx;
+        }
+        bIdx = bIdx + 1;
+    }
+
+    int bestCP = nextCP[bestBot];
+    if (maxFit > bestFitnessEver) {
+        bestFitnessEver = maxFit;
+        bestCPEver = bestCP;
+        int g = 0;
+        while (g < 82) {
+            championGenes[g] = populationGenes[GeneIdx(bestBot, g)];
+            g = g + 1;
+        }
+    }
+
+    // Bot 0: Elitismo (campeão preservado)
+    int g = 0;
+    while (g < 82) {
+        populationGenes[GeneIdx(0, g)] = championGenes[g];
+        g = g + 1;
+    }
+
+    // Bots 1 a 31: Mutação gaussiana baseada no Campeão
+    int child = 1;
+    while (child < 32) {
+        int gene = 0;
+        while (gene < 82) {
+            float<64> parentGene = championGenes[gene];
+            populationGenes[GeneIdx(child, gene)] = MutateGene(parentGene, 0.18, 0.25);
+            gene = gene + 1;
+        }
+        child = child + 1;
+    }
+
+    currentGen = currentGen + 1;
+    ResetCars();
+}
+
+// Executa N gerações instantâneas em modo headless (aceleração para pré-treino)
+void FastTrain(int numGens) {
+    int g = 0;
+    while (g < numGens) {
+        int s = 0;
+        int alive = 32;
+        while (s < maxStepsPerGen && alive > 0) {
+            alive = StepSimulation();
+            s = s + 1;
+        }
+        EvolveGeneration();
+        g = g + 1;
+    }
+}
+
+// Transforma coordenadas do mundo [0..100, 0..60] para coordenadas de tela
+double WorldToScreenX(double wx) {
+    return 50.0 + wx * 9.4;
+}
+
+double WorldToScreenY(double wy) {
+    return 145.0 + wy * 9.6;
+}
+
+// Formata milissegundos como "X.Ys"
+string FormatTime(int ms) {
+    if (ms <= 0) return "--.-s";
+    int sec = ms / 1000;
+    int dec = (ms % 1000) / 100;
+    return toString(sec) + "." + toString(dec) + "s";
+}
+
+void Main() {
+    int winW = 1040;
+    int winH = 780;
+
+    print("==============================================================\n");
+    print("   HP-HL AI RACING SWARM - GOOGLE SKIA 2D REAL-TIME ENGINE\n");
+    print("==============================================================\n");
+
+    TrackInit(); // Inicia no Mapa 1 (Autódromo Clássico)
+    InitPopulation();
+    ResetCars();
+    ResetPlayer();
+    ResetSoloChampion();
+
+    activeMode = 1; // 1 = Enxame Real-Time, 2 = Time Attack Solo, 3 = Jogador vs IA
+
+    // Verificação de Persistência (.hpnn): Carrega instantaneamente se existir
+    if (file_exists("champion.hpnn")) {
+        print("[Persistencia] Modelo 'champion.hpnn' localizado no disco!\n");
+        if (LoadModel82("champion.hpnn", championGenes)) {
+            print("[Persistencia] Campeao restaurado com sucesso (< 1ms)!\n");
+            // Distribui genes para Bot 0 e enxame
+            int g = 0;
+            while (g < 82) {
+                populationGenes[GeneIdx(0, g)] = championGenes[g];
+                g = g + 1;
+            }
+            int child = 1;
+            while (child < 32) {
+                int gene = 0;
+                while (gene < 82) {
+                    populationGenes[GeneIdx(child, gene)] = MutateGene(championGenes[gene], 0.18, 0.25);
+                    gene = gene + 1;
+                }
+                child = child + 1;
+            }
+            hudNotification = "MODELO CARREGADO: champion.hpnn";
+            hudNotificationExpireMs = now_ms() + 5000;
+        } else {
+            print("[Persistencia] Falha ao ler arquivo. Executando pre-treino rapido...\n");
+            FastTrain(15);
+            SaveModel82("champion.hpnn", championGenes, 7, 8, 2);
+        }
+    } else {
+        print("[IA] Nenhum modelo 'champion.hpnn' encontrado. Executando pre-treino (15 geracoes)...\n");
+        FastTrain(15);
+        print("[IA] Pre-treino concluido! Salvando campeao inicial em 'champion.hpnn'...\n");
+        SaveModel82("champion.hpnn", championGenes, 7, 8, 2);
+        hudNotification = "NOVO MODELO SALVO: champion.hpnn";
+        hudNotificationExpireMs = now_ms() + 5000;
+    }
+    print("[IA] Melhor Fitness Inicial: "); print((int)bestFitnessEver);
+    print(" | Recorde Checkpoints: "); print(bestCPEver); print("\n");
+
+    print("[Skia] Criando janela de renderizacao acelerada com frame pacing a 60 FPS...\n");
+    Window win = OpenWindow("HP-HL AI Neural Racing Gym - Real-Time 60 FPS Engine", winW, winH);
+    SkiaCanvas canvas = new SkiaCanvas(win.GetNativeHandle(), winW, winH);
+
+    // Paints do Ambiente e Circuito
+    SkiaPaint trackAsphaltPaint = new SkiaPaint();
+    trackAsphaltPaint.SetColor(0xFF161B26);
+
+    SkiaPaint trackIslandPaint = new SkiaPaint();
+    trackIslandPaint.SetColor(0xFF0C1017);
+
+    SkiaPaint outerWallPaint = new SkiaPaint();
+    outerWallPaint.SetColor(0xFF0EA5E9); // Neon Sky Blue
+    outerWallPaint.SetStroke(true, 3.8);
+
+    SkiaPaint innerWallPaint = new SkiaPaint();
+    innerWallPaint.SetColor(0xFFF43F5E); // Neon Rose
+    innerWallPaint.SetStroke(true, 3.8);
+
+    SkiaPaint chicanePaint = new SkiaPaint();
+    chicanePaint.SetColor(0xFFF59E0B); // Amber
+    chicanePaint.SetStroke(true, 4.5);
+
+    SkiaPaint startLinePaint = new SkiaPaint();
+    startLinePaint.SetColor(0xFFE2E8F0);
+    startLinePaint.SetStroke(true, 3.2);
+
+    SkiaPaint cpRingPaint = new SkiaPaint();
+    cpRingPaint.SetColor(0x4038BDF8);
+    cpRingPaint.SetStroke(true, 1.8);
+
+    SkiaPaint cpActivePaint = new SkiaPaint();
+    cpActivePaint.SetColor(0xFF10B981);
+    cpActivePaint.SetStroke(true, 3.0);
+
+    // Paints dos Veículos
+    SkiaPaint botDeadPaint = new SkiaPaint();
+    botDeadPaint.SetColor(0x3064748B);
+
+    SkiaPaint botPaint = new SkiaPaint();
+    botPaint.SetColor(0xFF818CF8); // Enxame ativo (Índigo)
+
+    SkiaPaint botNosePaint = new SkiaPaint();
+    botNosePaint.SetColor(0xFFCBD5E1);
+    botNosePaint.SetStroke(true, 1.8);
+
+    SkiaPaint champAuraPaint = new SkiaPaint();
+    champAuraPaint.SetColor(0x35F59E0B); // Aura dourada
+
+    SkiaPaint champBodyPaint = new SkiaPaint();
+    champBodyPaint.SetColor(0xFFF59E0B); // Dourado radiante
+
+    SkiaPaint champNosePaint = new SkiaPaint();
+    champNosePaint.SetColor(0xFFFFFFFF);
+    champNosePaint.SetStroke(true, 2.5);
+
+    // Paints do Jogador (Modo 3)
+    SkiaPaint playerAuraPaint = new SkiaPaint();
+    playerAuraPaint.SetColor(0x3500E5FF); // Ciano neon brilhante
+
+    SkiaPaint playerBodyPaint = new SkiaPaint();
+    playerBodyPaint.SetColor(0xFF00E5FF);
+
+    SkiaPaint playerNosePaint = new SkiaPaint();
+    playerNosePaint.SetColor(0xFFFFFFFF);
+    playerNosePaint.SetStroke(true, 2.5);
+
+    SkiaPaint playerLightPaint = new SkiaPaint();
+    playerLightPaint.SetColor(0x70E0F2FE);
+    playerLightPaint.SetStroke(true, 1.8);
+
+    // Paints dos Sensores de Visão
+    SkiaPaint sensorClearPaint = new SkiaPaint();
+    sensorClearPaint.SetColor(0x9510B981);
+    sensorClearPaint.SetStroke(true, 1.4);
+
+    SkiaPaint sensorAlertPaint = new SkiaPaint();
+    sensorAlertPaint.SetColor(0xEEF43F5E);
+    sensorAlertPaint.SetStroke(true, 2.2);
+
+    // Paints do HUD
+    SkiaPaint hudCardBgPaint = new SkiaPaint();
+    hudCardBgPaint.SetColor(0xF0121722);
+
+    SkiaPaint hudCardBorderPaint = new SkiaPaint();
+    hudCardBorderPaint.SetColor(0x600EA5E9);
+    hudCardBorderPaint.SetStroke(true, 1.6);
+
+    SkiaPaint hudTitlePaint = new SkiaPaint();
+    hudTitlePaint.SetColor(0xFFFFFFFF);
+
+    SkiaPaint hudSubPaint = new SkiaPaint();
+    hudSubPaint.SetColor(0xFF94A3B8);
+
+    SkiaPaint hudValuePaint = new SkiaPaint();
+    hudValuePaint.SetColor(0xFF38BDF8);
+
+    SkiaPaint hudChampPaint = new SkiaPaint();
+    hudChampPaint.SetColor(0xFFFBBF24);
+
+    SkiaPaint hudPlayerTextPaint = new SkiaPaint();
+    hudPlayerTextPaint.SetColor(0xFF00E5FF);
+
+    SkiaPaint hudNotificationPaint = new SkiaPaint();
+    hudNotificationPaint.SetColor(0xFF34D399); // Verde Neon Esmeralda
+
+    SkiaPaint bottomBarBgPaint = new SkiaPaint();
+    bottomBarBgPaint.SetColor(0xF0121722);
+
+    SkiaPaint bottomBarBorderPaint = new SkiaPaint();
+    bottomBarBorderPaint.SetColor(0x4038BDF8);
+    bottomBarBorderPaint.SetStroke(true, 1.2);
+
+    SkiaPaint bottomTextPaint = new SkiaPaint();
+    bottomTextPaint.SetColor(0xFFCBD5E1);
+
+    print("[Skia] Loop interativo iniciado a 60 FPS com frame-pacing em tempo real!\n");
+    print("[Mapas] M ou TAB: Alternar entre Mapa 1 (Treinado) e Mapa 2 (Pista Inedita Zero-Shot)\n");
+    print("[Modos] 1: Enxame Real-Time | 2: Time Attack Solo | 3: Duelo Jogador vs IA\n");
+    print("[Persistencia] S / F5: Salvar Modelo .hpnn | L / F9: Carregar Modelo .hpnn\n");
+    print("[Acoes] T: Turbo (+10 Gens) | Espaco: Pausar | R: Reiniciar | ESC: Sair\n");
+
+    bool paused = false;
+    bool prevKey1 = false;
+    bool prevKey2 = false;
+    bool prevKey3 = false;
+    bool prevKeyM = false;
+    bool prevKeyT = false;
+    bool prevKeyS = false;
+    bool prevKeyL = false;
+    bool prevKeySpace = false;
+    bool prevKeyR = false;
+    int lastAlive = 32;
+
+    while (!win.ShouldClose()) {
+        int frameStartMs = now_ms();
+        win.PollEvents();
+
+        // Redimensionamento Dinâmico
+        int curW = win.GetWidth();
+        int curH = win.GetHeight();
+        if (curW > 0 && curH > 0 && (curW != canvas.width || curH != canvas.height)) {
+            canvas.Resize(curW, curH);
+            winW = curW;
+            winH = curH;
+        }
+
+        // Tecla ESC (256): Sair
+        if (win.input.IsKeyDown(256)) {
+            break;
+        }
+
+        // Alternância de Mapas: Tecla M (77) ou TAB (258)
+        bool curKeyM = win.input.IsKeyDown(77) || win.input.IsKeyDown(258);
+        if (curKeyM && !prevKeyM) {
+            int nextMap = (GetActiveMap() == 1) ? 2 : 1;
+            TrackLoadMap(nextMap);
+            bestFitnessEver = 0.0;
+            bestCPEver = 0;
+            currentGen = 1;
+            ResetCars();
+            ResetSoloChampion();
+            ResetPlayer();
+            print("\n>>> MAPA ALTERADO: " + GetMapName() + " <<<\n");
+
+            string mapModel = "champion_map" + toString(nextMap) + ".hpnn";
+            if (file_exists(mapModel) && LoadModel82(mapModel, championGenes)) {
+                print("[IA] Pesos especializados carregados do disco: " + mapModel + " (< 1ms)!\n");
+                int g = 0;
+                while (g < 82) {
+                    populationGenes[GeneIdx(0, g)] = championGenes[g];
+                    g = g + 1;
+                }
+                int child = 1;
+                while (child < 32) {
+                    int gene = 0;
+                    while (gene < 82) {
+                        populationGenes[GeneIdx(child, gene)] = MutateGene(championGenes[gene], 0.18, 0.25);
+                        gene = gene + 1;
+                    }
+                    child = child + 1;
+                }
+                hudNotification = "MODELO CARREGADO: " + mapModel;
+                hudNotificationExpireMs = now_ms() + 4000;
+            } else {
+                print("[IA] Treinando o enxame para o novo mapa (+10 geracoes automaticas)...\n");
+                FastTrain(10);
+                SaveModel82(mapModel, championGenes, 7, 8, 2);
+                print("[IA] Adaptacao concluida! Novo Campeao Fitness: "); print((int)bestFitnessEver);
+                print(" | Checkpoints: "); print(bestCPEver); print("\n");
+                hudNotification = "MAPA ADAPTADO E SALVO: " + mapModel;
+                hudNotificationExpireMs = now_ms() + 4000;
+            }
+        }
+        prevKeyM = curKeyM;
+
+        // Persistência: Tecla S (83) ou F5 (294) - Salvar Modelo .hpnn
+        // Nota: tecla 83 só salva se não estiver dirigindo no Modo 3 (onde 'S' é ré/freio)
+        bool curKeyS = (win.input.IsKeyDown(83) && activeMode != 3) || win.input.IsKeyDown(294);
+        if (curKeyS && !prevKeyS) {
+            string mapModel = "champion_map" + toString(GetActiveMap()) + ".hpnn";
+            bool s1 = SaveModel82(mapModel, championGenes, 7, 8, 2);
+            bool s2 = SaveModel82("champion.hpnn", championGenes, 7, 8, 2);
+            if (s1 && s2) {
+                hudNotification = "SALVO COM SUCESSO: " + mapModel;
+                hudNotificationExpireMs = now_ms() + 4000;
+                print("\n>>> [S] MODELO SALVO: " + mapModel + " e champion.hpnn (82 pesos float64) <<<\n");
+            } else {
+                hudNotification = "ERRO AO SALVAR MODELO!";
+                hudNotificationExpireMs = now_ms() + 4000;
+                print("\n>>> [S] ERRO ao salvar arquivo .hpnn <<<\n");
+            }
+        }
+        prevKeyS = curKeyS;
+
+        // Persistência: Tecla L (76) ou F9 (298) - Carregar Modelo .hpnn
+        bool curKeyL = win.input.IsKeyDown(76) || win.input.IsKeyDown(298);
+        if (curKeyL && !prevKeyL) {
+            string mapModel = "champion_map" + toString(GetActiveMap()) + ".hpnn";
+            bool loaded = false;
+            if (file_exists(mapModel)) {
+                loaded = LoadModel82(mapModel, championGenes);
+            }
+            if (!loaded && file_exists("champion.hpnn")) {
+                mapModel = "champion.hpnn";
+                loaded = LoadModel82(mapModel, championGenes);
+            }
+            if (loaded) {
+                int g = 0;
+                while (g < 82) {
+                    populationGenes[GeneIdx(0, g)] = championGenes[g];
+                    g = g + 1;
+                }
+                int child = 1;
+                while (child < 32) {
+                    int gene = 0;
+                    while (gene < 82) {
+                        populationGenes[GeneIdx(child, gene)] = MutateGene(championGenes[gene], 0.18, 0.25);
+                        gene = gene + 1;
+                    }
+                    child = child + 1;
+                }
+                ResetCars();
+                if (activeMode == 2 || activeMode == 3) {
+                    ResetSoloChampion();
+                }
+                hudNotification = "CARREGADO: " + mapModel;
+                hudNotificationExpireMs = now_ms() + 4000;
+                print("\n>>> [L] MODELO CARREGADO COM SUCESSO: " + mapModel + " <<<\n");
+            } else {
+                hudNotification = "ARQUIVO .HPNN NAO ENCONTRADO";
+                hudNotificationExpireMs = now_ms() + 4000;
+                print("\n>>> [L] AVISO: Nenhum arquivo .hpnn encontrado para carregar <<<\n");
+            }
+        }
+        prevKeyL = curKeyL;
+
+        // Alternância de Modos em Tempo Real:
+        // Tecla 1 (49): Modo Enxame 32 Bots
+        bool curKey1 = win.input.IsKeyDown(49);
+        if (curKey1 && !prevKey1) {
+            activeMode = 1;
+            ResetCars();
+            print("\n>>> ATIVADO: Modo 1 - Enxame 32 Bots em Tempo Real <<<\n");
+        }
+        prevKey1 = curKey1;
+
+        // Tecla 2 (50): Modo Time Attack Solo Campeão
+        bool curKey2 = win.input.IsKeyDown(50);
+        if (curKey2 && !prevKey2) {
+            activeMode = 2;
+            ResetSoloChampion();
+            print("\n>>> ATIVADO: Modo 2 - Time Attack Solo do Campeao Neural <<<\n");
+        }
+        prevKey2 = curKey2;
+
+        // Tecla 3 (51): Modo Duelo Jogador vs IA
+        bool curKey3 = win.input.IsKeyDown(51);
+        if (curKey3 && !prevKey3) {
+            activeMode = 3;
+            ResetPlayer();
+            ResetSoloChampion();
+            print("\n>>> ATIVADO: Modo 3 - Duelo em Tempo Real: Voce (Ciano) vs IA (Dourado) <<<\n");
+        }
+        prevKey3 = curKey3;
+
+        // Tecla T (84): Turbo Headless (+10 Gerações)
+        bool curKeyT = win.input.IsKeyDown(84);
+        if (curKeyT && !prevKeyT) {
+            print("\n>>> TURBO: Treinando 10 geracoes em alta velocidade... <<<\n");
+            FastTrain(10);
+            print(">>> Concluido! Geracao atual: "); print(currentGen);
+            print(" | Novo Campeao Fitness: "); print((int)bestFitnessEver); print(" <<<\n");
+            if (activeMode == 2 || activeMode == 3) {
+                ResetSoloChampion();
+            }
+        }
+        prevKeyT = curKeyT;
+
+        // Tecla Espaço (32): Pausar / Continuar
+        bool curKeySpace = win.input.IsKeyDown(32);
+        if (curKeySpace && !prevKeySpace) {
+            paused = !paused;
+        }
+        prevKeySpace = curKeySpace;
+
+        // Tecla R (82): Reiniciar
+        bool curKeyR = win.input.IsKeyDown(82);
+        if (curKeyR && !prevKeyR) {
+            InitPopulation();
+            ResetCars();
+            ResetPlayer();
+            ResetSoloChampion();
+            print("\n>>> Enxame e pesos geneticos reiniciados <<<\n");
+        }
+        prevKeyR = curKeyR;
+
+        // ====================================================================
+        // FÍSICA E ATUALIZAÇÃO CONFORME O MODO ATIVO (EM TEMPO REAL 60 FPS)
+        // ====================================================================
+        if (!paused) {
+            if (activeMode == 1) {
+                // Modo 1: Enxame 32 Bots em Tempo Real
+                lastAlive = StepSimulation();
+                if (lastAlive <= 0 || currentStep >= maxStepsPerGen) {
+                    EvolveGeneration();
+                }
+            } else if (activeMode == 2) {
+                // Modo 2: Corrida Contínua Solo do Campeão
+                ForwardChampion(posX[0], posY[0], angle[0], speed[0], nextCP[0]);
+            } else if (activeMode == 3) {
+                // Modo 3: Duelo Jogador vs IA
+                ForwardChampion(posX[0], posY[0], angle[0], speed[0], nextCP[0]);
+
+                bool upPressed    = win.input.IsKeyDown(265) || win.input.IsKeyDown(87);
+                bool downPressed  = win.input.IsKeyDown(264) || win.input.IsKeyDown(83);
+                bool leftPressed  = win.input.IsKeyDown(263) || win.input.IsKeyDown(65);
+                bool rightPressed = win.input.IsKeyDown(262) || win.input.IsKeyDown(68);
+
+                if (upPressed) {
+                    playerSpeed = playerSpeed + 0.14;
+                    if (playerSpeed > MAX_SPEED) playerSpeed = MAX_SPEED;
+                } else if (downPressed) {
+                    playerSpeed = playerSpeed - 0.22; // Freio firme e responsivo
+                    if (playerSpeed < -0.8) playerSpeed = -0.8;
+                } else {
+                    playerSpeed = playerSpeed * 0.97;
+                }
+
+                // CONTROLE DO JOGADOR COM ESTERÇAMENTO EQUILIBRADO E PROGRESSIVO
+                float<64> pSteerPower = 0.14;
+                float<64> pRatio = playerSpeed / 2.2;
+                if (pRatio < 0.40) pRatio = 0.40;
+                if (pRatio > 1.05) pRatio = 1.05;
+                if (playerSpeed < 0.0) pRatio = -pRatio;
+
+                if (leftPressed) {
+                    playerAngle = playerAngle - pSteerPower * pRatio;
+                }
+                if (rightPressed) {
+                    playerAngle = playerAngle + pSteerPower * pRatio;
+                }
+
+                playerX = playerX + cos(playerAngle) * playerSpeed;
+                playerY = playerY + sin(playerAngle) * playerSpeed;
+
+                if (CheckCollision(playerX, playerY, 1.2)) {
+                    playerSpeed = -playerSpeed * 0.35;
+                    playerX = playerX + cos(playerAngle) * playerSpeed;
+                    playerY = playerY + sin(playerAngle) * playerSpeed;
+                }
+
+                float<64> targetPX = GetCPX(playerCP);
+                float<64> targetPY = GetCPY(playerCP);
+                float<64> dX = targetPX - playerX;
+                float<64> dY = targetPY - playerY;
+                if (sqrt(dX * dX + dY * dY) < 9.0) {
+                    playerCP = playerCP + 1;
+                    if (playerCP % GetTotalCP() == 0) {
+                        playerLaps = playerLaps + 1;
+                    }
+                }
+            }
+        }
+
+        // ====================================================================
+        // RENDERIZAÇÃO VETORIAL 2D COM GOOGLE SKIA
+        // ====================================================================
+
+        // 1. Limpeza do fundo
+        canvas.Clear(0xFF090D14);
+
+        // 2. Traçado do Asfalto do Circuito
+        double trackX = WorldToScreenX(5.0) - 10.0;
+        double trackY = WorldToScreenY(5.0) - 10.0;
+        double trackW = (95.0 - 5.0) * 9.4 + 20.0;
+        double trackH = (55.0 - 5.0) * 9.6 + 20.0;
+        canvas.DrawRoundRect(trackX, trackY, trackW, trackH, 20.0, 20.0, trackAsphaltPaint);
+
+        // Desenha as ilhas internas conforme o mapa ativo
+        if (GetActiveMap() == 1) {
+            // Mapa 1: Ilha única central
+            double islandX = WorldToScreenX(25.0);
+            double islandY = WorldToScreenY(20.0);
+            double islandW = (75.0 - 25.0) * 9.4;
+            double islandH = (40.0 - 20.0) * 9.6;
+            canvas.DrawRoundRect(islandX, islandY, islandW, islandH, 14.0, 14.0, trackIslandPaint);
+        } else {
+            // Mapa 2: Duas ilhas técnicas (Oeste e Leste)
+            double is1X = WorldToScreenX(20.0);
+            double is1Y = WorldToScreenY(20.0);
+            double is1W = (42.0 - 20.0) * 9.4;
+            double is1H = (40.0 - 20.0) * 9.6;
+            canvas.DrawRoundRect(is1X, is1Y, is1W, is1H, 12.0, 12.0, trackIslandPaint);
+
+            double is2X = WorldToScreenX(58.0);
+            double is2Y = WorldToScreenY(20.0);
+            double is2W = (80.0 - 58.0) * 9.4;
+            double is2H = (40.0 - 20.0) * 9.6;
+            canvas.DrawRoundRect(is2X, is2Y, is2W, is2H, 12.0, 12.0, trackIslandPaint);
+        }
+
+        // Linha de Largada
+        double startX = WorldToScreenX(GetCPX(0));
+        double startY1 = WorldToScreenY(5.0);
+        double startY2 = WorldToScreenY(18.0);
+        canvas.DrawLine(startX, startY1, startX, startY2, startLinePaint);
+
+        // Checkpoints
+        int totalCP = GetTotalCP();
+        int cpIdx = 0;
+        while (cpIdx < totalCP) {
+            double cx = WorldToScreenX(GetCPX(cpIdx));
+            double cy = WorldToScreenY(GetCPY(cpIdx));
+
+            if (nextCP[0] % totalCP == cpIdx) {
+                canvas.DrawCircle(cx, cy, 18.0, cpActivePaint);
+                canvas.DrawText("CP " + toString(cpIdx), cx - 14.0, cy - 22.0, 11.0, cpActivePaint);
+            } else {
+                canvas.DrawCircle(cx, cy, 13.0, cpRingPaint);
+                canvas.DrawText(toString(cpIdx), cx - 4.0, cy + 4.0, 11.0, cpRingPaint);
+            }
+            cpIdx = cpIdx + 1;
+        }
+
+        // Paredes e Barreiras da Pista
+        int totalWalls = GetNumWalls();
+        int wIdx = 0;
+        while (wIdx < totalWalls) {
+            double wx1 = WorldToScreenX(GetWallX1(wIdx));
+            double wy1 = WorldToScreenY(GetWallY1(wIdx));
+            double wx2 = WorldToScreenX(GetWallX2(wIdx));
+            double wy2 = WorldToScreenY(GetWallY2(wIdx));
+
+            if (wIdx < 4) {
+                canvas.DrawLine(wx1, wy1, wx2, wy2, outerWallPaint);
+            } else if ((GetActiveMap() == 1 && wIdx < 8) || (GetActiveMap() == 2 && wIdx < 12)) {
+                canvas.DrawLine(wx1, wy1, wx2, wy2, innerWallPaint);
+            } else {
+                canvas.DrawLine(wx1, wy1, wx2, wy2, chicanePaint);
+            }
+            wIdx = wIdx + 1;
+        }
+
+        // 3. Renderização dos Veículos
+        if (activeMode == 1) {
+            int b = 0;
+            while (b < 32) {
+                if (dead[b] && b != 0) {
+                    double sx = WorldToScreenX(posX[b]);
+                    double sy = WorldToScreenY(posY[b]);
+                    canvas.DrawCircle(sx, sy, 4.5, botDeadPaint);
+                }
+                b = b + 1;
+            }
+
+            b = 1;
+            while (b < 32) {
+                if (!dead[b]) {
+                    double sx = WorldToScreenX(posX[b]);
+                    double sy = WorldToScreenY(posY[b]);
+                    double th = angle[b];
+                    canvas.DrawCircle(sx, sy, 6.5, botPaint);
+                    canvas.DrawLine(sx, sy, sx + cos(th) * 11.0, sy + sin(th) * 11.0, botNosePaint);
+                }
+                b = b + 1;
+            }
+        }
+
+        // Desenha o Campeão Neural (Bot 0) com feixes de visão
+        double champSX = WorldToScreenX(posX[0]);
+        double champSY = WorldToScreenY(posY[0]);
+        double champTh = angle[0];
+
+        // Feixes de Sensores Analíticos (Raycasts)
+        if (!dead[0]) {
+            double[5] sensorOffsets;
+            sensorOffsets[0] = -1.047;
+            sensorOffsets[1] = -0.523;
+            sensorOffsets[2] =  0.000;
+            sensorOffsets[3] =  0.523;
+            sensorOffsets[4] =  1.047;
+
+            int sIdx = 0;
+            while (sIdx < 5) {
+                double rayTh = champTh + sensorOffsets[sIdx];
+                float<64> t = CastRay(posX[0], posY[0], rayTh, 30.0);
+                double rayDist = t * 30.0;
+                double rayEndWX = posX[0] + cos(rayTh) * rayDist;
+                double rayEndWY = posY[0] + sin(rayTh) * rayDist;
+                double rayEndSX = WorldToScreenX(rayEndWX);
+                double rayEndSY = WorldToScreenY(rayEndWY);
+
+                if (t < 0.35) {
+                    canvas.DrawLine(champSX, champSY, rayEndSX, rayEndSY, sensorAlertPaint);
+                    canvas.DrawCircle(rayEndSX, rayEndSY, 3.2, sensorAlertPaint);
+                } else {
+                    canvas.DrawLine(champSX, champSY, rayEndSX, rayEndSY, sensorClearPaint);
+                    canvas.DrawCircle(rayEndSX, rayEndSY, 2.0, sensorClearPaint);
+                }
+                sIdx = sIdx + 1;
+            }
+        }
+
+        // Corpo do Campeão
+        canvas.DrawCircle(champSX, champSY, 15.0, champAuraPaint);
+        canvas.DrawCircle(champSX, champSY, 8.5, champBodyPaint);
+        canvas.DrawLine(champSX, champSY, champSX + cos(champTh) * 15.0, champSY + sin(champTh) * 15.0, champNosePaint);
+        if (activeMode == 3) {
+            canvas.DrawText("IA CAMPEAO", champSX - 30.0, champSY - 18.0, 10.5, champBodyPaint);
+        }
+
+        // Desenha o Carro do Jogador (Modo 3)
+        if (activeMode == 3) {
+            double pSX = WorldToScreenX(playerX);
+            double pSY = WorldToScreenY(playerY);
+
+            canvas.DrawLine(pSX, pSY, pSX + cos(playerAngle - 0.22) * 20.0, pSY + sin(playerAngle - 0.22) * 20.0, playerLightPaint);
+            canvas.DrawLine(pSX, pSY, pSX + cos(playerAngle + 0.22) * 20.0, pSY + sin(playerAngle + 0.22) * 20.0, playerLightPaint);
+
+            canvas.DrawCircle(pSX, pSY, 15.0, playerAuraPaint);
+            canvas.DrawCircle(pSX, pSY, 8.5, playerBodyPaint);
+            canvas.DrawLine(pSX, pSY, pSX + cos(playerAngle) * 15.0, pSY + sin(playerAngle) * 15.0, playerNosePaint);
+            canvas.DrawText("VOCE (JOGADOR)", pSX - 38.0, pSY - 18.0, 10.5, playerBodyPaint);
+        }
+
+        // 4. Painel Superior (HUD Glassmorphism com Identificação do Mapa)
+        canvas.DrawRoundRect(35.0, 16.0, 970.0, 102.0, 12.0, 12.0, hudCardBgPaint);
+        canvas.DrawRoundRect(35.0, 16.0, 970.0, 102.0, 12.0, 12.0, hudCardBorderPaint);
+
+        string mapTag = (GetActiveMap() == 1) ? "[MAPA 1: AUTODROMO CLASSICO - TREINADO]" : "[MAPA 2: CIRCUITO TECNICO GP - PISTA INEDITA ZERO-SHOT]";
+        canvas.DrawText(mapTag, 55.0, 38.0, 13.0, (GetActiveMap() == 1) ? hudValuePaint : hudChampPaint);
+
+        if (now_ms() < hudNotificationExpireMs && hudNotification != "") {
+            canvas.DrawText("⚡ " + hudNotification, 580.0, 38.0, 12.0, hudNotificationPaint);
+        }
+
+        if (activeMode == 1) {
+            canvas.DrawText("MODO 1: ENXAME 32 BOTS EM TEMPO REAL (60 FPS)", 55.0, 58.0, 14.5, hudTitlePaint);
+
+            string line1 = "GERACAO: #" + toString(currentGen) +
+                           "   |   VIVOS: " + toString(lastAlive) + "/32" +
+                           "   |   PASSO: " + toString(currentStep) + "/" + toString(maxStepsPerGen) +
+                           "   |   STATUS: " + (paused ? "[PAUSADO]" : "[TEMPO REAL 60 FPS]");
+            canvas.DrawText(line1, 55.0, 82.0, 12.5, hudValuePaint);
+
+            string line2 = "RECORD CP: " + toString(bestCPEver) + "/" + toString(totalCP) +
+                           "   |   MELHOR FITNESS: " + toString((int)bestFitnessEver) +
+                           "   |   VELOCIDADE CAMPEAO: " + FormatSpeed(speed[0]);
+            canvas.DrawText(line2, 55.0, 102.0, 12.5, hudChampPaint);
+        } else if (activeMode == 2) {
+            canvas.DrawText("MODO 2: TIME ATTACK SOLO DO CAMPEAO NEURAL (TEMPO REAL)", 55.0, 58.0, 14.5, hudTitlePaint);
+
+            int currentLapMs = now_ms() - soloLapStartMs;
+            string soloLine = "VOLTA ATUAL: #" + toString(soloLap) +
+                              "   |   TEMPO DA VOLTA: " + FormatTime(currentLapMs) +
+                              "   |   MELHOR VOLTA: " + FormatTime(bestSoloLapMs) +
+                              "   |   CHECKPOINT: " + toString(nextCP[0] % totalCP) + "/" + toString(totalCP);
+            canvas.DrawText(soloLine, 55.0, 82.0, 12.5, hudChampPaint);
+
+            string spText = "VELOCIDADE ATUAL: " + FormatSpeed(speed[0]) + "  |  Teto Maximo: 3.2 u/s";
+            canvas.DrawText(spText, 55.0, 102.0, 12.5, hudValuePaint);
+        } else if (activeMode == 3) {
+            canvas.DrawText("MODO 3: DUELO EM TEMPO REAL — VOCE vs IA NEURAL", 55.0, 58.0, 14.5, hudTitlePaint);
+
+            string pStats = "VOCE (CIANO): Vel=" + FormatSpeed(playerSpeed) + " | CP=" + toString(playerCP % totalCP) + " | Voltas=" + toString(playerLaps);
+            string aiStats = "IA (DOURADO): Vel=" + FormatSpeed(speed[0]) + " | CP=" + toString(nextCP[0] % totalCP) + " | Voltas=" + toString(soloLap);
+
+            canvas.DrawText(pStats, 55.0, 82.0, 12.5, hudPlayerTextPaint);
+            canvas.DrawText(aiStats, 55.0, 102.0, 12.5, hudChampPaint);
+
+            bool playerAhead = (playerCP >= nextCP[0]);
+            string leaderText = playerAhead ? "LIDER: VOCE!" : "LIDER: IA CAMPEAO";
+            canvas.DrawText(leaderText, 700.0, 42.0, 14.0, playerAhead ? hudPlayerTextPaint : hudChampPaint);
+        }
+
+        // 5. Barra Inferior de Atalhos e Interatividade
+        canvas.DrawRoundRect(35.0, 736.0, 970.0, 32.0, 8.0, 8.0, bottomBarBgPaint);
+        canvas.DrawRoundRect(35.0, 736.0, 970.0, 32.0, 8.0, 8.0, bottomBarBorderPaint);
+        canvas.DrawText("[S/F5] Salvar .hpnn  |  [L/F9] Carregar  |  [M] Mapa  |  [1/2/3] Modos  |  [T] Turbo  |  [Espaco] Pausa  |  [R] Reset  |  [ESC] Sair", 45.0, 757.0, 11.2, bottomTextPaint);
+
+        // 6. Apresentação do frame acelerado via Win32 / GLFW
+        canvas.Present();
+
+        // 7. Frame Pacing de Alta Precisão (Trava em 60 FPS exatos em Tempo Real)
+        int elapsedFrameMs = now_ms() - frameStartMs;
+        if (elapsedFrameMs < 16) {
+            sleep_ms(16 - elapsedFrameMs);
+        }
+    }
+
+    canvas.Shutdown();
+    win.Close();
+    print("[Skia] Simulador em tempo real finalizado com sucesso.\n");
+}

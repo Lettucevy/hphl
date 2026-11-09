@@ -119,7 +119,7 @@ class Lexer {
                 text == "list" || text == "map" ||
                 text == "Option" || text == "option" ||
                 text == "Result" || text == "result" ||
-                text == "interface" || text == "when" ||
+                text == "interface" || text == "abstract" || text == "when" ||
                 text == "where" || text == "supports" ||
                 text == "foreach" || text == "in" ||
                 text == "ref" || text == "out" ||

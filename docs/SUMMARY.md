@@ -4,11 +4,12 @@
 
 ## Getting Started
 - [SDK Download & Installation](installation.md)
+- [Package Management & Modules (SDK v1 & v2)](PACKAGES.md)
 - [HP-HL in 30 Minutes](tutorial/30min.md)
 
 ## Core Concepts & Performance
 - [Performance Guide: Structs vs Classes](performance_guide.md)
-- [Memory Model & Immix Garbage Collector](reference/memory.md)
+- [Memory Model & Policies](reference/memory.md)
 - [Concurrency and Multithreading](tutorial/30min.md#lesson-4--concurrency-with-channels-and-spawn-6-min)
 
 ## Game Development & Graphics
@@ -27,3 +28,6 @@
 ## Idioms & Migration
 - [Design Patterns Cookbook](cookbook/index.md)
 - [Migration Guide](migration.md)
+
+## Project Status
+- [Known Issues](known_issues.md)

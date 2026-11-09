@@ -367,6 +367,39 @@ std::string Codegen::buildDbgMeta() {
   return out.str();
 }
 
+std::string Codegen::buildFnSymbolsTable() {
+  std::ostringstream out;
+  out << "\n# ===== Tabela de Simbolos para Crash Diagnostics (custo zero em runtime) =====\n";
+  out << ".section .rdata\n";
+  out << ".align 8\n";
+  out << ".Lfn_sym_lang:\n";
+  out << "  .asciz \"" << language_ << "\"\n";
+  out << ".align 8\n";
+  out << ".Lfn_symbol_count:\n";
+  out << "  .quad " << fnSymbols_.size() << "\n";
+  out << ".align 8\n";
+  out << ".Lfn_symbol_entries:\n";
+  if (fnSymbols_.empty()) {
+    out << "  .quad 0, 0, 0\n";
+    return out.str();
+  }
+  for (size_t i = 0; i < fnSymbols_.size(); i++) {
+    out << "  .quad " << fnSymbols_[i].startLabel << ", "
+        << fnSymbols_[i].endLabel << ", .Lfn_sym_name_" << i << "\n";
+  }
+  for (size_t i = 0; i < fnSymbols_.size(); i++) {
+    std::string safe;
+    for (char c : fnSymbols_[i].displayName) {
+      if (c == '"' || c == '\\') { safe += '\\'; safe += c; }
+      else if ((unsigned char)c < 0x20 || (unsigned char)c >= 0x7f) safe += '?';
+      else safe += c;
+    }
+    out << ".Lfn_sym_name_" << i << ":\n";
+    out << "  .asciz \"" << safe << "\"\n";
+  }
+  return out.str();
+}
+
 std::string Codegen::generate() {
   if (!targetFile_.empty() && !entryOnly_) {
     // Modo de modulo isolado: apenas funcoes e rodata local
@@ -423,6 +456,7 @@ std::string Codegen::generate() {
           << ".Ldbl_max: .quad 0x7FEFFFFFFFFFFFFF\n"
           << ".Ldbl_min: .quad 0xFFEFFFFFFFFFFFFF\n";
     generateFunctions(); // emite apenas funcoes sem arquivo fixo
+    rodata_ << buildFnSymbolsTable();
     std::string out = ".section .text\n" + text_.str();
     if (data_.str().size()) out += "\n.section .data\n" + data_.str();
     if (rodata_.str().size()) out += "\n.section .rdata\n" + rodata_.str();
@@ -486,6 +520,7 @@ std::string Codegen::generate() {
           << "  .quad 0, 0\n";
   else
     data_ << buildDbgMeta();
+  rodata_ << buildFnSymbolsTable();
   // limites de doubles p/ a polÃ­tica de overflow float (relativos a %rip,
   // sempre emitidos â€” 8 bytes por constante)
   data_ << ".globl .Lflt_max\n.globl .Lflt_min\n.globl .Ldbl_max\n.globl .Ldbl_min\n.align 8\n"

@@ -39,6 +39,10 @@ public class EditorTab {
     this.dirty = false;
   }
 
+  public string GetText() {
+    return this.editor.GetText();
+  }
+
   public void Render(double w, double h) {
     this.editor.Render(this.title, w, h);
     if (this.editor.IsModified()) {

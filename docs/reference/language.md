@@ -4,7 +4,7 @@ This document is the canonical reference for the HP-HL programming language. It 
 
 HP-HL is a statically-typed, compiled, garbage-collected systems language with first-class support for concurrency, memory policies, and contracts. Programs compile to native code via the `hphlc` compiler, with x64 as the primary target (LLVM and AArch64/WASM backends available).
 
-> Version: v1.0.0 — Canonical language specification.
+> Version: v1.4.0-dev — Canonical language specification.
 
 ---
 
@@ -130,8 +130,23 @@ HP-HL allows specifying explicit bit widths on primitive types using angle brack
 - **Booleans (`bool<N>`)**:
   - `bool<1>`: 1-bit boolean
   - `bool<8>`: 8-bit byte-sized boolean (default `bool`)
-- **Strings (`string<N>`)**:
+- **Strings (`string`)**:
+  - `string`: Immutable managed UTF-8 string.
   - `string<N>`: string with fixed-length / capacity specification.
+  - **Native Object-Oriented Methods & Properties**:
+    - `s.Length` or `s.Length()`: returns string length (`int`).
+    - `s.Substring(start, len)` or `s.Substring(start)`: extracts substring (`string`).
+    - `s.Contains(sub)`: checks whether `sub` is present (`bool`).
+    - `s.IndexOf(sub)`: first occurrence index or -1 (`int`).
+    - `s.LastIndexOf(sub)`: last occurrence index or -1 (`int`).
+    - `s.StartsWith(prefix)` / `s.EndsWith(suffix)`: prefix/suffix match (`bool`).
+    - `s.Trim()`: returns trimmed copy (`string`).
+    - `s.ToUpper()` / `s.ToLower()`: converts casing (`string`).
+    - `s.Replace(target, replacement)`: replaces occurrences (`string`).
+    - `s.Split(delim)`: splits into dynamic list (`list<string>`).
+    - `s.CharAt(index)`: single-character string at position (`string`).
+    - `s.CharCodeAt(index)`: character code at position (`int`).
+    - `s.PadLeft(width, pad)` / `s.PadRight(width, pad)`: padded string (`string`).
 
 ### Composite types
 
@@ -398,6 +413,21 @@ match (ch) {
     'A' => 1,
     'a'..'z' => 2,
     _ => -1,
+}
+```
+
+Visible `const` names can be used as patterns and are resolved at compile
+time (including `Mod.CONST` and string/char constants). A mutable local with
+the same name shadows the constant and remains a binding:
+
+```hp-hl
+const int READY = 1;
+
+string State(int s) {
+    return match (s) {
+        READY => "ready",   // compares with 1, does not bind
+        _ => "other",
+    };
 }
 ```
 

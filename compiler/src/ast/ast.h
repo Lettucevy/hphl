@@ -32,7 +32,7 @@ enum class Access { Public, Private, Protected, Internal };
 // Declarações de alto nível
 // ---------------------------------------------------------------------------
 enum class DeclKind { Function, Class, Enum, GlobalVar, Module, Import, Using,
-                      Property, Specialize, Reflect };
+                      Property, Specialize, Reflect, StaticAssert };
 
 struct Decl : Node {
   DeclKind kind;
@@ -50,6 +50,7 @@ struct Param {
   bool byRef = false;   // `ref` — leitura + escrita (endereço do caller)
   bool byOut = false;   // `out` — saída obrigatória (endereço do caller)
   bool byIn = false;    // `in` — somente leitura (endereço ou temporário)
+  bool byMove = false;  // `move` — consome a posse do argumento (Linear / Move)
   std::unique_ptr<Expr> defaultVal; // `int y = 0` → parâmetro opcional
   bool isByRef() const { return byRef || byOut || byIn; }
 };
@@ -70,7 +71,11 @@ struct TypeParam {
 
 struct ClassDecl : Decl {
   bool isStruct = false;
+  bool isLayoutC = false; // [layout(C)] — layout de memória C nativo
+  bool isSoa = false;     // [soa] — estrutura Structure-of-Arrays
+  int customAlign = 0;   // alinhamento customizado (ex: [layout(C, align=16)])
   bool isInterface = false;
+  bool isAbstract = false;
   bool isActor = false;   // `actor` (v0.23.0): estado próprio serializado por lock
   bool reflected = false; // v0.46: `reflect Nome;` — metadados habilitados
   Access access = Access::Public;
@@ -108,7 +113,7 @@ struct PropertyDecl : Decl {
 enum class StmtKind {
   Block, If, For, While, DoWhile, Break, Continue, Return,
   ExprStmt, VarDecl, Switch, Foreach, Panic, Assert, Try, Throw,
-  Lock, Spawn, Parallel, Destructure,
+  Lock, Spawn, Parallel, Destructure, Defer, Scratch,
 };
 
 struct Stmt : Node {
@@ -230,6 +235,18 @@ struct ParallelStmt : Stmt {
   ParallelStmt() : Stmt(StmtKind::Parallel) {}
 };
 
+// `defer stmt;` / `defer { ... }` (Fase 4.1): executa LIFO ao sair do bloco ou em return.
+struct DeferStmt : Stmt {
+  std::unique_ptr<Stmt> body;
+  DeferStmt() : Stmt(StmtKind::Defer) {}
+};
+
+// `scratch { ... }` (Fase 6.4): bloco de scratchpad escopado com bump-allocator em O(1).
+struct ScratchBlockStmt : Stmt {
+  std::unique_ptr<BlockStmt> block;
+  ScratchBlockStmt() : Stmt(StmtKind::Scratch) {}
+};
+
 // declaração de variável local como instrução (VarDecl herda de Decl,
 // pois também é usada em globals e campos; este wrapper a coloca em Stmt).
 // M5: múltiplas variáveis na mesma linha (`int a = 1, b, c = 3;`) — um
@@ -283,6 +300,7 @@ enum class ExprKind {
   IntLit, FloatLit, StringLit, CharLit, BoolLit, NullLit,
   Ident, Member, OptMember, Index, OptIndex, ArrayLit, TupleLit, Call, Binary, Unary, Assign, Ternary, Cast, New, This,
   Match, OptCtor, Try, Coalesce, Spawn, Await, Lambda,
+  PtrAsOffset, Comptime,
 };
 
 enum class SymbolKind {
@@ -298,6 +316,7 @@ struct SymbolInfo {
   ClassDecl* ownerClass = nullptr; // campos
   long long constValue = 0;    // enum consts
   bool atomic = false;         // destino com acesso atômico
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   bool isVolatile = false;   // destino com acesso volátil
 };
 
@@ -361,6 +380,8 @@ struct FloatLitExpr : Expr {
 
 struct StringLitExpr : Expr {
   std::string value;
+  bool isCString = false;
+  bool isByteString = false;
   StringLitExpr() : Expr(ExprKind::StringLit) {}
 };
 
@@ -396,6 +417,7 @@ struct MemberExpr : Expr {
   bool isEnumConst = false;
   bool isArrayLength = false;  // arr.Length (tamanho constante em enumValue)
   bool isListLength = false;   // list.Length (tamanho em runtime)
+  bool isStringLength = false; // str.Length (tamanho em runtime)
   bool isMapLength = false;    // map.Length (tamanho em runtime)
   bool isGlobalRef = false;    // Mod.global — variável global de outro módulo
   VarDecl* resolvedGlobal = nullptr; // resolvido (isGlobalRef)
@@ -408,6 +430,7 @@ struct MemberExpr : Expr {
   FunctionDecl* propGet = nullptr; // accessor get (null = somente escrita)
   FunctionDecl* propSet = nullptr; // accessor set (null = somente leitura)
   bool fieldAtomic = false;    // campo atomic (escrita atômica)
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   bool isBaseCall = false;     // M10: `base.Metodo()` — resolve na classe base
   bool isWait = false;          // task.Wait() — espera e devolve the payload
   bool isTaskCancelled = false; // Task.IsCancelled — flag de cancelamento (v0.23)
@@ -418,6 +441,10 @@ struct MemberExpr : Expr {
   bool isOptionHasValue = false;// opt.HasValue / opt.IsSome
   bool isOptionIsNone = false;  // opt.IsNone
   bool isOptionValue = false;   // opt.Value
+  bool isVectorSwizzle = false; // SIMD swizzling: .x, .wzyx, etc.
+  std::vector<int> swizzleIndices; // Pistas selecionadas
+  bool isSpanLength = false;    // span.Length
+  bool isSpanData = false;      // span.Data / span.Address
   MemberExpr() : Expr(ExprKind::Member) {}
 };
 
@@ -434,8 +461,10 @@ struct OptMemberExpr : Expr {
 };
 
 struct IndexExpr : Expr {
-  std::unique_ptr<Expr> object; // array
-  std::unique_ptr<Expr> index;  // inteiro
+  std::unique_ptr<Expr> object; // array, list, span, string, ptr
+  std::unique_ptr<Expr> index;  // inteiro ou início do range
+  bool isRange = false;         // true se for `buffer[start..end]`
+  std::unique_ptr<Expr> rangeEnd; // fim do range (nullptr se omitido)
   IndexExpr() : Expr(ExprKind::Index) {}
 };
 
@@ -445,7 +474,27 @@ struct IndexExpr : Expr {
 struct OptIndexExpr : Expr {
   std::unique_ptr<Expr> object;
   std::unique_ptr<Expr> index;
+  bool isRange = false;
+  std::unique_ptr<Expr> rangeEnd;
   OptIndexExpr() : Expr(ExprKind::OptIndex) {}
+};
+
+// `ptr.as<Tipo>(offset)` — reinterpretação tipada em ponteiro bruto com custo zero (Fase 6.1)
+struct PtrAsOffsetExpr : Expr {
+  std::unique_ptr<Expr> base;
+  std::unique_ptr<Expr> offset;
+  Type targetType;
+  PtrAsOffsetExpr() : Expr(ExprKind::PtrAsOffset) {}
+};
+
+struct ComptimeExpr : Expr {
+  std::unique_ptr<Expr> expr;
+  bool isEvaluated = false;
+  long long intVal = 0;
+  double floatVal = 0.0;
+  bool boolVal = false;
+  std::string strVal;
+  ComptimeExpr() : Expr(ExprKind::Comptime) {}
 };
 
 struct ArrayLitExpr : Expr {
@@ -471,6 +520,7 @@ struct CallExpr : Expr {
   bool isArenaReset = false; // M11.9: arena_reset() — recicla a frame-arena
   int stdBuiltin = -1;       // M12.0: índice no registro declarativo
   std::string stdSymbol;     // M12.0: símbolo runtime resolvido
+  bool isStringMethod = false; // str.Method(...)
   bool isListAdd = false; // list.Add(x) — runtime, não é método de classe
   bool isListPop = false; // list.Pop() — remove e devolve o último
   bool isListNew = false; // B11: list<T>(n) — construtor com capacidade
@@ -498,6 +548,8 @@ struct CallExpr : Expr {
   bool isOptionIsNone = false;   // opt.is_none()
   bool isOptionUnwrap = false;   // opt.unwrap()
   bool isOptionUnwrapOr = false; // opt.unwrap_or(def)
+  bool isSpanSlice = false;     // span.Slice(start, len) / arr.Slice / list.Slice
+  bool isSpanNew = false;       // span<T>(ptr, len) ou Span(ptr, len)
   // primitivas de sincronização (v0.24.0, spec §10): mutex/semaphore/event/barrier
   enum class PrimOp {
     None, MutexLock, MutexUnlock, SemaphoreWait, SemaphoreSignal,
@@ -531,7 +583,7 @@ struct CallExpr : Expr {
 };
 
 enum class BinOp {
-  Add, Sub, Mul, Div, Mod,
+  Add, Sub, Mul, Div, Mod, MatMul,
   Eq, Ne, Lt, Gt, Le, Ge,
   And, Or,
   BitAnd, BitOr, BitXor, Shl, Shr,
@@ -684,7 +736,9 @@ struct VarDecl : Decl {
   bool isConst = false;
   bool isReadonly = false;
   bool isGlobal = false;
+  bool isSoa = false;          // layout SoA (Structure-of-Arrays)
   bool atomic = false;         // acesso atômico (apenas inteiros)
+  MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   bool isVolatile = false;   // acesso volátil (previne otimizações)
   std::unique_ptr<Expr> init;
   long long primitiveInit = -1; // primitivas (v0.24.0): `semaphore s(3)` — -1 = sem arg
@@ -697,6 +751,7 @@ struct FunctionDecl : Decl {
   bool isInline = false;
   bool isConstructor = false;
   bool isMethod = false;
+  bool isAbstract = false;
   bool isTask = false;             // função sintética de `spawn`/`parallel`
   bool isLambda = false;           // v0.95: função sintética de lambda `(p) => ...`
   bool isAsync = false;            // `async T F(...)`: roda numa thread; a
@@ -785,6 +840,13 @@ struct ImportDecl : Decl {
   std::string alias;  // `import X as Y;` — nome local opcional
   bool isPath = false;
   ImportDecl() : Decl(DeclKind::Import) {}
+};
+
+// Zero-Cost Safety: asserção estática avaliada em compile-time
+struct StaticAssertDecl : Decl {
+  std::unique_ptr<Expr> cond;
+  std::string message;
+  StaticAssertDecl() : Decl(DeclKind::StaticAssert) {}
 };
 
 struct Program : Node {

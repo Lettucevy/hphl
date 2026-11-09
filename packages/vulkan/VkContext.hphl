@@ -84,9 +84,11 @@ public class VulkanContext {
       // pede so o minimo, que e o unico conjunto que a libglfw3 vendorizada
       // (build Win32) sempre tem.
       extCount = 2;
-      extCopy = mem_alloc(16);
-      mem_poke_ptr(extCopy, 0, "VK_KHR_surface");
-      mem_poke_ptr(extCopy, 8, "VK_KHR_win32_surface");
+      VkDefaultWin32Extensions defExts;
+      defExts.ext0 = "VK_KHR_surface";
+      defExts.ext1 = "VK_KHR_win32_surface";
+      extCopy = mem_alloc(sizeof(VkDefaultWin32Extensions));
+      mem_copy(extCopy, addr_of(defExts), sizeof(VkDefaultWin32Extensions));
     }
 
     // Khronos validation: habilitada por variavel de ambiente
@@ -102,18 +104,17 @@ public class VulkanContext {
       vk_debug_enable();
       wantLayers = 1;
       layerArray = mem_alloc(8);
-      mem_poke_ptr(layerArray, 0, "VK_LAYER_KHRONOS_validation");
+      ptr layerName = "VK_LAYER_KHRONOS_validation";
+      mem_copy(layerArray, addr_of(layerName), 8);
       // VK_EXT_debug_utils HABILITADA na instancia: sem ela o
       // vkGetInstanceProcAddr devolve NULL para vkCreateDebugUtilsMessengerEXT
       // e o shim C (vkdebug.c) nao registra o callback - as mensagens da
       // layer sao descartadas e o gate de validation vira falso-verde.
       ptr extPlus = mem_alloc((extCount + 1) * 8);
-      int ej = 0;
-      while (ej < extCount) {
-        mem_poke_ptr(extPlus, ej * 8, mem_peek_ptr(extCopy, ej * 8));
-        ej = ej + 1;
-      }
-      mem_poke_ptr(extPlus, extCount * 8, "VK_EXT_debug_utils");
+      mem_copy(extPlus, extCopy, extCount * 8);
+      ptr dbgExt = "VK_EXT_debug_utils";
+      int<64> basePlus = extPlus;
+      mem_copy(basePlus + extCount * 8, addr_of(dbgExt), 8);
       mem_free(extCopy);
       extCopy = extPlus;
       extCount = extCount + 1;
@@ -161,17 +162,16 @@ public class VulkanContext {
     this.physicalDevice = mem_peek_ptr(pDevices, 0);
 
     // 4. Logical Device
-    ptr pPriority = mem_alloc(4);
-    mem_poke_f32(pPriority, 0, 1.0);
-    ptr pQueueCI = VkAllocDevQueueCI(0, pPriority);
+    float priority = 1.0;
+    ptr pQueueCI = VkAllocDevQueueCI(0, addr_of(priority));
 
     int devExtCount = 1 + this.extraDeviceExtCount;
     ptr devExtArray = mem_alloc(devExtCount * 8);
-    mem_poke_ptr(devExtArray, 0, "VK_KHR_swapchain");
-    int dei = 0;
-    while (dei < this.extraDeviceExtCount) {
-      mem_poke_ptr(devExtArray, (dei + 1) * 8, mem_peek_ptr(this.extraDeviceExts, dei * 8));
-      dei = dei + 1;
+    ptr swapExt = "VK_KHR_swapchain";
+    mem_copy(devExtArray, addr_of(swapExt), 8);
+    if (this.extraDeviceExtCount > 0) {
+      int<64> devExtBase = devExtArray;
+      mem_copy(devExtBase + 8, this.extraDeviceExts, this.extraDeviceExtCount * 8);
     }
     ptr pDevCI = VkAllocDevCI(pQueueCI, devExtCount, devExtArray);
 

@@ -1,0 +1,9 @@
+// Teste negativo: tamanho do buffer fixed não pode ser dinâmico ou variável
+int N = 8;
+
+struct BadStruct {
+    fixed int buffer[N]; // erro: deve ser uma constante inteira positiva
+}
+
+void Main() {
+}

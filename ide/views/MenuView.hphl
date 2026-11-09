@@ -63,6 +63,12 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_goto_line"), "Ctrl+G")) {
           vm.OpenGoToLineModal();
         }
+        if (ImGuiMenuItemShortcut("Ir para a Definição", "F12")) {
+          vm.GoToDefinition();
+        }
+        if (ImGuiMenuItemShortcut("Localizar Todas as Referências", "Shift+F12")) {
+          vm.FindAllReferencesUnderCursor();
+        }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_autocomplete"), vm.i18n.T("sc_space"))) {
           vm.TriggerAutoComplete();
         }
@@ -134,11 +140,33 @@ public class MenuView {
         ImGuiEndMenu();
       }
 
+      if (ImGuiBeginMenu("Projeto")) {
+        if (ImGuiMenuItemShortcut("Configurações do Projeto...", "Alt+Enter")) {
+          vm.showProjectSettings = true;
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Executar Scripts Pré-Build")) {
+          vm.ExecutePreBuildNow();
+        }
+        if (ImGuiMenuItem("Sincronizar DLLs dos Pacotes")) {
+          vm.CopyProjectDllsNow();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Recarregar Manifesto (hpproj.json)")) {
+          vm.projectService.LoadProjectFile(vm.project);
+          vm.statusMessage = "Manifesto hpproj.json recarregado com sucesso.";
+        }
+        ImGuiEndMenu();
+      }
+
       if (ImGuiBeginMenu(vm.i18n.T("menu_options"))) {
+        if (ImGuiMenuItemShortcut("Configurações do Projeto...", "Alt+Enter")) {
+          vm.showProjectSettings = true;
+        }
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_prefs"), "Ctrl+,")) {
           vm.showPreferences = true;
         }
-        if (ImGuiMenuItem(vm.i18n.T("act_package_mgr"))) {
+        if (ImGuiMenuItemShortcut("Navegador de Pacotes (Package Browser)", "Ctrl+Shift+B")) {
           vm.showPackageManager = true;
         }
         ImGuiSeparator();

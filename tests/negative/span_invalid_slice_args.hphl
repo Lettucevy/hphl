@@ -1,0 +1,8 @@
+// tests/negative/span_invalid_slice_args.hphl
+// Deve falhar na compilação: argumentos de slice devem ser inteiros
+
+void Main() {
+    int[5] arr;
+    Span<int> sp = arr;
+    Span<int> sub = sp.Slice("invalido", 2);
+}

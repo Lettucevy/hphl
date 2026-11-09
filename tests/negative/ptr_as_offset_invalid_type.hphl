@@ -1,0 +1,11 @@
+// tests/negative/ptr_as_offset_invalid_type.hphl
+// Deve falhar na compilação: tipo alvo de '.as<T>()' deve ser primitivo, vetor SIMD, ponteiro ou struct C
+
+class NotAStruct {
+    int id;
+}
+
+void Main() {
+    ptr p = mem_alloc(64);
+    var x = p.as<NotAStruct>(0);
+}

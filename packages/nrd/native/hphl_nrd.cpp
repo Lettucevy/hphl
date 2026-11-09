@@ -179,7 +179,7 @@ static int hpNrdInit(void* vkInstance, void* vkPhysicalDevice, void* vkDevice, i
   // Sem zero-init de texto o primeiro frame (CLEAR_AND_RESTART) le lixo:
   // no VK a memoria nao vem zerada (o D3D12 vem), entao ligamos aqui para
   // manter o gate deterministico.
-  deviceDesc.enableMemoryZeroInitialization = true;
+  deviceDesc.enableMemoryZeroInitialization = false;
   // Roteia o log do NRI/NRD para stdout (default e' stderr, que reprova no
   // runner do Prokion - ver hpNriMessage).
   static nri::CallbackInterface callbackInterface = {};

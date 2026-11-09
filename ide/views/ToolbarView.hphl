@@ -1,6 +1,7 @@
 module ide.views.ToolbarView;
 
 import imgui;
+import ide.models.ProjectTarget;
 import ide.viewmodels.IdeViewModel;
 
 public class ToolbarView {
@@ -10,36 +11,63 @@ public class ToolbarView {
     // Flags: 2048 (HorizontalScrollbar) | 32 (NoCollapse)
     bool tbOpen = ImGuiBeginFlags("Barra de Ferramentas###HphlToolbarWindow", 2048 | 32);
     if (tbOpen) {
-      // Grupo 1: Execução, Compilação e Depuração (ícones do cache)
-      ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton(vm.iconPlay + " " + vm.i18n.T("tb_run"), 0.0, 26.0)) {
+      // Grupo 1: Execução do Alvo Ativo (Estilo Visual Studio)
+      ImGuiPushTextColor(0.35, 0.95, 0.45, 1.0);
+      string runLabel = vm.iconPlay + " " + vm.i18n.T("tb_run");
+      ProjectTarget activeTgt = vm.project.GetActiveTarget();
+      if (activeTgt != null) {
+        runLabel = vm.iconPlay + " " + activeTgt.name;
+      }
+      if (ImGuiButton(runLabel + "##TbRun", 0.0, 26.0)) {
         vm.RunProject();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip(vm.i18n.T("tip_run"));
+      string tipRun = vm.i18n.T("tip_run") + " [F5]";
+      if (activeTgt != null) {
+        tipRun = "Iniciar Depuração / Executar Alvo: " + activeTgt.name + " (" + activeTgt.entryFile + ") [F5]";
+      }
+      ImGuiSetTooltip(tipRun);
 
+      // Botão de alternar alvo se o projeto tiver múltiplos alvos
+      if (vm.project.targets.Length > 1) {
+        ImGuiSameLine();
+        if (ImGuiSmallButton("▾##TbCycleTgt")) {
+          vm.CycleTarget();
+        }
+        ImGuiSetTooltip("Alternar Alvo Ativo (" + toString(vm.project.targets.Length) + " alvos disponíveis no hpproj.json)");
+      }
+
+      // Grupo 1b: Compilar Alvo Ativo
       ImGuiSameLine();
-      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
+      ImGuiPushTextColor(0.40, 0.85, 1.0, 1.0);
       if (ImGuiButton(vm.iconHammer + " " + vm.i18n.T("tb_compile"), 0.0, 26.0)) {
         vm.BuildProject();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip(vm.i18n.T("tip_compile"));
+      ImGuiSetTooltip(vm.i18n.T("tip_compile") + " [F7]");
 
       ImGuiSameLine();
-      ImGuiPushTextColor(0.95, 0.6, 0.2, 1.0);
+      ImGuiPushTextColor(0.95, 0.65, 0.25, 1.0);
       if (ImGuiButton(vm.iconBug + " " + vm.i18n.T("tb_breakpoint"), 0.0, 26.0)) {
         vm.ToggleActiveBreakpoint();
       }
       ImGuiPopTextColor();
-      ImGuiSetTooltip(vm.i18n.T("tip_breakpoint"));
+      ImGuiSetTooltip(vm.i18n.T("tip_breakpoint") + " [F9]");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Grupo 2: Backend & Desassembly
+      // Grupo 2: Perfil de Compilação (Debug / Release)
       ImGuiSameLine();
-      string bText = vm.iconCpu + " Backend: " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
+      string cfgLabel = "[ " + vm.project.activeConfig + " ▾ ]";
+      if (ImGuiButton(cfgLabel + "##TbCfg", 0.0, 26.0)) {
+        vm.CycleConfig();
+      }
+      ImGuiSetTooltip("Configuração de compilação ativa (" + vm.project.activeConfig + "). Clique para alternar Debug/Release.");
+
+      // Grupo 2b: Backend & Otimização
+      ImGuiSameLine();
+      string bText = vm.iconCpu + " " + (vm.project.backend == "llvm" ? "LLVM" : "x64");
       if (ImGuiButton(bText, 0.0, 26.0)) {
         if (vm.project.backend == "llvm") vm.project.backend = "x64";
         else vm.project.backend = "llvm";
@@ -48,10 +76,24 @@ public class ToolbarView {
       ImGuiSetTooltip(vm.i18n.T("tip_backend"));
 
       ImGuiSameLine();
+      string optLabel = "-O" + toString(vm.project.optimization);
+      if (ImGuiButton(optLabel, 0.0, 26.0)) {
+        if (vm.project.optimization == 0) vm.project.optimization = 2;
+        else if (vm.project.optimization == 2) vm.project.optimization = 3;
+        else vm.project.optimization = 0;
+        vm.statusMessage = "Nível de otimização: -O" + toString(vm.project.optimization);
+      }
+      ImGuiSetTooltip("Nível de otimização do código (-O0, -O2, -O3). Clique para alternar.");
+
+      ImGuiSameLine();
+      ImGuiTextDisabled("|");
+
+      // Grupo 3: Desmontador ASM e LLVM IR
+      ImGuiSameLine();
       if (ImGuiButton("ASM x64", 0.0, 26.0)) {
         vm.ViewDisassembly();
       }
-      ImGuiSetTooltip(vm.i18n.T("tip_asm"));
+      ImGuiSetTooltip(vm.i18n.T("tip_asm") + " [Ctrl+D]");
 
       ImGuiSameLine();
       if (ImGuiButton("LLVM IR", 0.0, 26.0)) {
@@ -62,7 +104,13 @@ public class ToolbarView {
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Grupo 3: Pacotes e Sincronização
+      // Grupo 4: Configurações do Projeto e Pacotes
+      ImGuiSameLine();
+      if (ImGuiButton(vm.iconSettings + " Projeto", 0.0, 26.0)) {
+        vm.showProjectSettings = true;
+      }
+      ImGuiSetTooltip("Configurações do Projeto (Alvos, Pacotes, Pipelines Pré-Build) [Alt+Enter]");
+
       ImGuiSameLine();
       if (ImGuiButton(vm.iconPackage + " " + vm.i18n.T("tb_packages"), 0.0, 26.0)) {
         vm.showPackageManager = true;
@@ -75,6 +123,20 @@ public class ToolbarView {
         vm.statusMessage = vm.i18n.T("st_reload_done");
       }
       ImGuiSetTooltip(vm.i18n.T("tip_reload"));
+
+      // Grupo 5: Verificador de Crash Report (se existir crash.log)
+      if (file_exists("crash.log")) {
+        ImGuiSameLine();
+        ImGuiTextDisabled("|");
+        ImGuiSameLine();
+        ImGuiPushTextColor(1.0, 0.35, 0.35, 1.0);
+        if (ImGuiButton(vm.iconError + " Crash Log", 0.0, 26.0)) {
+          vm.bottomTab = 6;
+          vm.OpenFile("crash.log");
+        }
+        ImGuiPopTextColor();
+        ImGuiSetTooltip("Relatório de falha crash.log detectado! Clique para inspecionar pilha e registradores.");
+      }
     }
     ImGuiEnd();
   }

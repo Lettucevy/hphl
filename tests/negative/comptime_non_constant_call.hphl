@@ -1,0 +1,10 @@
+// tests/negative/comptime_non_constant_call.hphl
+// Deve falhar na compilação: chamada de função runtime não-compiletime em comptime
+
+int RuntimeAdd(int a, int b) {
+    return a + b;
+}
+
+void Main() {
+    int v = comptime RuntimeAdd(10, 20);
+}

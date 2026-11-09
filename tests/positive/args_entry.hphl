@@ -1,0 +1,15 @@
+// args() deve receber o argv real do CRT no entry point.
+// Antes da correcao do prologo x64 (rcx/rdx), args() voltava vazio.
+module main;
+
+void Main() {
+  list<string> argv = args();
+  print("argc=" + toString(argv.Length) + "\n");
+  if (argv.Length < 1) {
+    panic("args() vazio");
+  }
+  if (str_len(argv[0]) == 0) {
+    panic("argv[0] vazio");
+  }
+  print("args_entry PASS\n");
+}

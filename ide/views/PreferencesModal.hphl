@@ -8,7 +8,7 @@ public class PreferencesModal {
   public PreferencesModal() {}
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = "PreferencesModal";
+    string modalId = "Preferências da IDE###PreferencesModal";
 
     if (vm.showPreferences) {
       ImGuiSetBoolSlot(9, true);
@@ -23,7 +23,7 @@ public class PreferencesModal {
       }
 
       ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(vm.i18n.T("pref_title"));
+      ImGuiText(vm.iconSettings + " " + vm.i18n.T("pref_title"));
       ImGuiPopTextColor();
       ImGuiSeparator();
 
@@ -63,8 +63,9 @@ public class PreferencesModal {
 
       ImGuiSeparator();
 
-      // Seção 3: Editor de Código & Fontes
-      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_editor"));
+      // Seção 3: Editor de Código & Visual
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_editor") + " & Visual:");
+
       ImGuiText(vm.i18n.T("pref_tabsize"));
       if (ImGuiRadioButton("2 " + vm.i18n.T("pref_spaces"), vm.preferences.tabSize == 2)) {
         vm.preferences.tabSize = 2;
@@ -102,37 +103,96 @@ public class PreferencesModal {
         vm.SavePreferences();
       }
 
-      ImGuiSeparator();
-
-      // Seção 4: Opções do Compilador e Build
-      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("lbl_compiler_build"));
-      ImGuiText(vm.i18n.T("lbl_default_backend"));
-      if (ImGuiRadioButton("LLVM AOT", vm.project.backend == "llvm")) {
-        vm.project.backend = "llvm";
+      ImGuiSpacing();
+      if (ImGuiRadioButton("Guias de Indentação Verticais##PrefGuides", vm.preferences.indentGuides)) {
+        vm.preferences.indentGuides = !vm.preferences.indentGuides;
+        vm.SavePreferences();
       }
       ImGuiSameLine();
-      if (ImGuiRadioButton(vm.i18n.T("lbl_backend_native"), vm.project.backend == "x64")) {
-        vm.project.backend = "x64";
+      if (ImGuiRadioButton("Destaque de Chaves/Parênteses##PrefBrackets", vm.preferences.bracketHighlight)) {
+        vm.preferences.bracketHighlight = !vm.preferences.bracketHighlight;
+        vm.SavePreferences();
       }
 
-      ImGuiText(vm.i18n.T("lbl_opt_level"));
-      if (ImGuiRadioButton("-O0", vm.project.optimization == 0)) vm.project.optimization = 0;
-      ImGuiSameLine();
-      if (ImGuiRadioButton("-O1", vm.project.optimization == 1)) vm.project.optimization = 1;
-      ImGuiSameLine();
-      if (ImGuiRadioButton("-O2", vm.project.optimization == 2)) vm.project.optimization = 2;
-      ImGuiSameLine();
-      if (ImGuiRadioButton("-O3", vm.project.optimization == 3)) vm.project.optimization = 3;
+      if (ImGuiRadioButton("Formatar Automaticamente ao Salvar (Format on Save)##PrefFmtSave", vm.preferences.formatOnSave)) {
+        vm.preferences.formatOnSave = !vm.preferences.formatOnSave;
+        vm.SavePreferences();
+      }
 
       ImGuiSeparator();
 
-      // Seção 5: Atalhos de Teclado Ativos (Hotkeys)
+      // Seção 4: Inspetor Hover & Diagnósticos em Tempo Real
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Inspetor Hover & Análise Semântica:");
+      ImGuiText("Tempo de Resposta do Hover (Debounce):");
+      if (ImGuiRadioButton("100ms (Ultra Rápido)##Hov100", vm.preferences.hoverDelayMs == 100)) {
+        vm.preferences.hoverDelayMs = 100;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("180ms (Equilibrado)##Hov180", vm.preferences.hoverDelayMs == 180)) {
+        vm.preferences.hoverDelayMs = 180;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("300ms (Suave)##Hov300", vm.preferences.hoverDelayMs == 300)) {
+        vm.preferences.hoverDelayMs = 300;
+        vm.SavePreferences();
+      }
+
+      if (ImGuiRadioButton("Diagnósticos de Erros em Tempo Real no Editor##PrefLiveDiag", vm.preferences.liveDiagnostics)) {
+        vm.preferences.liveDiagnostics = !vm.preferences.liveDiagnostics;
+        vm.SavePreferences();
+      }
+
+      ImGuiSeparator();
+
+      // Seção 5: Terminal Integrado
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Terminal Integrado:");
+      if (ImGuiRadioButton("Limpar Saída Antes de Executar o Projeto (Clear on Run)##PrefTermClear", vm.preferences.terminalClearOnRun)) {
+        vm.preferences.terminalClearOnRun = !vm.preferences.terminalClearOnRun;
+        vm.SavePreferences();
+      }
+
+      ImGuiText("Limite de Linhas no Histórico:");
+      if (ImGuiRadioButton("500 linhas##Hist500", vm.preferences.terminalHistoryLimit == 500)) {
+        vm.preferences.terminalHistoryLimit = 500;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("1000 linhas##Hist1000", vm.preferences.terminalHistoryLimit == 1000)) {
+        vm.preferences.terminalHistoryLimit = 1000;
+        vm.SavePreferences();
+      }
+      ImGuiSameLine();
+      if (ImGuiRadioButton("2000 linhas##Hist2000", vm.preferences.terminalHistoryLimit == 2000)) {
+        vm.preferences.terminalHistoryLimit = 2000;
+        vm.SavePreferences();
+      }
+
+      ImGuiSeparator();
+
+      // Seção 6: Configurações do Projeto
+      ImGuiSeparator();
+      ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● Configuração do Projeto Ativo:");
+      if (str_len(vm.project.rootPath) > 0) {
+        ImGuiText("Projeto: " + vm.project.name + " (" + vm.project.rootPath + ")");
+        if (ImGuiButton(vm.iconSettings + "  Abrir Configurações do Projeto (Alt+Enter)...", 380.0, 26.0)) {
+          vm.showProjectSettings = true;
+          closePref = true;
+        }
+      } else {
+        ImGuiTextDisabled("Nenhum projeto ativo carregado no momento.");
+      }
+
+      ImGuiSeparator();
+
+      // Seção 7: Atalhos de Teclado Ativos (Hotkeys)
       ImGuiTextColored(0.95, 0.8, 0.3, 1.0, "● " + vm.i18n.T("pref_hotkeys"));
-      ImGuiTextDisabled(vm.i18n.T("hk_row1"));
-      ImGuiTextDisabled(vm.i18n.T("hk_row2"));
-      ImGuiTextDisabled(vm.i18n.T("hk_row3"));
-      ImGuiTextDisabled(vm.i18n.T("hk_row4"));
-      ImGuiTextDisabled(vm.i18n.T("hk_row5"));
+      ImGuiTextDisabled("F5: Compilar e Executar Alvo Ativo  |  F7: Compilar Alvo  |  F9: Breakpoint");
+      ImGuiTextDisabled("F12: Ir para Definição  |  Shift+F12: Localizar Todas as Referências");
+      ImGuiTextDisabled("Alt+Enter: Configurações do Projeto (hpproj.json)");
+      ImGuiTextDisabled("Ctrl+Shift+P: Paleta de Comandos  |  Ctrl+F: Localizar  |  Ctrl+H: Substituir");
+      ImGuiTextDisabled("Ctrl+Plus / Ctrl+Minus: Zoom do Editor (Persistente)");
 
       ImGuiSeparator();
       if (ImGuiButton(vm.i18n.T("btn_save_prefs"), 160.0, 28.0)) {

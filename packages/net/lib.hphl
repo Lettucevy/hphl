@@ -3,6 +3,8 @@ module net;
 
 import net.Addr;
 import net.Socket;
+import net.Tcp;
+import net.Route;
 
 // Helper de teste: manda `bytes` bytes (com NUL no meio) por loopback e
 // confere que chegou igual. Devolve os bytes conferidos, ou -1 se falhou.

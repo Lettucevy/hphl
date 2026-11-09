@@ -1,0 +1,108 @@
+// abstract_class.hphl - classes abstratas, metodos abstract, heranca multi-nivel e interfaces
+interface IDescribable {
+  string Describe();
+}
+
+public abstract class Shape : IDescribable {
+  int scale;
+
+  Shape(int s) {
+    this.scale = s;
+  }
+
+  public abstract int Area();
+  public abstract string Kind();
+
+  public int ScaledArea() {
+    return this.Area() * this.scale;
+  }
+}
+
+public abstract class Polygon : Shape {
+  int sides;
+
+  Polygon(int s, int n) {
+    this.scale = s;
+    this.sides = n;
+  }
+
+  public int Sides() {
+    return this.sides;
+  }
+
+  public string Describe() {
+    return this.Kind() + ":" + toString(this.Sides());
+  }
+}
+
+public class Rect : Polygon {
+  int w;
+  int h;
+
+  Rect(int w, int h, int s) {
+    this.w = w;
+    this.h = h;
+    this.scale = s;
+    this.sides = 4;
+  }
+
+  public override int Area() {
+    return this.w * this.h;
+  }
+
+  public override string Kind() {
+    return "Rect";
+  }
+
+  public override int ScaledArea() {
+    return base.ScaledArea() + 1;
+  }
+}
+
+public class Circle : Shape {
+  int r;
+
+  Circle(int r, int s) {
+    this.r = r;
+    this.scale = s;
+  }
+
+  public override int Area() {
+    return 3 * this.r * this.r;
+  }
+
+  public override string Kind() {
+    return "Circle";
+  }
+
+  public string Describe() {
+    return this.Kind() + ":r=" + toString(this.r);
+  }
+}
+
+int EvalShape(Shape s) {
+  return s.ScaledArea();
+}
+
+void Main() {
+  Shape uninit;
+  uninit = new Rect(4, 5, 2);
+  assert(uninit.Area() == 20);
+  assert(EvalShape(uninit) == 41);
+
+  Polygon p = new Rect(3, 6, 3);
+  assert(p.Sides() == 4);
+  assert(p.Describe() == "Rect:4");
+
+  IDescribable d1 = p;
+  assert(d1.Describe() == "Rect:4");
+
+  Shape c = new Circle(2, 5);
+  assert(c.Area() == 12);
+  assert(EvalShape(c) == 60);
+
+  IDescribable d2 = new Circle(3, 1);
+  assert(d2.Describe() == "Circle:r=3");
+
+  println("abstract_class OK");
+}

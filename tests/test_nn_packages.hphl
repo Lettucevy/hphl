@@ -1,0 +1,33 @@
+// test_nn_packages.hphl - Teste de integração dos pacotes tensor e nn
+
+import "../packages/tensor/Random.hphl";
+import "../packages/nn/Activations.hphl";
+
+void Main() {
+    print("=== Teste de Integracao dos Pacotes tensor e nn ===\n");
+
+    // 1. Teste de Ativações
+    print("Testando Ativacoes:\n");
+    print("  ReLU(-2.5) = "); print(ReLU(-2.5)); print(" (esperado: 0.0)\n");
+    print("  ReLU(3.8)  = "); print(ReLU(3.8));  print(" (esperado: 3.8)\n");
+    print("  Tanh(0.0)  = "); print(Tanh(0.0));  print(" (esperado: 0.0)\n");
+    print("  Tanh(1.0)  = "); print(Tanh(1.0));  print(" (esperado: ~0.761594)\n");
+    print("  Sigmoid(0) = "); print(Sigmoid(0.0)); print(" (esperado: 0.5)\n");
+
+    // 2. Teste de Distribuições Aleatórias
+    print("\nTestando Distribuicoes Aleatorias:\n");
+    double u = RandomUniform(-1.0, 1.0);
+    print("  RandomUniform(-1.0, 1.0) = "); print(u); print("\n");
+
+    double g = RandomNormal(0.0, 1.0);
+    print("  RandomNormal(0.0, 1.0)   = "); print(g); print("\n");
+
+    double wHe = RandomHe(16);
+    print("  RandomHe(fanIn=16)       = "); print(wHe); print("\n");
+
+    if (ReLU(-2.5) == 0.0 && ReLU(3.8) == 3.8 && Tanh(0.0) == 0.0 && Sigmoid(0.0) == 0.5) {
+        print("\n>>> SUCESSO: Pacotes tensor e nn integrados com sucesso! <<<\n");
+    } else {
+        print("\n>>> FALHA: Divergência nas ativações! <<<\n");
+    }
+}

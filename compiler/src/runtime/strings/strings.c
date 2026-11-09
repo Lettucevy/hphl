@@ -1,3 +1,8 @@
+static inline int hphl_is_sso(const char* s) {
+    (void)s;
+    return 0;
+}
+
 void* hphl_split(const char* s, const char* sep) {
     void* list = hphl_list_new();
     if (!s) return list;
@@ -190,31 +195,41 @@ double hphl_sqrt(double v) { return sqrt(v); }
  * resultado em memÃ³ria alocada (o compilador faz free via hphl_str_free
  * quando a string Ã© temporÃ¡ria â€” print de concat/toString) */
 char* hphl_str_from_int(long long v) {
-  char* s = (char*)hphl_str_alloc(24);
+  char buf[32];
+  int len = snprintf(buf, sizeof(buf), "%lld", v);
+  if (len < 0) len = 0;
+  char* s = (char*)hphl_str_alloc((size_t)len + 1);
   if (!s) return NULL;
-  snprintf(s, 24, "%lld", v);
+  memcpy(s, buf, (size_t)len + 1);
   return s;
 }
 
 char* hphl_str_from_uint(unsigned long long v) {
-  char* s = (char*)hphl_str_alloc(24);
+  char buf[32];
+  int len = snprintf(buf, sizeof(buf), "%llu", v);
+  if (len < 0) len = 0;
+  char* s = (char*)hphl_str_alloc((size_t)len + 1);
   if (!s) return NULL;
-  snprintf(s, 24, "%llu", v);
+  memcpy(s, buf, (size_t)len + 1);
   return s;
 }
 
 char* hphl_str_from_float(double v) {
-  char* s = (char*)hphl_str_alloc(32);
+  char buf[48];
+  int len = snprintf(buf, sizeof(buf), "%g", v);
+  if (len < 0) len = 0;
+  char* s = (char*)hphl_str_alloc((size_t)len + 1);
   if (!s) return NULL;
-  snprintf(s, 32, "%g", v);
+  memcpy(s, buf, (size_t)len + 1);
   return s;
 }
 
 char* hphl_str_from_bool(int b) {
   const char* t = b ? "true" : "false";
-  char* s = (char*)hphl_str_alloc(6);
+  size_t len = b ? 4 : 5;
+  char* s = (char*)hphl_str_alloc(len + 1);
   if (!s) return NULL;
-  strcpy(s, t);
+  memcpy(s, t, len + 1);
   return s;
 }
 
@@ -226,23 +241,28 @@ char* hphl_str_from_char(int c) {
   return s;
 }
 
+extern int hphl_is_scratch_ptr(void* p);
+
 void hphl_str_free(char* s) {
   if (!s) return;
+  if (hphl_is_scratch_ptr(s)) return; /* Scratch: liberado em bloco via reset */
   if (hphl_gc_is_managed(s)) hphl_gc_free_managed(s);
   else free(s);
 }
-/* concatenaÃ§Ã£o de strings (resultado em memÃ³ria alocada, liberada via free) */
+/* concatenação de strings (resultado em memória alocada, gerenciada pelo GC) */
 char* hphl_str_concat(const char* a, const char* b) {
   if (!a) a = "";
   if (!b) b = "";
   size_t na = strlen(a), nb = strlen(b);
-  char* out = (char*)hphl_str_alloc(na + nb + 1);
+  size_t total = na + nb;
+  char* out = (char*)hphl_str_alloc(total + 1);
   if (!out) {
-    fprintf(stderr, "hphl: out of memory em concatenaÃ§Ã£o de strings\n");
+    fprintf(stderr, "hphl: out of memory em concatenação de strings\n");
     exit(1);
   }
   memcpy(out, a, na);
-  memcpy(out + na, b, nb + 1);
+  memcpy(out + na, b, nb);
+  out[total] = 0;
   return out;
 }
 /* M_RV1 G10: padLeft/padRight - preenche com fill ate n (UTF-8 conta bytes por enquanto) */

@@ -1,0 +1,57 @@
+module tensor.Ops;
+
+// ============================================================================
+// HP-HL Tensor Operations Subsystem (AVX2 Vectorized Kernels)
+// ============================================================================
+
+public void TensorAdd(ptr a, ptr b, ptr dst, int count) {
+    tensor_add(a, b, dst, count);
+}
+
+public void TensorSub(ptr a, ptr b, ptr dst, int count) {
+    tensor_sub(a, b, dst, count);
+}
+
+public void TensorMul(ptr a, ptr b, ptr dst, int count) {
+    tensor_mul(a, b, dst, count);
+}
+
+public void TensorScale(ptr a, double scalar, ptr dst, int count) {
+    tensor_scale(a, scalar, dst, count);
+}
+
+public void TensorAddBias(ptr a, ptr bias, ptr dst, int rows, int cols) {
+    tensor_add_bias(a, bias, dst, rows, cols);
+}
+
+public void TensorTranspose(ptr src, ptr dst, int rows, int cols) {
+    tensor_transpose(src, dst, rows, cols);
+}
+
+public void TensorSoftmax(ptr src, ptr dst, int rows, int cols) {
+    tensor_softmax(src, dst, rows, cols);
+}
+
+public void TensorRMSNorm(ptr src, ptr weight, ptr dst, int rows, int cols, double eps) {
+    tensor_rmsnorm(src, weight, dst, rows, cols, eps);
+}
+
+public void TensorLayerNorm(ptr src, ptr gamma, ptr beta, ptr dst, int rows, int cols, double eps) {
+    tensor_layernorm(src, gamma, beta, dst, rows, cols, eps);
+}
+
+public void TensorGELU(ptr src, ptr dst, int count) {
+    tensor_gelu(src, dst, count);
+}
+
+public void TensorConv2D(ptr input, ptr kernel, ptr dst, int inH, int inW, int kH, int kW) {
+    tensor_conv2d(input, kernel, dst, inH, inW, kH, kW);
+}
+
+public void TensorMaxPool2D(ptr input, ptr dst, int inH, int inW, int poolSize) {
+    tensor_maxpool2d(input, dst, inH, inW, poolSize);
+}
+
+public int CPUCount() {
+    return cpu_count();
+}

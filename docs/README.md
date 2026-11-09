@@ -19,6 +19,18 @@ This directory contains the canonical documentation for the HP-HL programming la
 | **Standard Library** | [stdlib/index.md](stdlib/index.md) | Modules for I/O, string manipulation, math, and system primitives. |
 | **Cookbook** | [cookbook/index.md](cookbook/index.md) | Common programming idioms, recipes, and architectural patterns. |
 
+## Project Structure: Samples vs Examples
+
+The codebase maintains a clear separation between raw code and complete applications:
+
+- **`samples/` (Mini-Projects & Showcases):**
+  - `samples/ai_race/`: 2D Neuroevolution Racing Simulator at 60 FPS in Google Skia with `.hpnn` neural model persistence.
+  - `samples/llm_chat/`: Multi-turn Conversational AI Chatbot with dialogue context memory, causal self-attention, and typewriter streaming.
+  - `samples/cv_detector/`: Computer Vision Feature Extractor processing real images (BMP/PPM/PNG), 2D spatial convolution, Gaussian blur, Sobel edge detection, and Max Pooling.
+  - `samples/llm_generator/`: Auto-regressive Mini-Transformer Text Generator with causal Self-Attention, RMSNorm, and temperature sampling.
+- **`examples/` (Raw Code & Reference Implementations):**
+  - Syntactical snippets and isolated demonstrations for memory policies (`arena`, `pool`, `shared`), concurrency (`parallel`, `channel`), stdlib, and core language features.
+
 ## Building and Testing
 
 For developers building the compiler or contributing to the toolchain:

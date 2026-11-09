@@ -1,4 +1,4 @@
-﻿// Socket.hphl - socket UDP com API tipada.
+// Socket.hphl - socket UDP com API tipada.
 //
 // Binário é o primitivo: tudo trafega como (ptr, len). Texto é só um
 // wrapper em cima, para o handshake; NÃO serve para payload.
@@ -20,6 +20,9 @@ extern int<64> hphl_close_socket(int<64> s);
 extern int<64> hphl_udp_set_nonblock(int<64> s);
 extern int<64> hphl_udp_send_bytes(int<64> s, string ip, int<64> port, ptr data, int<64> len);
 extern int<64> hphl_udp_recv_bytes(int<64> s, ptr buf, int<64> maxlen, ptr fromIp, int<64> cap, ptr fromPort);
+extern int<64> hphl_socket_local_addr(int<64> s, ptr outIp, int<64> cap, ptr outPort);
+extern task<int> hphl_net_udp_recv_async(int<64> s, ptr buf, int<64> maxlen, ptr fromIp, int<64> cap, ptr fromPort);
+extern task<int> hphl_net_udp_send_async(int<64> s, string ip, int<64> port, ptr data, int<64> len);
 
 public const int SOCK_TOOBIG = -2;
 
@@ -29,10 +32,12 @@ public const int RECV_TOOBIG = SOCK_TOOBIG;
 public class Socket {
   public int<64> fd;
   public int<64> boundPort;
+  public string localIp;
 
   public Socket() {
     this.fd = -1;
     this.boundPort = 0;
+    this.localIp = "";
   }
 
   // Socket UDP sem bind (cliente). Devolve true se abriu.
@@ -47,9 +52,9 @@ public class Socket {
     return true;
   }
 
-  // Abre e faz bind. port 0 = efêmera (boundPort volta 0; o runtime
-  // ainda não expõe getsockname, então use porta fixa quando precisar
-  // que o outro lado descubra a porta).
+  // Abre e faz bind. port 0 = efêmera; boundPort recebe a porta real via
+  // getsockname. localIp recebe o IP local do socket (0.0.0.0 quando o
+  // bind foi em INADDR_ANY; use hphl_local_ipv4 para o IP da LAN).
   public bool Listen(int<64> port) {
     if (!this.Open()) {
       return false;
@@ -59,7 +64,17 @@ public class Socket {
       this.fd = -1;
       return false;
     }
-    this.boundPort = port;
+    ptr ipBuf = mem_alloc(64);
+    ptr portBuf = mem_alloc(8);
+    mem_poke_u32(portBuf, 0, 0);
+    if (hphl_socket_local_addr(this.fd, ipBuf, 64, portBuf) == 0) {
+      this.localIp = mem_peek_str(ipBuf, 0);
+      this.boundPort = mem_peek_u32(portBuf, 0);
+    } else {
+      this.boundPort = port;
+    }
+    mem_free(ipBuf);
+    mem_free(portBuf);
     return true;
   }
 
@@ -131,5 +146,34 @@ public class Socket {
     }
     mem_free(buf);
     return msg;
+  }
+
+  // ---- E/S Orientada a Eventos UDP ----
+
+  public task<int> SendToAsync(ptr data, int<64> len, Addr addr) {
+    if (this.fd < 0 || addr == null || !addr.valid) {
+      return null;
+    }
+    return hphl_net_udp_send_async(this.fd, addr.ip, addr.port, data, len);
+  }
+
+  public async int RecvFromAsync(ptr buf, int<64> maxlen, Addr from) {
+    if (this.fd < 0 || buf == null || maxlen <= 0) {
+      return -1;
+    }
+    ptr ipBuf = mem_alloc(64);
+    ptr portBuf = mem_alloc(8);
+    mem_poke_u32(portBuf, 0, 0);
+    int n = await hphl_net_udp_recv_async(this.fd, buf, maxlen, ipBuf, 64, portBuf);
+    if (n > 0 || n == SOCK_TOOBIG) {
+      if (from != null) {
+        str_assign(addr_of(from.ip), ipBuf);
+        from.port = mem_peek_u32(portBuf, 0);
+        from.valid = true;
+      }
+    }
+    mem_free(ipBuf);
+    mem_free(portBuf);
+    return n;
   }
 }

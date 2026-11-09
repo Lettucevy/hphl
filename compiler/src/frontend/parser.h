@@ -59,8 +59,11 @@ private:
     bool isNoReturn = false;
     bool isPacked = false;
     bool isNoGc = false;
+    bool isLayoutC = false;
+    bool isSoa = false;
+    int customAlign = 0;
     bool hasAny() const {
-      return isDeprecated || suppressDeprecation || isInline || isNoReturn || isPacked || isNoGc;
+      return isDeprecated || suppressDeprecation || isInline || isNoReturn || isPacked || isNoGc || isLayoutC || isSoa;
     }
   };
   ParsedAttributes parseAttributes();
@@ -70,6 +73,8 @@ private:
   std::unique_ptr<ModuleDecl> parseModule();
   std::unique_ptr<ImportDecl> parseImport();
   std::unique_ptr<UsingDecl> parseUsingDecl();
+  std::unique_ptr<UsingDecl> parseTypeDecl();
+  std::unique_ptr<StaticAssertDecl> parseStaticAssertDecl();
   std::unique_ptr<Decl> parseClassDecl(bool isStruct, bool isInterface,
                                        const Token& nameTok);
   std::unique_ptr<Decl> parseEnumDecl(const Token& nameTok);
@@ -111,6 +116,7 @@ private:
   std::unique_ptr<Stmt> parseLock();
   std::unique_ptr<Stmt> parseSpawn();
   std::unique_ptr<Stmt> parseParallel();
+  std::unique_ptr<Stmt> parseScratch();
   std::unique_ptr<Stmt> parseReturn();
 
   // expressões (precedência crescente)

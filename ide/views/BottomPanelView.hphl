@@ -52,6 +52,25 @@ public class BottomPanelView {
           Hphl_igEndTabItem();
         }
 
+        if (file_exists("crash.log")) {
+          string crashTitle = vm.iconError + " Crash Log###BottomTabCrash";
+          if (Hphl_igBeginTabItem(crashTitle, null, 0)) {
+            vm.bottomTab = 6;
+            Hphl_igEndTabItem();
+          }
+        }
+
+        string refTitle = vm.iconSearch + " Referências (" + toString(vm.referenceLines.Length) + ")###BottomTabRef";
+        int refFlags = 0;
+        if (vm.bottomTabFocusNeeded && vm.bottomTab == 7) {
+          refFlags = 2;
+        }
+        if (Hphl_igBeginTabItem(refTitle, null, refFlags)) {
+          vm.bottomTab = 7;
+          vm.bottomTabFocusNeeded = false;
+          Hphl_igEndTabItem();
+        }
+
         Hphl_igEndTabBar();
       }
 
@@ -429,6 +448,96 @@ public class BottomPanelView {
           }
         }
         ImGuiEndChild();
+      } else if (vm.bottomTab == 6) {
+        // Tab 6: Visualizador de Relatório de Falha (crash.log)
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " Relatório de Crash HP-HL v1.4.0-dev (crash.log)");
+        ImGuiSameLine();
+        if (ImGuiButton("Abrir no Editor", 140.0, 24.0)) {
+          vm.OpenFile("crash.log");
+        }
+        ImGuiSameLine();
+        if (ImGuiSmallButton("Limpar Relatório")) {
+          if (file_exists("crash.log")) remove_file("crash.log");
+          if (file_exists("crash.dmp")) remove_file("crash.dmp");
+          vm.bottomTab = 0;
+          vm.statusMessage = "Relatório de crash removido.";
+        }
+        ImGuiSeparator();
+
+        bool crashChild = ImGuiBeginChild("CrashLogScrollArea", 0.0, 0.0, false);
+        if (crashChild) {
+          if (!file_exists("crash.log")) {
+            ImGuiSpacing();
+            ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "Nenhum arquivo crash.log ativo no momento.");
+          } else {
+            list<string> cLines = read_lines("crash.log");
+            for (int ci = 0; ci < cLines.Length; ci++) {
+              string cl = cLines[ci];
+              bool hasSrc = (index_of(cl, ".hphl:") >= 0);
+              if (hasSrc) {
+                if (ImGuiSmallButton(">> Ir##crash_src_" + toString(ci))) {
+                  vm.NavigateToLine(cl);
+                }
+                ImGuiSameLine();
+              }
+
+              if (starts_with(cl, "FATAL CRASH") || starts_with(cl, "Exception") || index_of(cl, "0xC0000005") >= 0 || starts_with(cl, "PANIC:")) {
+                ImGuiTextColored(1.0, 0.35, 0.35, 1.0, cl);
+              } else if (starts_with(cl, "Stack Trace:") || starts_with(cl, "Register State:") || starts_with(cl, "In-flight Tasks:")) {
+                ImGuiTextColored(0.95, 0.85, 0.30, 1.0, cl);
+              } else if (starts_with(cl, "  Frame #") || starts_with(cl, "  Task #")) {
+                ImGuiTextColored(0.40, 0.80, 1.0, 1.0, cl);
+              } else if (starts_with(cl, "  RAX=") || starts_with(cl, "  RSI=") || starts_with(cl, "  RIP=")) {
+                ImGuiTextColored(0.75, 0.90, 0.75, 1.0, cl);
+              } else {
+                ImGuiText(cl);
+              }
+            }
+          }
+        }
+        ImGuiEndChild();
+      } else if (vm.bottomTab == 7) {
+        // Tab 7: Localizar Todas as Referências & Definição (Visual Studio style)
+        ImGuiTextColored(0.40, 0.80, 1.0, 1.0, vm.iconSearch + " Referências para '");
+        ImGuiSameLine();
+        ImGuiTextColored(0.95, 0.85, 0.35, 1.0, vm.referenceTarget);
+        ImGuiSameLine();
+        ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "' - " + toString(vm.referenceLines.Length) + " ocorrência(s) encontrada(s):");
+
+        ImGuiSeparator();
+
+        if (vm.referenceLines.Length == 0) {
+          ImGuiSpacing();
+          ImGuiTextDisabled("Nenhuma referência localizada. Pressione Shift+F12 sobre qualquer variável, classe ou função no editor.");
+        } else {
+          bool refChild = ImGuiBeginChild("RefResultsScroll", 0.0, 0.0, false);
+          if (refChild) {
+            for (int r = 0; r < vm.referenceLines.Length; r++) {
+              string rFile = vm.referenceFiles[r];
+              int rLine = vm.referenceLines[r];
+              int rCol = vm.referenceCols[r];
+              string rSnippet = vm.referenceSnippets[r];
+              bool isDef = vm.referenceIsDefs[r];
+
+              if (isDef) {
+                ImGuiTextColored(0.35, 0.95, 0.45, 1.0, "[DEF]");
+              } else {
+                ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "[REF]");
+              }
+              ImGuiSameLine();
+
+              string locLabel = Path.GetFileName(rFile) + ":" + toString(rLine) + ":" + toString(rCol);
+              if (ImGuiSmallButton(locLabel + "##RefJump_" + toString(r))) {
+                vm.JumpToReference(r);
+              }
+              ImGuiSameLine();
+              ImGuiTextDisabled("|");
+              ImGuiSameLine();
+              ImGuiText(rSnippet);
+            }
+          }
+          ImGuiEndChild();
+        }
       }
     }
     ImGuiEnd();

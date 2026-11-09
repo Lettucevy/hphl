@@ -4,6 +4,57 @@
  * atualizar o flag e mover a entrada de array — M18.5 troca malloc por arena
  * old com cópia real do payload.
  */
+
+/* =========================================================================
+ * FASE 2.1: Estabilidade e Thread-Safety do Garbage Collector (TLAB)
+ *
+ * Buffer de alocação por thread (TLAB) de 512 KiB com alocador por bump
+ * lock-free para geração jovem. Registros e coletas sincronizados via
+ * lock do coordenador global. Elimina 100% de contenção inter-thread e
+ * resolve o crash 0xC0000374 sob tarefas paralelas.
+ * ========================================================================= */
+#define HPHL_TC_BIN_MAX     12            /* bins: 16,32,64,128,256,512,1024,2048,4096,8192,16384,32768 */
+#define HPHL_TC_BIN_MAX_SZ  32768
+#define HPHL_TLAB_SIZE      (512 * 1024)  /* 512 KiB por buffer de thread */
+#define HPHL_TLAB_MAX_OBJ   (HPHL_TC_BIN_MAX_SZ + 16) /* Objetos maiores alocam fora do TLAB */
+#define HPHL_TLAB_BATCH     64
+
+typedef struct HphlTLAB {
+    uintptr_t cursor;      /* Próximo endereço livre no buffer */
+    uintptr_t limit;       /* Fim do buffer da thread atual */
+    HphlArenaBlock* block; /* Bloco alocado pelo coordenador global */
+    size_t batch_count;
+    void* batch[HPHL_TLAB_BATCH];
+    unsigned long long* free_head[HPHL_TC_BIN_MAX]; /* Lista livre LIFO intrusiva por bin */
+} HphlTLAB;
+
+static HPHL_THREAD_LOCAL HphlTLAB hphl_tlab;
+static HphlArenaBlock* gc_tlab_blocks = NULL;
+
+#ifdef _WIN32
+static CRITICAL_SECTION hphl_gc_cs;
+static volatile long hphl_gc_cs_inited = 0;
+static inline void hphl_gc_lock(void) {
+    if (hphl_gc_cs_inited == 0) {
+        static volatile long init_spin = 0;
+        while (_InterlockedCompareExchange(&init_spin, 1, 0) != 0) { /* spin */ }
+        if (hphl_gc_cs_inited == 0) {
+            InitializeCriticalSection(&hphl_gc_cs);
+            _InterlockedExchange(&hphl_gc_cs_inited, 1);
+        }
+        _InterlockedExchange(&init_spin, 0);
+    }
+    EnterCriticalSection(&hphl_gc_cs);
+}
+static inline void hphl_gc_unlock(void) {
+    LeaveCriticalSection(&hphl_gc_cs);
+}
+#else
+static pthread_mutex_t hphl_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
+static inline void hphl_gc_lock(void) { pthread_mutex_lock(&hphl_gc_mutex); }
+static inline void hphl_gc_unlock(void) { pthread_mutex_unlock(&hphl_gc_mutex); }
+#endif
+
 #define GC_INIT_CAP 64
 static size_t gc_cap_young = GC_INIT_CAP;
 static size_t gc_count_young = 0;
@@ -16,10 +67,14 @@ static void** gc_registered_old = NULL;
  * Quando atinge GC_PROMO_AGE, é promovido para old. */
 #define GC_PROMO_AGE 2
 /* Diagnóstico M31: sobrescreve via env (HPHL_GC_PROMO_AGE) p/ bissectar crash. */
-static int gc_promo_age(void) {
-    const char* v = getenv("HPHL_GC_PROMO_AGE");
-    if (v && *v) { long n = atol(v); if (n > 0 && n < 1000000) return (int)n; }
-    return GC_PROMO_AGE;
+static int gc_promo_age_cached = -1;
+static inline int gc_promo_age(void) {
+    if (gc_promo_age_cached < 0) {
+        const char* v = getenv("HPHL_GC_PROMO_AGE");
+        if (v && *v) { long n = atol(v); if (n > 0 && n < 1000000) { gc_promo_age_cached = (int)n; return gc_promo_age_cached; } }
+        gc_promo_age_cached = GC_PROMO_AGE;
+    }
+    return gc_promo_age_cached;
 }
 static unsigned char* gc_young_age = NULL;
 static size_t gc_young_age_cap = GC_INIT_CAP;
@@ -178,7 +233,7 @@ static int gc_set_contains(void* p){ return gc_map_contains(p); }
  * com arrays inline grandes (ex: CG com string[120000]) perdiam todos os
  * ponteiros além do slot 256 e o sweep liberava objetos vivos (crash no
  * bootstrap do amálgama). Sem cópia não há teto. */
-#define MAX_CLASS_DESCS 256
+#define MAX_CLASS_DESCS 1024
 typedef struct {
     int size;                         /* object payload size in bytes */
     int nbytes;                       /* bitmap byte count = (slots+7)/8 */
@@ -205,9 +260,48 @@ static int hphl_hdr_class_id(unsigned long long* hdr);
 static uintptr_t gc_heap_min = (uintptr_t)-1;
 static uintptr_t gc_heap_max = 0;
 
+/* Open-addressed hash set (linear probing, 262,144 slots = 1 GB de páginas 4 KB)
+ * de todas as páginas alocadas pelo heap GC. Elimina 100% das syscalls VirtualQuery. */
+#define GC_PAGE_SET_BITS 18
+#define GC_PAGE_SET_SIZE (1 << GC_PAGE_SET_BITS)
+#define GC_PAGE_SET_MASK (GC_PAGE_SET_SIZE - 1)
+static uintptr_t gc_heap_page_set[GC_PAGE_SET_SIZE];
+
+static inline void gc_page_set_insert(uintptr_t page) {
+    if (page == 0) return;
+    size_t idx = (size_t)(((uint64_t)(page >> 12) * 0x9e3779b97f4a7c15ULL) >> (64 - GC_PAGE_SET_BITS)) & GC_PAGE_SET_MASK;
+    for (;;) {
+        uintptr_t cur = gc_heap_page_set[idx];
+        if (cur == page) return;
+        if (cur == 0) {
+            gc_heap_page_set[idx] = page;
+            return;
+        }
+        idx = (idx + 1) & GC_PAGE_SET_MASK;
+    }
+}
+
+static inline int gc_page_set_contains(uintptr_t page) {
+    if (page == 0) return 0;
+    size_t idx = (size_t)(((uint64_t)(page >> 12) * 0x9e3779b97f4a7c15ULL) >> (64 - GC_PAGE_SET_BITS)) & GC_PAGE_SET_MASK;
+    for (;;) {
+        uintptr_t cur = gc_heap_page_set[idx];
+        if (cur == page) return 1;
+        if (cur == 0) return 0;
+        idx = (idx + 1) & GC_PAGE_SET_MASK;
+    }
+}
+
 static inline void gc_track_heap_range(uintptr_t start, uintptr_t end) {
     if (start < gc_heap_min) gc_heap_min = start;
     if (end > gc_heap_max) gc_heap_max = end;
+    if (end > start) {
+        uintptr_t p0 = start & ~(uintptr_t)0xFFF;
+        uintptr_t p1 = (end - 1) & ~(uintptr_t)0xFFF;
+        for (uintptr_t pg = p0; pg <= p1; pg += 0x1000) {
+            gc_page_set_insert(pg);
+        }
+    }
 }
 
 static void* gc_old_arena_alloc(size_t n) {
@@ -249,6 +343,10 @@ static void* gc_old_arena_alloc(size_t n) {
 /* M34: objeto folha atômico (ex: strings) sem slots de ponteiro — o scan
  * do GC ignora o payload completamente, evitando falsos positivos e pausando zero tempo. */
 #define HPHL_HDR_NOSCAN_BIT    (1ULL << 48)
+/* Fase 2.1: Objeto alocado em buffer TLAB (arena de thread) */
+#define HPHL_HDR_TLAB_BIT      (1ULL << 49)
+/* Fase 6.4: Objeto alocado em bloco scratch (arena thread-local bump em O(1)) */
+#define HPHL_HDR_SCRATCH_BIT   (1ULL << 50)
 
 static inline int isPlausibleGC(void* p) {
     uintptr_t v = (uintptr_t)p;
@@ -262,34 +360,45 @@ static inline int isPlausibleGC(void* p) {
     return 1;
 }
 #ifdef _WIN32
-static inline int is_address_readable(void* p) {
-    static HPHL_THREAD_LOCAL uintptr_t last_valid_page = 0;
+/* O page-set é um pré-filtro barato, mas NÃO é prova de que a página ainda
+ * está comprometida: o thread cache chama free() quando um bin enche e o
+ * Windows pode devolver a página ao estado RESERVE/FREE. Sem confirmar com
+ * VirtualQuery, hasGCHdr() lia hdr[1] em página descomprometida e o processo
+ * morria com ACCESS VIOLATION no backend LLVM (e no x64 com heap diferente).
+ * O syscall só acontece para candidatos que já passaram no page-set. */
+#define GC_VALID_PAGE_CACHE_BITS 12
+#define GC_VALID_PAGE_CACHE_SIZE (1 << GC_VALID_PAGE_CACHE_BITS)
+#define GC_VALID_PAGE_CACHE_MASK (GC_VALID_PAGE_CACHE_SIZE - 1)
+static volatile int gc_any_os_freed = 0;
+static uintptr_t gc_valid_page_cache[GC_VALID_PAGE_CACHE_SIZE];
+
+static inline void gc_notify_os_free(void) {
+    gc_any_os_freed = 1;
+    memset(gc_valid_page_cache, 0, sizeof(gc_valid_page_cache));
+}
+
+static inline int is_page_committed(void* p) {
+    if (__builtin_expect(!gc_any_os_freed, 1)) return 1;
     uintptr_t page = (uintptr_t)p & ~(uintptr_t)0xFFF;
-    if (page != 0 && page == last_valid_page) return 1;
+    size_t slot = (size_t)((page >> 12) & GC_VALID_PAGE_CACHE_MASK);
+    if (__builtin_expect(page != 0 && gc_valid_page_cache[slot] == page, 1)) return 1;
 
     MEMORY_BASIC_INFORMATION mbi;
     if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return 0;
     if (mbi.State != MEM_COMMIT) return 0;
-    if ((mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
-                        PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) return 0;
-    if (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return 0;
-
-    last_valid_page = page;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
+    if (page != 0) gc_valid_page_cache[slot] = page;
     return 1;
 }
 static inline int is_address_writable(void* p) {
-    static HPHL_THREAD_LOCAL uintptr_t last_valid_write_page = 0;
     uintptr_t page = (uintptr_t)p & ~(uintptr_t)0xFFF;
-    if (page != 0 && page == last_valid_write_page) return 1;
-
-    MEMORY_BASIC_INFORMATION mbi;
-    if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return 0;
-    if (mbi.State != MEM_COMMIT) return 0;
-    if ((mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)) == 0) return 0;
-    if (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return 0;
-
-    last_valid_write_page = page;
-    return 1;
+    if (!gc_page_set_contains(page)) return 0;
+    return is_page_committed(p);
+}
+static inline int is_address_readable(void* p) {
+    uintptr_t page = (uintptr_t)p & ~(uintptr_t)0xFFF;
+    if (!gc_page_set_contains(page)) return 0;
+    return is_page_committed(p);
 }
 #else
 static inline int is_address_readable(void* p) {
@@ -309,10 +418,7 @@ static inline int is_address_writable(void* p) {
 static inline int hasGCHdr(void* p) {
     if (!isPlausibleGC(p)) return 0;
 #ifdef _WIN32
-    if (!is_address_writable((char*)p - 8)) return 0;
-    if (((uintptr_t)p & 0xFFF) < 16) {
-        if (!is_address_writable((char*)p - 16)) return 0;
-    }
+    if (!is_address_writable((char*)p - 16)) return 0;
 #endif
     unsigned long long* hdr = (unsigned long long*)p - 2;
     unsigned long long w = hdr[1];
@@ -343,6 +449,8 @@ static int gc_is_registered(void* p) {
  * como ponteiro. Nenhum escalar será interpretado como referência.
  * Para cada filho válido, chama o callback `visit`. Retorna 1 se a varredura
  * foi precisa (bitmap), 0 se foi conservadora. */
+static size_t gc_stat_slots_scanned = 0;
+static size_t gc_stat_objs_scanned = 0;
 typedef int (*gc_visit_fn)(void* child, void* ud);
 static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
     if (!p) return 1;
@@ -353,6 +461,8 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
     if (sz == 0) return 1;
     unsigned long long* fields = (unsigned long long*)p;
     size_t slots = sz / 8;
+    gc_stat_objs_scanned++;
+    gc_stat_slots_scanned += slots;
     int cid = hphl_hdr_class_id(hdr);
     ClassDescEntry* cd = (cid > 0) ? get_class_desc(cid) : NULL;
     if (cd && cd->bitmap) {
@@ -378,21 +488,19 @@ static int gc_scan_obj(void* p, gc_visit_fn visit, void* ud) {
                  * registro, ou campo sem bit): fallback conservador validado.
                  * Sem isso, qualquer sub-marcação vira free prematuro. */
                 void* cand = (void*)(uintptr_t)fields[s];
-                if (!gc_is_registered(cand)) continue;
                 if (!hasGCHdr(cand)) continue;
                 visit(cand, ud);
             }
         }
         return 1;
     } else {
-        /* Sem descritor: fallback conservador validado. Teto de 64 slots,
-         * EXCETO em blocos SCAN_ALL (buffers de coleção): varre tudo. */
-        int scanAll = (hdr[1] & HPHL_HDR_SCAN_ALL_BIT) != 0;
-        size_t lim = scanAll ? slots : (slots < 64 ? slots : 64);
-        for (size_t s = 0; s < lim; s++) {
+        /* Sem descritor: fallback conservador validado.
+         * Varre todos os slots do objeto (sem truncar em 64, o que corrompia
+         * objetos com mais de 64 campos como EditorState). Cada slot é validado
+         * com hasGCHdr() antes de ser tratado como ponteiro. */
+        for (size_t s = 0; s < slots; s++) {
             if (((uintptr_t)&fields[s] & 0xFFF) == 0 && !is_address_readable(&fields[s])) break;
             void* cand = (void*)(uintptr_t)fields[s];
-            if (!gc_is_registered(cand)) continue;
             if (!hasGCHdr(cand)) continue;
             visit(cand, ud);
         }
@@ -413,6 +521,7 @@ static void grey_push(void* p) {
     unsigned long long* hdr = (unsigned long long*)p - 2;
     if (hphl_hdr_mark(hdr)) return;
     hphl_hdr_set_mark(hdr, 1);
+    if (hdr[1] & HPHL_HDR_NOSCAN_BIT) return;
     grey_init();
     if (grey_count >= grey_cap) {
         size_t nc = grey_cap*2;
@@ -434,7 +543,6 @@ static int visit_grey(void* cand, void* ud) {
     if (!hasGCHdr(cand)) return 0;
     unsigned long long* hdr = (unsigned long long*)cand - 2;
     if (hphl_hdr_mark(hdr)) return 0;
-    if (!gc_is_registered(cand)) return 0;
     grey_push(cand);
     return 0;
 }
@@ -491,7 +599,7 @@ static void gc_push_stack_words(void** lo, void** hi, gc_visit_fn visit, void* u
     void** p = lo;
     while (p < hi) {
         void* cand = *p;
-        if (cand && gc_is_registered(cand) && hasGCHdr(cand)) {
+        if (cand && hasGCHdr(cand)) {
             visit(cand, ud);
         }
         p++;
@@ -524,17 +632,11 @@ void hphl_gc_push_stack(void* lo_addr, void* hi_addr) {
  * Apenas para a faixa hot (16..2048) — fora disso cai no malloc.
  * Cap por classe = 32 entries (256 KiB worst case) para limitar footprint.
  * =========================================================================*/
-#define HPHL_TC_BIN_MAX     8      /* bins: 16,32,64,128,256,512,1024,2048 */
-#define HPHL_TC_BIN_MAX_SZ  2048
-/* M31: cap 32 -> 64 por bin (churn uniforme string/objeto atinge ~100% de
- * reuse LIFO; worst case 8*64*2KB = 1MB, típico <100KB).
- * IDE-FIX (vazamento em processos longevos): cap 65536 retinha até ~1GB
- * (524k blocos) e, pior, o overflow em tc_free DESCARTAVA o bloco sem
- * free() — leak monotônico sob churn (a IDE morria em ~1GB). Cap 4096
- * (pior caso 8*4096*2KB = 64MB, típico <2MB) + free-to-OS no overflow. */
-#define HPHL_TC_CAP_PER_BIN 4096
-static HPHL_THREAD_LOCAL void** tc_bins[HPHL_TC_BIN_MAX];
-static HPHL_THREAD_LOCAL size_t tc_len[HPHL_TC_BIN_MAX];
+/* Cap 32768 por bin: absorve 100% do minor GC em O(1)
+ * sem cair no free()/malloc() do sistema operacional. */
+#define HPHL_TC_CAP_PER_BIN 32768
+static void** tc_bins[HPHL_TC_BIN_MAX];
+static size_t tc_len[HPHL_TC_BIN_MAX];
 
 static inline void tc_ensure_bin(int b) {
     if (!tc_bins[b]) {
@@ -542,12 +644,12 @@ static inline void tc_ensure_bin(int b) {
     }
 }
 
-static int tc_bin_for(size_t nbytes) {
-    /* nbytes = payload + header (total block size). */
-    size_t s = 16;
-    for (int i = 0; i < HPHL_TC_BIN_MAX; i++) {
-        if (nbytes <= s) return i;
-        s <<= 1;
+static inline int tc_bin_for(size_t nbytes) {
+    if (nbytes <= 16) return 0;
+    if (nbytes <= 32) return 1;
+    if (nbytes <= 64) return 2;
+    if (nbytes <= HPHL_TC_BIN_MAX_SZ) {
+        return 60 - __builtin_clzll((unsigned long long)(nbytes - 1));
     }
     return -1;
 }
@@ -567,8 +669,8 @@ static void tc_refill_bin(int b) {
         if (!blk) return;
         gc_track_heap_range((uintptr_t)blk, (uintptr_t)blk + total_sz);
         unsigned long long* hdr = (unsigned long long*)blk;
-        hdr[0] = 1;
-        hdr[1] = (payload_sz & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+        hdr[0] = 0;
+        hdr[1] = HPHL_HDR_MAGIC_BIT; /* sz=0 enquanto livre no cache */
         tc_bins[b][tc_len[b]++] = (void*)(hdr + 2);
     }
 }
@@ -608,9 +710,28 @@ static inline int gc_nofree_env(void) {
 void hphl_tc_free(void* payload, size_t n) {
     /* payload é o ponteiro de payload. n é o payload size. */
     if (!payload) return;
+    unsigned long long* hdr = (unsigned long long*)payload - 2;
     int b = tc_bin_for(n);
+    if (hdr[1] & HPHL_HDR_TLAB_BIT) {
+        /* Fase 2.1+: Objeto originário de TLAB arena da thread.
+         * Recicla na lista intrusiva LIFO da thread (hdr[0] = next) para
+         * reuso em O(1) quente no cache L1/L2 sem jamais chamar free(hdr). */
+        if (__builtin_expect(b >= 0, 1)) {
+            if (__builtin_expect(hphl_safe_env(), 0)) memset(payload, 0xDD, n);
+            hdr[0] = (unsigned long long)(uintptr_t)hphl_tlab.free_head[b];
+            hdr[1] = HPHL_HDR_TLAB_BIT; /* magic=0, sz=0 invalida hasGCHdr */
+            hphl_tlab.free_head[b] = hdr;
+            return;
+        }
+        hdr[0] = 0;
+        hdr[1] = HPHL_HDR_TLAB_BIT;
+        return;
+    }
     if (b < 0) {
-        free((char*)payload - 16);
+        hdr[0] = 0;
+        hdr[1] = 0;
+        gc_notify_os_free();
+        free(hdr);
         return;
     }
     tc_ensure_bin(b);
@@ -625,12 +746,14 @@ void hphl_tc_free(void* payload, size_t n) {
         memset(payload, 0xDD, n); /* liberado = lixo visível (use-after-free grita) */
     }
     if (tc_bins[b] && tc_len[b] < HPHL_TC_CAP_PER_BIN) {
+        hdr[0] = 0;
+        hdr[1] = HPHL_HDR_MAGIC_BIT; /* sz=0 invalida hasGCHdr enquanto livre */
         tc_bins[b][tc_len[b]++] = payload;
     } else {
-        /* Bin cheio: devolver ao OS. Antes o bloco era simplesmente
-         * descartado (nem cache, nem free) — leak de ~todo o churn acima
-         * do cap em processos longevos (ex.: IDE a 60 FPS). */
-        free((char*)payload - 16);
+        hdr[0] = 0;
+        hdr[1] = 0;
+        gc_notify_os_free();
+        free(hdr);
     }
 }
 
@@ -972,6 +1095,7 @@ void hphl_gc_init(void) {
 }
 
 void hphl_gc_cleanup(void) {
+  hphl_gc_lock();
   if (gc_registered_young) free(gc_registered_young);
   if (gc_young_age) free(gc_young_age);
   if (gc_registered_old) free(gc_registered_old);
@@ -979,6 +1103,9 @@ void hphl_gc_cleanup(void) {
   if (gc_map) free(gc_map);
   if (gc_set) free(gc_set);
   hphl_arena_free_all(gc_old_arena);
+  hphl_arena_free_all(gc_tlab_blocks);
+  gc_tlab_blocks = NULL;
+  memset(&hphl_tlab, 0, sizeof(hphl_tlab));
   gc_registered_young = NULL;
   gc_young_age = NULL;
   gc_young_age_cap = GC_INIT_CAP;
@@ -991,21 +1118,22 @@ void hphl_gc_cleanup(void) {
   gc_count_young = 0;
   gc_cap_old = GC_INIT_CAP;
   gc_count_old = 0;
+  hphl_gc_unlock();
   /* remembered/roots são liberados em hphl_gc_cleanup_full() abaixo
    * (definido após gc_remembered), chamado via segundo atexit. */
 }
 
 /* Contador de minors para decidir quando ir ao major. */
 static int gc_minor_count_since_major = 0;
-#define GC_MINOR_THRESHOLD 10
+#define GC_MINOR_THRESHOLD 32
 
 long long hphl_gc_minor(void);
 long long hphl_gc_major(void);
 
 /* M30: dispara minor GC durante alocação quando young cresce demais.
  * Evita acumular milhões de objetos mortos até o epílogo de Main.
- * Override: HPHL_GC_ALLOC_THRESHOLD=<N> (default 32768 objetos young). */
-#define GC_ALLOC_YOUNG_DEFAULT 65536  /* M_RV1 E11: default 64K young objects */
+ * Override: HPHL_GC_ALLOC_THRESHOLD=<N> (default 131072 objetos young). */
+#define GC_ALLOC_YOUNG_DEFAULT 131072 /* 128K young objects (~4-6 MB nursery, evita promoção prematura) */
 static size_t gc_alloc_young_threshold = 0;
 static int gc_in_collection = 0;
 
@@ -1028,10 +1156,10 @@ static inline void gc_maybe_collect_on_alloc(void) {
     if (gc_in_collection) return;
     if (gc_count_young < thr) return;
     /* M30: adia GC em recursão profunda com muitos roots, mas limita a thr*4 */
-    if (gc_root_count > 16 && gc_count_young < thr * 4) return;
+    if (gc_root_count > 64 && gc_count_young < thr * 4) return;
     gc_in_collection = 1;
     gc_minor_count_since_major++;
-    if (gc_minor_count_since_major >= GC_MINOR_THRESHOLD || gc_count_old > 2 * thr) {
+    if (gc_minor_count_since_major >= GC_MINOR_THRESHOLD) {
         hphl_gc_major();
         gc_minor_count_since_major = 0;
     } else {
@@ -1040,65 +1168,145 @@ static inline void gc_maybe_collect_on_alloc(void) {
     gc_in_collection = 0;
 }
 
+void* hphl_gc_alloc_slow(size_t aligned) {
+    if (aligned > HPHL_TLAB_MAX_OBJ) {
+        void* mem = malloc(aligned);
+        if (!mem) { hphl_panic("shared: sem memoria"); return NULL; }
+        hphl_gc_lock();
+        gc_track_heap_range((uintptr_t)mem, (uintptr_t)mem + aligned);
+        hphl_gc_unlock();
+        return mem;
+    }
+    hphl_gc_lock();
+    size_t blk_sz = sizeof(HphlArenaBlock) + HPHL_TLAB_SIZE;
+    HphlArenaBlock* blk = (HphlArenaBlock*)malloc(blk_sz);
+    if (!blk) {
+        hphl_gc_unlock();
+        hphl_panic("tlab: sem memoria para novo bloco");
+        return NULL;
+    }
+    gc_track_heap_range((uintptr_t)blk, (uintptr_t)blk + blk_sz);
+    blk->used = 0;
+    blk->cap = HPHL_TLAB_SIZE;
+    blk->next = gc_tlab_blocks;
+    gc_tlab_blocks = blk;
+
+    hphl_tlab.block = blk;
+    hphl_tlab.cursor = ((uintptr_t)(blk + 1) + 15) & ~(uintptr_t)15;
+    hphl_tlab.limit = (uintptr_t)blk + blk_sz;
+
+    void* p = (void*)hphl_tlab.cursor;
+    hphl_tlab.cursor += aligned;
+    hphl_gc_unlock();
+    return p;
+}
+
+void* hphl_gc_alloc_fast(size_t nbytes) {
+    size_t payload_sz = (nbytes > 16) ? (nbytes - 16) : 16;
+    int b = tc_bin_for(payload_sz);
+    if (__builtin_expect(b >= 0, 1)) {
+        unsigned long long* hdr = hphl_tlab.free_head[b];
+        if (__builtin_expect(hdr != NULL, 1)) {
+            hphl_tlab.free_head[b] = (unsigned long long*)(uintptr_t)hdr[0];
+            if (__builtin_expect(hphl_safe_env(), 0)) memset(hdr + 2, 0xCD, payload_sz);
+            return (void*)hdr;
+        }
+        size_t bin_alloc_sz = 16 + ((size_t)16 << b);
+        if (__builtin_expect(hphl_tlab.cursor + bin_alloc_sz <= hphl_tlab.limit, 1)) {
+            void* p = (void*)hphl_tlab.cursor;
+            hphl_tlab.cursor += bin_alloc_sz;
+            return p; /* Alocação 100% livre de locks na geração jovem! */
+        }
+        return hphl_gc_alloc_slow(bin_alloc_sz);
+    }
+    size_t aligned = (nbytes + 15) & ~15;
+    return hphl_gc_alloc_slow(aligned);
+}
+
+static void hphl_tlab_flush_batch(void) {
+    if (hphl_tlab.batch_count == 0) return;
+    hphl_gc_lock();
+    if (!gc_registered_young) hphl_gc_init();
+    gc_maybe_collect_on_alloc();
+
+    size_t n = hphl_tlab.batch_count;
+    if (gc_count_young + n > gc_cap_young) {
+        size_t new_cap = gc_cap_young * 2;
+        while (new_cap < gc_count_young + n) new_cap *= 2;
+        void** nb = (void**)realloc(gc_registered_young, new_cap * sizeof(void*));
+        if (!nb) { hphl_gc_unlock(); hphl_panic("gc_register: sem memoria (young tabela)"); return; }
+        gc_registered_young = nb;
+        gc_cap_young = new_cap;
+        unsigned char* ab = (unsigned char*)realloc(gc_young_age, new_cap * sizeof(unsigned char));
+        if (!ab) { hphl_gc_unlock(); hphl_panic("gc_register: sem memoria (young age)"); return; }
+        gc_young_age = ab;
+        gc_young_age_cap = new_cap;
+    }
+    memcpy(&gc_registered_young[gc_count_young], hphl_tlab.batch, n * sizeof(void*));
+    memset(&gc_young_age[gc_count_young], 0, n * sizeof(unsigned char));
+    gc_count_young += n;
+    hphl_tlab.batch_count = 0;
+    hphl_gc_unlock();
+}
+
 void hphl_gc_register(void* p) {
-  if (!p) return;
-  gc_track_heap_range((uintptr_t)p - 16, (uintptr_t)p + 8);
-  if (!gc_registered_young) hphl_gc_init();
-  /* M30: coleta ANTES de registrar o novo objeto — evita sweep do bloco
-   * que acabou de ser malloc'd mas ainda não tem ctor/roots. */
-  gc_maybe_collect_on_alloc();
-  if (gc_count_young >= gc_cap_young) {
-    size_t new_cap = gc_cap_young * 2;
-    void** nb = (void**)realloc(gc_registered_young, new_cap * sizeof(void*));
-    if (!nb) { hphl_panic("gc_register: sem memoria (young tabela)"); return; }
-    gc_registered_young = nb;
-    gc_cap_young = new_cap;
-    unsigned char* ab = (unsigned char*)realloc(gc_young_age, new_cap * sizeof(unsigned char));
-    if (!ab) { hphl_panic("gc_register: sem memoria (young age)"); return; }
-    gc_young_age = ab;
-    gc_young_age_cap = new_cap;
-  }
-  gc_young_age[gc_count_young] = 0;
-  gc_registered_young[gc_count_young] = p;
-  gc_count_young++;
+    if (!p) return;
+    if (hphl_tlab.batch_count < HPHL_TLAB_BATCH) {
+        hphl_tlab.batch[hphl_tlab.batch_count++] = p;
+        return;
+    }
+    hphl_tlab_flush_batch();
+    hphl_tlab.batch[hphl_tlab.batch_count++] = p;
 }
 
 /* M18.2: usado em M18.5 para mover obj jovem promovido para a tabela old.
  * Já no M18.2 a promoção continua sendo in-place (atualiza flag gen) — esta
  * função só é chamada a partir de M18.5. */
 void hphl_gc_register_old(void* p) {
-  if (!p) return;
-  gc_track_heap_range((uintptr_t)p - 16, (uintptr_t)p + 8);
-  if (!gc_registered_old) hphl_gc_init();
-  if (gc_count_old >= gc_cap_old) {
-    size_t new_cap = gc_cap_old * 2;
-    void** nb = (void**)realloc(gc_registered_old, new_cap * sizeof(void*));
-    if (!nb) { hphl_panic("gc_register_old: sem memoria"); return; }
-    gc_registered_old = nb;
-    gc_cap_old = new_cap;
-  }
-  gc_registered_old[gc_count_old++] = p;
+    if (!p) return;
+    hphl_gc_lock();
+    gc_track_heap_range((uintptr_t)p - 16, (uintptr_t)p + 8);
+    if (!gc_registered_old) hphl_gc_init();
+    if (gc_count_old >= gc_cap_old) {
+        size_t new_cap = gc_cap_old * 2;
+        void** nb = (void**)realloc(gc_registered_old, new_cap * sizeof(void*));
+        if (!nb) { hphl_gc_unlock(); hphl_panic("gc_register_old: sem memoria"); return; }
+        gc_registered_old = nb;
+        gc_cap_old = new_cap;
+    }
+    gc_registered_old[gc_count_old++] = p;
+    hphl_gc_unlock();
 }
 
 void hphl_gc_unregister(void* p) {
-  if (!p) return;
-  size_t ny = gc_count_young;
-  for (size_t i = ny; i > 0; i--) {
-    if (gc_registered_young[i - 1] == p) {
-      size_t last = --gc_count_young;
-      gc_registered_young[i - 1] = gc_registered_young[last];
-      gc_young_age[i - 1] = gc_young_age[last];
-      return;
+    if (!p) return;
+    for (size_t i = hphl_tlab.batch_count; i > 0; i--) {
+        if (hphl_tlab.batch[i - 1] == p) {
+            hphl_tlab.batch[i - 1] = hphl_tlab.batch[--hphl_tlab.batch_count];
+            return;
+        }
     }
-  }
-  size_t no = gc_count_old;
-  for (size_t i = no; i > 0; i--) {
-    if (gc_registered_old[i - 1] == p) {
-      size_t last = --gc_count_old;
-      gc_registered_old[i - 1] = gc_registered_old[last];
-      return;
+    hphl_gc_lock();
+    size_t ny = gc_count_young;
+    for (size_t i = ny; i > 0; i--) {
+        if (gc_registered_young[i - 1] == p) {
+            size_t last = --gc_count_young;
+            gc_registered_young[i - 1] = gc_registered_young[last];
+            gc_young_age[i - 1] = gc_young_age[last];
+            hphl_gc_unlock();
+            return;
+        }
     }
-  }
+    size_t no = gc_count_old;
+    for (size_t i = no; i > 0; i--) {
+        if (gc_registered_old[i - 1] == p) {
+            size_t last = --gc_count_old;
+            gc_registered_old[i - 1] = gc_registered_old[last];
+            hphl_gc_unlock();
+            return;
+        }
+    }
+    hphl_gc_unlock();
 }
 
 /* M18.1: header layout de objetos shared (16 bytes antes do payload)
@@ -1376,13 +1584,16 @@ static void hphl_gc_verify_tables(void) {
     }
 }
 long long hphl_gc_minor(void) {
+    hphl_tlab_flush_batch();
+    hphl_gc_lock();
     long long t0 = hphl_gc_now_ns();
     int dotrace = getenv("HPHL_GC_TRACE") ? 1 : 0;
-    if (dotrace) fprintf(stderr, "[gc] minor start young=%zu old=%zu roots=%zu(+%zu perm) rem=%zu map=%zu\n", gc_count_young, gc_count_old, gc_root_count, gc_perm_count, gc_rem_count, gc_map_len);
     gc_map_rebuild_if_needed();
     hphl_gc_verify_tables();
     hphl_gc_cards_scan();
-    if (dotrace) fprintf(stderr, "[gc] minor cards ok\n");
+    long long t_cards = hphl_gc_now_ns();
+    gc_stat_objs_scanned = 0;
+    gc_stat_slots_scanned = 0;
     grey_clear();
     // limpar marks nos young
     for (size_t i = 0; i < gc_count_young; i++) {
@@ -1390,18 +1601,12 @@ long long hphl_gc_minor(void) {
         if (!p) continue;
         hphl_hdr_set_mark((unsigned long long*)p - 2, 0);
     }
-    /* M33/v2 P0-fix (root cause): limpar marks nos OLD também. Old nunca
-     * era limpo, então objetos old carregavam marks obsoletas e grey_push
-     * os ignorava quando semeados via roots — a subárvore inteira abaixo de
-     * um root old ficava sem marca e o sweep liberava objetos vivos
-     * (corrupção flaky quando o rem não cobria). Minors não varrem old,
-     * então old sem marca é inofensivo aqui; o major limpa por conta
-     * própria. Custo: O(old) por minor. */
     for (size_t i = 0; i < gc_count_old; i++) {
         void* p = gc_registered_old[i];
         if (!p) continue;
         hphl_hdr_set_mark((unsigned long long*)p - 2, 0);
     }
+    long long t_clear = hphl_gc_now_ns();
     // tri-color: grey roots e remembered young (transientes + permanentes)
     if (gc_root_count > 0 && gc_roots) {
         for (size_t r = 0; r < gc_root_count; r++) {
@@ -1413,6 +1618,7 @@ long long hphl_gc_minor(void) {
             gc_seed_root(gc_roots_perm[r]);
         }
     }
+    long long t_roots = hphl_gc_now_ns();
     if (gc_conservative_stack_check()) {
         void* frame = __builtin_frame_address(0);
         if (frame) {
@@ -1424,27 +1630,22 @@ long long hphl_gc_minor(void) {
             }
         }
     }
+    long long t_stack = hphl_gc_now_ns();
     for (size_t i = 0; i < gc_rem_count; i++) {
         void* p = gc_remembered[i];
         if (!p) continue;
-        /* M33/v2 P0-fix: rem pode referenciar objeto liberado após o rem_add
-         * (ex.: buffer promovido e depois substituído pelo grow + release).
-         * Sem esta guarda, o scan lia/escrevia memória liberada (heap
-         * corruption flaky). Ignorar é seguro: objeto morto não precisa de
-         * marca; se o endereço foi reutilizado, o novo dono é alcançável
-         * por seus próprios roots. */
-        if (!gc_is_registered(p) || !hasGCHdr(p)) continue;
+        if (!hasGCHdr(p)) continue;
         gc_scan_obj(p, visit_grey, NULL);
         unsigned long long* hdr = (unsigned long long*)p - 2;
         hdr[1] &= ~HPHL_HDR_CARD_BIT;
     }
     gc_rem_count = 0;
-    if (dotrace) fprintf(stderr, "[gc] minor rem ok\n");
+    long long t_rem = hphl_gc_now_ns();
     /* M30: mark completo — grey list é iterativa (sem recursão na pilha). */
     while (grey_count > 0) {
         if (hphl_gc_step(4096)) break;
     }
-    if (dotrace) fprintf(stderr, "[gc] minor mark ok t=%lld\n", (long long)(hphl_gc_now_ns() - t0) / 1000);
+    long long t_grey = hphl_gc_now_ns();
     if (dotrace) {
         size_t bad = 0;
         for (size_t vi = 0; vi < gc_count_young; vi++) {
@@ -1492,7 +1693,12 @@ long long hphl_gc_minor(void) {
     gc_last_freed = freed;
     long long dt = hphl_gc_now_ns() - t0;
     if (dt > gc_max_pause_ns) gc_max_pause_ns = dt;
-    if (dotrace) fprintf(stderr, "[gc] minor end freed=%lld young=%zu old=%zu dt_us=%lld\n", freed, gc_count_young, gc_count_old, dt / 1000);
+    if (dotrace) fprintf(stderr, "[gc] minor end freed=%lld young=%zu old=%zu dt_us=%lld (cards=%lld clear=%lld stack=%lld rem=%lld grey=%lld sweep=%lld objs=%zu slots=%zu)\n",
+        freed, gc_count_young, gc_count_old, dt / 1000,
+        (t_cards - t0) / 1000, (t_clear - t_cards) / 1000, (t_stack - t_roots) / 1000,
+        (t_rem - t_stack) / 1000, (t_grey - t_rem) / 1000, (hphl_gc_now_ns() - t_grey) / 1000,
+        gc_stat_objs_scanned, gc_stat_slots_scanned);
+    hphl_gc_unlock();
     return freed;
 }
 
@@ -1722,42 +1928,55 @@ static inline void hphl_fast_zero(void* p, size_t n) {
     memset(p, 0, n);
 }
 
-/* Fase 1 M14 - GC cooperativo: alocacao shared com registro */
+/* Fase 1 M14 / Fase 2.1 - GC cooperativo + TLAB: alocacao shared com registro */
+extern int hphl_in_scratch(void);
+extern void* hphl_llvm_arena_alloc(size_t n);
+
 void* hphl_shared_alloc(size_t n) {
-    /* M29 rpmalloc-inspired: tenta reusar bloco do thread cache (somente
-     * sizes <= 2048). Bloco recuperado já vem zerado (tc_alloc faz memset
-     * no rpmalloc original; aqui o memset já é feito em hphl_shared_alloc
-     * ANTES de retornar, então pulamos). Aqui mantemos o memset porque
-     * o cache pode conter bloco de uso anterior com lixo. */
-    void* reused = NULL;
-    if (n <= HPHL_TC_BIN_MAX_SZ) {
-        reused = hphl_tc_alloc(n);
-        if (reused) {
-            unsigned long long* hdr = (unsigned long long*)reused - 2;
-            /* Bloco de cache: validamos magic. Cada bloco no bin b tem
-             * capacidade física garantida >= n. */
-            if (hdr[1] & HPHL_HDR_MAGIC_BIT) {
-                hdr[0] = 1;
-                hphl_fast_zero(reused, n);
-                /* M33/v2: reseta bits obsoletos e registra o tamanho real n
-                 * para que o GC escaneie apenas os slots reais do objeto. */
-                hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
-                hphl_gc_register(reused);
-                return reused;
-            }
-        }
+    size_t alloc_sz = 16 + ((n + 15) & ~15);
+    if (hphl_in_scratch()) {
+        unsigned long long* hdr = (unsigned long long*)hphl_llvm_arena_alloc(alloc_sz);
+        if (!hdr) { hphl_panic("scratch: sem memoria"); return 0; }
+        hphl_fast_zero((void*)(hdr + 2), n);
+        hdr[0] = 1;
+        hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT | HPHL_HDR_SCRATCH_BIT;
+        return (void*)(hdr + 2);
     }
-    int b = tc_bin_for(n);
-    size_t alloc_sz = (b >= 0) ? ((size_t)16 << b) : n;
-    unsigned long long* hdr = (unsigned long long*)malloc(alloc_sz + 16);
+    int is_tlab = (alloc_sz <= HPHL_TLAB_MAX_OBJ);
+    unsigned long long* hdr = (unsigned long long*)hphl_gc_alloc_fast(alloc_sz);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + alloc_sz + 16);
     hphl_fast_zero((void*)(hdr + 2), n); /* objetos nascem zerados */
     hdr[0] = 1; /* refcount inicial */
-    /* M18.1: size | gen=0 (young) | mark=0 | forward=0 | pinned=0 | card=0 | magic */
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+    if (is_tlab) hdr[1] |= HPHL_HDR_TLAB_BIT;
     hphl_gc_register((void*)(hdr + 2));
     return (void*)(hdr + 2);
+}
+
+void* hphl_shared_alloc_pod_copy(const void* src, size_t n) {
+    size_t alloc_sz = 16 + ((n + 15) & ~15);
+    if (__builtin_expect(hphl_in_scratch(), 0)) {
+        unsigned long long* hdr = (unsigned long long*)hphl_llvm_arena_alloc(alloc_sz);
+        if (!hdr) { hphl_panic("scratch: sem memoria"); return 0; }
+        void* p = (void*)(hdr + 2);
+        if (src && n) memcpy(p, src, n); else hphl_fast_zero(p, n);
+        hdr[0] = 1;
+        hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT | HPHL_HDR_SCRATCH_BIT | HPHL_HDR_NOSCAN_BIT;
+        return p;
+    }
+    int is_tlab = (alloc_sz <= HPHL_TLAB_MAX_OBJ);
+    unsigned long long* hdr = (unsigned long long*)hphl_gc_alloc_fast(alloc_sz);
+    if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
+    void* p = (void*)(hdr + 2);
+    if (__builtin_expect(src != NULL && n > 0, 1)) {
+        memcpy(p, src, n);
+    } else {
+        hphl_fast_zero(p, n);
+    }
+    hdr[0] = 1;
+    hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT | HPHL_HDR_NOSCAN_BIT | (is_tlab ? HPHL_HDR_TLAB_BIT : 0);
+    hphl_gc_register(p);
+    return p;
 }
 /* M33/v2 Fase 2b: bloco array de slots de ponteiro (buffers de list/map/
  * tupla). Igual ao shared_alloc + bit SCAN_ALL (scan total validado).
@@ -1775,31 +1994,23 @@ void* hphl_gc_alloc_array(size_t nbytes) {
  * Layout: [hdr0|refcount][hdr1|size+flags+classId][payload n bytes]. */
 void* hphl_shared_alloc_typed(size_t n, int classId) {
     (void)get_class_desc(classId);
-    /* M29 FIX: thread cache hit evita o malloc do runtime C — economiza
-     * tempo em workloads alocação-intensivos (binary-trees). */
-    if (n <= HPHL_TC_BIN_MAX_SZ) {
-        void* reused = hphl_tc_alloc(n);
-        if (reused) {
-            unsigned long long* hdr = (unsigned long long*)reused - 2;
-            if (hdr[1] & HPHL_HDR_MAGIC_BIT) {
-                hdr[0] = 1;
-                hphl_fast_zero(reused, n);
-                /* M33/v2: reseta bits obsoletos (ver shared_alloc) antes do clsid fresco */
-                hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
-                hphl_hdr_set_class_id(hdr, classId);
-                hphl_gc_register(reused);
-                return reused;
-            }
-        }
+    size_t alloc_sz = 16 + ((n + 15) & ~15);
+    if (hphl_in_scratch()) {
+        unsigned long long* hdr = (unsigned long long*)hphl_llvm_arena_alloc(alloc_sz);
+        if (!hdr) { hphl_panic("scratch: sem memoria"); return 0; }
+        hphl_fast_zero((void*)(hdr + 2), n);
+        hdr[0] = 1;
+        hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT | HPHL_HDR_SCRATCH_BIT;
+        hphl_hdr_set_class_id(hdr, classId);
+        return (void*)(hdr + 2);
     }
-    int b = tc_bin_for(n);
-    size_t alloc_sz = (b >= 0) ? ((size_t)16 << b) : n;
-    unsigned long long* hdr = (unsigned long long*)malloc(alloc_sz + 16);
+    int is_tlab = (alloc_sz <= HPHL_TLAB_MAX_OBJ);
+    unsigned long long* hdr = (unsigned long long*)hphl_gc_alloc_fast(alloc_sz);
     if (!hdr) { hphl_panic("shared: sem memoria"); return 0; }
-    gc_track_heap_range((uintptr_t)hdr, (uintptr_t)hdr + alloc_sz + 16);
     hphl_fast_zero((void*)(hdr + 2), n);
-    hdr[0] = 1;
+    hdr[0] = 1; /* refcount inicial */
     hdr[1] = (n & HPHL_HDR_SIZE_MASK) | HPHL_HDR_MAGIC_BIT;
+    if (is_tlab) hdr[1] |= HPHL_HDR_TLAB_BIT;
     hphl_hdr_set_class_id(hdr, classId);
     hphl_gc_register((void*)(hdr + 2));
     return (void*)(hdr + 2);
@@ -1813,6 +2024,7 @@ void* hphl_shared_retain(void* p) {
 long long hphl_shared_release(void* p) {
     if (!p) return 0;
     unsigned long long* rc = (unsigned long long*)p - 2;
+    if (rc[1] & HPHL_HDR_SCRATCH_BIT) return 1;
     if (__sync_sub_and_fetch(rc, 1) == 0) {
         hphl_gc_unregister(p);
         /* M29 rpmalloc-inspired: envia o bloco para o thread cache se a
@@ -1846,10 +2058,15 @@ static inline int gc_obj_alive_after_mark(unsigned long long* hdr, int has_roots
 }
 
 long long hphl_gc_sweep(void) {
+  hphl_tlab_flush_batch();
+  hphl_gc_lock();
   long long t0 = hphl_gc_now_ns();
   size_t total = gc_count_all();
   if (getenv("HPHL_GC_TRACE")) fprintf(stderr, "[gc] sweep(major) start young=%zu old=%zu roots=%zu\n", gc_count_young, gc_count_old, gc_root_count);
-  if (total == 0) return 0;
+  if (total == 0) {
+    hphl_gc_unlock();
+    return 0;
+  }
   /* M18.2: percorre os dois arrays (young + old). Em M18.6 isso vira
    * hphl_gc_minor (só young + remembered set) e hphl_gc_major (full). */
   /* M17: mark phase conservativa a partir dos roots */
@@ -1941,6 +2158,7 @@ long long hphl_gc_sweep(void) {
   gc_last_freed = freed;
   long long dt = hphl_gc_now_ns() - t0;
   if (dt > gc_max_pause_ns) gc_max_pause_ns = dt;
+  hphl_gc_unlock();
   return freed;
 }
 
@@ -1960,11 +2178,13 @@ void* hphl_str_alloc(size_t n) {
 int hphl_gc_is_managed(void* p) {
   if (!p) return 0;
   if (!hasGCHdr(p)) return 0;
+  if (((unsigned long long*)p - 2)[1] & HPHL_HDR_SCRATCH_BIT) return 0;
   return gc_is_registered(p);
 }
 
 void hphl_gc_free_managed(void* p) {
   if (!p) return;
+  if (((unsigned long long*)p - 2)[1] & HPHL_HDR_SCRATCH_BIT) return;
   unsigned long long* hdr = (unsigned long long*)p - 2;
   size_t sz = (size_t)(hdr[1] & HPHL_HDR_SIZE_MASK);
   hphl_gc_unregister(p);

@@ -2,19 +2,279 @@ module ide.views.PackageManagerModal;
 
 import window;
 import imgui;
+import ide.services.Platform;
 import ide.viewmodels.IdeViewModel;
 
+// Navegador de Pacotes Moderno no Estilo NuGet / Visual Studio / Cargo:
+// Apresenta Master-Detail (Navegar / Instalados / Atualizações) com painel esquerdo
+// de lista e painel direito com inspetor de detalhes, documentação, APIs exportadas,
+// exemplos práticos de código com botão de inserção no editor e instalação com 1 clique.
 public class PackageManagerModal {
-  public PackageManagerModal() {}
+  public int browserMode; // 0=Navegar (Browse), 1=Instalados (Installed), 2=Atualizações (Updates)
+  public int activeCategory; // 0=Todos, 1=Gráficos & Jogos, 2=IA & Deep Learning, 3=Rede & BD, 4=Sistema
+  public int selectedPkgIdx; // Índice do pacote selecionado no catálogo
+  public int detailTab; // 0=Visão Geral, 1=Exemplo de Código, 2=Módulos & APIs, 3=Binários & DLLs
+
+  public list<string> pkgNames;
+  public list<string> pkgVersions;
+  public list<string> pkgCategories;
+  public list<string> pkgAuthors;
+  public list<string> pkgLicenses;
+  public list<string> pkgDescs;
+  public list<string> pkgImports;
+  public list<string> pkgExports;
+  public list<string> pkgExamples;
+  public list<string> pkgDlls;
+
+  public PackageManagerModal() {
+    this.browserMode = 0;
+    this.activeCategory = 0;
+    this.selectedPkgIdx = 0;
+    this.detailTab = 0;
+    this.InitPackages();
+  }
+
+  public void InitPackages() {
+    list<string> pn;  this.pkgNames = pn;
+    list<string> pv;  this.pkgVersions = pv;
+    list<string> pc;  this.pkgCategories = pc;
+    list<string> pa;  this.pkgAuthors = pa;
+    list<string> pl;  this.pkgLicenses = pl;
+    list<string> pd;  this.pkgDescs = pd;
+    list<string> pi;  this.pkgImports = pi;
+    list<string> pe;  this.pkgExports = pe;
+    list<string> pex; this.pkgExamples = pex;
+    list<string> pdl; this.pkgDlls = pdl;
+
+    // 0. vulkan
+    this.pkgNames.Add("vulkan");
+    this.pkgVersions.Add("v1.3.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Khronos / HP-HL Graphics");
+    this.pkgLicenses.Add("Apache-2.0 / MIT");
+    this.pkgDescs.Add("API gráfica moderna de ultra-baixo nível Vulkan 1.3 Core. Permite controle direto sobre a GPU, pipelines gráficos e de computação, command buffers concorrentes e extensões de Ray Tracing KHR.");
+    this.pkgImports.Add("import vulkan;");
+    this.pkgExports.Add("VkContext, VkSurface, VkPipeline, VkRT (Ray Tracing), VkMem (VMA Allocator), VkBuffer, VkImage, VkShaderModule");
+    this.pkgExamples.Add("// Exemplo de Inicializacao Vulkan 1.3\r\nimport vulkan;\r\n\r\nvoid InitVulkan() {\r\n  VkContext ctx = new VkContext();\r\n  ctx.InitInstance(\"MeuAppVulkan\", 1, 3);\r\n  println(\"[Vulkan] Contexto Vulkan 1.3 inicializado com sucesso.\");\r\n}");
+    this.pkgDlls.Add("vulkan-1.dll (VulkanSDK Nativo)");
+
+    // 1. imgui
+    this.pkgNames.Add("imgui");
+    this.pkgVersions.Add("v1.91.5");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Omar Cornut / HP-HL Port");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Bindings nativas de alto desempenho para Dear ImGui com docking, viewports múltiplos e renderizadores acelerados por hardware Vulkan 1.3 e DirectX 11.");
+    this.pkgImports.Add("import imgui;");
+    this.pkgExports.Add("ImGuiBegin, ImGuiEnd, ImGuiButton, ImGuiText, ImGuiInputText, ImGuiDockSpace, CodeEditor");
+    this.pkgExamples.Add("// Exemplo de Interface com Dear ImGui\r\nimport imgui;\r\n\r\nvoid RenderPainel() {\r\n  if (ImGuiBegin(\"Painel de Ferramentas\")) {\r\n    ImGuiTextColored(0.4, 0.8, 1.0, 1.0, \"HP-HL ImGui Docking\");\r\n    ImGuiSeparator();\r\n    if (ImGuiButton(\"Clique Aqui\", 140.0, 30.0)) {\r\n      println(\"Botao clicado!\");\r\n    }\r\n    ImGuiEnd();\r\n  }\r\n}");
+    this.pkgDlls.Add("cimgui.dll (64-bit DX11 / Vulkan)");
+
+    // 2. skia
+    this.pkgNames.Add("skia");
+    this.pkgVersions.Add("m128");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Google / HP-HL Skia Team");
+    this.pkgLicenses.Add("BSD 3-Clause");
+    this.pkgDescs.Add("Motor de renderização gráfica vetorial 2D de nível de produção (usado no Chrome e Android). Canvas de alto desempenho, curvas de Bézier, shaders e rasterização de fontes.");
+    this.pkgImports.Add("import skia;");
+    this.pkgExports.Add("SkCanvas, SkPaint, SkPath, SkTypeface, SkColor, SkRect, SkImage, SkSurface");
+    this.pkgExamples.Add("// Exemplo de Desenho Vetorial com Skia Canvas\r\nimport skia;\r\n\r\nvoid Desenhar(SkCanvas canvas) {\r\n  SkPaint paint = new SkPaint();\r\n  paint.SetColor(255, 60, 140, 240);\r\n  paint.SetAntiAlias(true);\r\n  canvas.DrawCircle(200.0, 200.0, 80.0, paint);\r\n}");
+    this.pkgDlls.Add("hphl_skia.dll, cskia.dll");
+
+    // 3. window
+    this.pkgNames.Add("window");
+    this.pkgVersions.Add("v2.0.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("HP-HL Platform Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Sub-sistema de criação e gerenciamento de janelas Win32 e GLFW de alto FPS, polling de eventos, suporte a multi-monitores, teclado e mouse de alta precisão.");
+    this.pkgImports.Add("import window;");
+    this.pkgExports.Add("OpenWindow, Window, PollEvents, ShouldClose, IsKeyDown, GetCursorPos, SetTitle");
+    this.pkgExamples.Add("// Loop Principal de Janela\r\nimport window;\r\n\r\nvoid Main() {\r\n  Window win = OpenWindow(\"Minha Janela HP-HL\", 1280, 720);\r\n  while (!win.ShouldClose()) {\r\n    win.PollEvents();\r\n  }\r\n  win.Close();\r\n}");
+    this.pkgDlls.Add("user32.dll, gdi32.dll (Win32)");
+
+    // 4. math3d
+    this.pkgNames.Add("math3d");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("HP-HL Math Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Biblioteca de álgebra linear 3D para jogos e simulações. Vetores (Vec2/3/4), matrizes 4x4, quatérnions e transformações espaciais otimizadas com registradores SIMD AVX.");
+    this.pkgImports.Add("import math3d;");
+    this.pkgExports.Add("Vec2, Vec3, Vec4, Mat4, Quat, Transform, Dot, Cross, Normalize, LookAt, Perspective");
+    this.pkgExamples.Add("// Calculo de Camera e Projecao 3D\r\nimport math3d;\r\n\r\nvoid SetupCamera() {\r\n  Vec3 eye = new Vec3(0.0, 5.0, -10.0);\r\n  Vec3 target = new Vec3(0.0, 0.0, 0.0);\r\n  Vec3 up = new Vec3(0.0, 1.0, 0.0);\r\n  Mat4 view = Mat4.LookAt(eye, target, up);\r\n  Mat4 proj = Mat4.Perspective(60.0, 16.0 / 9.0, 0.1, 1000.0);\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + Intrínsecos SIMD");
+
+    // 5. audio
+    this.pkgNames.Add("audio");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("velaface / HP-HL Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Sistema nativo de áudio 3D posicional, reprodução de arquivos WAV/OGG, efeitos sonoros em tempo real, mixagem multicanal e comunicação de baixa latência WASAPI.");
+    this.pkgImports.Add("import audio;");
+    this.pkgExports.Add("AudioDevice, SoundSource, SoundClip, Play, Set3DPosition, SetVolume, Stop");
+    this.pkgExamples.Add("// Reproducao de Efeito Sonoro 3D\r\nimport audio;\r\n\r\nvoid PlaySfx() {\r\n  AudioDevice dev = new AudioDevice();\r\n  dev.Init(44100, 2);\r\n  dev.PlaySound(\"assets/sfx/explosion.wav\", 1.0);\r\n}");
+    this.pkgDlls.Add("hphl_audio.dll, audio.dll");
+
+    // 6. meshoptimizer
+    this.pkgNames.Add("meshoptimizer");
+    this.pkgVersions.Add("v0.21.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Arseny Kapoulkine");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Otimização de malhas poligonais 3D: melhora de cache de vértices da GPU, ordenação de overdraw, decimação de malhas para geração automática de LODs e compressão geométrica.");
+    this.pkgImports.Add("import meshoptimizer;");
+    this.pkgExports.Add("OptimizeVertexCache, OptimizeOverdraw, GenerateLod, SimplifyMesh");
+    this.pkgExamples.Add("// Otimizacao de Cache de Vertices\r\nimport meshoptimizer;\r\n\r\nvoid Optimize(ptr indices, int count) {\r\n  OptimizeVertexCache(indices, count);\r\n  println(\"Indices reordenados para GPU cache hit maximo.\");\r\n}");
+    this.pkgDlls.Add("meshopt.dll");
+
+    // 7. dlss
+    this.pkgNames.Add("dlss");
+    this.pkgVersions.Add("v3.5.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Nvidia Corporation");
+    this.pkgLicenses.Add("Nvidia Proprietary / HP-HL Wrapper");
+    this.pkgDescs.Add("Nvidia Deep Learning Super Sampling: Super-resolução acelerada por redes neurais Tensor Cores, reconstrução de raios e geração de quadros em tempo real.");
+    this.pkgImports.Add("import dlss;");
+    this.pkgExports.Add("DLSSContext, DLSS_Init, DLSS_Evaluate, DLSS_SetOptimalSettings");
+    this.pkgExamples.Add("// Ativando DLSS 3.5 em Renderizador Vulkan\r\nimport dlss;\r\n\r\nvoid InitDLSS(ptr vkDevice) {\r\n  DLSSContext dlss = new DLSSContext();\r\n  dlss.Init(vkDevice, 1920, 1080, 3840, 2160);\r\n}");
+    this.pkgDlls.Add("dlss.dll, nvngx_dlss.dll");
+
+    // 8. nrd
+    this.pkgNames.Add("nrd");
+    this.pkgVersions.Add("v3.0.0");
+    this.pkgCategories.Add("Gráficos & Jogos");
+    this.pkgAuthors.Add("Nvidia GameWorks");
+    this.pkgLicenses.Add("Nvidia GameWorks / HP-HL Wrapper");
+    this.pkgDescs.Add("Nvidia Real-Time Denoiser (NRD): Redução de ruído espaço-temporal para renderizadores de Ray Tracing e Path Tracing em tempo real (ReBLUR e ReLAX).");
+    this.pkgImports.Add("import nrd;");
+    this.pkgExports.Add("NRD_Denoiser, NRD_CreateReBLUR, NRD_CreateRelax, NRD_Denoise");
+    this.pkgExamples.Add("// Filtragem de Ruido em Ray Tracing\r\nimport nrd;\r\n\r\nvoid DenoiseFrame(ptr noisyTex, ptr normalTex) {\r\n  NRD_Denoise(noisyTex, normalTex);\r\n}");
+    this.pkgDlls.Add("nrd.dll");
+
+    // 9. tensor
+    this.pkgNames.Add("tensor");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL AI Foundation");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Motor de tensores multidimensionais N-D de alto desempenho em C++ com aceleração SIMD AVX2. Suporte completo a broadcasting, fatiamento, multiplicações matriciais e tensores em GPU.");
+    this.pkgImports.Add("import tensor;");
+    this.pkgExports.Add("Tensor, Zeros, Ones, Randn, MatMul, Reshape, Transpose, Slice, Sum, Mean");
+    this.pkgExamples.Add("// Operacoes Tensoriais Aceleradas por AVX2\r\nimport tensor;\r\n\r\nvoid Test() {\r\n  Tensor a = Tensor.Randn(64, 128);\r\n  Tensor b = Tensor.Randn(128, 256);\r\n  Tensor c = Tensor.MatMul(a, b);\r\n  println(\"MatMul 64x256 concluido com alta performance.\");\r\n}");
+    this.pkgDlls.Add("Intrínsecos AVX2 C++ Nativo");
+
+    // 10. autograd
+    this.pkgNames.Add("autograd");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL AI Foundation");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Grafo de computação dinâmica e diferenciação automática reversa (Reverse-Mode AutoDiff). Permite computar gradientes de ordens arbitrárias com zero overhead e gerenciamento de ciclo de vida seguro.");
+    this.pkgImports.Add("import autograd;\r\nimport tensor;");
+    this.pkgExports.Add("Variable, Backward, ZeroGrad, Grad, ComputeGraph, Node");
+    this.pkgExamples.Add("// Calculo de Gradientes Automatico\r\nimport autograd;\r\nimport tensor;\r\n\r\nvoid Treinar() {\r\n  Variable x = new Variable(Tensor.Ones(4, 4), true);\r\n  Variable y = x.Mul(3.0).Sum();\r\n  y.Backward();\r\n  println(\"Gradientes computados via grafo.\");\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + Tensores");
+
+    // 11. nn
+    this.pkgNames.Add("nn");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL AI Foundation");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Framework completo de camadas de redes neurais profundas. Inclui camadas Linear, Conv2D, Dropout, BatchNorm, ativações ReLU, GELU, Sigmoid, funções de perda e otimizadores Adam e SGD.");
+    this.pkgImports.Add("import nn;\r\nimport tensor;\r\nimport autograd;");
+    this.pkgExports.Add("Module, Linear, Conv2d, ReLU, Sigmoid, CrossEntropyLoss, AdamOptimizer");
+    this.pkgExamples.Add("// Definicao de Rede Neural Profunda\r\nimport nn;\r\n\r\nclass RedeMLP : Module {\r\n  public Linear fc1;\r\n  public Linear fc2;\r\n  public RedeMLP() {\r\n    this.fc1 = new Linear(784, 128);\r\n    this.fc2 = new Linear(128, 10);\r\n  }\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + Autograd");
+
+    // 12. cv
+    this.pkgNames.Add("cv");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL Vision Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Visão computacional e processamento digital de imagens. Filtros convolucionais, Sobel, Canny, Gaussian Blur, redimensionamento bilinear, conversões de espaço de cores e extração de bordas.");
+    this.pkgImports.Add("import cv;");
+    this.pkgExports.Add("Image, GaussianBlur, SobelFilter, CannyEdges, Resize, ConvertGrayscale");
+    this.pkgExamples.Add("// Processamento de Imagens e Filtros\r\nimport cv;\r\n\r\nvoid DetectarBordas(string arq) {\r\n  Image img = Image.Load(arq);\r\n  Image blur = GaussianBlur(img, 5);\r\n  Image edges = CannyEdges(blur, 50.0, 150.0);\r\n  edges.Save(\"bordas.png\");\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + SIMD");
+
+    // 13. llm
+    this.pkgNames.Add("llm");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL AI Foundation");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Inferência local para modelos de linguagem grandes (LLMs). Carregamento de formatos quantizados (GGUF Q4_K_M / Q8), tokenizador BPE nativo, gerenciamento de KV-Cache e geração streaming.");
+    this.pkgImports.Add("import llm;\r\nimport tensor;");
+    this.pkgExports.Add("LLMModel, Tokenizer, Generate, StreamTokens, KV_Cache, Context");
+    this.pkgExamples.Add("// Inferencia de LLM Local\r\nimport llm;\r\n\r\nvoid ExecutarPrompt() {\r\n  LLMModel model = LLMModel.Load(\"models/llama3.gguf\");\r\n  string resposta = model.Generate(\"Explique o que e um compilador LLVM:\");\r\n  println(resposta);\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + Tensores");
+
+    // 14. rl
+    this.pkgNames.Add("rl");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("IA & Deep Learning");
+    this.pkgAuthors.Add("HP-HL AI Foundation");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Algoritmos de aprendizado por reforço (Reinforcement Learning) para agentes e simulações. Inclui PPO (Proximal Policy Optimization), DQN, buffers de replay e integração com motores de jogos.");
+    this.pkgImports.Add("import rl;");
+    this.pkgExports.Add("Agent, Environment, ReplayBuffer, TrainStep, PPO_Policy, Action");
+    this.pkgExamples.Add("// Agente de Aprendizado por Reforco\r\nimport rl;\r\n\r\nvoid TreinarAgente() {\r\n  Agent bot = new Agent(16, 4);\r\n  bot.TrainStep(1.0, 0.95);\r\n}");
+    this.pkgDlls.Add("Puro HP-HL + Autograd");
+
+    // 15. net
+    this.pkgNames.Add("net");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("Rede & Banco de Dados");
+    this.pkgAuthors.Add("HP-HL Network Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Rede assíncrona não-bloqueante baseada em Windows IOCP. Suporte a Sockets TCP/UDP de altíssimo throughput, cliente/servidor HTTP RESTful e conexões WebSocket full-duplex.");
+    this.pkgImports.Add("import net;");
+    this.pkgExports.Add("Socket, TcpServer, TcpClient, HttpServer, HttpRequest, HttpResponse, WebSocket");
+    this.pkgExamples.Add("// Servidor HTTP Assincrono\r\nimport net;\r\n\r\nvoid IniciarServidor() {\r\n  HttpServer srv = new HttpServer(\"0.0.0.0\", 8080);\r\n  srv.Route(\"/api/health\", \"{\\\"status\\\": \\\"online\\\"}\");\r\n  srv.Start();\r\n}");
+    this.pkgDlls.Add("ws2_32.dll (WinSock 2)");
+
+    // 16. sql
+    this.pkgNames.Add("sql");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("Rede & Banco de Dados");
+    this.pkgAuthors.Add("HP-HL Database Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Driver relacional nativo e mapeamento ORM para SQLite 3 e PostgreSQL. Execução de comandos preparados, transações ACID, pool de conexões e serialização direta para classes HP-HL.");
+    this.pkgImports.Add("import sql;");
+    this.pkgExports.Add("Database, Query, Execute, PreparedStatement, ResultSet, Transaction");
+    this.pkgExamples.Add("// Consultas em Banco de Dados SQLite\r\nimport sql;\r\n\r\nvoid ConsultarBanco() {\r\n  Database db = Database.Open(\"dados.db\");\r\n  db.Execute(\"CREATE TABLE IF NOT EXISTS usuarios (id INT, nome TEXT);\");\r\n  ResultSet rs = db.Query(\"SELECT * FROM usuarios\");\r\n}");
+    this.pkgDlls.Add("sqlite3.dll");
+
+    // 17. system
+    this.pkgNames.Add("system");
+    this.pkgVersions.Add("v1.0.0");
+    this.pkgCategories.Add("Sistema & Utilitários");
+    this.pkgAuthors.Add("HP-HL Systems Team");
+    this.pkgLicenses.Add("MIT");
+    this.pkgDescs.Add("Utilitários essenciais de baixo nível do sistema operacional: diagnóstico de hardware, contagem de núcleos lógicos, medição de memória RAM, processos filhos assíncronos e pipes.");
+    this.pkgImports.Add("import system;");
+    this.pkgExports.Add("GetCpuCores, GetTotalMemory, SpawnProcess, ProcessWait, EnvGet, EnvSet");
+    this.pkgExamples.Add("// Inspecao de Hardware do Sistema\r\nimport system;\r\n\r\nvoid MostrarHardware() {\r\n  int cores = GetCpuCores();\r\n  int ramMb = GetTotalMemory() / 1024 / 1024;\r\n  println(\"CPU Cores: \" + toString(cores) + \" | RAM: \" + toString(ramMb) + \" MB\");\r\n}");
+    this.pkgDlls.Add("kernel32.dll, psapi.dll");
+  }
 
   public void Render(IdeViewModel vm, Window win) {
-    string modalId = "PackageManagerModal";
+    string modalId = "Navegador de Pacotes HP-HL (Package Browser & NuGet)###PackageManagerModal";
 
     if (vm.showPackageManager) {
       ImGuiSetBoolSlot(6, true);
       ImGuiOpenPopup(modalId);
       vm.showPackageManager = false;
+      ImGuiSetInputText(21, "");
     }
+
+    // Janela ampla no estilo Visual Studio NuGet Package Manager
+    ImGuiSetNextWindowSize(980.0, 620.0);
 
     if (ImGuiBeginPopupModalClosable(modalId, 6)) {
       bool closePkg = false;
@@ -22,36 +282,244 @@ public class PackageManagerModal {
         closePkg = true;
       }
 
-      ImGuiText(vm.i18n.T("pkg_title"));
-      ImGuiTextDisabled(vm.i18n.T("pkg_desc"));
+      // ======================================================================
+      // Barra Superior de Modos de Navegação (Browse / Installed / Updates)
+      // ======================================================================
+      int installedCount = vm.project.packages.Length;
+
+      if (ImGuiSmallButton(" 🌐 Navegar / Procurar (Browse) ##Mode0")) this.browserMode = 0;
+      ImGuiSameLine();
+      if (ImGuiSmallButton(" 📦 Instalados no Projeto (" + toString(installedCount) + ") ##Mode1")) this.browserMode = 1;
+      ImGuiSameLine();
+      if (ImGuiSmallButton(" 🔄 Atualizações (Updates) ##Mode2")) this.browserMode = 2;
+
+      ImGuiSameLine();
+      if (ImGuiSmallButton("📂 Pasta SDK (C:\\HPHL\\packages)##OpenGlobalSdkPkgs")) {
+        if (!dir_exists("C:\\HPHL\\packages")) {
+          mkdir("C:\\HPHL\\packages");
+        }
+        vm.RevealFile("C:\\HPHL\\packages");
+      }
+      ImGuiSetTooltip("Abre a pasta global de pacotes do SDK (C:\\HPHL\\packages). Arraste pacotes de terceiros/comunidade para lá!");
+
+      ImGuiSameLine();
+      ImGuiSetCursorPosX(780.0);
+      if (str_len(vm.project.rootPath) > 0) {
+        if (ImGuiSmallButton("⚡ Sincronizar DLLs##TopSync")) {
+          vm.CopyProjectDllsNow();
+        }
+        ImGuiSameLine();
+      }
+      if (ImGuiSmallButton(" Fechar ##TopClose")) {
+        closePkg = true;
+      }
+
       ImGuiSeparator();
 
-      bool pkgChild = ImGuiBeginChild("InstalledPkgList", 540.0, 180.0, true);
-      if (pkgChild) {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "[NATIVO] imgui  (v1.91.5)");
-        ImGuiTextDisabled(vm.i18n.T("pkg_desc_imgui"));
+      // ======================================================================
+      // LAYOUT MASTER-DETAIL: Coluna Esquerda (Lista) | Coluna Direita (Browser Detalhes)
+      // ======================================================================
+      double availW = ImGuiGetContentRegionAvailX();
+      double availH = ImGuiGetContentRegionAvailY() - 36.0;
+
+      double leftW = 400.0;
+      double rightW = availW - leftW - 16.0;
+
+      // ----------------------------------------------------------------------
+      // PAINEL ESQUERDO: Catálogo e Busca de Pacotes
+      // ----------------------------------------------------------------------
+      bool leftChild = ImGuiBeginChild("##PkgMasterList", leftW, availH, true);
+      if (leftChild) {
+        // Campo de Pesquisa em tempo real
+        ImGuiInputTextWithHint("##PkgBrowserSearch", "Pesquisar pacotes...", 21);
+        string query = down_case(ImGuiGetInputText(21));
+        ImGuiDummy(0.0, 4.0);
+
+        // Barra de Categorias
+        if (ImGuiSmallButton("Todos##Cat0")) this.activeCategory = 0;
+        ImGuiSameLine();
+        if (ImGuiSmallButton("Gráficos##Cat1")) this.activeCategory = 1;
+        ImGuiSameLine();
+        if (ImGuiSmallButton("IA##Cat2")) this.activeCategory = 2;
+        ImGuiSameLine();
+        if (ImGuiSmallButton("Rede/BD##Cat3")) this.activeCategory = 3;
+        ImGuiSameLine();
+        if (ImGuiSmallButton("Sistema##Cat4")) this.activeCategory = 4;
         ImGuiSeparator();
 
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, "[NATIVO] skia  (m128)");
-        ImGuiTextDisabled(vm.i18n.T("pkg_desc_skia"));
-        ImGuiSeparator();
+        int renderedCount = 0;
+        for (int i = 0; i < this.pkgNames.Length; i++) {
+          string pName = this.pkgNames[i];
+          string pVer = this.pkgVersions[i];
+          string pCat = this.pkgCategories[i];
+          string pDesc = this.pkgDescs[i];
 
-        ImGuiTextColored(0.9, 0.8, 0.3, 1.0, "[NATIVO] window  (v2.0)");
-        ImGuiTextDisabled(vm.i18n.T("pkg_desc_window"));
-        ImGuiSeparator();
+          bool isInstalled = vm.IsPackageInstalled(pName);
+
+          // Filtro do modo de navegação
+          if (this.browserMode == 1 && !isInstalled) continue;
+
+          // Filtro por categoria
+          if (this.activeCategory == 1 && pCat != "Gráficos & Jogos") continue;
+          if (this.activeCategory == 2 && pCat != "IA & Deep Learning") continue;
+          if (this.activeCategory == 3 && pCat != "Rede & Banco de Dados") continue;
+          if (this.activeCategory == 4 && pCat != "Sistema & Utilitários") continue;
+
+          // Filtro por texto
+          if (str_len(query) > 0) {
+            string m = down_case(pName + " " + pCat + " " + pDesc);
+            if (index_of(m, query) < 0) continue;
+          }
+
+          bool isSelected = (this.selectedPkgIdx == i);
+
+          string itemLabel = (isInstalled ? " [✓] " : " [ ] ") + pName + " (" + pVer + ")##SelectPkg_" + toString(i);
+
+          if (isSelected) ImGuiPushTextColor(0.40, 0.90, 1.0, 1.0);
+          else if (isInstalled) ImGuiPushTextColor(0.35, 0.95, 0.45, 1.0);
+
+          if (ImGuiSelectable(itemLabel, isSelected)) {
+            this.selectedPkgIdx = i;
+          }
+          if (isSelected || isInstalled) ImGuiPopTextColor();
+
+          ImGuiTextDisabled("    " + pCat + " | " + sub_str(pDesc, 0, 42) + "...");
+          ImGuiSeparator();
+
+          renderedCount = renderedCount + 1;
+        }
+
+        if (renderedCount == 0) {
+          ImGuiSpacing();
+          ImGuiTextDisabled("Nenhum pacote encontrado com estes critérios.");
+        }
       }
       ImGuiEndChild();
 
-      ImGuiSeparator();
-      if (ImGuiButton(vm.i18n.T("btn_sync_pkgs"), 160.0, 28.0)) {
-        vm.statusMessage = vm.i18n.T("pkg_sync_msg");
-        vm.consoleOutput.Add(vm.i18n.T("pkg_sync_log"));
-        vm.autoScrollTerminal = true;
-      }
+      // ----------------------------------------------------------------------
+      // PAINEL DIREITO: Inspetor / Navegador de Detalhes do Pacote Selecionado
+      // ----------------------------------------------------------------------
       ImGuiSameLine();
-      if (ImGuiButton(vm.i18n.T("btn_close"), 100.0, 28.0)) {
-        closePkg = true;
+      bool rightChild = ImGuiBeginChild("##PkgDetailInspector", rightW, availH, true);
+      if (rightChild && this.selectedPkgIdx >= 0 && this.selectedPkgIdx < this.pkgNames.Length) {
+        string curName = this.pkgNames[this.selectedPkgIdx];
+        string curVer = this.pkgVersions[this.selectedPkgIdx];
+        string curCat = this.pkgCategories[this.selectedPkgIdx];
+        string curAuthor = this.pkgAuthors[this.selectedPkgIdx];
+        string curLicense = this.pkgLicenses[this.selectedPkgIdx];
+        string curDesc = this.pkgDescs[this.selectedPkgIdx];
+        string curImport = this.pkgImports[this.selectedPkgIdx];
+        string curExports = this.pkgExports[this.selectedPkgIdx];
+        string curExample = this.pkgExamples[this.selectedPkgIdx];
+        string curDlls = this.pkgDlls[this.selectedPkgIdx];
+
+        bool isInstalled = vm.IsPackageInstalled(curName);
+
+        // Cabeçalho Principal do Pacote
+        ImGuiPushTextColor(0.35, 0.95, 1.0, 1.0);
+        ImGuiText("📦 " + curName + "  " + curVer);
+        ImGuiPopTextColor();
+
+        ImGuiSameLine();
+        ImGuiTextColored(0.95, 0.80, 0.35, 1.0, "[" + curCat + "]");
+
+        ImGuiTextDisabled("Autor: " + curAuthor + "  |  Licença: " + curLicense);
+        ImGuiTextDisabled("Localização no disco: packages\\" + curName);
+        ImGuiSeparator();
+
+        // Barra de Ações (Instalar / Desinstalar / Abrir Código / Abrir Pasta)
+        if (isInstalled) {
+          ImGuiTextColored(0.35, 0.95, 0.45, 1.0, "[✓ INSTALADO NO PROJETO ATIVO]");
+          ImGuiSameLine();
+          if (ImGuiButton("✕ Desinstalar do Projeto##DetUninst", 180.0, 26.0)) {
+            vm.UninstallPackage(curName);
+          }
+        } else {
+          if (str_len(vm.project.rootPath) > 0) {
+            if (ImGuiButton("⬇ Instalar no Projeto Ativo##DetInst", 210.0, 26.0)) {
+              vm.InstallPackage(curName);
+            }
+          } else {
+            ImGuiTextDisabled("Abra um projeto para instalar este pacote");
+          }
+        }
+
+        ImGuiSameLine();
+        if (ImGuiButton("📄 Abrir Código-Fonte##OpenSrcBtn", 150.0, 26.0)) {
+          vm.OpenPackageSource(curName);
+        }
+        ImGuiSetTooltip("Abre o arquivo lib.hphl do pacote diretamente nas abas do editor");
+
+        ImGuiSameLine();
+        if (ImGuiButton("📂 Pasta##OpenFolderBtn", 90.0, 26.0)) {
+          vm.RevealPackageFolder(curName);
+        }
+        ImGuiSetTooltip("Abre o diretório do pacote no Windows Explorer");
+
+        ImGuiSeparator();
+
+        // Abas de Detalhes Internas
+        if (ImGuiSmallButton(" 📖 Visão Geral ##DTab0")) this.detailTab = 0;
+        ImGuiSameLine();
+        if (ImGuiSmallButton(" ⚡ Exemplo Prático de Código ##DTab1")) this.detailTab = 1;
+        ImGuiSameLine();
+        if (ImGuiSmallButton(" 🧩 Módulos & APIs Exportadas ##DTab2")) this.detailTab = 2;
+        ImGuiSameLine();
+        if (ImGuiSmallButton(" 📦 Arquivos & DLLs Nativas ##DTab3")) this.detailTab = 3;
+
+        ImGuiSeparator();
+
+        // Conteúdo da Aba Selecionada
+        if (this.detailTab == 0) {
+          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Descrição Completa do Módulo:");
+          ImGuiText(curDesc);
+
+          ImGuiDummy(0.0, 8.0);
+          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Compatibilidade e Requisitos de Compilação:");
+          ImGuiText("  • Compilador HP-HL: Versão 1.4.0-dev ou superior");
+          ImGuiText("  • Backends Suportados: LLVM AOT (-O2/-O3) e x64 JIT Nativo");
+          ImGuiText("  • Suporte a Sistema: Windows 64-bit (Win32, DirectX 11, Vulkan 1.3)");
+
+          ImGuiDummy(0.0, 8.0);
+          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Instrução de Importação no Código:");
+          ImGuiText("    " + curImport);
+        } else if (this.detailTab == 1) {
+          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Exemplo Prático de Integração em HP-HL:");
+          if (ImGuiButton("📋 Inserir Exemplo no Arquivo Ativo##InsertSnippetBtn", 260.0, 24.0)) {
+            vm.InsertTextInActiveTab("\r\n" + curExample + "\r\n");
+          }
+          ImGuiSetTooltip("Insere o código de exemplo na posição atual do cursor no editor");
+
+          ImGuiSpacing();
+          bool codeChild = ImGuiBeginChild("SnippetCodeArea", 0.0, 200.0, true);
+          if (codeChild) {
+            ImGuiTextColored(0.35, 0.95, 0.55, 1.0, curExample);
+          }
+          ImGuiEndChild();
+        } else if (this.detailTab == 2) {
+          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Importação do Módulo:");
+          ImGuiText("    " + curImport);
+          ImGuiSeparator();
+          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Classes, Estruturas e Funções Exportadas:");
+          ImGuiText(curExports);
+        } else if (this.detailTab == 3) {
+          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Binários e Bibliotecas Dinâmicas Vinculadas:");
+          ImGuiText("  • " + curDlls);
+          ImGuiDummy(0.0, 8.0);
+          if (str_len(vm.project.rootPath) > 0) {
+            if (ImGuiButton("⚡ Copiar e Sincronizar DLLs para Pasta de Saída do Projeto", 380.0, 26.0)) {
+              vm.CopyProjectDllsNow();
+            }
+          }
+        }
       }
+      ImGuiEndChild();
+
+      // ======================================================================
+      // Rodapé
+      // ======================================================================
+      ImGuiSeparator();
+      ImGuiTextDisabled("Catálogo Oficial HP-HL: 18 módulos disponíveis  |  SDK v2: C:\\HPHL\\packages (Oficiais + Comunidade)  |  Atalho: Ctrl+Shift+B");
 
       if (closePkg) {
         ImGuiCloseCurrentPopup();

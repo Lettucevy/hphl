@@ -479,7 +479,8 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
     Param* p = fn->params[i].get();
     bool pf = isFloatType(p->type);
     int k = (int)i + (thisArg ? 1 : 0);
-    if (p->isByRef()) {
+    bool isStructIn = p->byIn && isStructType(p->type);
+    if (p->isByRef() && !isStructIn) {
       // ref/out/in: passa o ENDEREÃ‡O do argumento (qualquer tipo em reg. inteiro)
       if (p->byIn && !isAddressable(a)) {
         // `in` com rvalue: materializa num temporÃ¡rio e passa o endereÃ§o
@@ -498,7 +499,7 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
       continue;
     }
     genExpr(a);
-    if (isStructType(p->type))
+    if (isStructType(p->type) && !p->byIn)
       genStructCopy(p->type); // struct por valor: cópia independente na callee
     if (pf && !isFloatType(a->exprType))
       emitText("cvtsi2sdq %rax, %xmm0"); // arg int p/ param float (FFI v2 fix)
@@ -683,7 +684,7 @@ bool Codegen::isAddressable(Expr* e) const {
       // getter num temporÃ¡rio; `ref/out` sÃ£o rejeitados na semÃ¢ntica
       auto* m = static_cast<MemberExpr*>(e);
       return !m->isProperty && !m->isEnumConst && !m->isArrayLength &&
-             !m->isListLength && !m->isModuleTypeRef && !m->isGlobalRef;
+             !m->isListLength && !m->isStringLength && !m->isModuleTypeRef && !m->isGlobalRef;
     }
     case ExprKind::Index:
       return true;

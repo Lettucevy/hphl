@@ -3,7 +3,11 @@
 /* M27: command-line arguments (set by main.cpp before running HP-HL program) */
 char** hphl_argv = NULL;
 int hphl_argc = 0;
-void hphl_init_args(int argc, char** argv) { hphl_argc = argc; hphl_argv = argv; }
+void hphl_init_args(int argc, char** argv) {
+  hphl_argc = argc;
+  hphl_argv = argv;
+  hphl_install_crash_handler();
+}
 
 /* COMPAT-2 (Sprint 4): versão estável de ABI do runtime.
  * Bump major (100 → 200, etc.) para mudanças incompatíveis. */
@@ -221,10 +225,35 @@ int64_t hphl_append_file(const char* path, const char* content) {
     return n == strlen(content) ? 1 : 0;
 }
 int64_t hphl_file_exists(const char* path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs != INVALID_FILE_ATTRIBUTES) {
+        return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0 : 1;
+    }
+#else
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        return S_ISDIR(st.st_mode) ? 0 : 1;
+    }
+#endif
     FILE* f = fopen(path, "rb");
-    if (!f) return 0;
-    fclose(f);
-    return 1;
+    if (f) {
+        fclose(f);
+        return 1;
+    }
+    return 0;
+}
+int64_t hphl_dir_exists(const char* path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) return 1;
+#else
+    struct stat st;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 1;
+#endif
+    return 0;
 }
 int64_t hphl_remove_file(const char* path) {
     return remove(path) == 0 ? 1 : 0;
@@ -264,6 +293,16 @@ int64_t hphl_read_bytes(const char* path, void* dst, int64_t cap) {
     FILE* f = fopen(path, "rb");
     if (!f) return -1;
     size_t n = fread(dst, 1, (size_t)cap, f);
+    int bad = ferror(f) ? 1 : 0;
+    fclose(f);
+    if (bad) return -1;
+    return (int64_t)n;
+}
+int64_t hphl_write_bytes(const char* path, const void* src, int64_t count) {
+    if (!src || count <= 0) return 0;
+    FILE* f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t n = fwrite(src, 1, (size_t)count, f);
     int bad = ferror(f) ? 1 : 0;
     fclose(f);
     if (bad) return -1;
@@ -495,6 +534,17 @@ int64_t hphl_now_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)(ts.tv_sec * 1000000LL + ts.tv_nsec / 1000);
+#endif
+}
+
+int64_t hphl_cpu_count(void) {
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (int64_t)si.dwNumberOfProcessors;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int64_t)n : 1;
 #endif
 }
 
@@ -733,6 +783,7 @@ char* hphl_str_replace(const char* s, const char* from, const char* to) {
 double hphl_sin(double v) { return sin(v); }
 double hphl_cos(double v) { return cos(v); }
 double hphl_tan(double v) { return tan(v); }
+double hphl_tanh(double v) { return tanh(v); }
 double hphl_asin(double v) { return asin(v); }
 double hphl_acos(double v) { return acos(v); }
 double hphl_atan(double v) { return atan(v); }
@@ -778,9 +829,523 @@ int64_t hphl_str_cmp(const char* a, const char* b) {
   return r < 0 ? -1 : (r > 0 ? 1 : 0);
 }
 
+/* =========================================================================
+ * HP-HL Crash Reporting & Diagnostics Engine v2.2
+ * - Tabela estatica de simbolos (.rdata): custo zero em execucao normal.
+ * - Suporte multilingue: pt, en, es (HPHL_LANG > compiler default > en).
+ * - Stack trace simbolizado com funcoes HP-HL, arquivo:linha (SymGetLineFromAddr64
+ *   + rastreamento de linha HP-HL) e modulos OS (dbghelp sob demanda).
+ * - Geracao de Minidump (crash.dmp via MiniDumpWriteDump) para depuracao post-mortem.
+ * - Unificacao de falhas de hardware (SEH/POSIX) e software (panic, assert,
+ *   bounds_check, overflow_check, divide_by_zero, match_fail, unhandled throw).
+ * - Telemetria de runtime completa (GC, Scratchpad, Worker Pool, Active Task).
+ * - Alerta limpo no console (stderr) com backtrace simbolizado e caminhos de
+ *   crash.log e crash.dmp.
+ * ========================================================================= */
+
+typedef struct HphlFnSymbol {
+  const void* start_addr;
+  const void* end_addr;
+  const char* name;
+} HphlFnSymbol;
+
+static uint64_t hphl_fn_count = 0;
+static const HphlFnSymbol* hphl_fn_entries = NULL;
+static const char* hphl_registered_lang = "pt";
+static const char* g_err_file_ptr = NULL;
+static int* g_err_line_ptr = NULL;
+
+void hphl_register_fn_symbols(uint64_t count, const void* entries, const char* lang) {
+  hphl_fn_count = count;
+  hphl_fn_entries = (const HphlFnSymbol*)entries;
+  if (lang && lang[0]) hphl_registered_lang = lang;
+}
+
+typedef enum {
+  HPHL_LANG_PT = 0,
+  HPHL_LANG_EN = 1,
+  HPHL_LANG_ES = 2
+} HphlLang;
+
+static HphlLang hphl_get_active_lang(void) {
+  const char* env = getenv("HPHL_LANG");
+  if (env && env[0]) {
+    if (strncmp(env, "pt", 2) == 0 || strncmp(env, "PT", 2) == 0) return HPHL_LANG_PT;
+    if (strncmp(env, "es", 2) == 0 || strncmp(env, "ES", 2) == 0) return HPHL_LANG_ES;
+    if (strncmp(env, "en", 2) == 0 || strncmp(env, "EN", 2) == 0) return HPHL_LANG_EN;
+  }
+  const char* def = hphl_registered_lang;
+  if (def && def[0]) {
+    if (strncmp(def, "pt", 2) == 0 || strncmp(def, "PT", 2) == 0) return HPHL_LANG_PT;
+    if (strncmp(def, "es", 2) == 0 || strncmp(def, "ES", 2) == 0) return HPHL_LANG_ES;
+    if (strncmp(def, "en", 2) == 0 || strncmp(def, "EN", 2) == 0) return HPHL_LANG_EN;
+  }
+  env = getenv("LANG");
+  if (env && env[0]) {
+    if (strncmp(env, "pt", 2) == 0 || strncmp(env, "PT", 2) == 0) return HPHL_LANG_PT;
+    if (strncmp(env, "es", 2) == 0 || strncmp(env, "ES", 2) == 0) return HPHL_LANG_ES;
+    if (strncmp(env, "en", 2) == 0 || strncmp(env, "EN", 2) == 0) return HPHL_LANG_EN;
+  }
+  return HPHL_LANG_PT;
+}
+
+static int hphl_lookup_symbol(const void* addr, const char** out_name, uintptr_t* out_offset) {
+  if (!addr || !out_name || !out_offset) return 0;
+  if (hphl_fn_count > 0 && hphl_fn_entries != NULL) {
+    uintptr_t a = (uintptr_t)addr;
+    const char* best_name = NULL;
+    uintptr_t best_diff = (uintptr_t)-1;
+    int saw_null_end = 0;
+    for (uint64_t i = 0; i < hphl_fn_count; i++) {
+      uintptr_t s = (uintptr_t)hphl_fn_entries[i].start_addr;
+      uintptr_t e = (uintptr_t)hphl_fn_entries[i].end_addr;
+      if (s == 0) continue;
+      if (e != 0) {
+        if (a >= s && a < e && hphl_fn_entries[i].name != NULL) {
+          *out_name = hphl_fn_entries[i].name;
+          *out_offset = a - s;
+          return 1;
+        }
+      } else {
+        saw_null_end = 1;
+        if (a >= s && (a - s) < 0x10000ULL && (a - s) < best_diff) {
+          best_diff = a - s;
+          best_name = hphl_fn_entries[i].name; /* NULL se atingiu a sentinela .hphl_module_text_end */
+        }
+      }
+    }
+    if (saw_null_end && best_name != NULL && best_name[0] != '\0') {
+      *out_name = best_name;
+      *out_offset = best_diff;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+typedef struct HphlStackFrame {
+  uint64_t addr;
+  char fn_name[128];
+  uint64_t offset;
+  char module_name[128];
+  char source_file[256];
+  uint32_t source_line;
+} HphlStackFrame;
+
+#define HPHL_MAX_FRAMES 64
+
+static void hphl_format_frame_line(int idx, const HphlStackFrame* f, char* out, size_t out_sz) {
+  if (f->source_file[0] && f->source_line > 0) {
+    snprintf(out, out_sz, "#%02d 0x%016llx in %s (+0x%llx) at %s:%u [%s]",
+             idx, (unsigned long long)f->addr, f->fn_name,
+             (unsigned long long)f->offset, f->source_file,
+             (unsigned)f->source_line, f->module_name);
+  } else {
+    snprintf(out, out_sz, "#%02d 0x%016llx in %s (+0x%llx) [%s]",
+             idx, (unsigned long long)f->addr, f->fn_name,
+             (unsigned long long)f->offset, f->module_name);
+  }
+}
+
+static void hphl_get_task_desc(HphlLang lang, char* out, size_t out_sz) {
+  unsigned long long tid = hphl_current_task_id();
+  const void* tfn = hphl_current_task_fn();
+  int pending = hphl_pending_task_count();
+  if (tid > 0) {
+    const char* fn_sym = NULL;
+    uintptr_t fn_off = 0;
+    char fn_buf[128];
+    if (tfn && hphl_lookup_symbol(tfn, &fn_sym, &fn_off) && fn_sym) {
+      snprintf(fn_buf, sizeof(fn_buf), "%s", fn_sym);
+    } else if (tfn) {
+      snprintf(fn_buf, sizeof(fn_buf), "0x%llx", (unsigned long long)(uintptr_t)tfn);
+    } else {
+      snprintf(fn_buf, sizeof(fn_buf), "async");
+    }
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Task #%llu (entry: %s) [%d tarefas ativas/fila]", tid, fn_buf, pending);
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Task #%llu (entry: %s) [%d tareas activas/cola]", tid, fn_buf, pending);
+    else
+      snprintf(out, out_sz, "Task #%llu (entry: %s) [%d tasks in-flight]", tid, fn_buf, pending);
+  } else {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Nenhuma (fluxo sincrono principal) [%d tarefas ativas/fila]", pending);
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Ninguna (flujo sincrono principal) [%d tareas activas/cola]", pending);
+    else
+      snprintf(out, out_sz, "None (main synchronous flow) [%d tasks in-flight]", pending);
+  }
+}
+
 #ifdef _WIN32
-/* Fase 0 (contenção de crashes): classificação barata, sem syscall no fast-path.
- * Só executa dentro do handler (processo já morrendo), então VirtualQuery é ok. */
+#include <dbghelp.h>
+
+typedef struct HphlImageHlpLine64 {
+  DWORD SizeOfStruct;
+  PVOID Key;
+  DWORD LineNumber;
+  PCHAR FileName;
+  DWORD64 Address;
+} HphlImageHlpLine64;
+
+#pragma pack(push, 4)
+typedef struct HphlMiniDumpExcInfo {
+  DWORD ThreadId;
+  PEXCEPTION_POINTERS ExceptionPointers;
+  BOOL ClientPointers;
+} HphlMiniDumpExcInfo;
+#pragma pack(pop)
+
+typedef DWORD (WINAPI *pfn_SymSetOptions)(DWORD);
+typedef DWORD (WINAPI *pfn_SymGetOptions)(void);
+typedef BOOL (WINAPI *pfn_SymInitialize)(HANDLE, PCSTR, BOOL);
+typedef BOOL (WINAPI *pfn_SymCleanup)(HANDLE);
+typedef DWORD64 (WINAPI *pfn_SymGetModuleBase64)(HANDLE, DWORD64);
+typedef PVOID (WINAPI *pfn_SymFunctionTableAccess64)(HANDLE, DWORD64);
+typedef BOOL (WINAPI *pfn_StackWalk64)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64, PVOID,
+                                       PREAD_PROCESS_MEMORY_ROUTINE64,
+                                       PFUNCTION_TABLE_ACCESS_ROUTINE64,
+                                       PGET_MODULE_BASE_ROUTINE64,
+                                       PTRANSLATE_ADDRESS_ROUTINE64);
+typedef BOOL (WINAPI *pfn_SymFromAddr)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+typedef BOOL (WINAPI *pfn_SymGetLineFromAddr64)(HANDLE, DWORD64, PDWORD, HphlImageHlpLine64*);
+typedef BOOL (WINAPI *pfn_MiniDumpWriteDump)(HANDLE, DWORD, HANDLE, DWORD, const HphlMiniDumpExcInfo*, PVOID, PVOID);
+
+static HMODULE hphl_dbghelp_mod = NULL;
+static pfn_SymSetOptions pSymSetOpts = NULL;
+static pfn_SymGetOptions pSymGetOpts = NULL;
+static pfn_SymInitialize pSymInit = NULL;
+static pfn_SymCleanup pSymClean = NULL;
+static pfn_SymGetModuleBase64 pSymGetModBase = NULL;
+static pfn_SymFunctionTableAccess64 pSymFnTable = NULL;
+static pfn_StackWalk64 pStackWalk = NULL;
+static pfn_SymFromAddr pSymFromAddr_fn = NULL;
+static pfn_SymGetLineFromAddr64 pSymGetLine_fn = NULL;
+static pfn_MiniDumpWriteDump pMiniDumpWrite_fn = NULL;
+static volatile LONG hphl_dbghelp_inited = 0;
+
+static void hphl_load_dbghelp_ondemand(void) {
+  if (InterlockedCompareExchange(&hphl_dbghelp_inited, 1, 0) != 0) return;
+  hphl_dbghelp_mod = LoadLibraryA("dbghelp.dll");
+  if (!hphl_dbghelp_mod) return;
+  pSymSetOpts = (pfn_SymSetOptions)GetProcAddress(hphl_dbghelp_mod, "SymSetOptions");
+  pSymGetOpts = (pfn_SymGetOptions)GetProcAddress(hphl_dbghelp_mod, "SymGetOptions");
+  pSymInit = (pfn_SymInitialize)GetProcAddress(hphl_dbghelp_mod, "SymInitialize");
+  pSymClean = (pfn_SymCleanup)GetProcAddress(hphl_dbghelp_mod, "SymCleanup");
+  pSymGetModBase = (pfn_SymGetModuleBase64)GetProcAddress(hphl_dbghelp_mod, "SymGetModuleBase64");
+  pSymFnTable = (pfn_SymFunctionTableAccess64)GetProcAddress(hphl_dbghelp_mod, "SymFunctionTableAccess64");
+  pStackWalk = (pfn_StackWalk64)GetProcAddress(hphl_dbghelp_mod, "StackWalk64");
+  pSymFromAddr_fn = (pfn_SymFromAddr)GetProcAddress(hphl_dbghelp_mod, "SymFromAddr");
+  pSymGetLine_fn = (pfn_SymGetLineFromAddr64)GetProcAddress(hphl_dbghelp_mod, "SymGetLineFromAddr64");
+  pMiniDumpWrite_fn = (pfn_MiniDumpWriteDump)GetProcAddress(hphl_dbghelp_mod, "MiniDumpWriteDump");
+  if (pSymSetOpts && pSymGetOpts) {
+    /* SYMOPT_UNDNAME (0x02) | SYMOPT_DEFERRED_LOADS (0x04) | SYMOPT_LOAD_LINES (0x10) */
+    pSymSetOpts(pSymGetOpts() | 0x00000002 | 0x00000004 | 0x00000010);
+  }
+  if (pSymInit) {
+    pSymInit(GetCurrentProcess(), NULL, TRUE);
+  }
+}
+
+static int hphl_write_minidump(EXCEPTION_POINTERS* ep, char* out_path, size_t out_sz) {
+  out_path[0] = '\0';
+  const char* env_md = getenv("HPHL_MINIDUMP");
+  if (env_md && strcmp(env_md, "0") == 0) return 0;
+  hphl_load_dbghelp_ondemand();
+  if (!pMiniDumpWrite_fn) return 0;
+
+  const char* dmp_name = "crash.dmp";
+  HANDLE hFile = CreateFileA(dmp_name, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (hFile == INVALID_HANDLE_VALUE) {
+    dmp_name = "hphl_crash.dmp";
+    hFile = CreateFileA(dmp_name, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  }
+  if (hFile == INVALID_HANDLE_VALUE) return 0;
+
+  HphlMiniDumpExcInfo mdei;
+  mdei.ThreadId = GetCurrentThreadId();
+  mdei.ExceptionPointers = ep;
+  mdei.ClientPointers = FALSE;
+
+  /* MiniDumpNormal (0x00) | MiniDumpWithIndirectlyReferencedMemory (0x40) | MiniDumpWithThreadInfo (0x1000) */
+  DWORD dumpType = 0x00000000 | 0x00000040 | 0x00001000;
+  BOOL ok = pMiniDumpWrite_fn(GetCurrentProcess(), GetCurrentProcessId(), hFile,
+                              dumpType, ep ? &mdei : NULL, NULL, NULL);
+  if (!ok) {
+    ok = pMiniDumpWrite_fn(GetCurrentProcess(), GetCurrentProcessId(), hFile,
+                           0, ep ? &mdei : NULL, NULL, NULL);
+  }
+  if (!ok) {
+    ok = pMiniDumpWrite_fn(GetCurrentProcess(), GetCurrentProcessId(), hFile,
+                           0, NULL, NULL, NULL);
+  }
+  CloseHandle(hFile);
+  if (!ok) {
+    DeleteFileA(dmp_name);
+    return 0;
+  }
+  if (!GetFullPathNameA(dmp_name, (DWORD)out_sz, out_path, NULL)) {
+    snprintf(out_path, out_sz, "%s", dmp_name);
+  }
+  return 1;
+}
+
+static const unsigned char* hphl_exe_map_base = NULL;
+static size_t hphl_exe_map_size = 0;
+static volatile LONG hphl_exe_map_inited = 0;
+
+static void hphl_map_self_exe_ondemand(void) {
+  if (InterlockedCompareExchange(&hphl_exe_map_inited, 1, 0) != 0) return;
+  char exePath[MAX_PATH];
+  if (!GetModuleFileNameA(NULL, exePath, sizeof(exePath))) return;
+  HANDLE hFile = CreateFileA(exePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (hFile == INVALID_HANDLE_VALUE) return;
+  LARGE_INTEGER fsz;
+  if (GetFileSizeEx(hFile, &fsz) && fsz.QuadPart > 0) {
+    HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
+    if (hMap) {
+      const void* view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
+      if (view) {
+        hphl_exe_map_base = (const unsigned char*)view;
+        hphl_exe_map_size = (size_t)fsz.QuadPart;
+      }
+      CloseHandle(hMap);
+    }
+  }
+  CloseHandle(hFile);
+}
+
+static int hphl_lookup_pe_coff_symbol(HMODULE hMod, uint64_t addr,
+                                      char* out_name, size_t name_sz, uint64_t* out_off) {
+  if (!hMod || hMod != GetModuleHandleA(NULL)) return 0;
+  hphl_map_self_exe_ondemand();
+  if (!hphl_exe_map_base || hphl_exe_map_size < sizeof(IMAGE_DOS_HEADER)) return 0;
+
+  const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)hphl_exe_map_base;
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+  if ((size_t)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > hphl_exe_map_size) return 0;
+
+  const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(hphl_exe_map_base + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+
+  DWORD symPtr = nt->FileHeader.PointerToSymbolTable;
+  DWORD numSyms = nt->FileHeader.NumberOfSymbols;
+  if (symPtr == 0 || numSyms == 0) return 0;
+  if ((size_t)symPtr + (size_t)numSyms * sizeof(IMAGE_SYMBOL) + 4 > hphl_exe_map_size) return 0;
+
+  const IMAGE_SECTION_HEADER* secs = IMAGE_FIRST_SECTION(nt);
+  WORD numSecs = nt->FileHeader.NumberOfSections;
+  const IMAGE_SYMBOL* syms = (const IMAGE_SYMBOL*)(hphl_exe_map_base + symPtr);
+  const char* strTab = (const char*)(syms + numSyms);
+  uint64_t modBase = (uint64_t)(uintptr_t)hMod;
+
+  uint64_t bestDiff = (uint64_t)-1;
+  uint32_t bestIdx = (uint32_t)-1;
+
+  for (DWORD i = 0; i < numSyms; i++) {
+    const IMAGE_SYMBOL* s = &syms[i];
+    SHORT secNum = s->SectionNumber;
+    if (secNum > 0 && secNum <= (SHORT)numSecs &&
+        (s->StorageClass == IMAGE_SYM_CLASS_EXTERNAL || s->StorageClass == IMAGE_SYM_CLASS_STATIC)) {
+      const IMAGE_SECTION_HEADER* sec = &secs[secNum - 1];
+      if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+        uint64_t symVa = modBase + (uint64_t)sec->VirtualAddress + (uint64_t)s->Value;
+        if (addr >= symVa && (addr - symVa) < 0x10000ULL) {
+          uint64_t diff = addr - symVa;
+          /* Ignora rotulos de secao como ".text" */
+          int isSecLabel = (s->N.Name.Short != 0 && s->N.ShortName[0] == '.');
+          if (!isSecLabel && (diff < bestDiff || (diff == bestDiff && s->Type == 0x20))) {
+            bestDiff = diff;
+            bestIdx = i;
+          }
+        }
+      }
+    }
+    i += s->NumberOfAuxSymbols;
+  }
+
+  if (bestIdx == (uint32_t)-1) return 0;
+  const IMAGE_SYMBOL* best = &syms[bestIdx];
+  if (best->N.Name.Short != 0) {
+    char shortBuf[9];
+    memcpy(shortBuf, best->N.ShortName, 8);
+    shortBuf[8] = '\0';
+    snprintf(out_name, name_sz, "%s", shortBuf);
+  } else {
+    DWORD strOff = best->N.Name.Long;
+    if ((size_t)(strTab - (const char*)hphl_exe_map_base) + strOff >= hphl_exe_map_size) return 0;
+    snprintf(out_name, name_sz, "%s", strTab + strOff);
+  }
+  *out_off = bestDiff;
+  return out_name[0] != '\0';
+}
+
+static void hphl_resolve_frame_info(uint64_t addr, int is_ret_addr, HphlStackFrame* frame) {
+  frame->addr = addr;
+  frame->fn_name[0] = '\0';
+  frame->offset = 0;
+  frame->module_name[0] = '\0';
+  frame->source_file[0] = '\0';
+  frame->source_line = 0;
+
+  uint64_t lookup_addr = (is_ret_addr && addr > 0) ? (addr - 1) : addr;
+
+  // 1. Tabela estatica HP-HL (garante simbolos mesmo em Release stripped sem debughdr)
+  const char* hphl_name = NULL;
+  uintptr_t off = 0;
+  if (hphl_lookup_symbol((const void*)lookup_addr, &hphl_name, &off) ||
+      hphl_lookup_symbol((const void*)addr, &hphl_name, &off)) {
+    snprintf(frame->fn_name, sizeof(frame->fn_name), "%s", hphl_name);
+    frame->offset = (uint64_t)off;
+  }
+
+  // 2. Modulo proprietario da instrucao
+  HMODULE hMod = NULL;
+  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         (LPCSTR)addr, &hMod) && hMod) {
+    char fullModPath[MAX_PATH];
+    if (GetModuleFileNameA(hMod, fullModPath, sizeof(fullModPath))) {
+      const char* b = strrchr(fullModPath, '\\');
+      if (!b) b = strrchr(fullModPath, '/');
+      snprintf(frame->module_name, sizeof(frame->module_name), "%s", b ? (b + 1) : fullModPath);
+    }
+  }
+  if (!frame->module_name[0]) snprintf(frame->module_name, sizeof(frame->module_name), "unknown");
+
+  // 3. Fallback para DbgHelp (modulos externos / DLLs do Windows / PDB symbols)
+  if (!frame->fn_name[0] && pSymFromAddr_fn) {
+    char symBuf[sizeof(SYMBOL_INFO) + 256];
+    PSYMBOL_INFO pSym = (PSYMBOL_INFO)symBuf;
+    memset(symBuf, 0, sizeof(symBuf));
+    pSym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    pSym->MaxNameLen = 255;
+    DWORD64 displacement = 0;
+    if (pSymFromAddr_fn(GetCurrentProcess(), (DWORD64)lookup_addr, &displacement, pSym)) {
+      snprintf(frame->fn_name, sizeof(frame->fn_name), "%s", pSym->Name);
+      frame->offset = (uint64_t)displacement;
+    }
+  }
+
+  // 3b. Fallback para Tabela de Simbolos PE/COFF (funcoes C do runtime / CRT / FFI em binarios MinGW)
+  if (!frame->fn_name[0] && hMod) {
+    uint64_t coffOff = 0;
+    if (hphl_lookup_pe_coff_symbol(hMod, lookup_addr, frame->fn_name, sizeof(frame->fn_name), &coffOff)) {
+      frame->offset = coffOff;
+    }
+  }
+
+  // 4. Mapeamento exato de arquivo:linha via SymGetLineFromAddr64 (se PDB/DWARF disponivel)
+  if (pSymGetLine_fn) {
+    HphlImageHlpLine64 lineInfo;
+    memset(&lineInfo, 0, sizeof(lineInfo));
+    lineInfo.SizeOfStruct = sizeof(HphlImageHlpLine64);
+    DWORD lineDisp = 0;
+    if (pSymGetLine_fn(GetCurrentProcess(), (DWORD64)lookup_addr, &lineDisp, &lineInfo) && lineInfo.FileName) {
+      snprintf(frame->source_file, sizeof(frame->source_file), "%s", lineInfo.FileName);
+      frame->source_line = (uint32_t)lineInfo.LineNumber;
+    }
+  }
+
+  if (!frame->fn_name[0]) {
+    snprintf(frame->fn_name, sizeof(frame->fn_name), "??");
+    frame->offset = 0;
+  }
+}
+
+static int hphl_unwind_stack(CONTEXT* ctx, HphlStackFrame* frames, int max_frames) {
+  int count = 0;
+  if (!ctx || !frames || max_frames <= 0) return 0;
+
+  hphl_load_dbghelp_ondemand();
+
+  uint64_t rip = (uint64_t)ctx->Rip;
+  if (rip != 0) {
+    hphl_resolve_frame_info(rip, 0, &frames[count]);
+    count++;
+  }
+
+  if (pStackWalk && pSymFnTable && pSymGetModBase) {
+    STACKFRAME64 sf;
+    memset(&sf, 0, sizeof(sf));
+    sf.AddrPC.Offset = ctx->Rip;
+    sf.AddrPC.Mode = AddrModeFlat;
+    sf.AddrFrame.Offset = ctx->Rbp;
+    sf.AddrFrame.Mode = AddrModeFlat;
+    sf.AddrStack.Offset = ctx->Rsp;
+    sf.AddrStack.Mode = AddrModeFlat;
+
+    __attribute__((aligned(16))) static CONTEXT local_ctx;
+    memcpy(&local_ctx, ctx, sizeof(CONTEXT));
+    HANDLE hProcess = GetCurrentProcess();
+    HANDLE hThread = GetCurrentThread();
+
+    while (count < max_frames) {
+      /* Se o PC atual nao possui entrada .pdata (ex: funcoes emitidas pelo backend x64
+       * nativo que usam prologo padrao pushq %rbp; movq %rsp, %rbp), desenrola via RBP
+       * para evitar que StackWalk64 assuma leaf function e leia [RSP] como return addr. */
+      if (sf.AddrPC.Offset != 0 && pSymFnTable(hProcess, sf.AddrPC.Offset) == NULL && local_ctx.Rbp != 0) {
+        uintptr_t cur_rbp = (uintptr_t)local_ctx.Rbp;
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery((LPCVOID)cur_rbp, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+          uintptr_t* fp = (uintptr_t*)cur_rbp;
+          uintptr_t next_rbp = fp[0];
+          uintptr_t ret_addr = fp[1];
+          if (ret_addr > 0x10000ULL && VirtualQuery((LPCVOID)ret_addr, &mbi, sizeof(mbi)) && (mbi.Protect & 0xEE)) {
+            local_ctx.Rip = (DWORD64)ret_addr;
+            local_ctx.Rsp = (DWORD64)(cur_rbp + 16);
+            local_ctx.Rbp = (DWORD64)((next_rbp > cur_rbp && next_rbp - cur_rbp < 0x100000ULL) ? next_rbp : 0);
+            sf.AddrPC.Offset = local_ctx.Rip;
+            sf.AddrStack.Offset = local_ctx.Rsp;
+            sf.AddrFrame.Offset = local_ctx.Rbp;
+            hphl_resolve_frame_info(sf.AddrPC.Offset, 1, &frames[count]);
+            count++;
+            continue;
+          }
+        }
+      }
+      if (!pStackWalk(IMAGE_FILE_MACHINE_AMD64, hProcess, hThread, &sf,
+                      &local_ctx, NULL, pSymFnTable, pSymGetModBase, NULL)) {
+        break;
+      }
+      if (sf.AddrPC.Offset == 0) break;
+      if (sf.AddrPC.Offset == rip) continue;
+      /* Ignora enderecos nao-executaveis invalidos */
+      MEMORY_BASIC_INFORMATION mbiPc;
+      if (sf.AddrPC.Offset <= 0x10000ULL ||
+          !VirtualQuery((LPCVOID)(uintptr_t)sf.AddrPC.Offset, &mbiPc, sizeof(mbiPc)) ||
+          !(mbiPc.Protect & 0xEE)) {
+        break;
+      }
+      hphl_resolve_frame_info(sf.AddrPC.Offset, 1, &frames[count]);
+      count++;
+    }
+  }
+
+  // Fallback: unwinding por encadeamento de frame pointers (RBP)
+  if (count <= 1 && ctx->Rbp != 0) {
+    uintptr_t cur_rbp = (uintptr_t)ctx->Rbp;
+    for (int i = 0; i < 32 && count < max_frames; i++) {
+      MEMORY_BASIC_INFORMATION mbi;
+      if (!VirtualQuery((LPCVOID)cur_rbp, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) break;
+      uintptr_t* frame_ptr = (uintptr_t*)cur_rbp;
+      uintptr_t next_rbp = frame_ptr[0];
+      uintptr_t ret_addr = frame_ptr[1];
+      if (ret_addr > 0x10000 && VirtualQuery((LPCVOID)ret_addr, &mbi, sizeof(mbi)) && (mbi.Protect & 0xEE)) {
+        hphl_resolve_frame_info((uint64_t)ret_addr, 1, &frames[count]);
+        count++;
+      }
+      if (next_rbp <= cur_rbp || next_rbp - cur_rbp > 0x100000) break;
+      cur_rbp = next_rbp;
+    }
+  }
+
+  return count;
+}
+
 static const char* hphl_mem_state_str(DWORD s) {
   switch (s) {
     case MEM_COMMIT: return "COMMIT";
@@ -789,6 +1354,7 @@ static const char* hphl_mem_state_str(DWORD s) {
     default: return "?";
   }
 }
+
 static const char* hphl_mem_type_str(DWORD t) {
   switch (t) {
     case MEM_IMAGE: return "IMAGE";
@@ -797,6 +1363,7 @@ static const char* hphl_mem_type_str(DWORD t) {
     default: return "-";
   }
 }
+
 static const char* hphl_page_prot_str(DWORD p) {
   DWORD b = p & 0xFF;
   switch (b) {
@@ -811,17 +1378,18 @@ static const char* hphl_page_prot_str(DWORD p) {
     default: return "?";
   }
 }
-/* Classifica o crash em categorias acionáveis. Não toca em heap, só registradores. */
+
 static const char* hphl_classify_crash(unsigned long code,
     unsigned long long fault, unsigned long long rsp,
     int faultCommitted, int stackCommitted) {
   if (code == 0xC00000FD) return "STACK_OVERFLOW";
   if (code == 0xC0000374) return "HEAP_CORRUPTION";
+  if (code == 0xC0000094) return "DIVIDE_BY_ZERO";
+  if (code == 0xC0000095) return "OVERFLOW_ERROR";
   if (code == 0xC000001D || code == 0xC0000090 || code == 0xC0000091) return "BAD_INSTRUCTION";
   if (code == 0xC0000005) {
     if (fault < 0x10000ULL) return "NULL_DEREF";
     if (!faultCommitted) {
-      /* Fault perto da stack = estourou guard page; longe = OOB em gap não-comprometido */
       unsigned long long d = fault > rsp ? fault - rsp : rsp - fault;
       if (d < 256 * 1024ULL || !stackCommitted) return "STACK_GUARD_OR_OOB";
       return "HEAP_OOB_UNCOMMITTED";
@@ -830,195 +1398,792 @@ static const char* hphl_classify_crash(unsigned long code,
   }
   return "UNKNOWN";
 }
-LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
-  HMODULE self = NULL;
-  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &self);
-  unsigned long long rip = (unsigned long long)ep->ContextRecord->Rip;
-  unsigned char* p = (unsigned char*)ep->ContextRecord->Rip;
-  MEMORY_BASIC_INFORMATION mbiRip, mbiRdi, mbiRsp;
-  /* Fase 1.4: este fprintf cru tem ~30 args e é o maior consumidor de stack
-   * do handler. Sob STACK_OVERFLOW ele mesmo causa nested fault — pular. */
-  int noStackTop = ((unsigned long)ep->ExceptionRecord->ExceptionCode == 0xC00000FD);
-  if (!noStackTop) {
-    VirtualQuery((LPCVOID)ep->ContextRecord->Rip, &mbiRip, sizeof(mbiRip));
-    VirtualQuery((LPCVOID)ep->ContextRecord->Rdi, &mbiRdi, sizeof(mbiRdi));
-    VirtualQuery((LPCVOID)ep->ContextRecord->Rsp, &mbiRsp, sizeof(mbiRsp));
-    fprintf(stderr, "[CRASH] code=0x%lx nparams=%lu info0=0x%llx addr=0x%p rip_off=0x%llx rdi=0x%llx rdi_off=0x%llx rax=0x%llx rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx rsp_off=0x%llx bytes=%02x %02x %02x %02x %02x %02x %02x %02x-protx rip=%lx rdi=%lx rsp=%lx\n",
-            (unsigned long)ep->ExceptionRecord->ExceptionCode,
-            (unsigned long)ep->ExceptionRecord->NumberParameters,
-            (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0],
-            (void*)ep->ExceptionRecord->ExceptionAddress,
-            (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self),
-            (unsigned long long)ep->ContextRecord->Rdi,
-            (unsigned long long)((char*)ep->ContextRecord->Rdi - (char*)self),
-            (unsigned long long)ep->ContextRecord->Rax,
-            (unsigned long long)ep->ContextRecord->Rcx,
-            (unsigned long long)ep->ContextRecord->Rdx,
-            (unsigned long long)ep->ContextRecord->R8,
-            (unsigned long long)ep->ContextRecord->R9,
-            p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
-            (unsigned long)mbiRip.Protect, (unsigned long)mbiRdi.Protect, (unsigned long)mbiRsp.Protect);
-    fflush(stderr);
+#endif /* _WIN32 */
+
+static const char* hphl_get_title(HphlLang lang, const char* cls) {
+  if (!strcmp(cls, "NULL_DEREF")) {
+    if (lang == HPHL_LANG_PT) return "Tentativa de desreferencia de ponteiro nulo (NullDereference)";
+    if (lang == HPHL_LANG_ES) return "Intento de desreferencia de puntero nulo (NullDereference)";
+    return "Attempted null pointer dereference (NullDereference)";
+  }
+  if (!strcmp(cls, "STACK_OVERFLOW")) {
+    if (lang == HPHL_LANG_PT) return "Estouro de pilha (Stack Overflow)";
+    if (lang == HPHL_LANG_ES) return "Desbordamiento de pila (Stack Overflow)";
+    return "Stack overflow (Stack Overflow)";
+  }
+  if (!strcmp(cls, "HEAP_CORRUPTION")) {
+    if (lang == HPHL_LANG_PT) return "Corrupcao de heap detectada (Heap Corruption)";
+    if (lang == HPHL_LANG_ES) return "Corrupcion de heap detectada (Heap Corruption)";
+    return "Heap corruption detected (Heap Corruption)";
+  }
+  if (!strcmp(cls, "BAD_INSTRUCTION")) {
+    if (lang == HPHL_LANG_PT) return "Instrucao de CPU invalida ou ilegal (Illegal Instruction)";
+    if (lang == HPHL_LANG_ES) return "Instruccion de CPU invalida o ilegal (Illegal Instruction)";
+    return "Invalid or illegal CPU instruction (Illegal Instruction)";
+  }
+  if (!strcmp(cls, "STACK_GUARD_OR_OOB")) {
+    if (lang == HPHL_LANG_PT) return "Acesso fora dos limites de pilha / Guard Page (Stack Out-of-Bounds)";
+    if (lang == HPHL_LANG_ES) return "Acceso fuera de los limites de pila / Guard Page (Stack Out-of-Bounds)";
+    return "Stack out-of-bounds access / Guard Page (Stack Out-of-Bounds)";
+  }
+  if (!strcmp(cls, "HEAP_OOB_UNCOMMITTED")) {
+    if (lang == HPHL_LANG_PT) return "Acesso a endereco nao mapeado / Fora dos limites da heap (Heap Out-of-Bounds)";
+    if (lang == HPHL_LANG_ES) return "Acceso a direccion no asignada / Fuera de los limites de heap (Heap Out-of-Bounds)";
+    return "Access to unmapped address / Heap out-of-bounds (Heap Out-of-Bounds)";
+  }
+  if (!strcmp(cls, "ACCESS_VIOLATION")) {
+    if (lang == HPHL_LANG_PT) return "Violacao de acesso a memoria (Access Violation)";
+    if (lang == HPHL_LANG_ES) return "Violacion de acceso a memoria (Access Violation)";
+    return "Memory access violation (Access Violation)";
+  }
+  if (!strcmp(cls, "PANIC")) {
+    if (lang == HPHL_LANG_PT) return "Panico de execucao explicito (Runtime Panic)";
+    if (lang == HPHL_LANG_ES) return "Panico de ejecucion explicito (Runtime Panic)";
+    return "Explicit runtime panic (Runtime Panic)";
+  }
+  if (!strcmp(cls, "ASSERT_FAILED")) {
+    if (lang == HPHL_LANG_PT) return "Falha de assercao de invariante (Assertion Failed)";
+    if (lang == HPHL_LANG_ES) return "Fallo de asercion de invariante (Assertion Failed)";
+    return "Invariant assertion failed (Assertion Failed)";
+  }
+  if (!strcmp(cls, "BOUNDS_ERROR")) {
+    if (lang == HPHL_LANG_PT) return "Indice fora dos limites do array/colecao (Index Out of Bounds)";
+    if (lang == HPHL_LANG_ES) return "Indice fuera de los limites del array/coleccion (Index Out of Bounds)";
+    return "Array/collection index out of bounds (Index Out of Bounds)";
+  }
+  if (!strcmp(cls, "OVERFLOW_ERROR")) {
+    if (lang == HPHL_LANG_PT) return "Estouro aritmetico em operacao verificada (Arithmetic Overflow)";
+    if (lang == HPHL_LANG_ES) return "Desbordamiento aritmetico en operacion verificada (Arithmetic Overflow)";
+    return "Arithmetic overflow in checked operation (Arithmetic Overflow)";
+  }
+  if (!strcmp(cls, "DIVIDE_BY_ZERO")) {
+    if (lang == HPHL_LANG_PT) return "Divisao por zero detectada (Divide by Zero)";
+    if (lang == HPHL_LANG_ES) return "Division por cero detectada (Divide by Zero)";
+    return "Division by zero detected (Divide by Zero)";
+  }
+  if (!strcmp(cls, "MATCH_FAILED")) {
+    if (lang == HPHL_LANG_PT) return "Expressao 'match' sem braco correspondente (Non-Exhaustive Match)";
+    if (lang == HPHL_LANG_ES) return "Expresion 'match' sin rama correspondiente (Non-Exhaustive Match)";
+    return "Non-exhaustive 'match' expression failed (Non-Exhaustive Match)";
+  }
+  if (!strcmp(cls, "UNHANDLED_THROW")) {
+    if (lang == HPHL_LANG_PT) return "Excecao lancada ('throw') sem bloco 'catch' ativo (Unhandled Exception)";
+    if (lang == HPHL_LANG_ES) return "Excepcion lanzada ('throw') sin bloque 'catch' activo (Unhandled Exception)";
+    return "Exception thrown ('throw') without an active 'catch' block (Unhandled Exception)";
+  }
+  if (lang == HPHL_LANG_PT) return "Falha fatal de execucao";
+  if (lang == HPHL_LANG_ES) return "Fallo fatal de ejecucion";
+  return "Fatal runtime execution failure";
+}
+
+static const char* hphl_get_access_str(HphlLang lang, int op) {
+  if (op == 0) {
+    if (lang == HPHL_LANG_PT) return "leitura (read)";
+    if (lang == HPHL_LANG_ES) return "lectura (read)";
+    return "read";
+  }
+  if (op == 1) {
+    if (lang == HPHL_LANG_PT) return "escrita (write)";
+    if (lang == HPHL_LANG_ES) return "escritura (write)";
+    return "write";
+  }
+  if (op == 8) {
+    if (lang == HPHL_LANG_PT) return "execucao (execute)";
+    if (lang == HPHL_LANG_ES) return "ejecucion (execute)";
+    return "execute";
+  }
+  return "-";
+}
+
+static void hphl_get_hint(HphlLang lang, const char* cls, unsigned long long fault,
+                          char* out, size_t out_sz) {
+  if (!strcmp(cls, "NULL_DEREF")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: O programa tentou acessar o endereco nulo (0x%llx). Verifique retornos de funcoes FFI, objetos/estruturas nao instanciados ou listas/mapas sem inicializacao. Execute com --null-checks ou -O0 para obter a linha exata no codigo-fonte.", fault);
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: El programa intento acceder a la direccion nula (0x%llx). Verifique los retornos de funciones FFI, objetos/estructuras no inicializados o listas/mapas sin inicializar. Ejecute con --null-checks o -O0 para identificar la linea exacta en el codigo fuente.", fault);
+    else
+      snprintf(out, out_sz, "Hint: The program attempted to access a null address (0x%llx). Check FFI function return values, uninitialized objects/structs, or unallocated lists/maps. Run with --null-checks or -O0 to pinpoint the exact source line.", fault);
+    return;
+  }
+  if (!strcmp(cls, "STACK_OVERFLOW")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: A pilha de execucao foi esgotada (0xC00000FD). Verifique recursoes infinitas, chamadas ciclicas ou alocacoes excessivas na pilha (stack arrays muito grandes).");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: La pila de llamadas se agoto (0xC00000FD). Verifique recursion infinita, llamadas ciclicas o asignaciones excesivas en la pila.");
+    else
+      snprintf(out, out_sz, "Hint: The call stack was exhausted (0xC00000FD). Check for infinite recursion, cyclical calls, or excessively large stack allocations.");
+    return;
+  }
+  if (!strcmp(cls, "HEAP_CORRUPTION")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: A integridade da memoria heap foi violada (0xC0000374). Verifique escritas fora dos limites (buffer overflow), ponteiros corrompidos ou liberacao duplicada (double-free) em bibliotecas externas (FFI).");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: La integridad de la memoria heap fue violada (0xC0000374). Verifique desbordamientos de bufer, punteros corruptos o liberaciones duplicadas (double-free) en bibliotecas externas (FFI).");
+    else
+      snprintf(out, out_sz, "Hint: Heap memory integrity was compromised (0xC0000374). Check for buffer overflows, corrupted pointers, or double-free errors in external libraries (FFI).");
+    return;
+  }
+  if (!strcmp(cls, "BAD_INSTRUCTION")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: A CPU tentou executar uma instrucao nao suportada ou codigo corrompido (ex: salto para endereco invalido ou operacao de ponto flutuante indefinida).");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: La CPU intento ejecutar una instruccion no admitida o codigo corrupto (por ejemplo, salto a direccion invalida u operacion de punto flotante indefinida).");
+    else
+      snprintf(out, out_sz, "Hint: The CPU attempted to execute an unsupported instruction or corrupted code (e.g. jump to invalid address or undefined floating-point operation).");
+    return;
+  }
+  if (!strcmp(cls, "STACK_GUARD_OR_OOB")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Falha proxima a pilha de execucao. Pode indicar estouro de pagina de protecao (guard page) ou indice de array proximo ao registrador RSP.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Fallo cerca de la pila de ejecucion. Puede indicar desbordamiento de pagina de guarda o indice de array cercano al registro RSP.");
+    else
+      snprintf(out, out_sz, "Hint: Fault occurred near the execution stack. Likely a guard page overflow or array index near the RSP register.");
+    return;
+  }
+  if (!strcmp(cls, "HEAP_OOB_UNCOMMITTED")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Falha em pagina de memoria nao comprometida (gap entre segmentos). Verifique ponteiros invalidos ou indices negativos em buffers.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Fallo en pagina de memoria no asignada. Verifique punteros invalidos o indices negativos en buffers.");
+    else
+      snprintf(out, out_sz, "Hint: Fault occurred in an uncommitted memory page. Check for invalid pointers or negative buffer indexing.");
+    return;
+  }
+  if (!strcmp(cls, "PANIC")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: O programa invocou panic() explicitamente. Verifique o frame #00 na pilha de chamadas acima e trate condicoes recuperaveis com Result<T, E> ou try/catch.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: El programa invoco panic() explicitamente. Verifique el frame #00 en la pila de llamadas y maneje condiciones recuperables con Result<T, E> o try/catch.");
+    else
+      snprintf(out, out_sz, "Hint: The program explicitly invoked panic(). Inspect frame #00 in the call stack above and handle recoverable errors using Result<T, E> or try/catch.");
+    return;
+  }
+  if (!strcmp(cls, "ASSERT_FAILED")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Uma pre-condicao ou invariante verificada por assert() avaliou para falso. Inspecione os argumentos da funcao no frame #00.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Una precondicion o invariante verificada por assert() se evaluo como falsa. Inspeccione los argumentos de la funcion en el frame #00.");
+    else
+      snprintf(out, out_sz, "Hint: A precondition or invariant checked by assert() evaluated to false. Inspect the function arguments at frame #00.");
+    return;
+  }
+  if (!strcmp(cls, "BOUNDS_ERROR")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: O indice fornecido esta fora da faixa valida [0, tamanho - 1]. Valide os limites do loop ou o comprimento do array antes de indexar.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: El indice proporcionado esta fuera del rango valido [0, tamano - 1]. Valide los limites del bucle o la longitud del array antes de indexar.");
+    else
+      snprintf(out, out_sz, "Hint: The supplied index is outside the valid range [0, length - 1]. Validate loop bounds or array length prior to indexing.");
+    return;
+  }
+  if (!strcmp(cls, "OVERFLOW_ERROR")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: O resultado da operacao aritmetica excedeu os limites da largura do tipo sob politica 'checked'. Utilize um tipo maior (ex: int64) ou politica 'wrapping'/'saturating'.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: El resultado de la operacion aritmetica excedio los limites del tipo bajo la politica 'checked'. Utilice un tipo mayor (ej: int64) o politica 'wrapping'/'saturating'.");
+    else
+      snprintf(out, out_sz, "Hint: The arithmetic operation exceeded the type width bounds under 'checked' policy. Use a wider type (e.g. int64) or 'wrapping'/'saturating' policy.");
+    return;
+  }
+  if (!strcmp(cls, "DIVIDE_BY_ZERO")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Tentativa de divisao ou modulo por zero. Verifique se o denominador e diferente de zero antes da operacao.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Intento de division o modulo por cero. Verifique que el denominador sea distinto de cero antes de la operacion.");
+    else
+      snprintf(out, out_sz, "Hint: Attempted division or modulo by zero. Ensure the denominator is non-zero before dividing.");
+    return;
+  }
+  if (!strcmp(cls, "MATCH_FAILED")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Nenhum braco do 'match' correspondeu ao valor avaliado. Adicione um braco curinga ('_') para garantir exaustividade.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Ninguna rama del 'match' coincidio con el valor evaluado. Agregue una rama comodin ('_') para garantizar exhaustividad.");
+    else
+      snprintf(out, out_sz, "Hint: No 'match' arm matched the evaluated value. Add a wildcard arm ('_') to ensure exhaustiveness.");
+    return;
+  }
+  if (!strcmp(cls, "UNHANDLED_THROW")) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Dica: Uma excecao foi lancada via 'throw' fora de qualquer bloco 'try { ... } catch'. Envolva a chamada em um bloco try/catch.");
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Pista: Se lanzo una excepcion mediante 'throw' fuera de cualquier bloque 'try { ... } catch'. Envuelva la llamada en un bloque try/catch.");
+    else
+      snprintf(out, out_sz, "Hint: An exception was thrown via 'throw' without an enclosing 'try { ... } catch' block. Wrap the call in a try/catch block.");
+    return;
+  }
+  if (lang == HPHL_LANG_PT)
+    snprintf(out, out_sz, "Dica: Acesso invalido a memoria no endereco 0x%llx. Verifique limites de colecoes, ponteiros pendentes ou execute com --null-checks.", fault);
+  else if (lang == HPHL_LANG_ES)
+    snprintf(out, out_sz, "Pista: Acceso invalido a memoria en la direccion 0x%llx. Verifique limites de colecciones, punteros pendientes o ejecute con --null-checks.", fault);
+  else
+    snprintf(out, out_sz, "Hint: Invalid memory access at address 0x%llx. Check collection bounds, dangling pointers, or run with --null-checks.", fault);
+}
+
+static void hphl_get_thread_desc(HphlLang lang, int wid, unsigned long pid, unsigned long tid,
+                                 char* out, size_t out_sz) {
+  if (wid >= 0) {
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Thread de Trabalho (Worker #%d) [PID: %lu, TID: %lu]", wid, pid, tid);
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Hilo de Trabajo (Worker #%d) [PID: %lu, TID: %lu]", wid, pid, tid);
+    else
+      snprintf(out, out_sz, "Worker Thread #%d [PID: %lu, TID: %lu]", wid, pid, tid);
   } else {
-    memset(&mbiRip, 0, sizeof mbiRip);
-    memset(&mbiRdi, 0, sizeof mbiRdi);
-    memset(&mbiRsp, 0, sizeof mbiRsp);
+    if (lang == HPHL_LANG_PT)
+      snprintf(out, out_sz, "Thread Principal (Main Thread) [PID: %lu, TID: %lu]", pid, tid);
+    else if (lang == HPHL_LANG_ES)
+      snprintf(out, out_sz, "Hilo Principal (Main Thread) [PID: %lu, TID: %lu]", pid, tid);
+    else
+      snprintf(out, out_sz, "Main Thread [PID: %lu, TID: %lu]", pid, tid);
+  }
+}
+
+#ifdef _WIN32
+static void hphl_emit_windows_crash_report(
+    const char* cls, const char* custom_msg, unsigned long ecode,
+    EXCEPTION_POINTERS* ep, const void* caller_pc) {
+  HphlLang lang = hphl_get_active_lang();
+  int wid = hphl_current_worker_id();
+  DWORD pid = GetCurrentProcessId();
+  DWORD tid = GetCurrentThreadId();
+  char thread_str[256];
+  hphl_get_thread_desc(lang, wid, (unsigned long)pid, (unsigned long)tid, thread_str, sizeof(thread_str));
+
+  char task_str[256];
+  hphl_get_task_desc(lang, task_str, sizeof(task_str));
+
+  CONTEXT* ctx = ep ? ep->ContextRecord : NULL;
+  unsigned long long rip = caller_pc ? (unsigned long long)(uintptr_t)caller_pc : (ctx ? (unsigned long long)ctx->Rip : 0ULL);
+  unsigned long long rsp = ctx ? (unsigned long long)ctx->Rsp : 0ULL;
+  unsigned long long fault = 0;
+  int access_op = -1;
+  if (ep && ep->ExceptionRecord && !caller_pc) {
+    if (ep->ExceptionRecord->NumberParameters >= 1)
+      access_op = (int)ep->ExceptionRecord->ExceptionInformation[0];
+    if (ep->ExceptionRecord->NumberParameters >= 2)
+      fault = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1];
   }
 
-  // Resumo legível: o dump cru de registradores abaixo é útil para quem
-  // depura o runtime, mas o programador HP-HL precisa saber o que aconteceu
-  // e onde. Usa a linha corrente publicada pelo codegen.
-  // Fase 1.1 (null-check implícito): sem branch no fast-path — o trap do OS
-  // vira NullDereference preciso aqui no handler (estilo HotSpot/V8).
-  unsigned long ecode_early = (unsigned long)ep->ExceptionRecord->ExceptionCode;
-  unsigned long long fault_early = 0;
-  const char* access_early = "-";
-  if (ep->ExceptionRecord->NumberParameters >= 1) {
-    unsigned long long i0 = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[0];
-    if (i0 == 0) access_early = "leitura";
-    else if (i0 == 1) access_early = "escrita";
-    else if (i0 == 8) access_early = "execucao";
+  HMODULE self = NULL;
+  if (rip != 0) {
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCSTR)(uintptr_t)rip, &self);
   }
-  if (ep->ExceptionRecord->NumberParameters >= 2)
-    fault_early = (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1];
-  /* Fase 1.4: sob STACK_OVERFLOW a stack está esgotada — qualquer fprintf
-   * verboso no stderr pode sofrer nested fault antes do crash.log existir.
-   * Nesse caso pula o resumo (o log tem tudo) e vai direto ao arquivo. */
-  int noStack = (ecode_early == 0xC00000FD);
-  if (!noStack) {
-    const char* where = hphl_err_where();
-    const char* kind = "erro fatal";
-    switch (ecode_early) {
-      case 0xC0000005:
-        if (fault_early < 0x10000ULL)
-          kind = "NullDereference (ponteiro nulo)";
-        else
-          kind = "acesso invalido de memoria (ACCESS VIOLATION)";
-        break;
-      case 0xC00000FD: kind = "estouro de pilha (STACK OVERFLOW)"; break;
-      case 0xC000001D: kind = "instrucao ilegal (falha de float/overflow)"; break;
-      case 0xC0000135: kind = "STATUS_DLL_NOT_FOUND"; break;
-      case 0xC0000139: kind = "ponto de entrada nao encontrado"; break;
-      case 0xC0000374: kind = "heap corrompido (STATUS_HEAP_CORRUPTION)"; break;
-      case 0x80000003: kind = "breakpoint/ud2 executado (codigo invalido)"; break;
-      case 0x80000004: kind = "excesso de ponto flutuante"; break;
-      case 0xC0000006: kind = "STATUS_IN_PAGE_ERROR"; break;
-      default: break;
+  char modPath[MAX_PATH]; modPath[0] = '\0';
+  if (self) GetModuleFileNameA(self, modPath, sizeof(modPath) - 1);
+  if (!modPath[0]) snprintf(modPath, sizeof(modPath), "(unknown)");
+
+  unsigned long long ripOff = self ? (rip - (unsigned long long)(uintptr_t)self) : rip;
+
+  MEMORY_BASIC_INFORMATION mbiRip, mbiFault, mbiRsp;
+  memset(&mbiRip, 0, sizeof(mbiRip));
+  memset(&mbiFault, 0, sizeof(mbiFault));
+  memset(&mbiRsp, 0, sizeof(mbiRsp));
+
+  int faultCommitted = 0;
+  if (fault >= 0x10000ULL) {
+    if (VirtualQuery((LPCVOID)fault, &mbiFault, sizeof(mbiFault))) {
+      faultCommitted = (mbiFault.State == MEM_COMMIT);
     }
-    if (ecode_early == 0xC0000005 && fault_early < 0x10000ULL) {
-      fprintf(stderr,
-              "hphl: NullDereference%s: tentativa de %s no endereco 0x%llx\n"
-              "     Cheque FFI retornando null, lista/mapa vazio ou campo nao inicializado.\n"
-              "     Detalhes em crash.log (rode tools/symbolize.ps1).\n",
-              where, access_early, fault_early);
+  }
+  int stackCommitted = 0;
+  if (rsp != 0 && VirtualQuery((LPCVOID)rsp, &mbiRsp, sizeof(mbiRsp))) {
+    stackCommitted = (mbiRsp.State == MEM_COMMIT);
+  }
+  if (rip != 0) {
+    VirtualQuery((LPCVOID)rip, &mbiRip, sizeof(mbiRip));
+  }
+
+  unsigned char ripBytes[8] = {0};
+  if (rip >= 0x10000ULL && mbiRip.State == MEM_COMMIT &&
+      (mbiRip.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) {
+    memcpy(ripBytes, (const void*)(uintptr_t)rip, 8);
+  }
+
+  if (!cls || !cls[0]) {
+    cls = hphl_classify_crash(ecode, fault, rsp, faultCommitted, stackCommitted);
+  }
+  const char* title = hphl_get_title(lang, cls);
+  const char* access_str = hphl_get_access_str(lang, access_op);
+  (void)access_str;
+
+  char hint_buf[512];
+  hphl_get_hint(lang, cls, fault, hint_buf, sizeof(hint_buf));
+
+  static HphlStackFrame raw_frames[HPHL_MAX_FRAMES];
+  static HphlStackFrame frames[HPHL_MAX_FRAMES];
+  int rawCount = 0;
+  int frameCount = 0;
+
+  if (ecode == 0xC00000FD) {
+    hphl_load_dbghelp_ondemand();
+    hphl_resolve_frame_info(rip, 0, &frames[0]);
+    frameCount = 1;
+  } else if (ctx) {
+    rawCount = hphl_unwind_stack(ctx, raw_frames, HPHL_MAX_FRAMES);
+    int startIdx = 0;
+    if (caller_pc != NULL) {
+      uint64_t target_pc = (uint64_t)(uintptr_t)caller_pc;
+      int found = -1;
+      for (int i = 0; i < rawCount; i++) {
+        if (raw_frames[i].addr == target_pc ||
+            (raw_frames[i].addr >= target_pc - 16 && raw_frames[i].addr <= target_pc + 16)) {
+          found = i;
+          break;
+        }
+      }
+      if (found >= 0) {
+        startIdx = found;
+      } else {
+        /* Insere o caller_pc exato como frame #00 e descarta frames internos do runtime */
+        hphl_resolve_frame_info(target_pc, 1, &frames[frameCount++]);
+        for (int i = 0; i < rawCount; i++) {
+          const char* fn = raw_frames[i].fn_name;
+          if (strncmp(fn, "hphl_", 5) != 0 && strcmp(fn, "??") != 0) {
+            startIdx = i;
+            break;
+          }
+          startIdx = i + 1;
+        }
+      }
+    }
+    for (int i = startIdx; i < rawCount && frameCount < HPHL_MAX_FRAMES; i++) {
+      frames[frameCount++] = raw_frames[i];
+    }
+    if (frameCount == 0 && caller_pc != NULL) {
+      hphl_resolve_frame_info((uint64_t)(uintptr_t)caller_pc, 1, &frames[frameCount++]);
+    }
+  }
+
+  /* Se o frame #00 nao tiver source_file de DWARF/PDB, usa g_err_file_ptr / g_err_line_ptr do codegen HP-HL */
+  if (frameCount > 0 && !frames[0].source_file[0] &&
+      g_err_file_ptr && g_err_file_ptr[0] && g_err_line_ptr && *g_err_line_ptr > 0) {
+    snprintf(frames[0].source_file, sizeof(frames[0].source_file), "%s", g_err_file_ptr);
+    frames[0].source_line = (uint32_t)(*g_err_line_ptr);
+  }
+
+  const char* raw_loc = hphl_err_where();
+  char loc_clean[256] = {0};
+  if (raw_loc && raw_loc[0]) {
+    if (raw_loc[0] == ' ' && raw_loc[1] == '(') {
+      strncpy(loc_clean, raw_loc + 2, sizeof(loc_clean) - 1);
+      char* cp = strrchr(loc_clean, ')');
+      if (cp) *cp = '\0';
     } else {
-      fprintf(stderr,
-              "hphl: %s%s\n"
-              "     Se for 'acesso invalido de memoria', a causa quase sempre e um\n"
-              "     ponteiro nulo ou indice fora do intervalo checado em codigo nativo\n"
-              "     (FFI/codegen). Use -O0 ou --null-checks para ver a linha exata.\n",
-              kind, where);
+      strncpy(loc_clean, raw_loc, sizeof(loc_clean) - 1);
     }
-    fflush(stderr);
+  } else if (frameCount > 0 && frames[0].source_file[0] && frames[0].source_line > 0) {
+    snprintf(loc_clean, sizeof(loc_clean), "%s:%u", frames[0].source_file, (unsigned)frames[0].source_line);
   }
 
-  // M34 + Fase 0 (crash.log v2): diagnóstico persistente com classificação acionável.
+  char loc_full[512];
+  if (loc_clean[0]) {
+    if (frameCount > 0 && frames[0].fn_name[0] && strcmp(frames[0].fn_name, "??") != 0) {
+      snprintf(loc_full, sizeof(loc_full), "%s in %s (+0x%llx)", loc_clean, frames[0].fn_name, (unsigned long long)frames[0].offset);
+    } else {
+      snprintf(loc_full, sizeof(loc_full), "%s", loc_clean);
+    }
+  } else {
+    if (frameCount > 0 && frames[0].fn_name[0] && strcmp(frames[0].fn_name, "??") != 0) {
+      snprintf(loc_full, sizeof(loc_full), "%s (+0x%llx) [%s]", frames[0].fn_name, (unsigned long long)frames[0].offset, frames[0].module_name);
+    } else {
+      snprintf(loc_full, sizeof(loc_full), "0x%llx [%s]", rip, modPath);
+    }
+  }
+
+  long long gc_colls = hphl_gc_stats_collections();
+  long long gc_freed = hphl_gc_stats_freed();
+  int in_scratch = hphl_in_scratch();
+  long long workers = (long long)hphl_active_worker_pool_size();
+
+  char absDmpPath[MAX_PATH];
+  int hasMinidump = hphl_write_minidump(ep, absDmpPath, sizeof(absDmpPath));
+
+  char absLogPath[MAX_PATH];
+  if (!GetFullPathNameA("crash.log", MAX_PATH, absLogPath, NULL)) {
+    snprintf(absLogPath, sizeof(absLogPath), "crash.log");
+  }
+
   FILE* flog = fopen("crash.log", "w");
   if (!flog) flog = fopen("hphl_crash.log", "w");
   if (flog) {
-    /* Fase 1.4: unbuffered — se o dump da stack sofrer nested fault
-     * (stack já esgotada), o cabeçalho classificável sobrevive mesmo
-     * sem fclose. */
     setvbuf(flog, NULL, _IONBF, 0);
-    unsigned long ecode = ecode_early;
-    unsigned long long fault = fault_early, ripOff = (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self);
-    const char* access = "-";
-    if (!strcmp(access_early, "leitura")) access = "read";
-    else if (!strcmp(access_early, "escrita")) access = "write";
-    else if (!strcmp(access_early, "execucao")) access = "dep-exec";
-    MEMORY_BASIC_INFORMATION mbiFault;
-    int faultCommitted = 0;
-    const char *faultState = "?", *faultType = "-", *faultProt = "?";
-    if (ecode == 0xC0000005 && fault) {
-      if (VirtualQuery((LPCVOID)fault, &mbiFault, sizeof(mbiFault))) {
-        faultCommitted = (mbiFault.State == MEM_COMMIT);
-        faultState = hphl_mem_state_str(mbiFault.State);
-        faultType = hphl_mem_type_str(mbiFault.Type);
-        faultProt = hphl_page_prot_str(mbiFault.Protect);
-      }
-    }
-    int stackCommitted = (mbiRsp.State == MEM_COMMIT);
-    const char* cls = hphl_classify_crash(ecode, fault,
-        (unsigned long long)ep->ContextRecord->Rsp, faultCommitted, stackCommitted);
-    char modPath[260]; modPath[0] = '\0';
-    if (self) GetModuleFileNameA(self, modPath, sizeof modPath - 1);
-    fprintf(flog, "=== HP-HL CRASH REPORT v2 ===\n");
-    if (noStack)
-      fprintf(flog, "SourceLocation:   (stack esgotada — usar RIP Offset + symbolize.ps1)\n");
-    else
-      fprintf(flog, "SourceLocation:   %s\n",
-              (hphl_err_where()[0] ? hphl_err_where() + 2 : "(desconhecida)"));
+
+    fprintf(flog, "================================================================================\n");
+    fprintf(flog, "                           HP-HL CRASH REPORT (v2.2)\n");
+    fprintf(flog, "================================================================================\n");
+    fprintf(flog, "[1] DIAGNOSTIC OVERVIEW / RESUMO DO DIAGNOSTICO\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
     fprintf(flog, "Classification:   %s\n", cls);
     fprintf(flog, "ExceptionCode:    0x%08lx\n", ecode);
-    fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
+    if (custom_msg && custom_msg[0]) {
+      fprintf(flog, "FailureMessage:   %s\n", custom_msg);
+    }
+    fprintf(flog, "SourceLocation:   %s\n", loc_full);
+    fprintf(flog, "RIP Offset:       0x%llx\n", ripOff);
     fprintf(flog, "FaultAddress:     0x%llx\n", fault);
-    fprintf(flog, "AccessType:       %s\n", access);
-    fprintf(flog, "FaultPage:        %s/%s/%s\n", faultState, faultProt, faultType);
-    fprintf(flog, "Module:           %s\n", modPath[0] ? modPath : "(?)");
-    fprintf(flog, "RuntimeTag:       hphl-rt-%s\n",
+    fprintf(flog, "AccessType:       %s\n", (access_op == 0 ? "read" : (access_op == 1 ? "write" : (access_op == 8 ? "dep-exec" : "-"))));
+    fprintf(flog, "FaultPage:        %s/%s/%s\n",
+            hphl_mem_state_str(mbiFault.State),
+            hphl_page_prot_str(mbiFault.Protect),
+            hphl_mem_type_str(mbiFault.Type));
+    fprintf(flog, "Module:           %s\n", modPath);
+    fprintf(flog, "Thread:           %s\n", thread_str);
+    fprintf(flog, "ActiveTask:       %s\n", task_str);
+    if (hasMinidump) {
+      fprintf(flog, "Minidump:         %s\n", absDmpPath);
+    }
+    fprintf(flog, "RootCause:        %s\n", title);
+    fprintf(flog, "RuntimeTag:       hphl-rt-"
 #ifdef HPHL_VERSION
             HPHL_VERSION
 #else
-            "1.4.0-dev"
+            "2.2.0"
 #endif
-            );
+            "\n");
     {
       const char* e;
       e = getenv("HPHL_SAFE"); fprintf(flog, "Env HPHL_SAFE=%s\n", e ? e : "(unset)");
       e = getenv("HPHL_GC_PRESSURE"); fprintf(flog, "Env HPHL_GC_PRESSURE=%s\n", e ? e : "(unset)");
       e = getenv("HPHL_UNBUFFERED"); fprintf(flog, "Env HPHL_UNBUFFERED=%s\n", e ? e : "(unset)");
+      e = getenv("HPHL_LANG"); fprintf(flog, "Env HPHL_LANG=%s\n", e ? e : "(unset)");
     }
-    fprintf(flog, "RIP Offset:       0x%llx\n", ripOff);
-    fprintf(flog, "RAX: 0x%016llx  RBX: 0x%016llx  RCX: 0x%016llx  RDX: 0x%016llx\n",
-            (unsigned long long)ep->ContextRecord->Rax, (unsigned long long)ep->ContextRecord->Rbx,
-            (unsigned long long)ep->ContextRecord->Rcx, (unsigned long long)ep->ContextRecord->Rdx);
-    fprintf(flog, "RSI: 0x%016llx  RDI: 0x%016llx  RBP: 0x%016llx  RSP: 0x%016llx\n",
-            (unsigned long long)ep->ContextRecord->Rsi, (unsigned long long)ep->ContextRecord->Rdi,
-            (unsigned long long)ep->ContextRecord->Rbp, (unsigned long long)ep->ContextRecord->Rsp);
-    fprintf(flog, "R8:  0x%016llx  R9:  0x%016llx  R10: 0x%016llx  R11: 0x%016llx\n",
-            (unsigned long long)ep->ContextRecord->R8, (unsigned long long)ep->ContextRecord->R9,
-            (unsigned long long)ep->ContextRecord->R10, (unsigned long long)ep->ContextRecord->R11);
-    fprintf(flog, "R12: 0x%016llx  R13: 0x%016llx  R14: 0x%016llx  R15: 0x%016llx\n",
-            (unsigned long long)ep->ContextRecord->R12, (unsigned long long)ep->ContextRecord->R13,
-            (unsigned long long)ep->ContextRecord->R14, (unsigned long long)ep->ContextRecord->R15);
-    fprintf(flog, "RIP Bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n\n",
-            p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-    fprintf(flog, "--- Call Stack Quadwords (RSP top 32) ---\n");
-    unsigned long long* sp = (unsigned long long*)ep->ContextRecord->Rsp;
-    for (int i = 0; i < 32; i++) {
-      MEMORY_BASIC_INFORMATION mbi;
-      if (VirtualQuery(&sp[i], &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
-        fprintf(flog, "[RSP+%03x] 0x%016llx\n", i * 8, sp[i]);
+    fprintf(flog, "\n");
+
+    fprintf(flog, "[2] SYMBOLIZED CALL STACK / PILHA DE CHAMADAS\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    if (frameCount == 0) {
+      fprintf(flog, "  (nenhum frame disponivel)\n");
+    } else {
+      for (int i = 0; i < frameCount; i++) {
+        char fline[640];
+        hphl_format_frame_line(i, &frames[i], fline, sizeof(fline));
+        fprintf(flog, "%s\n", fline);
       }
     }
-    /* Dica acionável por classe (espelha docs/CRASH_CONTAINMENT.md Fase 0). */
-    if (!strcmp(cls, "NULL_DEREF"))
-      fprintf(flog, "Hint: fault < 64KB = deref de nulo. Rode com HPHL_SAFE=1 ou -O0 para linha exata; cheque FFI retornando null.\n");
-    else if (!strcmp(cls, "STACK_OVERFLOW"))
-      fprintf(flog, "Hint: 0xC00000FD = stack esgotada. Procure recursao sem base ou alloca em loop; isole frame em funcao Step()/DrawFrame(). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
-    else if (!strcmp(cls, "HEAP_OOB_UNCOMMITTED"))
-      fprintf(flog, "Hint: fault em gap nao-comprometido (GC scan ou OOB). Suspeitos: hasGCHdr sem VirtualQuery, thread-cache com hdr[1] do bin, indice negativo (RDI pequeno/negativo). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
-    else if (!strcmp(cls, "STACK_GUARD_OR_OOB"))
-      fprintf(flog, "Hint: fault perto da stack. Pode ser overflow de guard page ou OOB com indice proximo ao RSP. Verifique alloca > 4KB sem probe e arrays na stack.\n");
-    else
-      fprintf(flog, "Hint: rode powershell -File tools/symbolize.ps1 crash.log para interpretar este log.\n");
+    fprintf(flog, "\n");
+
+    fprintf(flog, "[3] RUNTIME TELEMETRY / TELEMETRIA DO RUNTIME\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    if (lang == HPHL_LANG_PT) {
+      fprintf(flog, "Coletor de Lixo (GC):    Coletas: %lld | Memoria Total Liberada: %lld bytes\n", gc_colls, gc_freed);
+      fprintf(flog, "Alocador Scratchpad:     %s\n", in_scratch ? "Ativo" : "Inativo");
+      fprintf(flog, "Pool de Tarefas (Spawn): %lld workers ativos | %s\n", workers, task_str);
+    } else if (lang == HPHL_LANG_ES) {
+      fprintf(flog, "Recolector de Basura:    Colecciones: %lld | Memoria Liberada: %lld bytes\n", gc_colls, gc_freed);
+      fprintf(flog, "Asignador Scratchpad:    %s\n", in_scratch ? "Activo" : "Inactivo");
+      fprintf(flog, "Pool de Tareas (Spawn):  %lld workers activos | %s\n", workers, task_str);
+    } else {
+      fprintf(flog, "Garbage Collector (GC):  Collections: %lld | Memory Freed: %lld bytes\n", gc_colls, gc_freed);
+      fprintf(flog, "Scratchpad Allocator:    %s\n", in_scratch ? "Active" : "Inactive");
+      fprintf(flog, "Task Worker Pool:        %lld workers active | %s\n", workers, task_str);
+    }
+    fprintf(flog, "\n");
+
+    fprintf(flog, "[4] ACTIONABLE ADVICE / RECOMENDACOES\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    fprintf(flog, "%s\n", hint_buf);
+    fprintf(flog, "\n");
+
+    if (ctx) {
+      fprintf(flog, "================================================================================\n");
+      fprintf(flog, "                  LOW-LEVEL RAW HARDWARE DUMP / DADOS BRUTOS\n");
+      fprintf(flog, "================================================================================\n");
+      fprintf(flog, "[5] CPU REGISTERS / REGISTRADORES DA CPU\n");
+      fprintf(flog, "--------------------------------------------------------------------------------\n");
+      fprintf(flog, "RAX: 0x%016llx  RBX: 0x%016llx  RCX: 0x%016llx  RDX: 0x%016llx\n",
+              (unsigned long long)ctx->Rax, (unsigned long long)ctx->Rbx,
+              (unsigned long long)ctx->Rcx, (unsigned long long)ctx->Rdx);
+      fprintf(flog, "RSI: 0x%016llx  RDI: 0x%016llx  RBP: 0x%016llx  RSP: 0x%016llx\n",
+              (unsigned long long)ctx->Rsi, (unsigned long long)ctx->Rdi,
+              (unsigned long long)ctx->Rbp, (unsigned long long)ctx->Rsp);
+      fprintf(flog, "R8:  0x%016llx  R9:  0x%016llx  R10: 0x%016llx  R11: 0x%016llx\n",
+              (unsigned long long)ctx->R8, (unsigned long long)ctx->R9,
+              (unsigned long long)ctx->R10, (unsigned long long)ctx->R11);
+      fprintf(flog, "R12: 0x%016llx  R13: 0x%016llx  R14: 0x%016llx  R15: 0x%016llx\n",
+              (unsigned long long)ctx->R12, (unsigned long long)ctx->R13,
+              (unsigned long long)ctx->R14, (unsigned long long)ctx->R15);
+      fprintf(flog, "RIP: 0x%016llx  EFLAGS: 0x%08lx\n\n",
+              (unsigned long long)ctx->Rip, (unsigned long)ctx->EFlags);
+
+      fprintf(flog, "[6] MEMORY PROTECTION & RIP BYTES\n");
+      fprintf(flog, "--------------------------------------------------------------------------------\n");
+      fprintf(flog, "RIP Page:   %s/%s/%s\n",
+              hphl_mem_state_str(mbiRip.State), hphl_page_prot_str(mbiRip.Protect), hphl_mem_type_str(mbiRip.Type));
+      fprintf(flog, "Fault Page: %s/%s/%s\n",
+              hphl_mem_state_str(mbiFault.State), hphl_page_prot_str(mbiFault.Protect), hphl_mem_type_str(mbiFault.Type));
+      fprintf(flog, "Stack Page: %s/%s/%s\n",
+              hphl_mem_state_str(mbiRsp.State), hphl_page_prot_str(mbiRsp.Protect), hphl_mem_type_str(mbiRsp.Type));
+      fprintf(flog, "RIP Bytes:  %02x %02x %02x %02x %02x %02x %02x %02x\n\n",
+              ripBytes[0], ripBytes[1], ripBytes[2], ripBytes[3],
+              ripBytes[4], ripBytes[5], ripBytes[6], ripBytes[7]);
+
+      fprintf(flog, "[7] CALL STACK QUADWORDS (RSP TOP 32)\n");
+      fprintf(flog, "--------------------------------------------------------------------------------\n");
+      unsigned long long* sp = (unsigned long long*)rsp;
+      for (int i = 0; i < 32; i++) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(&sp[i], &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+          fprintf(flog, "[RSP+%03x] 0x%016llx\n", i * 8, sp[i]);
+        }
+      }
+      fprintf(flog, "================================================================================\n");
+    }
+
     fflush(flog);
     fclose(flog);
   }
+
+  const char* lbl_msg = (lang == HPHL_LANG_PT ? "Mensagem" : (lang == HPHL_LANG_ES ? "Mensaje" : "Message"));
+  const char* lbl_location = (lang == HPHL_LANG_PT ? "Local" : (lang == HPHL_LANG_ES ? "Ubicacion" : "Location"));
+  const char* lbl_thread = (lang == HPHL_LANG_PT ? "Thread" : (lang == HPHL_LANG_ES ? "Hilo" : "Thread"));
+  const char* lbl_task = (lang == HPHL_LANG_PT ? "Tarefa" : (lang == HPHL_LANG_ES ? "Tarea" : "Task"));
+  const char* lbl_details = (lang == HPHL_LANG_PT ? "Detalhes" : (lang == HPHL_LANG_ES ? "Detalles" : "Details"));
+
+  fprintf(stderr,
+    "\n+------------------------------------------------------------------------------+\n"
+    "| HP-HL CRASH: %s\n", title);
+  if (custom_msg && custom_msg[0]) {
+    fprintf(stderr, "| %-9s: %s\n", lbl_msg, custom_msg);
+  }
+  fprintf(stderr,
+    "| %-9s: %s\n"
+    "| %-9s: %s\n",
+    lbl_location, loc_full,
+    lbl_thread, thread_str);
+  if (hphl_current_task_id() > 0 || hphl_pending_task_count() > 0) {
+    fprintf(stderr, "| %-9s: %s\n", lbl_task, task_str);
+  }
+  if (frameCount > 0) {
+    int showFrames = frameCount < 8 ? frameCount : 8;
+    fprintf(stderr, "| %-9s:\n", "Stack");
+    for (int i = 0; i < showFrames; i++) {
+      char fline[640];
+      hphl_format_frame_line(i, &frames[i], fline, sizeof(fline));
+      fprintf(stderr, "|   %s\n", fline);
+    }
+    if (frameCount > showFrames) {
+      fprintf(stderr, "|   ... (+%d frames in crash.log)\n", frameCount - showFrames);
+    }
+  }
+  fprintf(stderr, "| %-9s: %s\n", lbl_details, absLogPath);
+  if (hasMinidump) {
+    fprintf(stderr, "| %-9s: %s\n", "Minidump", absDmpPath);
+  }
+  fprintf(stderr, "+------------------------------------------------------------------------------+\n\n");
+  fflush(stderr);
+}
+
+LONG WINAPI hphl_crash_handler(EXCEPTION_POINTERS* ep) {
+  static volatile LONG in_handler = 0;
+  if (InterlockedCompareExchange(&in_handler, 1, 0) != 0) {
+    fprintf(stderr, "\n[FATAL] Nested exception in hphl_crash_handler!\n");
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  unsigned long ecode = (ep && ep->ExceptionRecord) ? (unsigned long)ep->ExceptionRecord->ExceptionCode : 0xE0000001UL;
+  hphl_emit_windows_crash_report(NULL, NULL, ecode, ep, NULL);
+  TerminateProcess(GetCurrentProcess(), (UINT)ecode);
   return EXCEPTION_CONTINUE_SEARCH;
 }
+
+static LONG WINAPI hphl_veh_dispatcher(EXCEPTION_POINTERS* ep) {
+  if (!ep || !ep->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+  unsigned long code = (unsigned long)ep->ExceptionRecord->ExceptionCode;
+  if (code == 0xC0000005 || code == 0xC00000FD || code == 0xC000001D ||
+      code == 0xC0000374 || code == 0xC0000090 || code == 0xC0000091 ||
+      code == 0xC0000094 || code == 0xC0000095 ||
+      code == 0x80000003 || code == 0xC0000006) {
+    return hphl_crash_handler(ep);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void hphl_report_software_crash(const char* cls, const char* custom_msg, const void* caller_pc) {
+  static volatile LONG in_sw_crash = 0;
+  if (InterlockedCompareExchange(&in_sw_crash, 1, 0) != 0) return;
+
+  __attribute__((aligned(16))) static CONTEXT sw_ctx;
+  memset(&sw_ctx, 0, sizeof(sw_ctx));
+  sw_ctx.ContextFlags = CONTEXT_FULL;
+  RtlCaptureContext(&sw_ctx);
+
+  EXCEPTION_RECORD er;
+  memset(&er, 0, sizeof(er));
+  er.ExceptionCode = 0xE0485048UL; /* 'HPH' software exception tag */
+  er.ExceptionAddress = (PVOID)(caller_pc ? caller_pc : (const void*)(uintptr_t)sw_ctx.Rip);
+
+  EXCEPTION_POINTERS ep;
+  ep.ExceptionRecord = &er;
+  ep.ContextRecord = &sw_ctx;
+
+  hphl_emit_windows_crash_report(cls, custom_msg, er.ExceptionCode, &ep, caller_pc);
+}
 #else
+#include <unistd.h>
+
+static int hphl_posix_unwind(uintptr_t rip, uintptr_t rbp, const void* caller_pc,
+                             HphlStackFrame* frames, int max_frames) {
+  int count = 0;
+  uintptr_t first_pc = caller_pc ? (uintptr_t)caller_pc : rip;
+  if (first_pc != 0 && count < max_frames) {
+    memset(&frames[count], 0, sizeof(HphlStackFrame));
+    frames[count].addr = (uint64_t)first_pc;
+    const char* fn = NULL;
+    uintptr_t off = 0;
+    uintptr_t lookup = caller_pc ? (first_pc - 1) : first_pc;
+    if (hphl_lookup_symbol((const void*)lookup, &fn, &off) ||
+        hphl_lookup_symbol((const void*)first_pc, &fn, &off)) {
+      snprintf(frames[count].fn_name, sizeof(frames[count].fn_name), "%s", fn);
+      frames[count].offset = (uint64_t)off;
+    } else {
+      snprintf(frames[count].fn_name, sizeof(frames[count].fn_name), "??");
+    }
+    snprintf(frames[count].module_name, sizeof(frames[count].module_name), "binary");
+    if (g_err_file_ptr && g_err_file_ptr[0] && g_err_line_ptr && *g_err_line_ptr > 0) {
+      snprintf(frames[count].source_file, sizeof(frames[count].source_file), "%s", g_err_file_ptr);
+      frames[count].source_line = (uint32_t)(*g_err_line_ptr);
+    }
+    count++;
+  }
+  uintptr_t cur_rbp = rbp;
+  for (int i = 0; i < 32 && count < max_frames && cur_rbp != 0; i++) {
+    if (cur_rbp & (sizeof(uintptr_t) - 1)) break;
+    uintptr_t* fp = (uintptr_t*)cur_rbp;
+    uintptr_t next_rbp = fp[0];
+    uintptr_t ret_addr = fp[1];
+    if (ret_addr <= 0x1000) break;
+    if (ret_addr != first_pc) {
+      memset(&frames[count], 0, sizeof(HphlStackFrame));
+      frames[count].addr = (uint64_t)ret_addr;
+      const char* fn = NULL;
+      uintptr_t off = 0;
+      if (hphl_lookup_symbol((const void*)(ret_addr - 1), &fn, &off) ||
+          hphl_lookup_symbol((const void*)ret_addr, &fn, &off)) {
+        snprintf(frames[count].fn_name, sizeof(frames[count].fn_name), "%s", fn);
+        frames[count].offset = (uint64_t)off;
+      } else {
+        snprintf(frames[count].fn_name, sizeof(frames[count].fn_name), "??");
+      }
+      snprintf(frames[count].module_name, sizeof(frames[count].module_name), "binary");
+      count++;
+    }
+    if (next_rbp <= cur_rbp || next_rbp - cur_rbp > 0x100000) break;
+    cur_rbp = next_rbp;
+  }
+  return count;
+}
+
+static void hphl_emit_posix_crash_report(const char* cls, const char* custom_msg, int sig,
+                                         void* fault_addr, unsigned long long rip,
+                                         unsigned long long rsp, unsigned long long rbp,
+                                         const void* caller_pc) {
+  HphlLang lang = hphl_get_active_lang();
+  int wid = hphl_current_worker_id();
+  unsigned long pid = (unsigned long)getpid();
+  unsigned long tid = (unsigned long)(uintptr_t)pthread_self();
+  char thread_str[256];
+  hphl_get_thread_desc(lang, wid, pid, tid, thread_str, sizeof(thread_str));
+
+  char task_str[256];
+  hphl_get_task_desc(lang, task_str, sizeof(task_str));
+
+  const char* title = hphl_get_title(lang, cls);
+  char hint_buf[512];
+  hphl_get_hint(lang, cls, (unsigned long long)(uintptr_t)fault_addr, hint_buf, sizeof(hint_buf));
+
+  static HphlStackFrame frames[HPHL_MAX_FRAMES];
+  int frameCount = hphl_posix_unwind((uintptr_t)rip, (uintptr_t)rbp, caller_pc, frames, HPHL_MAX_FRAMES);
+
+  char loc_full[512];
+  if (frameCount > 0 && frames[0].source_file[0] && frames[0].source_line > 0) {
+    snprintf(loc_full, sizeof(loc_full), "%s:%u in %s (+0x%llx)",
+             frames[0].source_file, (unsigned)frames[0].source_line,
+             frames[0].fn_name, (unsigned long long)frames[0].offset);
+  } else if (frameCount > 0 && strcmp(frames[0].fn_name, "??") != 0) {
+    snprintf(loc_full, sizeof(loc_full), "%s (+0x%llx)", frames[0].fn_name, (unsigned long long)frames[0].offset);
+  } else {
+    snprintf(loc_full, sizeof(loc_full), "0x%llx", rip);
+  }
+
+  long long gc_colls = hphl_gc_stats_collections();
+  long long gc_freed = hphl_gc_stats_freed();
+  int in_scratch = hphl_in_scratch();
+  long long workers = (long long)hphl_active_worker_pool_size();
+
+  FILE* flog = fopen("crash.log", "w");
+  if (flog) {
+    fprintf(flog, "================================================================================\n");
+    fprintf(flog, "                        HP-HL CRASH REPORT (v2.2 POSIX)\n");
+    fprintf(flog, "================================================================================\n");
+    fprintf(flog, "[1] DIAGNOSTIC OVERVIEW / RESUMO DO DIAGNOSTICO\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    fprintf(flog, "Classification:   %s\n", cls);
+    fprintf(flog, "Signal:           %d\n", sig);
+    if (custom_msg && custom_msg[0]) {
+      fprintf(flog, "FailureMessage:   %s\n", custom_msg);
+    }
+    fprintf(flog, "SourceLocation:   %s\n", loc_full);
+    fprintf(flog, "FaultAddress:     %p\n", fault_addr);
+    fprintf(flog, "Thread:           %s\n", thread_str);
+    fprintf(flog, "ActiveTask:       %s\n", task_str);
+    fprintf(flog, "RootCause:        %s\n\n", title);
+
+    fprintf(flog, "[2] SYMBOLIZED CALL STACK / PILHA DE CHAMADAS\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    for (int i = 0; i < frameCount; i++) {
+      char fline[640];
+      hphl_format_frame_line(i, &frames[i], fline, sizeof(fline));
+      fprintf(flog, "%s\n", fline);
+    }
+    fprintf(flog, "\n[3] RUNTIME TELEMETRY / TELEMETRIA DO RUNTIME\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    fprintf(flog, "GC Collections: %lld | Memory Freed: %lld bytes | Scratchpad: %d | Workers: %lld\n",
+            gc_colls, gc_freed, in_scratch, workers);
+    fprintf(flog, "\n[4] ACTIONABLE ADVICE / RECOMENDACOES\n");
+    fprintf(flog, "--------------------------------------------------------------------------------\n");
+    fprintf(flog, "%s\n\n", hint_buf);
+    fprintf(flog, "[5] CPU REGISTERS\n");
+    fprintf(flog, "RIP/PC: 0x%016llx  RSP/SP: 0x%016llx  RBP/FP: 0x%016llx\n", rip, rsp, rbp);
+    fprintf(flog, "================================================================================\n");
+    fclose(flog);
+  }
+
+  fprintf(stderr,
+    "\n+------------------------------------------------------------------------------+\n"
+    "| HP-HL CRASH: %s\n", title);
+  if (custom_msg && custom_msg[0]) {
+    fprintf(stderr, "| Message  : %s\n", custom_msg);
+  }
+  fprintf(stderr,
+    "| Location : %s\n"
+    "| Thread   : %s\n",
+    loc_full, thread_str);
+  if (hphl_current_task_id() > 0 || hphl_pending_task_count() > 0) {
+    fprintf(stderr, "| Task     : %s\n", task_str);
+  }
+  if (frameCount > 0) {
+    int showFrames = frameCount < 8 ? frameCount : 8;
+    fprintf(stderr, "| Stack    :\n");
+    for (int i = 0; i < showFrames; i++) {
+      char fline[640];
+      hphl_format_frame_line(i, &frames[i], fline, sizeof(fline));
+      fprintf(stderr, "|   %s\n", fline);
+    }
+  }
+  fprintf(stderr,
+    "| Details  : crash.log\n"
+    "+------------------------------------------------------------------------------+\n\n");
+  fflush(stderr);
+}
+
 static void hphl_posix_crash_handler(int sig, siginfo_t* info, void* ucontext) {
+  static volatile int in_posix_handler = 0;
+  if (__sync_lock_test_and_set(&in_posix_handler, 1) != 0) {
+    _exit(128 + sig);
+  }
   void* addr = info ? info->si_addr : NULL;
   unsigned long long rip = 0, rsp = 0, rbp = 0;
 #if defined(__x86_64__) || defined(__amd64__)
@@ -1054,17 +2219,31 @@ static void hphl_posix_crash_handler(int sig, siginfo_t* info, void* ucontext) {
     }
   #endif
 #endif
-  fprintf(stderr, "[CRASH] signal=%d addr=%p rip=0x%llx rsp=0x%llx rbp=0x%llx\n",
-          sig, addr, rip, rsp, rbp);
-  fflush(stderr);
+
+  const char* cls = "UNKNOWN";
+  if (sig == SIGSEGV || sig == SIGBUS) {
+    cls = ((uintptr_t)addr < 0x10000ULL) ? "NULL_DEREF" : "ACCESS_VIOLATION";
+  } else if (sig == SIGFPE) {
+    cls = "DIVIDE_BY_ZERO";
+  } else if (sig == SIGILL) {
+    cls = "BAD_INSTRUCTION";
+  }
+
+  hphl_emit_posix_crash_report(cls, NULL, sig, addr, rip, rsp, rbp, NULL);
   signal(sig, SIG_DFL);
   raise(sig);
 }
+
+static void hphl_report_software_crash(const char* cls, const char* custom_msg, const void* caller_pc) {
+  static volatile int in_sw_crash = 0;
+  if (__sync_lock_test_and_set(&in_sw_crash, 1) != 0) return;
+  uintptr_t rbp = (uintptr_t)__builtin_frame_address(0);
+  uintptr_t rip = caller_pc ? (uintptr_t)caller_pc : 0;
+  hphl_emit_posix_crash_report(cls, custom_msg, 0, NULL, (unsigned long long)rip, 0, (unsigned long long)rbp, caller_pc);
+}
 #endif
 
-/* Fase 1.4: garante stack para o handler rodar mesmo com a stack do programa
- * esgotada (sem isso, 0xC00000FD morre silencioso sem crash.log — confirmado
- * em teste sintético). Custo zero em execução normal: só reserva garantia. */
+/* Fase 1.4: garante stack para o handler rodar mesmo com a stack do programa esgotada. */
 void hphl_reserve_handler_stack(void) {
 #ifdef _WIN32
   ULONG sz = 64 * 1024;
@@ -1074,62 +2253,13 @@ void hphl_reserve_handler_stack(void) {
 #endif
 }
 
-/* Fase 1.4: o unhandled filter NUNCA é alcançado sob STACK_OVERFLOW no binário
- * HP-HL (provado via probe: VEH roda, filter não — o dispatch morre na travessia
- * SEH com a stack esgotada). Solução: o VEH (primeiro da cadeia) grava direto o
- * crash.log mínimo de SO. Só trata 0xC00000FD; o resto segue para o filter. */
-#ifdef _WIN32
-static LONG WINAPI hphl_veh_solog(EXCEPTION_POINTERS* ep) {
-  if ((unsigned long)ep->ExceptionRecord->ExceptionCode != 0xC00000FD)
-    return EXCEPTION_CONTINUE_SEARCH;
-  HMODULE self = NULL;
-  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                     (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &self);
-  FILE* flog = fopen("crash.log", "w");
-  if (!flog) flog = fopen("hphl_crash.log", "w");
-  if (flog) {
-    setvbuf(flog, NULL, _IONBF, 0);
-    char modPath[260]; modPath[0] = '\0';
-    if (self) GetModuleFileNameA(self, modPath, sizeof modPath - 1);
-    fprintf(flog, "=== HP-HL CRASH REPORT v2 ===\n");
-    fprintf(flog, "SourceLocation:   (stack esgotada — usar RIP Offset + symbolize.ps1)\n");
-    fprintf(flog, "Classification:   STACK_OVERFLOW\n");
-    fprintf(flog, "ExceptionCode:    0xC00000FD\n");
-    fprintf(flog, "ExceptionAddress: 0x%p\n", (void*)ep->ExceptionRecord->ExceptionAddress);
-    fprintf(flog, "FaultAddress:     0x0\n");
-    fprintf(flog, "AccessType:       overflow\n");
-    fprintf(flog, "FaultPage:        GUARD/-/- \n");
-    fprintf(flog, "Module:           %s\n", modPath[0] ? modPath : "(?)");
-    fprintf(flog, "RuntimeTag:       hphl-rt-"
-#ifdef HPHL_VERSION
-            HPHL_VERSION
-#else
-            "1.4.0-dev"
-#endif
-            "\n");
-    fprintf(flog, "RIP Offset:       0x%llx\n",
-            (unsigned long long)((char*)ep->ContextRecord->Rip - (char*)self));
-    fprintf(flog, "RSP at fault:     0x%llx\n", (unsigned long long)ep->ContextRecord->Rsp);
-    fprintf(flog, "RIP Bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-            ((unsigned char*)ep->ContextRecord->Rip)[0],
-            ((unsigned char*)ep->ContextRecord->Rip)[1],
-            ((unsigned char*)ep->ContextRecord->Rip)[2],
-            ((unsigned char*)ep->ContextRecord->Rip)[3],
-            ((unsigned char*)ep->ContextRecord->Rip)[4],
-            ((unsigned char*)ep->ContextRecord->Rip)[5],
-            ((unsigned char*)ep->ContextRecord->Rip)[6],
-            ((unsigned char*)ep->ContextRecord->Rip)[7]);
-    fprintf(flog, "Hint: 0xC00000FD = stack esgotada. Procure recursao sem base ou alloca em loop; isole frame em funcao Step()/DrawFrame(). Rode: powershell -File tools/symbolize.ps1 crash.log\n");
-    fclose(flog);
-  }
-  return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-
 void hphl_install_crash_handler(void) {
+  static volatile LONG installed = 0;
+  if (InterlockedCompareExchange(&installed, 1, 0) != 0) return;
 #ifdef _WIN32
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   hphl_reserve_handler_stack();
-  AddVectoredExceptionHandler(1, hphl_veh_solog);
+  AddVectoredExceptionHandler(1, hphl_veh_dispatcher);
   SetUnhandledExceptionFilter(hphl_crash_handler);
 #else
   struct sigaction sa;
@@ -1193,11 +2323,13 @@ void hphl_print_string(const char* s) {
 /* bounds check de indexaÃ§Ã£o de arrays (Milestone 2) */
 void hphl_bounds_check(long long index, long long size) {
   if (index < 0 || index >= size) {
+    const void* caller_pc = __builtin_return_address(0);
     char m[256];
     snprintf(m, sizeof m, "Indice %lld fora dos limites do array (tamanho %lld)%s",
              index, size, hphl_err_where());
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(1, m);
+    hphl_report_software_crash("BOUNDS_ERROR", m, caller_pc);
     exit(1);
   }
 }
@@ -1206,12 +2338,14 @@ void hphl_bounds_check(long long index, long long size) {
    largura do tipo (em bits) Ã© erro de runtime */
 void hphl_overflow_check(long long v, long long min, long long max) {
   if (v < min || v > max) {
+    const void* caller_pc = __builtin_return_address(0);
     char m[256];
     snprintf(m, sizeof m,
              "overflow em operaÃ§Ã£o inteira (valor %lld fora de [%lld, %lld])",
              v, min, max);
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(3, m);
+    hphl_report_software_crash("OVERFLOW_ERROR", m, caller_pc);
     exit(1);
   }
 }
@@ -1219,29 +2353,36 @@ void hphl_overflow_check(long long v, long long min, long long max) {
 /* float overflow checked: verifica se resultado Ã© inf ou NaN */
 void hphl_float_overflow_check(double* v) {
   if (isinf(*v) || isnan(*v)) {
+    const void* caller_pc = __builtin_return_address(0);
     char m[256];
     snprintf(m, sizeof m, "overflow em operaÃ§Ã£o float (valor %s)",
              isinf(*v) ? (copysign(1.0, *v) > 0 ? "+inf" : "-inf") : "NaN");
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(4, m);
+    hphl_report_software_crash("OVERFLOW_ERROR", m, caller_pc);
     exit(1);
   }
 }
 
 /* divisÃ£o por zero sob polÃ­tica 'checked' */
 void hphl_divide_by_zero(void) {
-  // "panic:" para ficar idêntico ao caminho LLVM (hphl_panic), de modo que o
-  // programador veja a mesma linha nos dois backends.
-  fprintf(stderr, "hphl: panic: DivisaoPorZero: divisor e zero%s\n", hphl_err_where());
+  const void* caller_pc = __builtin_return_address(0);
+  char m[256];
+  snprintf(m, sizeof m, "panic: DivisaoPorZero: divisor e zero%s", hphl_err_where());
+  fprintf(stderr, "hphl: %s\n", m);
   hphl_dbg_exc_report(5, "DivisaoPorZero: divisor e zero");
+  hphl_report_software_crash("DIVIDE_BY_ZERO", m, caller_pc);
   exit(1);
 }
 
 /* match terminou sem nenhum braÃ§o (inalcanÃ§Ã¡vel se exaustivo; acontece se
    todas as guardas 'when' de um sujeito sem '_' falharem) */
 void hphl_match_fail(void) {
-  fprintf(stderr, "hphl: match nÃ£o correspondeu a nenhum braÃ§o\n");
-  hphl_dbg_exc_report(6, "match nÃ£o correspondeu a nenhum braÃ§o");
+  const void* caller_pc = __builtin_return_address(0);
+  const char* m = "match nÃ£o correspondeu a nenhum braÃ§o";
+  fprintf(stderr, "hphl: %s\n", m);
+  hphl_dbg_exc_report(6, m);
+  hphl_report_software_crash("MATCH_FAILED", m, caller_pc);
   exit(1);
 }
 
@@ -1251,8 +2392,6 @@ void hphl_match_fail(void) {
  * global -- sem call no caminho quente -- e o runtime anexa "arquivo:linha"
  * as mensagens de bounds check, null check e panic. E o que transforma
  * "Indice 5 fora dos limites" em "... (src\\main.hphl:42)". */
-static const char* g_err_file_ptr;
-static int* g_err_line_ptr;
 
 /* Chamado UMA vez pelo modulo gerado, apontando para os globais que ele
  * mantem. Assim o store por statement e so um mov de 4 bytes. */
@@ -1282,6 +2421,7 @@ const char* hphl_err_where(void) {
 
 /* panic("...") — falha crítica do programa */
 void hphl_panic(const char* msg) {
+  const void* caller_pc = __builtin_return_address(0);
   char m[512];
   /* Se a mensagem já traz arquivo:linha (NullReferenceError), não duplica. */
   const char* paren = msg ? strrchr(msg, '(') : NULL;
@@ -1293,6 +2433,17 @@ void hphl_panic(const char* msg) {
   }
   fprintf(stderr, "hphl: %s\n", m);
   hphl_dbg_exc_report(7, m);
+  const char* cls = "PANIC";
+  if (msg && strncmp(msg, "NullReferenceError", 18) == 0) {
+    cls = "NULL_DEREF";
+  } else if (msg && strncmp(msg, "DivisaoPorZero", 14) == 0) {
+    cls = "DIVIDE_BY_ZERO";
+  } else if (msg && strncmp(msg, "IndexOutOfBounds", 16) == 0) {
+    cls = "BOUNDS_ERROR";
+  } else if (msg && strncmp(msg, "throw sem 'catch'", 17) == 0) {
+    cls = "UNHANDLED_THROW";
+  }
+  hphl_report_software_crash(cls, m, caller_pc);
   exit(1);
 }
 
@@ -1300,10 +2451,12 @@ void hphl_panic(const char* msg) {
  * Fase 2: anexa arquivo:linha publicados pelo codegen. */
 void hphl_assert(long long cond, const char* msg) {
   if (!cond) {
+    const void* caller_pc = __builtin_return_address(0);
     char m[512];
     snprintf(m, sizeof m, "assert falhou: %s%s", msg ? msg : "(sem mensagem)", hphl_err_where());
     fprintf(stderr, "hphl: %s\n", m);
     hphl_dbg_exc_report(8, m);
+    hphl_report_software_crash("ASSERT_FAILED", m, caller_pc);
     exit(1);
   }
 }
@@ -1410,7 +2563,12 @@ void hphl_exc_restore(void* rec) {
 void hphl_throw(void* payload) {
   HphlExc* e = hphl_exc_current;
   if (!e) {
+    const void* caller_pc = __builtin_return_address(0);
+    char m[256];
+    snprintf(m, sizeof m, "throw sem 'catch' ativo%s", hphl_err_where());
     fprintf(stderr, "hphl: throw sem 'catch' ativo\n");
+    hphl_dbg_exc_report(9, m);
+    hphl_report_software_crash("UNHANDLED_THROW", m, caller_pc);
     exit(1);
   }
   e->payload = payload;
@@ -1608,6 +2766,14 @@ void* hphl_struct_copy(const void* src, size_t n) {
 done:
   if (pin) hphl_gc_pop_roots1();
   return p;
+}
+
+/* cópia por valor de struct POD (sem referências GC):
+ * Aloca bloco no GC com HPHL_HDR_NOSCAN_BIT para que o coletor NUNCA
+ * inspecione seus campos numéricos, e copia src ANTES do registro GC
+ * (dispensando hphl_gc_is_managed / push_root / zeroing redundante). */
+void* hphl_struct_copy_pod(const void* src, size_t n) {
+  return hphl_shared_alloc_pod_copy(src, n);
 }
 
 void* hphl_struct_save(void) {

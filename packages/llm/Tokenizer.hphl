@@ -1,0 +1,32 @@
+module llm.Tokenizer;
+
+// ============================================================================
+// HP-HL TOKENIZER & VOCABULARY ENGINE (v0.1.0)
+// Codificação e Decodificação de Sequências para Modelos de Linguagem
+// ============================================================================
+
+// Codifica uma string em uma sequência de IDs inteiros (ASCII / Byte Level)
+public void SimpleEncode(string text, list<int> outTokens) {
+    int len = text.Length;
+    int i = 0;
+    while (i < len) {
+        int code = text.CharCodeAt(i);
+        outTokens.Add(code);
+        i = i + 1;
+    }
+}
+
+// Decodifica uma lista de tokens inteiros de volta para texto legível
+public string SimpleDecode(list<int> tokens) {
+    string res = "";
+    int n = tokens.Length;
+    int i = 0;
+    while (i < n) {
+        int t = tokens[i];
+        if (t >= 32 && t <= 126) {
+            res = res + chr(t);
+        }
+        i = i + 1;
+    }
+    return res;
+}

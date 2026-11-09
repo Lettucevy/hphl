@@ -66,6 +66,7 @@ struct Options {
   int optLevel = 0;     // Milestone 4: 0 = sem otimização; 1..3 = -O1..-O3
   bool keepAsm = false;
   bool noLink = false;
+  bool shared = false;
   bool run = false;
   bool dumpHir = false;
   bool dumpMir = false; // M10.3: imprime o MIR (blocos + three-address) e sai
@@ -466,6 +467,8 @@ bool parseArgs(int argc, char** argv, Options& opts) {
       opts.lto = true;
     } else if (a == "--no-link") {
       opts.noLink = true;
+    } else if (a == "--shared" || a == "-shared") {
+      opts.shared = true;
     } else if (a == "--run") {
       opts.run = true;
     } else if (a == "--dump-hir") {
@@ -606,6 +609,7 @@ int compileSourceToObj(const std::string& src, const Options& optsIn,
   try { sem.analyze(); sem.optimizeHir(); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); std::cerr << errOut << "\n"; return 1; }
   if (opts.backend == "llvm" || opts.backend == "ir") {
     hphl::Irgen irgen(sem, src, opts.debug);
+    irgen.setLanguage(opts.language);
     std::string irText = irgen.generate();
     std::string lerr;
     // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
@@ -623,6 +627,7 @@ int compileSourceToObj(const std::string& src, const Options& optsIn,
     return 0;
   }
   hphl::Codegen cg(sem, src, opts.debug);
+  cg.setLanguage(opts.language);
   std::string asmText = cg.generate();
   std::string sep = hphl::pathSep();
   std::string asmPath = dirOf(objPath) + sep + baseOf(src) + ".tmp.s";
@@ -1020,7 +1025,7 @@ int linkObjects(const std::vector<std::string>& objs, const std::string& out,
   if (!ro.empty()) cmd += " \"" + ro + "\"";
   else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
 #ifdef _WIN32
-  cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+  cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
 #endif
   cmd += nativeLibDirFlags(extraLibs, depDirs, modules);
   for (auto& lib : extraLibs) cmd += " -l" + lib;
@@ -1418,7 +1423,7 @@ int main(int argc, char** argv) {
 
   std::string sep = hphl::pathSep();
 #ifdef _WIN32
-  std::string outBase = opts.output.empty() ? baseOf(opts.input) + ".exe" : opts.output;
+  std::string outBase = opts.output.empty() ? baseOf(opts.input) + (opts.shared ? ".dll" : ".exe") : opts.output;
 #else
   std::string outBase = opts.output.empty() ? baseOf(opts.input) : opts.output;
 #endif
@@ -1479,6 +1484,26 @@ int main(int argc, char** argv) {
       opts_loader.addSearchDir(dd);
     }
     opts_loader.load(opts.input, prog);
+    if (opts.shared) {
+      bool hasMain = false;
+      for (auto& d : prog.decls) {
+        if (d->kind == hphl::DeclKind::Function &&
+            static_cast<hphl::FunctionDecl*>(d.get())->isEntryPoint)
+          hasMain = true;
+      }
+      if (!hasMain) {
+        auto fn = std::make_unique<hphl::FunctionDecl>();
+        fn->name = "Main";
+        fn->returnType = hphl::Type::makeVoid();
+        fn->hasReturnType = true;
+        fn->isEntryPoint = true;
+        fn->isSynthetic = true;
+        fn->moduleName = prog.moduleName.empty() ? "main" : prog.moduleName;
+        fn->filePath = opts.input;
+        fn->body = std::make_unique<hphl::BlockStmt>();
+        prog.decls.push_back(std::move(fn));
+      }
+    }
     auto t_loaded = std::chrono::steady_clock::now();
 
     hphl::Semantic semantic(&prog, opts.input);
@@ -1542,6 +1567,7 @@ int main(int argc, char** argv) {
           }
         }
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
+        irgen.setLanguage(opts.language);
         irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
         std::string irText = irgen.generate();
         if (!writeFile(irPath, irText)) {
@@ -1556,6 +1582,7 @@ int main(int argc, char** argv) {
         // Backend LLVM API real (Milestone 3): o IR textual do Irgen é
         // compilado via libLLVM (parse + verify + object file) — sem clang.
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
+        irgen.setLanguage(opts.language);
         // --null-checks: acesso a campo/receptor nulo vira panic descritivo em
         // vez de ACCESS VIOLATION. Em -O0 ligamos por padrão (modo de depuração).
         irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
@@ -1623,11 +1650,12 @@ int main(int argc, char** argv) {
         std::string gcc = findGcc(opts.gcc);
         std::string runtime = findRuntime();
         std::string optFlag = (opts.optLevel >= 3) ? "-O3" : ((opts.optLevel == 2) ? "-O2" : "-O1");
-        std::string cmd = "\"" + gcc + "\" " + optFlag + " -o \"" + outBase + "\" \"" + objPath + "\"";
+        std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
+        std::string cmd = "\"" + gcc + "\" " + optFlag + sharedFlags + " -o \"" + outBase + "\" \"" + objPath + "\"";
         std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
         if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
         else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
-        cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+        cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
         cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
         for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
         // libs de sistema DEPOIS das do package: o linker resolve na ordem
@@ -1723,6 +1751,7 @@ int main(int argc, char** argv) {
 
           if (toRecompile.count(fpath) || !fileExists(objPath)) {
             hphl::Codegen fileCg(semantic, fpath, opts.debug);
+            fileCg.setLanguage(opts.language);
             fileCg.setNullChecks(wantNullChecks);
             fileCg.setTargetFile(fpath);
             std::string fileAsm = fileCg.generate();
@@ -1752,6 +1781,7 @@ int main(int argc, char** argv) {
         std::string entryObj = incCache.backendDir() + "/__entry.o";
         std::string entryAsm = incCache.backendDir() + "/__entry.s";
         hphl::Codegen entryCg(semantic, opts.input, opts.debug);
+        entryCg.setLanguage(opts.language);
         entryCg.setNullChecks(wantNullChecks);
         entryCg.setEntryOnly(true);
         std::string entryAsmText = entryCg.generate();
@@ -1777,11 +1807,12 @@ int main(int argc, char** argv) {
 
         ensureOutputFileUnlocked(outBase);
         std::string runtime = findRuntime();
-        std::string linkCmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"@" + rspPath + "\"";
+        std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
+        std::string linkCmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"@" + rspPath + "\"";
         std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
         if (!runtimeObj.empty()) linkCmd += " \"" + runtimeObj + "\"";
         else if (!runtime.empty()) linkCmd += " \"" + runtime + "\"";
-        linkCmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+        linkCmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
         linkCmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
         for (auto& lib : semantic.externLibs()) linkCmd += " -l" + lib;
         if (hasWin32SysLibs(semantic.externLibs()))
@@ -1811,6 +1842,7 @@ int main(int argc, char** argv) {
 
     auto t_cg_start = std::chrono::steady_clock::now();
     hphl::Codegen codegen(semantic, opts.input, opts.debug);
+    codegen.setLanguage(opts.language);
     codegen.setNullChecks(wantNullChecks);
     std::string asmText = codegen.generate();
     auto t_cg_end = std::chrono::steady_clock::now();
@@ -1828,11 +1860,12 @@ int main(int argc, char** argv) {
     std::string gcc = findGcc(opts.gcc);
     std::string runtime = findRuntime();
 
-    std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"" + asmPath + "\"";
+    std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
+    std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"" + asmPath + "\"";
     std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
     if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
     else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
-    cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+    cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
     cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
     for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
     if (hasWin32SysLibs(semantic.externLibs()))

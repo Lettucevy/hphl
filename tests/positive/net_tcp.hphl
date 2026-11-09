@@ -1,0 +1,17 @@
+// net.Tcp: listener efemero + Port() + Close() sem rede externa.
+module main;
+
+import net;
+
+void Main() {
+  TcpSocket l = new TcpSocket();
+  if (!l.Listen(0, 4)) {
+    panic("tcp listen");
+  }
+  int p = l.Port();
+  if (p <= 0) {
+    panic("tcp port");
+  }
+  l.Close();
+  print("net_tcp PASS\n");
+}

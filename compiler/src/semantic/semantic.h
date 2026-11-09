@@ -27,6 +27,7 @@ struct ClassInfo {
   bool inLayout = false;               // Proteção contra ciclos de herança
   std::map<std::string, std::pair<Type, int>> fields; // nome → (tipo, offset)
   std::map<std::string, bool> fieldAtomic;          // nome → acesso atômico
+  std::map<std::string, MemoryOrder> fieldMemoryOrder; // nome → ordem de memória
   std::map<std::string, Access> fieldAccess;        // v0.46: visibilidade
   std::map<std::string, PropInfo> properties;        // nome → accessors
   std::vector<FunctionDecl*> methods;
@@ -136,6 +137,10 @@ private:
     std::map<std::string, Type> varTypes; // tipo de cada variável
     std::map<std::string, StoragePolicy> policies;
     std::map<std::string, bool> isConst;
+    // Valores de constantes conhecidos em compile-time. Usados para permitir
+    // `const int X = ...; match (v) { X => ... }` sem transformar X em binding.
+    std::map<std::string, long long> constVals;
+    std::map<std::string, std::string> constStrVals;
   };
   std::vector<Scope> scopes_;
   FunctionDecl* currentFunction_ = nullptr;
@@ -157,7 +162,8 @@ private:
               size_t* foundScope = nullptr);
 SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy policy,
                       bool isConst, int line, SymbolKind kind = SymbolKind::LocalVar,
-                      bool atomic = false, bool isVolatile = false);
+                      bool atomic = false, bool isVolatile = false,
+                      MemoryOrder memoryOrder = MemoryOrder::SeqCst);
 
   // passadas
   void registerDeclarations();
@@ -187,6 +193,15 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
                            std::set<std::string>& out);
   Type checkAssign(AssignExpr* a);
   void checkNestedPattern(Pattern* p, const Type& want, int line);
+  // Constantes em padrões de match: coleta o ambiente de constantes visíveis
+  // (escopos externos primeiro), resolve `Mod.CONST` e extrai o valor de um
+  // VarDecl const. Valores não conhecidos em compile-time viram erro.
+  void collectConstEnv(std::map<std::string, long long>& env);
+  bool resolveQualifiedConst(const std::string& path, int line,
+                             long long& num, std::string& str,
+                             bool& isString);
+  bool readConstDecl(VarDecl* v, const std::string& label, int line,
+                     long long& num, std::string& str, bool& isString);
   void checkNew(NewExpr* n);
   void checkArrayInit(Expr* init, const Type& target);
   Type checkMatch(MatchExpr* m, const Type& expected = Type());
@@ -203,6 +218,7 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
   bool implementsInterface(const std::string& clsCanon, const std::string& ifaceMangled) const;
   Type typeOfMember(ClassInfo& ci, const std::string& member, int* offsetOut);
   bool isFieldAtomic(ClassInfo& ci, const std::string& member); // + base
+  MemoryOrder fieldMemoryOrder(ClassInfo& ci, const std::string& member); // + base
   // v0.46: enforcement de private/protected em membros de classe
   bool canAccessMember(const ClassInfo& ownerCi, Access acc);
   ClassInfo* findFieldOwner(ClassInfo& ci, const std::string& name); // + base
@@ -254,6 +270,7 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
   bool isAssignable(const Type& target, const Type& value) const;
   bool isNumericBinary(const Type& a, const Type& b);
   Type commonNumeric(const Type& a, const Type& b);
+  std::string typeName(const Type& t) const;
 
   // --- genéricos: monomorfização ---
   std::string typeKey(const Type& t) const;
@@ -273,6 +290,9 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
   bool isSendableType(const Type& t); // M11.3: atravessa threads?
   // M10 (v0.44): polimorfismo — subsumption + dispatch virtual (público p/ codegen)
 public:
+  void validateSoaType(const Type& t, int line);
+  int soaFieldBaseOffset(const std::string& structName, const std::string& fieldName, int capacity) const;
+  int soaTotalBytes(const std::string& structName, int capacity) const;
   bool derivesFrom(const std::string& derivedCanon, const std::string& baseCanon) const;
   int vslotOf(const std::string& name, size_t arity) const;   // -1 se não virtual
   bool slotOverridden(int slot) const;                        // override em alguma derivada
@@ -288,6 +308,7 @@ public:
   std::vector<FunctionDecl*> instancesPending_;                    // esperando checagem
   std::set<FunctionDecl*> instancesChecked_;
   int inLockDepth_ = 0; // `lock { }`: impede aninhamento e return/break/continue
+  int inDeferDepth_ = 0; // dentro de `defer`: impede return
   int inSpawnDepth_ = 0; // `spawn`/`parallel`: sem captura de locals, sem exc/return
   bool inParallelForeach_ = false; // corpo de `parallel foreach`: vetos próprios
   size_t spawnBaseScope_ = 0; // escopo onde o spawn começou (captura = fora dele)

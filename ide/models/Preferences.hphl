@@ -12,6 +12,17 @@ public class Preferences {
   public string hotkeyBuild;
   public list<string> recentProjects;
 
+  // Modern Expanded Preferences
+  public double editorZoom;          // Zoom persistente do editor (padrão 1.0)
+  public bool wordWrap;              // Quebra de linha automática
+  public bool indentGuides;          // Guias visuais de indentação
+  public bool bracketHighlight;      // Destaque de pares de colchetes/chaves
+  public bool liveDiagnostics;       // Diagnósticos em tempo real no background
+  public int hoverDelayMs;           // Delay do inspetor hover em milissegundos
+  public bool terminalClearOnRun;    // Limpar terminal antes de executar
+  public int terminalHistoryLimit;   // Limite de histórico de linhas do terminal
+  public bool formatOnSave;          // Formatar documento automaticamente ao salvar
+
   public Preferences() {
     this.theme = 0; // OLED Pure Black por padrão
     this.language = "pt-BR";
@@ -23,6 +34,16 @@ public class Preferences {
     this.hotkeyRun = "F5";
     this.hotkeyBuild = "F7";
     this.recentProjects = new list<string>();
+
+    this.editorZoom = 1.0;
+    this.wordWrap = false;
+    this.indentGuides = true;
+    this.bracketHighlight = true;
+    this.liveDiagnostics = true;
+    this.hoverDelayMs = 180;
+    this.terminalClearOnRun = true;
+    this.terminalHistoryLimit = 1000;
+    this.formatOnSave = false;
   }
 
   public void Save(string path) {
@@ -35,6 +56,15 @@ public class Preferences {
     content = content + "splitEditor=" + (this.splitEditor ? "1" : "0") + "\n";
     content = content + "hotkeyRun=" + this.hotkeyRun + "\n";
     content = content + "hotkeyBuild=" + this.hotkeyBuild + "\n";
+    content = content + "editorZoom=" + toString((int)(this.editorZoom * 100.0 + 0.5)) + "\n";
+    content = content + "wordWrap=" + (this.wordWrap ? "1" : "0") + "\n";
+    content = content + "indentGuides=" + (this.indentGuides ? "1" : "0") + "\n";
+    content = content + "bracketHighlight=" + (this.bracketHighlight ? "1" : "0") + "\n";
+    content = content + "liveDiagnostics=" + (this.liveDiagnostics ? "1" : "0") + "\n";
+    content = content + "hoverDelayMs=" + toString(this.hoverDelayMs) + "\n";
+    content = content + "terminalClearOnRun=" + (this.terminalClearOnRun ? "1" : "0") + "\n";
+    content = content + "terminalHistoryLimit=" + toString(this.terminalHistoryLimit) + "\n";
+    content = content + "formatOnSave=" + (this.formatOnSave ? "1" : "0") + "\n";
     for (int r = 0; r < this.recentProjects.Length; r++) {
       content = content + "recentProject=" + this.recentProjects[r] + "\n";
     }
@@ -60,6 +90,20 @@ public class Preferences {
         else if (k == "splitEditor") this.splitEditor = (v == "1");
         else if (k == "hotkeyRun") this.hotkeyRun = v;
         else if (k == "hotkeyBuild") this.hotkeyBuild = v;
+        else if (k == "editorZoom") {
+          int pct = parse_int(v);
+          if (pct >= 50 && pct <= 300) {
+            this.editorZoom = ((double)pct) / 100.0;
+          }
+        }
+        else if (k == "wordWrap") this.wordWrap = (v == "1");
+        else if (k == "indentGuides") this.indentGuides = (v == "1");
+        else if (k == "bracketHighlight") this.bracketHighlight = (v == "1");
+        else if (k == "liveDiagnostics") this.liveDiagnostics = (v == "1");
+        else if (k == "hoverDelayMs") this.hoverDelayMs = parse_int(v);
+        else if (k == "terminalClearOnRun") this.terminalClearOnRun = (v == "1");
+        else if (k == "terminalHistoryLimit") this.terminalHistoryLimit = parse_int(v);
+        else if (k == "formatOnSave") this.formatOnSave = (v == "1");
         else if (k == "recentProject") {
           if (str_len(v) > 0) this.recentProjects.Add(v);
         }
@@ -67,4 +111,3 @@ public class Preferences {
     }
   }
 }
-

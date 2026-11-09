@@ -1,22 +1,68 @@
 module ide.models.Project;
 
+import ide.models.ProjectTarget;
+
 public class Project {
   public string rootPath;
   public string name;
+  public string version;
+  public string description;
   public string entryFile;
   public string backend;
   public int optimization;
   public bool lto;
   public list<string> files;
 
+  // Multi-target & hpproj support
+  public bool hasProjectFile;
+  public list<ProjectTarget> targets;
+  public int activeTargetIndex;
+  public string activeConfig;            // "Debug" ou "Release"
+  public list<string> packages;          // Pacotes referenciados
+  public list<string> includeDirs;       // Diretórios de include (-I)
+  public list<string> preBuildCommands;  // Scripts pré-build
+  public list<string> postBuildCommands; // Scripts pós-build
+  public list<string> copyDllPackages;   // Pacotes de origem das DLLs
+  public list<string> copyDllNames;      // Nomes das DLLs a copiar
+  public string envVars;
+
   public Project(string root) {
     this.rootPath = root;
     this.name = "MeuProjeto";
+    this.version = "1.0.0";
+    this.description = "";
     this.entryFile = "main.hphl";
     this.backend = "llvm";
-    this.optimization = 2;
+    this.optimization = 0;
     this.lto = false;
-    list<string> fl;
-    this.files = fl;
+    this.files = new list<string>();
+    this.hasProjectFile = false;
+    this.targets = new list<ProjectTarget>();
+    this.activeTargetIndex = 0;
+    this.activeConfig = "Debug";
+    this.packages = new list<string>();
+    this.includeDirs = new list<string>();
+    this.preBuildCommands = new list<string>();
+    this.postBuildCommands = new list<string>();
+    this.copyDllPackages = new list<string>();
+    this.copyDllNames = new list<string>();
+    this.envVars = "";
+  }
+
+  public ProjectTarget GetActiveTarget() {
+    if (this.targets.Length > 0 && this.activeTargetIndex >= 0 && this.activeTargetIndex < this.targets.Length) {
+      return this.targets[this.activeTargetIndex];
+    }
+    return null;
+  }
+
+  public void SetActiveTargetByName(string targetName) {
+    for (int i = 0; i < this.targets.Length; i++) {
+      if (this.targets[i].name == targetName) {
+        this.activeTargetIndex = i;
+        this.entryFile = this.targets[i].entryFile;
+        return;
+      }
+    }
   }
 }

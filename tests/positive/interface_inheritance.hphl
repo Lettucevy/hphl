@@ -1,0 +1,80 @@
+// interface_inheritance.hphl - heranca entre interfaces (simples, multipla e generica)
+interface IReadable {
+  int Read();
+}
+
+interface IWritable {
+  void Write(int v);
+}
+
+interface IReadWrite : IReadable, IWritable {
+  void Reset();
+}
+
+class MemoryCell : IReadWrite {
+  int val;
+
+  MemoryCell(int init) {
+    this.val = init;
+  }
+
+  int Read() {
+    return this.val;
+  }
+
+  void Write(int v) {
+    this.val = v;
+  }
+
+  void Reset() {
+    this.val = 0;
+  }
+}
+
+interface IStore<T> {
+  T Load();
+}
+
+interface IMutableStore<T> : IStore<T> {
+  void Save(T v);
+}
+
+class BoxStore<T> : IMutableStore<T> {
+  T item;
+
+  BoxStore(T initial) {
+    this.item = initial;
+  }
+
+  T Load() {
+    return this.item;
+  }
+
+  void Save(T v) {
+    this.item = v;
+  }
+}
+
+int ReadFromBase(IReadable r) {
+  return r.Read();
+}
+
+void Main() {
+  IReadWrite rw = new MemoryCell(10);
+  assert(rw.Read() == 10);
+  rw.Write(42);
+  assert(ReadFromBase(rw) == 42);
+  IWritable w = rw;
+  w.Write(99);
+  assert(rw.Read() == 99);
+  rw.Reset();
+  assert(rw.Read() == 0);
+
+  IMutableStore<int> ms = new BoxStore<int>(7);
+  assert(ms.Load() == 7);
+  ms.Save(21);
+  IStore<int> ro = ms;
+  assert(ro.Load() == 21);
+
+  println("interface_inheritance OK");
+}

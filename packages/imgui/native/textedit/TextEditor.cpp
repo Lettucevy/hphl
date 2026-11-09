@@ -8,6 +8,7 @@
 #include "imgui.h"
 
 extern "C" const char* Hphl_RiIcon(const char* name);
+extern "C" void Hphl_RenderHoverInspector(TextEditor* editor, float originX, float originY, float textStart, float charAdvX, float charAdvY);
 int g_TextEditorContextAction = 0;
 bool g_AutoCompleteActive = false;
 int g_AutoCompleteNavAction = 0;
@@ -28,7 +29,7 @@ bool equals(InputIt1 first1, InputIt1 last1,
 }
 
 TextEditor::TextEditor()
-	: mLineSpacing(1.0f)
+	: mLineSpacing(1.06f)
 	, mUndoIndex(0)
 	, mTabSize(4)
 	, mOverwrite(false)
@@ -39,7 +40,7 @@ TextEditor::TextEditor()
 	, mTextChanged(false)
 	, mColorizerEnabled(true)
 	, mTextStart(20.0f)
-	, mLeftMargin(10)
+	, mLeftMargin(14)
 	, mCursorPositionChanged(false)
 	, mColorRangeMin(0)
 	, mColorRangeMax(0)
@@ -49,9 +50,10 @@ TextEditor::TextEditor()
 	, mHandleKeyboardInputs(true)
 	, mHandleMouseInputs(true)
 	, mIgnoreImGuiChild(false)
-	, mShowWhitespaces(true)
+	, mShowWhitespaces(false)
 	, mFontScale(1.0f)
 	, mLastCursorScreenPos(0.0f, 0.0f)
+	, mContentOrigin(0.0f, 0.0f)
 	, mStartTime(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
 {
 	SetPalette(GetDarkPalette());
@@ -334,7 +336,7 @@ void TextEditor::AddUndo(UndoRecord& aValue)
 
 TextEditor::Coordinates TextEditor::ScreenPosToCoordinates(const ImVec2& aPosition) const
 {
-	ImVec2 origin = ImGui::GetCursorScreenPos();
+	ImVec2 origin = (mContentOrigin.x != 0.0f || mContentOrigin.y != 0.0f) ? mContentOrigin : ImGui::GetCursorScreenPos();
 	ImVec2 local(aPosition.x - origin.x, aPosition.y - origin.y);
 
 	int lineNo = std::max(0, (int)floor(local.y / mCharAdvance.y));
@@ -746,6 +748,13 @@ void TextEditor::HandleKeyboardInputs()
 
 		if (!g_AutoCompleteActive)
 		{
+			if (ImGui::IsKeyPressed(ImGuiKey_F12))
+			{
+				if (shift)
+					g_TextEditorContextAction = 8; // Find All References (Shift+F12)
+				else
+					g_TextEditorContextAction = 7; // Go To Definition (F12)
+			}
 			// Escape remove os carets extras um a um (o último volta a ser só
 			// o cursor principal). Sem carets extras, não interfere em nada.
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !mExtraCarets.empty())
@@ -984,6 +993,7 @@ void TextEditor::Render()
 	}
 
 	ImVec2 cursorScreenPos = ImGui::GetCursorScreenPos();
+	mContentOrigin = cursorScreenPos;
 	auto scrollX = ImGui::GetScrollX();
 	auto scrollY = ImGui::GetScrollY();
 
@@ -1047,25 +1057,74 @@ void TextEditor::Render()
 				auto end = ImVec2(lineStartScreenPos.x + contentSize.x + 2.0f * scrollX, lineStartScreenPos.y + mCharAdvance.y);
 				drawList->AddRectFilled(start, end, mPalette[(int)PaletteIndex::ErrorMarker]);
 
+				// Red accent bar in the gutter + wavy underline under the line text
+				drawList->AddRectFilled(ImVec2(lineStartScreenPos.x + scrollX, lineStartScreenPos.y + 1.0f),
+				                        ImVec2(lineStartScreenPos.x + scrollX + 3.5f, lineStartScreenPos.y + mCharAdvance.y - 1.0f),
+				                        IM_COL32(255, 70, 70, 240), 1.5f);
+				float lineTextLen = TextDistanceToLineStart(Coordinates(lineNo, GetLineMaxColumn(lineNo)));
+				if (lineTextLen > 2.0f) {
+					float waveY = lineStartScreenPos.y + mCharAdvance.y - 2.0f;
+					float wx0 = textScreenPos.x;
+					float wx1 = textScreenPos.x + lineTextLen;
+					for (float wx = wx0; wx < wx1; wx += 6.0f) {
+						float nx = std::min(wx + 3.0f, wx1);
+						float nx2 = std::min(wx + 6.0f, wx1);
+						drawList->AddLine(ImVec2(wx, waveY), ImVec2(nx, waveY - 2.0f), IM_COL32(255, 80, 80, 230), 1.3f);
+						if (nx < wx1)
+							drawList->AddLine(ImVec2(nx, waveY - 2.0f), ImVec2(nx2, waveY), IM_COL32(255, 80, 80, 230), 1.3f);
+					}
+				}
+
 				if (ImGui::IsMouseHoveringRect(lineStartScreenPos, end))
 				{
+					ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+					ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+					ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.11f, 0.08f, 0.09f, 0.98f));
+					ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.85f, 0.25f, 0.28f, 0.85f));
 					ImGui::BeginTooltip();
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.2f, 0.2f, 1.0f));
-					ImGui::Text("Error at line %d:", errorIt->first);
-					ImGui::PopStyleColor();
+					ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.38f, 1.0f), "%s  Diagnóstico HP-HL (Linha %d)", Hphl_RiIcon("error"), errorIt->first);
 					ImGui::Separator();
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 0.2f, 1.0f));
-					ImGui::Text("%s", errorIt->second.c_str());
+					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.96f, 0.92f, 0.88f, 1.0f));
+					ImGui::TextWrapped("%s", errorIt->second.c_str());
 					ImGui::PopStyleColor();
 					ImGui::EndTooltip();
+					ImGui::PopStyleColor(2);
+					ImGui::PopStyleVar(2);
 				}
 			}
 
-			// Draw line number (right aligned)
+			// Draw gutter separator and line number (right aligned)
+			drawList->AddLine(ImVec2(lineStartScreenPos.x + mTextStart - 6.0f, lineStartScreenPos.y),
+			                  ImVec2(lineStartScreenPos.x + mTextStart - 6.0f, lineStartScreenPos.y + mCharAdvance.y),
+			                  IM_COL32(255, 255, 255, 22), 1.0f);
+
 			snprintf(buf, 16, "%d  ", lineNo + 1);
 
 			auto lineNoWidth = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, -1.0f, buf, nullptr, nullptr).x;
-			drawList->AddText(ImVec2(lineStartScreenPos.x + mTextStart - lineNoWidth, lineStartScreenPos.y), mPalette[(int)PaletteIndex::LineNumber], buf);
+			ImU32 lineNumCol = (mState.mCursorPosition.mLine == lineNo)
+				? IM_COL32(110, 200, 255, 255)
+				: mPalette[(int)PaletteIndex::LineNumber];
+			drawList->AddText(ImVec2(lineStartScreenPos.x + mTextStart - lineNoWidth - 2.0f, lineStartScreenPos.y), lineNumCol, buf);
+
+			// Subtle indentation guides
+			if (!line.empty() && mTabSize > 0)
+			{
+				int leadingSpaces = 0;
+				for (size_t li = 0; li < line.size(); ++li)
+				{
+					if (line[li].mChar == ' ') leadingSpaces++;
+					else if (line[li].mChar == '\t') leadingSpaces += mTabSize;
+					else break;
+				}
+				int guides = leadingSpaces / mTabSize;
+				for (int g = 1; g <= guides && g <= 12; ++g)
+				{
+					float gx = textScreenPos.x + g * mTabSize * spaceSize;
+					drawList->AddLine(ImVec2(gx, lineStartScreenPos.y),
+					                  ImVec2(gx, lineStartScreenPos.y + mCharAdvance.y),
+					                  IM_COL32(255, 255, 255, 18), 1.0f);
+				}
+			}
 
 		// Carets extras só são desenhados com o editor em foco.
 		const bool focusedForExtras = (ImGui::IsWindowFocused() || g_AutoCompleteActive) && !mExtraCarets.empty();
@@ -1243,30 +1302,10 @@ void TextEditor::Render()
 			++lineNo;
 		}
 
-		// Draw a tooltip on known identifiers/preprocessor symbols
-		if (ImGui::IsMousePosValid())
+		// Rich Hover Inspector for HP-HL v2 (Variables, Types, Classes, Structs, Methods, Modules)
+		if (ImGui::IsMousePosValid() && ImGui::IsWindowHovered() && !g_AutoCompleteActive && !mBoxSelecting && !ImGui::IsMouseDown(0))
 		{
-			auto id = GetWordAt(ScreenPosToCoordinates(ImGui::GetMousePos()));
-			if (!id.empty())
-			{
-				auto it = mLanguageDefinition.mIdentifiers.find(id);
-				if (it != mLanguageDefinition.mIdentifiers.end())
-				{
-					ImGui::BeginTooltip();
-					ImGui::TextUnformatted(it->second.mDeclaration.c_str());
-					ImGui::EndTooltip();
-				}
-				else
-				{
-					auto pi = mLanguageDefinition.mPreprocIdentifiers.find(id);
-					if (pi != mLanguageDefinition.mPreprocIdentifiers.end())
-					{
-						ImGui::BeginTooltip();
-						ImGui::TextUnformatted(pi->second.mDeclaration.c_str());
-						ImGui::EndTooltip();
-					}
-				}
-			}
+			Hphl_RenderHoverInspector(this, cursorScreenPos.x, cursorScreenPos.y, mTextStart, mCharAdvance.x, mCharAdvance.y);
 		}
 	}
 
@@ -1292,6 +1331,7 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 	if (!mIgnoreImGuiChild)
 	{
 		ImGui::BeginChild(aTitle, aSize, aBorder, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysHorizontalScrollbar | ImGuiWindowFlags_NoMove);
+		mContentOrigin = ImGui::GetCursorScreenPos();
 		if (mFontScale > 0.0f)
 			ImGui::SetWindowFontScale(mFontScale);
 	}
@@ -1306,6 +1346,8 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 		HandleMouseInputs();
 
 	ColorizeInternal();
+	if (mTextChanged)
+		++mDocumentVersion;
 	Render();
 
 	if (ImGui::BeginPopupContextWindow("TextEditorContextMenu", ImGuiPopupFlags_MouseButtonRight))
@@ -1352,6 +1394,14 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 		char gotoLbl[64]; snprintf(gotoLbl, sizeof(gotoLbl), "%s  Ir para a Linha...\tCtrl+G", Hphl_RiIcon("search"));
 		if (ImGui::MenuItem(gotoLbl))
 			g_TextEditorContextAction = 2;
+
+		char gotoDefLbl[64]; snprintf(gotoDefLbl, sizeof(gotoDefLbl), "%s  Ir para a Definição\tF12", Hphl_RiIcon("search"));
+		if (ImGui::MenuItem(gotoDefLbl))
+			g_TextEditorContextAction = 7;
+
+		char findRefLbl[64]; snprintf(findRefLbl, sizeof(findRefLbl), "%s  Localizar Todas as Referências\tShift+F12", Hphl_RiIcon("search"));
+		if (ImGui::MenuItem(findRefLbl))
+			g_TextEditorContextAction = 8;
 
 		char acLbl[64]; snprintf(acLbl, sizeof(acLbl), "%s  Sugestões de Código\tCtrl+Espaço", Hphl_RiIcon("settings"));
 		if (ImGui::MenuItem(acLbl))
@@ -1409,11 +1459,24 @@ void TextEditor::SetText(const std::string & aText)
 
 	mTextChanged = true;
 	mScrollToTop = true;
+	++mDocumentVersion;
 
 	mUndoBuffer.clear();
 	mUndoIndex = 0;
 
 	Colorize();
+}
+
+std::string TextEditor::GetLineTextAt(int aLine) const
+{
+	if (aLine < 0 || aLine >= (int)mLines.size())
+		return std::string();
+	const auto& line = mLines[aLine];
+	std::string text;
+	text.resize(line.size());
+	for (size_t i = 0; i < line.size(); ++i)
+		text[i] = line[i].mChar;
+	return text;
 }
 
 void TextEditor::SetTextLines(const std::vector<std::string> & aLines)
@@ -1440,6 +1503,7 @@ void TextEditor::SetTextLines(const std::vector<std::string> & aLines)
 
 	mTextChanged = true;
 	mScrollToTop = true;
+	++mDocumentVersion;
 
 	mUndoBuffer.clear();
 	mUndoIndex = 0;
@@ -2644,27 +2708,27 @@ void TextEditor::Redo(int aSteps)
 const TextEditor::Palette & TextEditor::GetDarkPalette()
 {
 	const static Palette p = { {
-			0xff7f7f7f,	// Default
-			0xffd69c56,	// Keyword	
-			0xff00ff00,	// Number
-			0xff7070e0,	// String
-			0xff70a0e0, // Char literal
-			0xffffffff, // Punctuation
-			0xff408080,	// Preprocessor
-			0xffaaaaaa, // Identifier
-			0xff9bc64d, // Known identifier
-			0xffc040a0, // Preproc identifier
-			0xff206020, // Comment (single line)
-			0xff406020, // Comment (multi line)
-			0xff101010, // Background
-			0xffe0e0e0, // Cursor
-			0x80a06020, // Selection
-			0x800020ff, // ErrorMarker
-			0x40f08000, // Breakpoint
-			0xff707000, // Line number
-			0x40000000, // Current line fill
-			0x40808080, // Current line fill (inactive)
-			0x40a0a0a0, // Current line edge
+			0xffdcdcdc,	// Default (Crisp off-white)
+			0xffd69c56,	// Keyword (#569CD6 VS Code Sky Blue)
+			0xffa8ceb5,	// Number (#B5CEA8 Soft Sage Green)
+			0xff7891ce,	// String (#CE9178 Warm Terracotta)
+			0xff90b5d7,	// Char literal (#D7B590 Warm Gold)
+			0xffc8c8c8,	// Punctuation
+			0xffc086c5,	// Preprocessor (#C586C0 Magenta)
+			0xfff8e2b8,	// Identifier (#B8E2F8 Ice Blue)
+			0xffb0c94e,	// Known identifier (#4EC9B0 Emerald Teal — Types, Classes & Builtins)
+			0xffaadcdc,	// Preproc identifier (#DCDCAA Soft Gold — v2 Modifiers & Policies: wrap, saturate, fast, etc.)
+			0xff55996a,	// Comment (single line) (#6A9955 Readable Green)
+			0xff55996a,	// Comment (multi line)
+			0xff15110e,	// Background (#0E1115 Deep Modern Slate)
+			0xffffb450,	// Cursor (Bright Azure/Gold)
+			0x68885226,	// Selection (#265288 Translucent Selection Blue)
+			0x382820e0,	// ErrorMarker (Subtle Crimson Line Tint)
+			0x552038e0,	// Breakpoint
+			0xff857268,	// Line number (#687285 Muted Cool Slate)
+			0x1cffffff,	// Current line fill
+			0x0effffff,	// Current line fill (inactive)
+			0x2affffff,	// Current line edge
 		} };
 	return p;
 }
@@ -2863,7 +2927,7 @@ void TextEditor::ColorizeRange(int aFromLine, int aToLine)
 					{
 						if (mLanguageDefinition.mKeywords.count(id) != 0)
 							token_color = PaletteIndex::Keyword;
-						else if (mLanguageDefinition.mIdentifiers.count(id) != 0)
+						else if (mLanguageDefinition.mIdentifiers.count(id) != 0 || mDynamicClasses.count(id) != 0)
 							token_color = PaletteIndex::KnownIdentifier;
 						else if (mLanguageDefinition.mPreprocIdentifiers.count(id) != 0)
 							token_color = PaletteIndex::PreprocIdentifier;
@@ -2888,6 +2952,34 @@ void TextEditor::ColorizeInternal()
 {
 	if (mLines.empty() || !mColorizerEnabled)
 		return;
+
+	mDynamicClasses.clear();
+	for (size_t l = 0; l < mLines.size(); ++l)
+	{
+		const auto& line = mLines[l];
+		if (line.size() < 7) continue;
+		std::string str;
+		str.reserve(line.size());
+		for (size_t i = 0; i < line.size(); ++i)
+			str.push_back(line[i].mChar);
+
+		size_t cPos = str.find("class ");
+		bool isCls = (cPos != std::string::npos);
+		size_t sPos = str.find("struct ");
+		bool isStr = (sPos != std::string::npos);
+
+		if (isCls || isStr)
+		{
+			size_t kwPos = isCls ? cPos + 6 : sPos + 7;
+			while (kwPos < str.size() && (str[kwPos] == ' ' || str[kwPos] == '\t')) kwPos++;
+			size_t endPos = kwPos;
+			while (endPos < str.size() && (isalnum((unsigned char)str[endPos]) || str[endPos] == '_')) endPos++;
+			if (endPos > kwPos)
+			{
+				mDynamicClasses.insert(str.substr(kwPos, endPos - kwPos));
+			}
+		}
+	}
 
 	if (mCheckComments)
 	{

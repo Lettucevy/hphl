@@ -45,7 +45,7 @@ bool Parser::atIdentAt(size_t pos) const {
   if (pos >= tokens_.size()) return false;
   TokenType t = tokens_[pos].type;
   if (t == TokenType::Identifier) return true;
-  if (t == TokenType::KwPool) return true;
+  if (t == TokenType::KwPool || t == TokenType::KwHandle || t == TokenType::KwType) return true;
   // `base` sozinho e nome; `base.` continua sendo chamada da base
   if (t == TokenType::KwBase) {
     size_t nx = pos + 1 < tokens_.size() ? pos + 1 : tokens_.size() - 1;
@@ -308,8 +308,13 @@ std::unique_ptr<UsingDecl> Parser::parseUsingDecl() {
 
 Parser::ParsedAttributes Parser::parseAttributes() {
   ParsedAttributes attrs;
-  while (check(TokenType::LBracket) && peek(1).type == TokenType::LBracket) {
-    pos_ += 2; // consome "[["
+  while (check(TokenType::LBracket)) {
+    bool doubleBracket = (pos_ + 1 < tokens_.size() && peek(1).type == TokenType::LBracket);
+    if (doubleBracket) {
+      pos_ += 2; // consome "[["
+    } else {
+      pos_ += 1; // consome "["
+    }
     while (!check(TokenType::RBracket) && !check(TokenType::EndOfFile)) {
       std::string name;
       if (atIdent()) {
@@ -346,14 +351,58 @@ Parser::ParsedAttributes Parser::parseAttributes() {
         attrs.isPacked = true;
       } else if (name == "no_gc") {
         attrs.isNoGc = true;
+      } else if (name == "soa") {
+        attrs.isSoa = true;
+      } else if (name == "layout") {
+        if (arg == "C" || arg == "\"C\"") {
+          attrs.isLayoutC = true;
+        }
       }
 
       if (!match(TokenType::Comma)) break;
     }
     expect(TokenType::RBracket, "']' para fechar atributo");
-    expect(TokenType::RBracket, "']' para fechar atributo");
+    if (doubleBracket) {
+      expect(TokenType::RBracket, "']' para fechar atributo");
+    }
   }
   return attrs;
+}
+
+std::unique_ptr<UsingDecl> Parser::parseTypeDecl() {
+  auto ud = std::make_unique<UsingDecl>();
+  pos_++; // 'type'
+  ud->line = current().line;
+  ud->alias = expectIdentifier("nome do tipo").text;
+  expect(TokenType::Assign, "'=' após o nome do tipo");
+  if (check(TokenType::KwHandle) || (atIdent() && current().text == "handle")) {
+    pos_++; // 'handle'
+    ud->target = Type::makeHandle(ud->alias);
+  } else {
+    ud->target = parseType();
+  }
+  expect(TokenType::Semicolon, "';' após declaração de tipo");
+  ud->isReexport = false;
+  return ud;
+}
+
+std::unique_ptr<StaticAssertDecl> Parser::parseStaticAssertDecl() {
+  auto sa = std::make_unique<StaticAssertDecl>();
+  pos_++; // 'static_assert'
+  sa->line = current().line;
+  expect(TokenType::LParen, "'(' após 'static_assert'");
+  sa->cond = parseExpression();
+  if (match(TokenType::Comma)) {
+    if (check(TokenType::StringLiteral)) {
+      sa->message = current().text;
+      pos_++;
+    } else {
+      sa->message = expectIdentifier("mensagem de asserção estática").text;
+    }
+  }
+  expect(TokenType::RParen, "')' para fechar 'static_assert'");
+  expect(TokenType::Semicolon, "';' após 'static_assert'");
+  return sa;
 }
 
 std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
@@ -367,6 +416,22 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
       if (attrs.isInline && d && d->kind == DeclKind::Function) {
         static_cast<FunctionDecl*>(d.get())->isInline = true;
       }
+      if (attrs.isSoa && d && d->kind == DeclKind::Class) {
+        auto* cd = static_cast<ClassDecl*>(d.get());
+        cd->isSoa = true;
+        cd->isStruct = true;
+      }
+      if (attrs.isSoa && d && d->kind == DeclKind::GlobalVar) {
+        auto* vd = static_cast<VarDecl*>(d.get());
+        vd->isSoa = true;
+        vd->type.isSoa = true;
+      }
+      if (attrs.isLayoutC && d && d->kind == DeclKind::Class) {
+        auto* cd = static_cast<ClassDecl*>(d.get());
+        cd->isLayoutC = true;
+        cd->isStruct = true;
+        cd->customAlign = attrs.customAlign;
+      }
     }
     return v;
   };
@@ -379,6 +444,10 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
   if (check(TokenType::KwImport)) return one(parseImport());
   // `using X = Tipo;` — alias de tipo
   if (check(TokenType::KwUsing)) return one(parseUsingDecl());
+  // `type X = handle;` ou `type X = Tipo;`
+  if (check(TokenType::KwType)) return one(parseTypeDecl());
+  // `static_assert(cond, msg);`
+  if (check(TokenType::KwStaticAssert)) return one(parseStaticAssertDecl());
 
   // `derive Serializable` antes da declaração (spec 37/38): prefixo
   // `derive Equatable, Comparable` / `derive(Equatable, Comparable)` /
@@ -401,12 +470,15 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
     }
   }
 
-  // acesso opcional
+  // acesso opcional e modificador 'abstract'
+  bool isAbstractClass = false;
+  if (check(TokenType::KwAbstract)) { isAbstractClass = true; pos_++; }
   Access access = Access::Public;
   if (check(TokenType::KwPublic)) { pos_++; }
   else if (check(TokenType::KwPrivate)) { access = Access::Private; pos_++; }
   else if (check(TokenType::KwInternal)) { access = Access::Internal; pos_++; }
   else if (check(TokenType::KwProtected)) { access = Access::Protected; pos_++; }
+  if (check(TokenType::KwAbstract)) { isAbstractClass = true; pos_++; }
 
   if (!attrs.hasAny()) {
     ParsedAttributes a2 = parseAttributes();
@@ -485,8 +557,12 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
 
   if (check(TokenType::KwClass) || check(TokenType::KwStruct)) {
     bool isStruct = check(TokenType::KwStruct);
+    Token kwTok = current();
     pos_++;
+    if (isStruct && isAbstractClass)
+      error(kwTok, "struct não pode ser abstract");
     auto cd = parseClassDecl(isStruct, false, expectIdentifier("nome da classe"));
+    static_cast<ClassDecl*>(cd.get())->isAbstract = isAbstractClass && !isStruct;
     if (hasDerive) {
       // `derive` prefixo (v0.25.0): Equatable/Comparable/Hashable/Cloneable —
       // os operadores/helpers são sintetizados na semântica
@@ -494,6 +570,8 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
     }
     return one(std::move(cd));
   }
+  if (isAbstractClass)
+    error(current(), "'abstract' no nível superior só é permitido em declaração de 'class'");
   if (check(TokenType::KwActor)) {
     // `actor Nome { ... }` (v0.23.0, spec §10): classe cujo estado próprio é
     // acessível só por métodos; chamadas externas são serializadas em runtime
@@ -641,6 +719,19 @@ std::unique_ptr<Decl> Parser::parseClassDecl(bool isStruct, bool isInterface,
       if (!match(TokenType::Comma)) break;
     }
   }
+  while (match(TokenType::KwWhere)) parseWhereClause(cls->typeParams);
+  if (match(TokenType::KwDerive)) {
+    if (match(TokenType::LParen)) {
+      if (!check(TokenType::RParen)) {
+        cls->derives.push_back(expectIdentifier("trait").text);
+        while (match(TokenType::Comma)) cls->derives.push_back(expectIdentifier("trait").text);
+      }
+      expect(TokenType::RParen, ")");
+    } else {
+      cls->derives.push_back(expectIdentifier("trait").text);
+      while (match(TokenType::Comma)) cls->derives.push_back(expectIdentifier("trait").text);
+    }
+  }
   expect(TokenType::LBrace, "'{' para abrir classe");
 
   for (auto& tp : cls->typeParams) typeParamStack_.push_back(tp.name);
@@ -752,6 +843,9 @@ std::unique_ptr<FunctionDecl> Parser::parseFunctionDecl(
       p->byOut = true;
     } else if (match(TokenType::KwIn)) {
       p->byIn = true;
+    } else if (atIdent() && current().text == "move") {
+      pos_++;
+      p->byMove = true;
     }
     p->type = parseType();
     p->name = expectIdentifier("nome do parâmetro").text;
@@ -804,10 +898,11 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
                                                 bool allowBodyless) {
   ParsedAttributes attrs = parseAttributes();
   Access a = access;
-  bool isStatic = false, isInline = false;
+  bool isStatic = false, isInline = false, isAbstract = false;
   while (check(TokenType::KwPublic) || check(TokenType::KwPrivate) ||
          check(TokenType::KwProtected) || check(TokenType::KwInternal) ||
          check(TokenType::KwStatic) || check(TokenType::KwInline) ||
+         check(TokenType::KwAbstract) ||
          (atIdent() && (current().text == "override" || current().text == "virtual"))) {
     if (check(TokenType::KwPublic)) { a = Access::Public; pos_++; }
     else if (check(TokenType::KwPrivate)) { a = Access::Private; pos_++; }
@@ -815,6 +910,7 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
     else if (check(TokenType::KwInternal)) { a = Access::Internal; pos_++; }
     else if (check(TokenType::KwStatic)) { isStatic = true; pos_++; }
     else if (check(TokenType::KwInline)) { isInline = true; pos_++; }
+    else if (check(TokenType::KwAbstract)) { isAbstract = true; pos_++; }
     else if (atIdent() && (current().text == "override" || current().text == "virtual")) { pos_++; }
   }
   if (!attrs.hasAny()) {
@@ -841,7 +937,8 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
   // campo? `int vida = 100;` → tratado aqui (variavel de classe)
   // distinguir: [tipo] Ident { '=' ... | '(' → método | '{' → propriedade }
   // 'atomic' é prefixo de campo: `atomic int saldo;`
-  if (check(TokenType::KwAtomic)) {
+  if (check(TokenType::KwAtomic) || check(TokenType::KwSoa)) {
+    if (isAbstract) error(current(), "campo não pode ser abstract");
     auto fields = parseVarDeclStmt(false, false);
     expect(TokenType::Semicolon, "';' após campo");
     auto field = std::move(fields[0]);
@@ -849,25 +946,56 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
     field->line = current().line;
     return applyAttrs(std::move(field));
   }
+  if (check(TokenType::KwFixed)) {
+    if (isAbstract) error(current(), "buffer fixed não pode ser abstract");
+    pos_++; // consome 'fixed'
+    Type elemType = parseType();
+    Token nameTok = expectIdentifier("nome do buffer fixed");
+    expect(TokenType::LBracket, "'[' após nome do buffer fixed");
+    if (!check(TokenType::IntLiteral)) {
+      error(current(), "tamanho do buffer fixed deve ser uma constante inteira positiva");
+    }
+    int size = (int)current().intValue;
+    pos_++;
+    expect(TokenType::RBracket, "']' após tamanho do buffer fixed");
+    expect(TokenType::Semicolon, "';' após declaração de buffer fixed");
+    if (size <= 0) {
+      error(nameTok, "tamanho do buffer fixed deve ser maior que zero");
+    }
+    auto field = std::make_unique<VarDecl>();
+    field->name = nameTok.text;
+    field->type = Type::makeArray(elemType, size);
+    field->type.isFixed = true;
+    field->hasType = true;
+    field->access = a;
+    field->line = nameTok.line;
+    return applyAttrs(std::move(field));
+  }
   if (isTypeStart()) {
     size_t save = pos_;
     Type t = parseType();
     if (atIdent()) {
-      if (peek(1).type == TokenType::LParen) {
+      if (peek(1).type == TokenType::LParen || peek(1).type == TokenType::Lt) {
         auto tok = current();
         pos_++;
-        return applyAttrs(parseFunctionDecl(a, isStatic, isInline, ownerClass, true, tok, true, t,
-                                            allowBodyless, methodIsAsync));
+        auto fn = parseFunctionDecl(a, isStatic, isInline, ownerClass, true, tok, true, t,
+                                    allowBodyless || isAbstract, methodIsAsync);
+        fn->isAbstract = isAbstract;
+        if (isAbstract && fn->body)
+          error(tok, "método abstract '" + tok.text + "' não pode ter corpo");
+        return applyAttrs(std::move(fn));
       }
       if (peek(1).type == TokenType::LBrace) {
         // propriedade: `int Vida { get { ... } set { ... } }` (spec §19)
         // M_RV1 A4: propriedade estatica eh suportada (init una vez, acesso
         // via label global .Lg_<Class>_<Prop> sem `this`).
         auto nameTok = current();
+        if (isAbstract) error(nameTok, "propriedade não pode ser abstract");
         pos_++;
         return applyAttrs(parseProperty(a, nameTok, t, isStatic));
       }
       // campo
+      if (isAbstract) error(tokens_[save], "campo não pode ser abstract");
       pos_ = save;
       auto fields = parseVarDeclStmt(false, false);
       expect(TokenType::Semicolon, "';' após campo");
@@ -878,11 +1006,15 @@ std::unique_ptr<Decl> Parser::parseMethodOrCtor(Access access,
     }
     pos_ = save;
   }
-  if (atIdent() && peek(1).type == TokenType::LParen) {
+  if (atIdent() && (peek(1).type == TokenType::LParen || peek(1).type == TokenType::Lt)) {
     auto tok = current();
     pos_++;
-    return applyAttrs(parseFunctionDecl(a, isStatic, isInline, ownerClass, true, tok, false,
-                                        Type::makeVoid(), allowBodyless, methodIsAsync));
+    auto fn = parseFunctionDecl(a, isStatic, isInline, ownerClass, true, tok, false,
+                                Type::makeVoid(), allowBodyless || isAbstract, methodIsAsync);
+    fn->isAbstract = isAbstract;
+    if (isAbstract && fn->body)
+      error(tok, "método abstract '" + tok.text + "' não pode ter corpo");
+    return applyAttrs(std::move(fn));
   }
   error(current(), "esperava membro de classe (campo, método ou construtor)");
 }
@@ -930,6 +1062,7 @@ static bool isPrimitiveSyncType(Type::Kind k) {
 
 bool Parser::isTypeStart() const {
   switch (current().type) {
+    case TokenType::KwAtomic:
     case TokenType::KwInt: case TokenType::KwFloat: case TokenType::KwDouble:
     case TokenType::KwBool: case TokenType::KwChar: case TokenType::KwString:
     case TokenType::KwPtr: case TokenType::KwFnPtr:
@@ -940,9 +1073,12 @@ bool Parser::isTypeStart() const {
     case TokenType::KwEvent: case TokenType::KwBarrier:
       return true;
     case TokenType::Identifier:
+      if ((current().text == "span" || current().text == "Span") && peek(1).type == TokenType::Lt) return true;
       // Ident + Ident — tipo (ex.: `Player p;`, `Player pool;`)
+      // Ident + '?' + Ident — tipo opcional (ex.: `VkDevice? dev;`, `Mesh? m;`)
       // Ident + '(' — pode ser tipo de retorno `Player Criar()` ou nome de funcao
       if (atIdentAt(pos_ + 1) || peek(1).type == TokenType::Lt) return true;
+      if (peek(1).type == TokenType::Question && atIdentAt(pos_ + 2)) return true;
       // Ident + '.' → nome qualificado (ex.: `Mod.Classe x`); é declaração se
       // depois da sequência de segmentos vier o nome da variável
       if (peek(1).type == TokenType::Dot) {
@@ -1020,6 +1156,7 @@ bool Parser::identGenericDeclAhead() const {
       case TokenType::KwTask: case TokenType::KwChannel: case TokenType::KwMutex:
       case TokenType::KwSemaphore: case TokenType::KwEvent:
       case TokenType::KwBarrier: case TokenType::IntLiteral:
+      case TokenType::LBracket: case TokenType::RBracket:
         i++;
         continue;
       default:
@@ -1035,6 +1172,40 @@ bool Parser::isNumericTypeKeyword(TokenType tt) const {
   return tt == TokenType::KwInt || tt == TokenType::KwFloat || tt == TokenType::KwDouble ||
          tt == TokenType::KwU8 || tt == TokenType::KwU16 || tt == TokenType::KwU32 ||
          tt == TokenType::KwU64;
+}
+
+static bool isCanonicalSimdIdent(const std::string& s, Type& out) {
+  if (s.size() < 4) return false;
+  char prefix = s[0];
+  Type::Kind kind;
+  if (prefix == 'f') kind = Type::Kind::Float;
+  else if (prefix == 'i') kind = Type::Kind::Int;
+  else if (prefix == 'u') kind = Type::Kind::UInt;
+  else return false;
+
+  size_t xPos = s.find('x', 1);
+  if (xPos == std::string::npos || xPos == 1 || xPos == s.size() - 1) return false;
+
+  std::string bitsStr = s.substr(1, xPos - 1);
+  std::string lanesStr = s.substr(xPos + 1);
+
+  for (char c : bitsStr) if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+  for (char c : lanesStr) if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+
+  int bits = 0;
+  int lanes = 0;
+  try {
+    bits = std::stoi(bitsStr);
+    lanes = std::stoi(lanesStr);
+  } catch (...) {
+    return false;
+  }
+
+  if (bits != 8 && bits != 16 && bits != 32 && bits != 64 && bits != 128) return false;
+  if (lanes != 2 && lanes != 4 && lanes != 8 && lanes != 16 && lanes != 32 && lanes != 64) return false;
+
+  out = Type::makeVector(kind, bits, lanes);
+  return true;
 }
 
 Type Parser::parsePrimitiveType(TokenType tt) {
@@ -1073,9 +1244,36 @@ Type Parser::parseType() {
     expect(TokenType::RParen, "')' para fechar o tipo tupla");
     return Type::makeTuple(elems);
   }
-  if (check(TokenType::KwInt) || check(TokenType::KwFloat) || check(TokenType::KwDouble) ||
+  if (check(TokenType::KwPtr)) {
+    pos_++; // 'ptr'
+    if (match(TokenType::Lt)) {
+      Type elem = parseType();
+      if (!match(TokenType::Gt)) {
+        if (current().type == TokenType::Shr) {
+          splitShr();
+        } else {
+          expect(TokenType::Gt, "'>' para fechar tipo 'ptr<'");
+        }
+      }
+      t = Type::makePtr(elem);
+    } else {
+      t = Type::makeRawPtr();
+    }
+  } else if (atIdent() && (current().text == "span" || current().text == "Span") && peek(1).type == TokenType::Lt) {
+    pos_++; // 'span'
+    pos_++; // '<'
+    Type elem = parseType();
+    if (!match(TokenType::Gt)) {
+      if (current().type == TokenType::Shr) {
+        splitShr();
+      } else {
+        expect(TokenType::Gt, "'>' para fechar tipo 'span<'");
+      }
+    }
+    t = Type::makeSpan(elem);
+  } else if (check(TokenType::KwInt) || check(TokenType::KwFloat) || check(TokenType::KwDouble) ||
       check(TokenType::KwBool) || check(TokenType::KwChar) || check(TokenType::KwString) ||
-      check(TokenType::KwPtr) || check(TokenType::KwFnPtr) ||
+      check(TokenType::KwFnPtr) ||
       check(TokenType::KwU8) || check(TokenType::KwU16) || check(TokenType::KwU32) ||
       check(TokenType::KwU64) || check(TokenType::KwVoid)) {
     t = parsePrimitiveType(current().type);
@@ -1118,8 +1316,73 @@ Type Parser::parseType() {
   } else if (check(TokenType::KwBarrier)) {
     pos_++; // 'barrier'
     t = Type::makeBarrier();
+  } else if (check(TokenType::KwAtomic)) {
+    pos_++; // 'atomic'
+    MemoryOrder mo = MemoryOrder::SeqCst;
+    Type inner;
+    if (match(TokenType::Lt)) {
+      if (atIdent() && isMemoryOrder(current().text)) {
+        mo = parseMemoryOrder(current().text);
+        pos_++;
+        if (match(TokenType::Comma)) {
+          inner = parseType();
+        }
+      } else if (isTypeStart()) {
+        inner = parseType();
+      }
+      if (!match(TokenType::Gt)) {
+        if (current().type == TokenType::Shr) {
+          splitShr();
+        } else {
+          expect(TokenType::Gt, "'>' para fechar 'atomic<'");
+        }
+      }
+    }
+    if (inner.kind == Type::Kind::Void || inner.kind == Type::Kind::Unknown) {
+      if (isTypeStart()) {
+        inner = parseType();
+      }
+    }
+    t = inner;
+    t.isAtomic = true;
+    t.memoryOrder = mo;
+    return t;
   } else if (atIdent()) {
-    if (current().text == "list" && peek(1).type == TokenType::Lt) {
+    if (isCanonicalSimdIdent(current().text, t)) {
+      pos_++;
+    } else if ((current().text == "tensor" || current().text == "Tensor") && peek(1).type == TokenType::Lt) {
+      pos_++; // 'tensor'
+      pos_++; // '<'
+      Type et = parseType();
+      expect(TokenType::Comma, "',' apos o tipo do elemento em 'tensor<T, ...>'");
+      std::vector<int> dims;
+      bool hasBrackets = match(TokenType::LBracket);
+      if (check(TokenType::IntLiteral)) {
+        dims.push_back((int)current().intValue);
+        pos_++;
+      } else {
+        error(current(), "dimensao inteira esperada no tensor");
+      }
+      while (match(TokenType::Comma)) {
+        if (check(TokenType::IntLiteral)) {
+          dims.push_back((int)current().intValue);
+          pos_++;
+        } else {
+          error(current(), "dimensao inteira esperada no tensor");
+        }
+      }
+      if (hasBrackets) {
+        expect(TokenType::RBracket, "']' apos as dimensoes do tensor");
+      }
+      if (!match(TokenType::Gt)) {
+        if (current().type == TokenType::Shr) {
+          splitShr();
+        } else {
+          error(current(), "'>' esperado para fechar 'tensor<'");
+        }
+      }
+      t = Type::makeTensor(et, dims);
+    } else if (current().text == "list" && peek(1).type == TokenType::Lt) {
       pos_++; // 'list'
       pos_++; // '<'
       Type et = parseType();
@@ -1240,44 +1503,91 @@ Type Parser::parseType() {
     }
   }
 
-  // tipo parametrizável: int<32> / int<32, wrap> / float<64>
+  // tipo parametrizável: int<32> / int<32, wrap> / float<32, 4, fast> / u8<8, 16, saturate>
   if (match(TokenType::Lt)) {
-    if (!check(TokenType::IntLiteral)) {
-      error(current(), "tamanho inteiro esperado em tipo parametrizado");
-    }
-    int bits = (int)current().intValue;
-    pos_++;
-    if (match(TokenType::Comma)) {
-      // overflow policy
-      if (atIdent() || isTypeStart()) {
-        std::string pol = current().text;
-        pos_++;
-        OverflowPolicy op = OverflowPolicy::Default;
-        if (pol == "wrap") op = OverflowPolicy::Wrap;
-        else if (pol == "checked") op = OverflowPolicy::Checked;
-        else if (pol == "saturate") op = OverflowPolicy::Saturate;
-        else if (pol == "promote") op = OverflowPolicy::Promote;
-        else if (pol != "fixed" && pol != "none") {
-          error(tokens_[pos_ - 1], "overflow policy desconhecida '" + pol + "'");
+    int bits = t.bits;
+    int lanes = t.vectorLanes;
+    bool hadBits = false;
+
+    if (check(TokenType::IntLiteral)) {
+      bits = (int)current().intValue;
+      pos_++;
+      hadBits = true;
+
+      // Suporte a dimensional direto: float<32x4>
+      if (atIdent() && current().text.size() >= 2 && (current().text[0] == 'x' || current().text[0] == 'X') &&
+          std::isdigit(static_cast<unsigned char>(current().text[1]))) {
+        try {
+          lanes = std::stoi(current().text.substr(1));
+          pos_++;
+        } catch (...) {
+          error(tokens_[pos_ - 1], "número de pistas SIMD inválido");
         }
-        if (op != OverflowPolicy::Default) t.policy = op;
-      } else {
-        error(current(), "nome da overflow policy esperado");
+      } else if (atIdent() && (current().text == "x" || current().text == "X") && peek(1).type == TokenType::IntLiteral) {
+        pos_++; // 'x'
+        lanes = (int)current().intValue;
+        pos_++;
       }
     }
-    expect(TokenType::Gt, "'>' para fechar tipo parametrizado");
+
+    // Parâmetros adicionais separados por vírgula: pistas e/ou política
+    while (match(TokenType::Comma)) {
+      if (check(TokenType::IntLiteral)) {
+        lanes = (int)current().intValue;
+        pos_++;
+      } else if (atIdent() || isTypeStart()) {
+        std::string pol = current().text;
+        pos_++;
+        if (pol == "fast") {
+          t.mathPolicy = MathPolicy::Fast;
+        } else if (pol == "strict") {
+          t.mathPolicy = MathPolicy::Strict;
+        } else if (pol == "wrap") {
+          t.policy = OverflowPolicy::Wrap;
+        } else if (pol == "checked") {
+          t.policy = OverflowPolicy::Checked;
+        } else if (pol == "saturate") {
+          t.policy = OverflowPolicy::Saturate;
+        } else if (pol == "promote") {
+          t.policy = OverflowPolicy::Promote;
+        } else if (pol != "fixed" && pol != "none" && pol != "default") {
+          error(tokens_[pos_ - 1], "política desconhecida '" + pol + "' em tipo parametrizado");
+        }
+      } else {
+        error(current(), "número de pistas ou identificador de política esperado após ','");
+      }
+    }
+
+    if (!match(TokenType::Gt)) {
+      if (current().type == TokenType::Shr) {
+        splitShr();
+      } else {
+        expect(TokenType::Gt, "'>' para fechar tipo parametrizado");
+      }
+    }
+
+    if (lanes <= 0 || (lanes & (lanes - 1)) != 0 || lanes > 64) {
+      error(tokens_[pos_ - 1], "número de pistas SIMD inválido (deve ser potência de 2 entre 1 e 64)");
+    }
+    if (hadBits) {
+      if (bits <= 0 || bits > 8192) {
+        error(tokens_[pos_ - 1], "tamanho em bits inválido (deve ser entre 1 e 8192)");
+      }
+      if (t.kind == Type::Kind::Int || t.kind == Type::Kind::UInt || t.kind == Type::Kind::Float ||
+          t.kind == Type::Kind::Char || t.kind == Type::Kind::Bool || t.kind == Type::Kind::String) {
+        t.bits = bits;
+      } else {
+        error(tokens_[0], "tipo não aceita parâmetro de tamanho em bits");
+      }
+    }
+    t.vectorLanes = lanes;
+
+    if (t.mathPolicy != MathPolicy::Default && t.kind != Type::Kind::Float) {
+      error(tokens_[pos_ - 1], "math policy só se aplica a tipos de ponto flutuante");
+    }
     if (t.policy != OverflowPolicy::Default && t.kind != Type::Kind::Int &&
         t.kind != Type::Kind::UInt && t.kind != Type::Kind::Float) {
-      error(tokens_[0], "overflow policy só se aplica a tipos numéricos");
-    }
-    if (bits <= 0 || bits > 8192) {
-      error(tokens_[pos_ - 1], "tamanho em bits inválido (deve ser entre 1 e 8192)");
-    }
-    if (t.kind == Type::Kind::Int || t.kind == Type::Kind::UInt || t.kind == Type::Kind::Float ||
-        t.kind == Type::Kind::Char || t.kind == Type::Kind::Bool || t.kind == Type::Kind::String) {
-      t.bits = bits;
-    } else {
-      error(tokens_[0], "tipo não aceita parâmetro de tamanho em bits");
+      error(tokens_[pos_ - 1], "overflow policy só se aplica a tipos numéricos");
     }
   }
 
@@ -1358,16 +1668,26 @@ std::vector<std::unique_ptr<VarDecl>> Parser::parseVarDeclStmt(bool allowSemicol
 
       v->storage = parseStoragePolicy();
 
-      if (match(TokenType::KwAtomic)) {
-        v->atomic = true;
+      if (check(TokenType::KwAtomic) && peek(1).type == TokenType::KwVar) {
+        pos_++;
+        error(current(), "'atomic' exige tipo explícito (não pode ser 'var')");
+      }
+      if (match(TokenType::KwSoa)) {
+        v->isSoa = true;
       }
 
       if (match(TokenType::KwVar)) {
         if (v->atomic) error(current(), "'atomic' exige tipo explícito (não pode ser 'var')");
+        if (v->isSoa) error(current(), "'soa' exige tipo de coleção explícito (não pode ser 'var')");
         v->isVar = true;
       } else if (isTypeStart()) {
         v->type = parseType();
+        if (v->isSoa) v->type.isSoa = true;
         v->hasType = true;
+        if (v->type.isAtomic) {
+          v->atomic = true;
+          v->memoryOrder = v->type.memoryOrder;
+        }
       } else {
         error(current(), "tipo ou 'var' esperado");
       }
@@ -1378,6 +1698,8 @@ std::vector<std::unique_ptr<VarDecl>> Parser::parseVarDeclStmt(bool allowSemicol
       v->isReadonly = out[0]->isReadonly;
       v->isVolatile = out[0]->isVolatile;
       v->atomic = out[0]->atomic;
+      v->memoryOrder = out[0]->memoryOrder;
+      v->isSoa = out[0]->isSoa;
       v->storage = out[0]->storage;
       if (out[0]->hasType) v->type = out[0]->type;
     }
@@ -1416,12 +1738,17 @@ std::vector<std::unique_ptr<VarDecl>> Parser::parseGlobalVarDecl() {
       else if (check(TokenType::KwVolatile)) { v->isVolatile = true; pos_++; }
 
       v->storage = parseStoragePolicy();
-      if (match(TokenType::KwAtomic)) {
-        v->atomic = true;
+      if (match(TokenType::KwSoa)) {
+        v->isSoa = true;
       }
       if (isTypeStart()) {
         v->type = parseType();
+        if (v->isSoa) v->type.isSoa = true;
         v->hasType = true;
+        if (v->type.isAtomic) {
+          v->atomic = true;
+          v->memoryOrder = v->type.memoryOrder;
+        }
       } else {
         error(current(), "tipo esperado em variável global");
       }
@@ -1431,6 +1758,8 @@ std::vector<std::unique_ptr<VarDecl>> Parser::parseGlobalVarDecl() {
       v->isReadonly = out[0]->isReadonly;
       v->isVolatile = out[0]->isVolatile;
       v->atomic = out[0]->atomic;
+      v->memoryOrder = out[0]->memoryOrder;
+      v->isSoa = out[0]->isSoa;
       v->storage = out[0]->storage;
       if (out[0]->hasType) v->type = out[0]->type;
     }
@@ -1464,6 +1793,7 @@ bool poolDeclContinues(TokenType t) {
   switch (t) {
     case TokenType::KwVar:
     case TokenType::KwAtomic:
+    case TokenType::KwSoa:
     case TokenType::Identifier:
     case TokenType::KwInt: case TokenType::KwFloat: case TokenType::KwDouble:
     case TokenType::KwBool: case TokenType::KwChar: case TokenType::KwString:
@@ -1506,6 +1836,13 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     case TokenType::KwBreak: { auto s = std::make_unique<BreakStmt>(); s->line = current().line; pos_++; expect(TokenType::Semicolon, "';'"); return s; }
     case TokenType::KwContinue: { auto s = std::make_unique<ContinueStmt>(); s->line = current().line; pos_++; expect(TokenType::Semicolon, "';'"); return s; }
     case TokenType::KwReturn: return parseReturn();
+    case TokenType::KwDefer: {
+      auto s = std::make_unique<DeferStmt>();
+      s->line = current().line;
+      pos_++;
+      s->body = parseStatement();
+      return s;
+    }
     case TokenType::KwSwitch: return parseSwitch();
     case TokenType::KwForeach: return parseForeach(false);
     case TokenType::KwConst: case TokenType::KwReadonly:
@@ -1524,6 +1861,7 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     }
     case TokenType::KwVar:
     case TokenType::KwAtomic:
+    case TokenType::KwSoa:
     case TokenType::KwStack: case TokenType::KwHeap: case TokenType::KwArena:
     case TokenType::KwShared: case TokenType::KwThreadLocal: {
       // M10.1b: `var (a, b) = expr;` — destructuring de tuple
@@ -1579,6 +1917,7 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
     case TokenType::KwThrow: return parseThrow();
     case TokenType::KwLock: return parseLock();
     case TokenType::KwSpawn: return parseSpawn();
+    case TokenType::KwScratch: return parseScratch();
     case TokenType::KwParallel:
       if (peek(1).type == TokenType::KwForeach) {
         // `parallel foreach (x in xs) { ... }` (v0.22.5)
@@ -1590,6 +1929,7 @@ std::unique_ptr<Stmt> Parser::parseStatement() {
       if (isTypeStart() &&
           (atIdentAt(pos_ + 1) || peek(1).type == TokenType::LBracket ||
            peek(1).type == TokenType::Dot ||
+           ((current().text == "tensor" || current().text == "Tensor") && peek(1).type == TokenType::Lt) ||
            (current().text == "list" && peek(1).type == TokenType::Lt) ||
            (current().text == "map" && peek(1).type == TokenType::Lt) ||
            ((current().text == "Option" || current().text == "option" ||
@@ -1856,6 +2196,14 @@ std::unique_ptr<Stmt> Parser::parseParallel() {
   return s;
 }
 
+std::unique_ptr<Stmt> Parser::parseScratch() {
+  auto s = std::make_unique<ScratchBlockStmt>();
+  s->line = current().line;
+  pos_++; // consume 'scratch'
+  s->block = parseBlock();
+  return s;
+}
+
 std::unique_ptr<Stmt> Parser::parseThrow() {
   auto s = std::make_unique<ThrowStmt>();
   s->line = current().line;
@@ -2058,12 +2406,13 @@ std::unique_ptr<Expr> Parser::parseAdditive() {
 
 std::unique_ptr<Expr> Parser::parseMultiplicative() {
   auto lhs = parseUnary();
-  while (check(TokenType::Star) || check(TokenType::Slash) || check(TokenType::Percent)) {
+  while (check(TokenType::Star) || check(TokenType::Slash) || check(TokenType::Percent) || check(TokenType::At)) {
     auto b = std::make_unique<BinaryExpr>();
     b->line = lhs->line;
     if (check(TokenType::Star)) b->op = BinOp::Mul;
     else if (check(TokenType::Slash)) b->op = BinOp::Div;
-    else b->op = BinOp::Mod;
+    else if (check(TokenType::Percent)) b->op = BinOp::Mod;
+    else b->op = BinOp::MatMul;
     b->lhs = std::move(lhs);
     pos_++;
     b->rhs = parseUnary();
@@ -2073,6 +2422,19 @@ std::unique_ptr<Expr> Parser::parseMultiplicative() {
 }
 
 std::unique_ptr<Expr> Parser::parseUnary() {
+  if (match(TokenType::KwCompiletime)) {
+    int line = tokens_[pos_ - 1].line;
+    auto c = std::make_unique<ComptimeExpr>();
+    c->line = line;
+    if (check(TokenType::LParen)) {
+      pos_++;
+      c->expr = parseExpression();
+      expect(TokenType::RParen, "')' esperado apos expressao 'comptime'");
+    } else {
+      c->expr = parseUnary();
+    }
+    return c;
+  }
   if (check(TokenType::KwAwait)) {
     // `await E` (spec §10): espera a task E e devolve o payload
     auto a = std::make_unique<AwaitExpr>();
@@ -2121,6 +2483,64 @@ std::unique_ptr<Expr> Parser::parsePostfix() {
       m->line = e->line;
       m->object = std::move(e);
       m->member = expectIdentOrKeyword("nome do membro");
+      // Fase 6.1: ptr.as<Tipo>(offset) — reinterpretação tipada em ponteiro bruto
+      if (m->member == "as" && check(TokenType::Lt)) {
+        bool isAsCast = false;
+        int depth = 1;
+        size_t i = pos_ + 1;
+        while (i < tokens_.size()) {
+          if (tokens_[i].type == TokenType::Semicolon ||
+              tokens_[i].type == TokenType::LBrace ||
+              tokens_[i].type == TokenType::RBrace ||
+              tokens_[i].type == TokenType::Assign) {
+            break;
+          }
+          if (tokens_[i].type == TokenType::Lt) { depth++; i++; continue; }
+          if (tokens_[i].type == TokenType::Shr) {
+            depth -= 2;
+            i++;
+            if (depth <= 0) break;
+            continue;
+          }
+          if (tokens_[i].type == TokenType::Gt) {
+            depth--;
+            i++;
+            if (depth <= 0) break;
+            continue;
+          }
+          i++;
+        }
+        if (depth <= 0 && i < tokens_.size() && tokens_[i].type == TokenType::LParen) {
+          isAsCast = true;
+        }
+        if (isAsCast) {
+          pos_++; // consome '<'
+          Type targetType = parseType();
+          if (!match(TokenType::Gt)) {
+            if (current().type == TokenType::Shr) splitShr();
+            else error(current(), "'>' esperado após tipo em '.as<Tipo>()'");
+          }
+          expect(TokenType::LParen, "'(' esperado após '.as<Tipo>'");
+          std::unique_ptr<Expr> offset;
+          if (check(TokenType::RParen)) {
+            auto zero = std::make_unique<IntLitExpr>();
+            zero->value = 0;
+            zero->line = m->line;
+            zero->exprType = Type::makeInt();
+            offset = std::move(zero);
+          } else {
+            offset = parseExpression();
+          }
+          expect(TokenType::RParen, "')' esperado após offset em '.as<Tipo>(offset)'");
+          auto pao = std::make_unique<PtrAsOffsetExpr>();
+          pao->line = m->line;
+          pao->base = std::move(m->object);
+          pao->offset = std::move(offset);
+          pao->targetType = targetType;
+          e = std::move(pao);
+          continue;
+        }
+      }
       e = std::move(m);
     } else if (check(TokenType::QuestionDot)) {
       // `e?.membro` / `e?.metodo(...)` — acesso condicional (spec §12)
@@ -2232,16 +2652,62 @@ std::unique_ptr<Expr> Parser::parsePostfix() {
       auto ix = std::make_unique<IndexExpr>();
       ix->line = e->line;
       ix->object = std::move(e);
-      ix->index = parseExpression();
-      expect(TokenType::RBracket, "']' após índice");
+      if (check(TokenType::Range)) {
+        pos_++; // consome '..'
+        ix->isRange = true;
+        auto zero = std::make_unique<IntLitExpr>();
+        zero->line = ix->line;
+        zero->value = 0;
+        zero->exprType = Type::makeInt();
+        ix->index = std::move(zero);
+        if (!check(TokenType::RBracket)) {
+          ix->rangeEnd = parseExpression();
+        }
+      } else {
+        auto firstExpr = parseExpression();
+        if (check(TokenType::Range)) {
+          pos_++; // consome '..'
+          ix->isRange = true;
+          ix->index = std::move(firstExpr);
+          if (!check(TokenType::RBracket)) {
+            ix->rangeEnd = parseExpression();
+          }
+        } else {
+          ix->index = std::move(firstExpr);
+        }
+      }
+      expect(TokenType::RBracket, "']' após índice ou range");
       e = std::move(ix);
     } else if (check(TokenType::QuestionBracket)) {
       pos_++;
       auto oi = std::make_unique<OptIndexExpr>();
       oi->line = e->line;
       oi->object = std::move(e);
-      oi->index = parseExpression();
-      expect(TokenType::RBracket, "']' esperado após índice em '?['");
+      if (check(TokenType::Range)) {
+        pos_++; // consome '..'
+        oi->isRange = true;
+        auto zero = std::make_unique<IntLitExpr>();
+        zero->line = oi->line;
+        zero->value = 0;
+        zero->exprType = Type::makeInt();
+        oi->index = std::move(zero);
+        if (!check(TokenType::RBracket)) {
+          oi->rangeEnd = parseExpression();
+        }
+      } else {
+        auto firstExpr = parseExpression();
+        if (check(TokenType::Range)) {
+          pos_++; // consome '..'
+          oi->isRange = true;
+          oi->index = std::move(firstExpr);
+          if (!check(TokenType::RBracket)) {
+            oi->rangeEnd = parseExpression();
+          }
+        } else {
+          oi->index = std::move(firstExpr);
+        }
+      }
+      expect(TokenType::RBracket, "']' esperado após índice ou range em '?['");
       e = std::move(oi);
     } else if (check(TokenType::PlusPlus) || check(TokenType::MinusMinus)) {
       auto u = std::make_unique<UnaryExpr>();
@@ -2272,8 +2738,11 @@ std::unique_ptr<Expr> Parser::parsePostfix() {
 bool Parser::isPrimaryStart(TokenType t) const {
   switch (t) {
     case TokenType::Identifier:
+    case TokenType::KwPool:
+    case TokenType::KwHandle:
+    case TokenType::KwType:
     case TokenType::IntLiteral: case TokenType::FloatLiteral:
-    case TokenType::StringLiteral: case TokenType::CharLiteral:
+    case TokenType::StringLiteral: case TokenType::ByteStringLiteral: case TokenType::CStringLiteral: case TokenType::CharLiteral:
     case TokenType::KwTrue: case TokenType::KwFalse: case TokenType::KwNull:
     case TokenType::KwThis: case TokenType::KwNew: case TokenType::KwMatch:
     case TokenType::KwSome: case TokenType::KwNone:
@@ -2435,6 +2904,22 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
       pos_++;
       return e;
     }
+    case TokenType::CStringLiteral: {
+      auto e = std::make_unique<StringLitExpr>();
+      e->line = tok.line;
+      e->value = tok.text;
+      e->isCString = true;
+      pos_++;
+      return e;
+    }
+    case TokenType::ByteStringLiteral: {
+      auto e = std::make_unique<StringLitExpr>();
+      e->line = tok.line;
+      e->value = tok.text;
+      e->isByteString = true;
+      pos_++;
+      return e;
+    }
     case TokenType::CharLiteral: {
       auto e = std::make_unique<CharLitExpr>();
       e->line = tok.line;
@@ -2522,7 +3007,7 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
       return e;
     }
     case TokenType::LBrace: {
-      // literal de array: {1, 2, 3} (virgula final opcional)
+      // literal de array/lista: {1, 2, 3} (virgula final opcional)
       pos_++;
       auto a = std::make_unique<ArrayLitExpr>();
       a->line = tok.line;
@@ -2534,7 +3019,23 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
           break;
         }
       }
-      expect(TokenType::RBrace, "'}' para fechar literal de array");
+      expect(TokenType::RBrace, "'}' para fechar literal");
+      return a;
+    }
+    case TokenType::LBracket: {
+      // literal de array/lista: [1, 2, 3] (virgula final opcional)
+      pos_++;
+      auto a = std::make_unique<ArrayLitExpr>();
+      a->line = tok.line;
+      while (!check(TokenType::RBracket)) {
+        a->elements.push_back(parseExpression());
+        if (match(TokenType::Comma)) {
+          if (check(TokenType::RBracket)) break; // vírgula final
+        } else {
+          break;
+        }
+      }
+      expect(TokenType::RBracket, "']' para fechar literal");
       return a;
     }
     case TokenType::KwMatch:
@@ -2564,15 +3065,10 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
       pos_++;
       return o;
     }
-    case TokenType::Identifier: {
-      auto e = std::make_unique<IdentExpr>();
-      e->line = tok.line;
-      e->name = tok.text;
-      pos_++;
-      return e;
-    }
-    case TokenType::KwPool: {
-      // contextual: `pool` vale como identificador fora de policy-decl
+    case TokenType::Identifier:
+    case TokenType::KwPool:
+    case TokenType::KwHandle:
+    case TokenType::KwType: {
       auto e = std::make_unique<IdentExpr>();
       e->line = tok.line;
       e->name = tok.text;

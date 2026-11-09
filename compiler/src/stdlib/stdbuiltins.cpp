@@ -29,6 +29,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"sin", {SBType::Float}, SBType::Float, "hphl_sin"},
       {"cos", {SBType::Float}, SBType::Float, "hphl_cos"},
       {"tan", {SBType::Float}, SBType::Float, "hphl_tan"},
+      {"tanh", {SBType::Float}, SBType::Float, "hphl_tanh"},
       {"log", {SBType::Float}, SBType::Float, "hphl_log"},
       {"exp", {SBType::Float}, SBType::Float, "hphl_exp"},
       {"trunc", {SBType::Float}, SBType::Float, "hphl_trunc"},
@@ -93,14 +94,17 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"append_file", {SBType::Str, SBType::Str}, SBType::Bool,
        "hphl_append_file"},
       {"file_exists", {SBType::Str}, SBType::Bool, "hphl_file_exists"},
+      {"dir_exists", {SBType::Str}, SBType::Bool, "hphl_dir_exists"},
       {"remove_file", {SBType::Str}, SBType::Bool, "hphl_remove_file"},
       // FNV-1a 64 dos bytes crus: `string` para no primeiro NUL, entao
       // hashear conteudo binario (png/spv/mesh) so funciona no runtime.
-      {"file_hash", {SBType::Str}, SBType::Int, "hphl_file_hash"},
+      {"file_hash", {SBType::Str}, SBType::Int64, "hphl_file_hash"},
       // Leitura binaria crua para buffer do chamador (mem_alloc): devolve
       // bytes lidos, -1 em erro. `read_file` nao serve (trunca no NUL).
       {"read_bytes", {SBType::Str, SBType::Ptr, SBType::Int}, SBType::Int,
        "hphl_read_bytes"},
+      {"write_bytes", {SBType::Str, SBType::Ptr, SBType::Int}, SBType::Int,
+       "hphl_write_bytes"},
       // M27 file:
       {"mkdir", {SBType::Str}, SBType::Bool, "hphl_mkdir"},
       {"list_dir", {SBType::Str}, SBType::List, "hphl_list_dir"},
@@ -172,10 +176,20 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"condvar_broadcast", {SBType::Ptr}, SBType::Void, "hphl_condvar_broadcast"},
       {"condvar_destroy", {SBType::Ptr}, SBType::Void, "hphl_condvar_destroy"},
       {"atomic_load_i64", {SBType::Ptr}, SBType::Int, "hphl_atomic_load_i64"},
+      {"atomic_load", {SBType::Ptr}, SBType::Int, "hphl_atomic_load_i64"},
       {"atomic_store_i64", {SBType::Ptr, SBType::Int}, SBType::Void, "hphl_atomic_store_i64"},
+      {"atomic_store", {SBType::Ptr, SBType::Int}, SBType::Void, "hphl_atomic_store_i64"},
       {"atomic_add_i64", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_atomic_add_i64"},
+      {"atomic_add", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_atomic_add_i64"},
       {"atomic_sub_i64", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_atomic_sub_i64"},
+      {"atomic_sub", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_atomic_sub_i64"},
       {"atomic_cas_i64", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Int, "hphl_atomic_cas_i64"},
+      {"atomic_cas_val", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Int, "hphl_atomic_cas_i64"},
+      {"atomic_cas_bool", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Bool, "hphl_atomic_cas_bool"},
+      {"atomic_cas", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Bool, "hphl_atomic_cas_bool"},
+      // ---- Fase 6.4: Primitivas de Scratchpad ----
+      {"scratch_mark", {}, SBType::Ptr, "hphl_scratch_mark"},
+      {"scratch_reset", {SBType::Ptr}, SBType::Void, "hphl_scratch_reset"},
       // ---- M_RV1 IMG: manipulação de imagens (list<int> RGB flat + w/h) ----
       {"img_grayscale", {SBType::List}, SBType::ListInt, "hphl_img_grayscale"},
       {"img_flip_h", {SBType::List, SBType::Int, SBType::Int}, SBType::ListInt, "hphl_img_flip_h"},
@@ -183,6 +197,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"img_blur", {SBType::List, SBType::Int, SBType::Int, SBType::Int}, SBType::ListInt, "hphl_img_blur"},
       {"img_ppm_save", {SBType::Str, SBType::List, SBType::Int, SBType::Int}, SBType::Bool, "hphl_img_ppm_save"},
       {"img_ppm_load", {SBType::Str}, SBType::ListInt, "hphl_img_ppm_load"},
+      {"img_load", {SBType::Str}, SBType::ListInt, "hphl_img_ppm_load"},
       {"img_png_save", {SBType::Str, SBType::List, SBType::Int, SBType::Int}, SBType::Bool, "hphl_img_png_save"},
       // ---- Khronos validation layer (shim em C, ver runtime/debug/vkdebug.c) ----
       // O shim existe porque a layer só imprime diagnostics se a instância
@@ -214,6 +229,20 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"mem_copy_off", {SBType::Ptr, SBType::Int, SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_copy_off"},
       {"mem_fill", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_fill"},
       {"mem_zero", {SBType::Ptr, SBType::Int}, SBType::Void, "hphl_mem_zero"},
+      // ---- Tensor & AI Core Builtins (AVX2 Accelerated) ----
+      {"cpu_count", {}, SBType::Int, "hphl_cpu_count"},
+      {"tensor_add", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_add_f64"},
+      {"tensor_sub", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_sub_f64"},
+      {"tensor_mul", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_mul_f64"},
+      {"tensor_scale", {SBType::Ptr, SBType::Float, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_scale_f64"},
+      {"tensor_add_bias", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_tensor_add_bias_f64"},
+      {"tensor_transpose", {SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_tensor_transpose_f64"},
+      {"tensor_softmax", {SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_tensor_softmax_f64"},
+      {"tensor_rmsnorm", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int, SBType::Float}, SBType::Void, "hphl_tensor_rmsnorm_f64"},
+      {"tensor_layernorm", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int, SBType::Float}, SBType::Void, "hphl_tensor_layernorm_f64"},
+      {"tensor_gelu", {SBType::Ptr, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_gelu_f64"},
+      {"tensor_conv2d", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int, SBType::Int, SBType::Int}, SBType::Void, "hphl_tensor_conv2d_f64"},
+      {"tensor_maxpool2d", {SBType::Ptr, SBType::Ptr, SBType::Int, SBType::Int, SBType::Int}, SBType::Void, "hphl_tensor_maxpool2d_f64"},
   };
   return table;
 }
@@ -233,13 +262,15 @@ int findStdBuiltin(const std::string& name, size_t argc,
       SBType a = argKinds[p], f = b.params[p];
       if (a == f) {
         exact++;
-      } else if (f == SBType::Float && a == SBType::Int) {
+      } else if ((f == SBType::Int && a == SBType::Int64) || (f == SBType::Int64 && a == SBType::Int)) {
+        exact++;
+      } else if (f == SBType::Float && (a == SBType::Int || a == SBType::Int64)) {
         // promoção int → double
-      } else if (f == SBType::Int && a == SBType::Bool) {
+      } else if ((f == SBType::Int || f == SBType::Int64) && a == SBType::Bool) {
         exact++; // bool é i8/i64 na prática
       } else if (f == SBType::List && a == SBType::List) {
         exact++;
-      } else if (f == SBType::Ptr && a == SBType::Int) {
+      } else if (f == SBType::Ptr && (a == SBType::Int || a == SBType::Int64)) {
         // Ptr (handle de 8 bytes) pode vir de um int literal (cast implícito
         // do codegen via Movq Imm em %rcx). Conta como match exato.
         exact++;
@@ -247,7 +278,7 @@ int findStdBuiltin(const std::string& name, size_t argc,
         // FFI v2: string (char*) passada como ptr (ex.: nomes de extensão
         // Vulkan em arrays de char*). O valor char* vai by value.
         exact++;
-      } else if (f == SBType::Int && a == SBType::Ptr) {
+      } else if ((f == SBType::Int || f == SBType::Int64) && a == SBType::Ptr) {
         // int retornado por mutex_new() usado como int é razoável (truncado)
         exact++;
       } else {

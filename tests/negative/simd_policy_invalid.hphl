@@ -1,0 +1,4 @@
+// Teste negativo: math policy em tipo inteiro
+void Main() {
+  int<32, 4, fast> v; // 'fast' só se aplica a ponto flutuante
+}

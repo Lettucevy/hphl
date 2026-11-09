@@ -1,0 +1,6 @@
+module rl;
+
+import rl.Genetic;
+
+// Motor de Aprendizado por Reforço e Neuroevolução de HP-HL
+// Permite treinar enxames de bots em jogos com alto rendimento

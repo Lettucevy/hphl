@@ -92,6 +92,12 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
       dirs.push_back(pkgDir);
     }
   }
+  for (std::string up = ".."; up.size() <= 8; up += pathSep() + "..") {
+    std::string upPkg = up + pathSep() + "packages";
+    if (fileExists(upPkg) && std::find(dirs.begin(), dirs.end(), upPkg) == dirs.end()) {
+      dirs.push_back(upPkg);
+    }
+  }
 
   for (const auto& dir : dirs) {
     for (const auto& n : names) {

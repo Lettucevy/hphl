@@ -39,6 +39,14 @@ public:
   void setEntryOnly(bool v) { entryOnly_ = v; }
   bool getEntryOnly() const { return entryOnly_; }
 
+  // Idioma de runtime / crash reporting
+  void setLanguage(const std::string& lang) {
+    if (lang == "pt" || lang == "ptbr" || lang == "pt_BR") language_ = "pt";
+    else if (lang == "es" || lang == "es_ES") language_ = "es";
+    else language_ = "en";
+  }
+  const std::string& getLanguage() const { return language_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
@@ -53,15 +61,19 @@ private:
     std::string globalLabel;
     int tlsOffset = -1; // global `threadlocal`: offset no bloco por thread (8*i)
     bool byRef = false; // par├ómetro ref/out/in: o slot guarda o endere├ºo
-    bool atomic = false; // declara├º├úo `atomic`: escrita via lock xchg/xadd
+    bool atomic = false; // declaração `atomic`: escrita via lock xchg/xadd
+    MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   };
 
   std::vector<std::map<std::string, Local>> scopes_;
+  std::vector<std::vector<Stmt*>> astDeferScopes_;
   std::map<FunctionDecl*, std::string> fnLabels_;
   std::map<std::string, std::string> stringPool_;
-  std::map<std::string, int> tlsOffsets_; // global threadlocal ΓåÆ offset (8*i)
+  std::map<std::string, std::string> byteStringPool_;
+  std::map<std::string, int> tlsOffsets_; // global threadlocal → offset (8*i)
   int tlsSizeBytes_ = 0;         // bloco por thread (globais threadlocal, 8*i)
   int stringCounter_ = 0;
+  int byteStringCounter_ = 0;
   int labelCounter_ = 0;
   int nextSlot_ = 0;
   struct HeapSlotInfo {
@@ -102,6 +114,7 @@ private:
   std::vector<int> gcRefSlots_;
   // M20-A 4.1: tracking de locks ativos para cleanup em exception path
   std::vector<int> lockStack_;  // slots onde guardamos ptrs de objetos locados
+  std::vector<int> scratchStack_; // slots de scratch marks ativos
   int retSlot_ = -1;           // slot tempor├írio com o valor de retorno
   bool retIsFloat_ = false;    // retorno ├⌐ float (xmm0)
   FunctionDecl* curFn_ = nullptr;
@@ -180,6 +193,14 @@ private:
   void emitDebugPrologue();
   void emitDebugEpilogue();
   std::string buildDbgMeta(); // tabelas .data (chamado por generate())
+  std::string buildFnSymbolsTable(); // tabela .rdata para crash report preciso (zero custo em execucao)
+  std::string language_ = "pt";
+  struct FnSymbolEntry {
+    std::string startLabel;
+    std::string endLabel;
+    std::string displayName;
+  };
+  std::vector<FnSymbolEntry> fnSymbols_;
 
   // Verificação de ponteiro nulo em tempo de execução. Sem isso, um acesso a
   // campo de objeto nulo gera um ACCESS VIOLATION (0xC0000005) que mata o
@@ -223,12 +244,12 @@ private:
   void emitBss(const std::string& line) { emit(bss_, line); }
 
   bool isFloatType(const Type& t) const {
-    return t.kind == Type::Kind::Float;
+    return t.kind == Type::Kind::Float && !t.isVector();
   }
   bool isIntType(const Type& t) const {
     return t.isInteger() || t.kind == Type::Kind::Bool ||
            t.kind == Type::Kind::Char || t.kind == Type::Kind::String ||
-           t.kind == Type::Kind::Ptr || // FFI v2: ponteiro opaco = inteiro 64-bit
+           t.kind == Type::Kind::Ptr || t.kind == Type::Kind::Handle || // FFI v2 & Zero-Cost: ponteiro/handle = 64-bit
            t.kind == Type::Kind::Class;
   }
 
@@ -275,6 +296,12 @@ private:
   bool hirClobbersXmm1(HirExpr* e) const;
   std::string fnLabel(FunctionDecl* fn);
 
+  // SIMD x64 helpers
+  void emitVectorBroadcast(const Type& scalarType, const Type& vecType);
+  void emitVectorBinaryOp(BinOp op, const Type& vecType);
+  void emitVectorCompare(BinOp op, const Type& vecType);
+  void emitVectorSwizzle(const std::vector<int>& indices, const Type& objType);
+
   // gera├º├úo
   void generateFunctions();
   void genFunction(FunctionDecl* fn);
@@ -290,6 +317,7 @@ private:
   void genHirStmt(HirStmt* s);
   void genHirVarDecl(HirVarDecl* vd);
   void genHirExpr(HirExpr* e); // valor: rax (int) ou xmm0 (float)
+  void genHirExprRaw(HirExpr* e); // implementação sem a normalização final de UInt
   void genHirAddr(HirExpr* e); // endere├ºo em rax (lvalue)
   void genHirCall(HirCall* c);
   void genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
@@ -297,6 +325,7 @@ private:
   void genHirPrint(HirCall* c);
   void genHirBinary(HirBinary* b);
   void genHirUnary(HirUnary* u);
+  void genHirPtrAsOffset(HirPtrAsOffset* po);
   void genHirCast(HirCast* c);
   void genHirNew(HirNew* n);
   void genHirOptCtor(HirOptCtor* o);
@@ -380,6 +409,7 @@ private:
   std::vector<FunctionDecl*> pendingTasks_;         // a emitir ap├│s generateFunctions()
   std::vector<std::unique_ptr<FunctionDecl>> taskDecls_; // dono dos FunctionDecl
   void genExpr(Expr* e);      // valor: rax (int) ou xmm0 (float)
+  void genExprRaw(Expr* e);   // implementação sem a normalização final de UInt
   std::string optimizeAsm(const std::string& text); // peephole sobre o .text
   std::string peepholeX64(const std::string& text); // Fase 3: R1/R3/R4/R5
   void optimizeAsmInPlace(std::vector<std::string>& lines);
@@ -447,6 +477,7 @@ private:
   // M32: write barrier de store em campo (pula para struct, que nao tem vptr)
   void emitHirWriteBarrier(int objSlot, const Type& objType);
   std::string internString(const std::string& value);
+  std::string internByteString(const std::string& value);
 
   void genCallMalloc(long long size);
   void genCallCalloc(long long size);
@@ -469,10 +500,15 @@ private:
   // saturate = clamp na faixa; promote/default = nada
   void applyOverflowPolicy(const Type& res);
   void applyFloatOverflowPolicy(const Type& res, int W);
+  // Normaliza o resultado de uma expressão UInt de largura < 64 para o
+  // intervalo [0, 2^W). O x64 guarda tudo em slots de 64 bits; sem isto
+  // `u32 x = a << 26` mantém os bits altos e `x >> n`/comparações erram.
+  void emitUIntNormalize(const Type& t);
 
   int classSize(const std::string& name);
   int fieldOffset(const std::string& className, const std::string& field);
   bool isStructType(const Type& t) const;
+  bool isLayoutCType(const Type& t) const;
   // A2 (interface como tipo): tipo Class cujo decl é interface (template ou
   // instância monomorfizada). Representação = ponteiro único (vtable vem do
   // objeto concreto); chamadas sempre despacham via vptr@0.

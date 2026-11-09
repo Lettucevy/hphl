@@ -1,0 +1,23 @@
+module ide.models.ProjectTarget;
+
+public class ProjectTarget {
+  public string name;            // "ProkionEditor", "ProkionPlayer", "ProkionViewport"
+  public string entryFile;       // "tools/editor/EditorApp.hphl"
+  public string outputExe;       // "build/bin/ProkionEditor.exe"
+  public string description;     // "Editor Principal da Engine"
+  public string backend;         // "llvm" ou "x64"
+  public int optimization;       // 0, 1, 2, 3
+  public bool lto;
+  public string envVars;
+
+  public ProjectTarget(string name, string entry, string output) {
+    this.name = name;
+    this.entryFile = entry;
+    this.outputExe = output;
+    this.description = "";
+    this.backend = "llvm";
+    this.optimization = 0;
+    this.lto = false;
+    this.envVars = "";
+  }
+}

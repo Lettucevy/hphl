@@ -1,0 +1,48 @@
+// tests/positive/defer_order_lifo.hphl
+// Valida semântica do defer: ordem LIFO, saída de escopo de bloco e retorno precoce
+
+shared int order = 0;
+
+int test_lifo() {
+    order = 0;
+    {
+        defer order = order * 10 + 1;
+        defer order = order * 10 + 2;
+        defer order = order * 10 + 3;
+    }
+    // As defers executam na saída do bloco em ordem LIFO: 3, depois 2, depois 1.
+    // order vira 0 -> 3 -> 32 -> 321.
+    return order;
+}
+
+int test_early_return() {
+    int x = 10;
+    defer x = 999;
+    return x; // O valor de retorno (10) deve ser congelado antes do defer executar
+}
+
+shared int defer_ret_order = 0;
+int test_return_defers() {
+    defer defer_ret_order = defer_ret_order + 10;
+    defer defer_ret_order = defer_ret_order + 5;
+    return 42;
+}
+
+void Main() {
+    int o = test_lifo();
+    print("lifo=");
+    print(o);
+    print("\n");
+
+    int retVal = test_early_return();
+    print("early_ret=");
+    print(retVal);
+    print("\n");
+
+    int r = test_return_defers();
+    print("ret_val=");
+    print(r);
+    print(" defer_ret_order=");
+    print(defer_ret_order);
+    print("\nOK\n");
+}

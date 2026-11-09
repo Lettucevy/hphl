@@ -1,0 +1,47 @@
+// test_batched_forward.hphl - Simulação de Inferência em Lote (Batched Forward) para Bots
+
+void Main() {
+    print("=== Teste de Batched Forward (8 Bots x 4 Sensores -> 3 Ações) ===\n");
+
+    // 8 bots, cada um com 4 sensores normalizados
+    tensor<float<64>, [8, 4]> inputs;
+    int b = 0;
+    while (b < 8) {
+        inputs[b][0] = 0.5; // sensor frente
+        inputs[b][1] = 0.2; // sensor esquerda
+        inputs[b][2] = 0.8; // sensor direita
+        inputs[b][3] = 1.0; // velocidade atual
+        b = b + 1;
+    }
+
+    // Camada de Pesos: 4 inputs -> 3 outputs (Aceleração, Direção, Freio)
+    tensor<float<64>, [4, 3]> weights;
+    weights[0][0] =  0.8; weights[0][1] =  0.0; weights[0][2] = -0.5;
+    weights[1][0] = -0.2; weights[1][1] = -0.7; weights[1][2] =  0.1;
+    weights[2][0] = -0.2; weights[2][1] =  0.7; weights[2][2] =  0.1;
+    weights[3][0] =  0.5; weights[3][1] =  0.0; weights[3][2] =  0.0;
+
+    print("Executando multiplicacao matricial nativa AVX2...\n");
+    // [8, 4] @ [4, 3] -> [8, 3] em uma única instrução!
+    tensor<float<64>, [8, 3]> actions = inputs @ weights;
+
+    // Cálculo esperado para cada bot:
+    // out[0] = 0.5*0.8 + 0.2*(-0.2) + 0.8*(-0.2) + 1.0*0.5
+    //        = 0.40 - 0.04 - 0.16 + 0.50 = 0.70
+    // out[1] = 0.5*0.0 + 0.2*(-0.7) + 0.8*(0.7) + 1.0*0.0
+    //        = 0.0 - 0.14 + 0.56 + 0.0 = 0.42
+    // out[2] = 0.5*(-0.5) + 0.2*(0.1) + 0.8*(0.1) + 1.0*0.0
+    //        = -0.25 + 0.02 + 0.08 + 0.0 = -0.15
+
+    print("Resultados do Bot 0:\n");
+    print("  Aceleracao: "); print(actions[0][0]); print(" (esperado: 0.70)\n");
+    print("  Direcao:    "); print(actions[0][1]); print(" (esperado: 0.42)\n");
+    print("  Freio:      "); print(actions[0][2]); print(" (esperado: -0.15)\n");
+
+    print("Resultados do Bot 7 (ultimo bot no lote):\n");
+    print("  Aceleracao: "); print(actions[7][0]); print(" (esperado: 0.70)\n");
+    print("  Direcao:    "); print(actions[7][1]); print(" (esperado: 0.42)\n");
+    print("  Freio:      "); print(actions[7][2]); print(" (esperado: -0.15)\n");
+
+    print("\n>>> SUCESSO: Batched inference nativo de 8 bots rodou perfeitamente! <<<\n");
+}

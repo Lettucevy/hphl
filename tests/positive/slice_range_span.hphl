@@ -1,0 +1,86 @@
+// tests/positive/slice_range_span.hphl
+// Fase 6.2: Slices Nativos de Custo Zero com Range (buffer[start..end])
+
+void Main() {
+    // 1. Fatiamento em array estático
+    int[10] arr;
+    for (int i = 0; i < 10; i++) {
+        arr[i] = (i + 1) * 10;
+    }
+
+    // arr[2..6]: elementos 2, 3, 4, 5 (30, 40, 50, 60), tamanho 4
+    Span<int> s1 = arr[2..6];
+    assert(s1.Length == 4);
+    assert(s1[0] == 30);
+    assert(s1[1] == 40);
+    assert(s1[2] == 50);
+    assert(s1[3] == 60);
+
+    // 2. Fatiamento com início omitido arr[..4]: elementos 0..4 (10, 20, 30, 40)
+    Span<int> s2 = arr[..4];
+    assert(s2.Length == 4);
+    assert(s2[0] == 10);
+    assert(s2[3] == 40);
+
+    // 3. Fatiamento com fim omitido arr[7..]: elementos 7, 8, 9 (80, 90, 100)
+    Span<int> s3 = arr[7..];
+    assert(s3.Length == 3);
+    assert(s3[0] == 80);
+    assert(s3[1] == 90);
+    assert(s3[2] == 100);
+
+    // 4. Fatiamento completo arr[..]
+    Span<int> sAll = arr[..];
+    assert(sAll.Length == 10);
+    assert(sAll[0] == 10);
+    assert(sAll[9] == 100);
+
+    // 5. Mutabilidade in-place: modificar s1[1] deve alterar arr[3]
+    s1[1] = 999;
+    assert(arr[3] == 999);
+    assert(s1[1] == 999);
+
+    // 6. Fatiamento em list<T>
+    list<int> nums = {100, 200, 300, 400, 500};
+    Span<int> listSlice = nums[1..4]; // 200, 300, 400
+    assert(listSlice.Length == 3);
+    assert(listSlice[0] == 200);
+    assert(listSlice[1] == 300);
+    assert(listSlice[2] == 400);
+
+    // 7. Fatiamento em Span encadeado (sub-slice)
+    Span<int> subSub = s1[1..3]; // s1[1]=999, s1[2]=50
+    assert(subSub.Length == 2);
+    assert(subSub[0] == 999);
+    assert(subSub[1] == 50);
+
+    // 8. Fatiamento em string
+    string msg = "Hello World";
+    Span<char> strSlice = msg[6..11]; // "World"
+    assert(strSlice.Length == 5);
+    assert(strSlice[0] == 'W');
+    assert(strSlice[4] == 'd');
+
+    // 9. Fatiamento em ponteiro bruto ptr
+    ptr raw = mem_alloc(64);
+    raw.as<u8>(0) = 11;
+    raw.as<u8>(1) = 22;
+    raw.as<u8>(2) = 33;
+    raw.as<u8>(3) = 44;
+    Span<u8> ptrSlice = raw[1..4];
+    assert(ptrSlice.Length == 3);
+    assert(ptrSlice[0] == 22);
+    assert(ptrSlice[1] == 33);
+    assert(ptrSlice[2] == 44);
+    mem_free(raw);
+
+    // 10. Iteração com foreach
+    int sum = 0;
+    foreach (var x in arr[0..3]) {
+        sum = sum + x;
+    }
+    // 10 + 20 + 30 = 60
+    assert(sum == 60);
+
+    print("slice range buffer[start..end] test passed!");
+}

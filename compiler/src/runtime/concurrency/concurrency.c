@@ -89,10 +89,13 @@ typedef struct HphlTask {
   long long result;                 /* payload (escrito via res) */
   struct HphlTask* next;            /* lista hphl_all (join libera 1x) */
   HphlRegion* region;               /* regiÃ£o do bloco `parallel` que a criou */
+  unsigned long long task_id;       /* ID monotÃ´nico da tarefa (v2.2 crash telemetry) */
   int running;                      /* 1: em worker; 0: na fila */
   int done;                         /* 1 apÃ³s tÃ©rmino */
   volatile int cancel;              /* t.Cancel() (v0.23.0): sinal cooperativo */
 } HphlTask;
+
+static volatile unsigned long long hphl_next_task_id = 0;
 
 /* ---------------------------------------------------------------------------
  * `parallel { }` / `parallel foreach` ANINHADOS (v0.22.7): barreira POR REGIAO.
@@ -219,19 +222,138 @@ static void hphl_task_run(HphlTask* t) {
   LeaveCriticalSection(&hphl_q_cs);
 }
 
+/* Fase 2.6: Fila de Tarefas Distribuída por Worker (Work-Stealing Deques).
+ * Cada worker possui uma deque local (Chase-Lev inspired circular deque).
+ * O worker proprietário empurra e remove tarefas em LIFO (topo) com cache L1/L2 quente.
+ * Workers ociosos roubam tarefas da base (head) em FIFO.
+ * Tarefas excedentes ou tarefas criadas fora dos workers vão para hphl_queue. */
+#define HPHL_LOCAL_DEQUE_CAP 2048
+
+typedef struct HphlWorkerDeque {
+  HphlTask* items[HPHL_LOCAL_DEQUE_CAP];
+  int head;
+  int tail;
+  int count;
+  CRITICAL_SECTION cs;
+} HphlWorkerDeque;
+
+static HphlWorkerDeque hphl_worker_deques[HPHL_MAX_WORKERS];
+static HPHL_THREAD_LOCAL int hphl_worker_id = -1;
+
+static int hphl_deque_push(HphlWorkerDeque* q, HphlTask* t) {
+  EnterCriticalSection(&q->cs);
+  if (q->count < HPHL_LOCAL_DEQUE_CAP) {
+    q->items[q->tail] = t;
+    q->tail = (q->tail + 1) % HPHL_LOCAL_DEQUE_CAP;
+    q->count++;
+    LeaveCriticalSection(&q->cs);
+    return 1;
+  }
+  LeaveCriticalSection(&q->cs);
+  return 0;
+}
+
+static HphlTask* hphl_deque_pop_local(HphlWorkerDeque* q) {
+  EnterCriticalSection(&q->cs);
+  if (q->count > 0) {
+    q->tail = (q->tail - 1 + HPHL_LOCAL_DEQUE_CAP) % HPHL_LOCAL_DEQUE_CAP;
+    HphlTask* t = q->items[q->tail];
+    q->items[q->tail] = NULL;
+    q->count--;
+    LeaveCriticalSection(&q->cs);
+    return t;
+  }
+  LeaveCriticalSection(&q->cs);
+  return NULL;
+}
+
+static HphlTask* hphl_deque_steal(HphlWorkerDeque* q) {
+  if (!TryEnterCriticalSection(&q->cs)) return NULL;
+  HphlTask* t = NULL;
+  if (q->count > 0) {
+    t = q->items[q->head];
+    q->items[q->head] = NULL;
+    q->head = (q->head + 1) % HPHL_LOCAL_DEQUE_CAP;
+    q->count--;
+  }
+  LeaveCriticalSection(&q->cs);
+  return t;
+}
+
+static int hphl_deque_remove(HphlWorkerDeque* q, HphlTask* target) {
+  EnterCriticalSection(&q->cs);
+  if (q->count > 0) {
+    for (int i = 0; i < q->count; i++) {
+      int idx = (q->head + i) % HPHL_LOCAL_DEQUE_CAP;
+      if (q->items[idx] == target) {
+        for (int j = i; j < q->count - 1; j++) {
+          int a = (q->head + j) % HPHL_LOCAL_DEQUE_CAP;
+          int b = (q->head + j + 1) % HPHL_LOCAL_DEQUE_CAP;
+          q->items[a] = q->items[b];
+        }
+        q->tail = (q->tail - 1 + HPHL_LOCAL_DEQUE_CAP) % HPHL_LOCAL_DEQUE_CAP;
+        q->items[q->tail] = NULL;
+        q->count--;
+        LeaveCriticalSection(&q->cs);
+        return 1;
+      }
+    }
+  }
+  LeaveCriticalSection(&q->cs);
+  return 0;
+}
+
+static int hphl_has_any_deque_work(void) {
+  for (int i = 0; i < hphl_pool_size; i++) {
+    if (hphl_worker_deques[i].count > 0) return 1;
+  }
+  return 0;
+}
+
 static DWORD WINAPI hphl_worker_proc(LPVOID param) {
-  (void)param;
+  int wid = (int)(intptr_t)param;
+  hphl_worker_id = wid;
   hphl_reserve_handler_stack(); /* Fase 1.4: workers também ganham garantia */
   for (;;) {
+    HphlTask* t = NULL;
+
+    /* 1. Tenta desempilhar da deque local (LIFO: cache quente L1/L2) */
+    if (wid >= 0 && wid < hphl_pool_size) {
+      t = hphl_deque_pop_local(&hphl_worker_deques[wid]);
+    }
+
+    /* 2. Tenta fila global única (FIFO) */
+    if (!t) {
+      EnterCriticalSection(&hphl_q_cs);
+      if (hphl_q_count > 0) {
+        t = hphl_queue[hphl_q_head];
+        hphl_q_head = (hphl_q_head + 1) % hphl_q_cap;
+        hphl_q_count--;
+      }
+      LeaveCriticalSection(&hphl_q_cs);
+    }
+
+    /* 3. Work-Stealing: tenta roubar da base de outros workers (FIFO) */
+    if (!t && hphl_pool_size > 1) {
+      for (int i = 1; i < hphl_pool_size; i++) {
+        int victim = (wid + i) % hphl_pool_size;
+        t = hphl_deque_steal(&hphl_worker_deques[victim]);
+        if (t) break;
+      }
+    }
+
+    if (t) {
+      t->running = 1;
+      hphl_task_run(t);
+      continue;
+    }
+
+    /* 4. Sem trabalho: dorme no condition variable hphl_q_work */
     EnterCriticalSection(&hphl_q_cs);
-    while (hphl_q_count == 0)
+    while (hphl_q_count == 0 && !hphl_has_any_deque_work()) {
       SleepConditionVariableCS(&hphl_q_work, &hphl_q_cs, INFINITE);
-    HphlTask* t = hphl_queue[hphl_q_head];
-    hphl_q_head = (hphl_q_head + 1) % hphl_q_cap;
-    hphl_q_count--;
-    t->running = 1;
+    }
     LeaveCriticalSection(&hphl_q_cs);
-    hphl_task_run(t);
   }
 }
 
@@ -290,8 +412,14 @@ static void hphl_ensure_pool(void) {
     InitializeConditionVariable(&hphl_q_work);
     InitializeConditionVariable(&hphl_q_finished);
     InitializeConditionVariable(&hphl_q_drained);
+    for (int i = 0; i < HPHL_MAX_WORKERS; i++) {
+      InitializeCriticalSectionAndSpinCount(&hphl_worker_deques[i].cs, 2000);
+      hphl_worker_deques[i].head = 0;
+      hphl_worker_deques[i].tail = 0;
+      hphl_worker_deques[i].count = 0;
+    }
     for (int i = 0; i < w; i++) {
-      hphl_workers[i] = CreateThread(NULL, 0, hphl_worker_proc, NULL, 0, NULL);
+      hphl_workers[i] = CreateThread(NULL, 0, hphl_worker_proc, (LPVOID)(intptr_t)i, 0, NULL);
       if (!hphl_workers[i]) {
         fprintf(stderr, "hphl: falha ao criar a thread de worker\n");
         exit(1);
@@ -319,6 +447,7 @@ void* hphl_spawn_task_ex(void (*fn)(void* env, void* res), void* env) {
   t->fn = fn;
   t->env = env;
   t->result = 0;
+  t->task_id = __sync_add_and_fetch(&hphl_next_task_id, 1);
   t->running = 0;
   t->done = 0;
   t->cancel = 0;
@@ -332,26 +461,87 @@ void* hphl_spawn_task_ex(void (*fn)(void* env, void* res), void* env) {
   if (t->region) t->region->count++;
   t->next = hphl_all;
   hphl_all = t;
-  /* M_RV1 F8: dobra a fila on-demand em vez de exit(1) */
-  if (hphl_q_count >= hphl_q_cap) {
-    int newCap = hphl_q_cap * 2;
-    HphlTask** nb = (HphlTask**)realloc(hphl_queue, (size_t)newCap * sizeof(HphlTask*));
-    if (!nb) {
-      fprintf(stderr, "hphl: out of memory em queue grow (cap=%d)\n", newCap);
-      exit(1);
-    }
-    /* zera a parte nova (slots recycled pelo realloc podem ter lixo) */
-    for (int i = hphl_q_cap; i < newCap; i++) nb[i] = NULL;
-    hphl_queue = nb;
-    hphl_q_cap = newCap;
-  }
-  hphl_queue[hphl_q_tail] = t;
-  hphl_q_tail = (hphl_q_tail + 1) % hphl_q_cap;
-  hphl_q_count++;
   hphl_pending++;
+  LeaveCriticalSection(&hphl_q_cs);
+
+  int pushed_local = 0;
+  if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
+    pushed_local = hphl_deque_push(&hphl_worker_deques[hphl_worker_id], t);
+  }
+
+  if (!pushed_local) {
+    EnterCriticalSection(&hphl_q_cs);
+    /* M_RV1 F8: dobra a fila on-demand em vez de exit(1) */
+    if (hphl_q_count >= hphl_q_cap) {
+      int newCap = hphl_q_cap * 2;
+      HphlTask** nb = (HphlTask**)realloc(hphl_queue, (size_t)newCap * sizeof(HphlTask*));
+      if (!nb) {
+        fprintf(stderr, "hphl: out of memory em queue grow (cap=%d)\n", newCap);
+        exit(1);
+      }
+      /* zera a parte nova (slots recycled pelo realloc podem ter lixo) */
+      for (int i = hphl_q_cap; i < newCap; i++) nb[i] = NULL;
+      hphl_queue = nb;
+      hphl_q_cap = newCap;
+    }
+    hphl_queue[hphl_q_tail] = t;
+    hphl_q_tail = (hphl_q_tail + 1) % hphl_q_cap;
+    hphl_q_count++;
+    LeaveCriticalSection(&hphl_q_cs);
+  }
+
   WakeConditionVariable(&hphl_q_work);
+  return t;
+}
+
+/* Cria uma tarefa assíncrona desacoplada de CPU (IOCP / io_uring event-driven).
+ * A tarefa inicia com running=1 para que hphl_wait_task espere seu término via
+ * hphl_task_complete_async sem disputar com os workers de computação. */
+void* hphl_task_create_async(void) {
+  hphl_ensure_pool();
+  HphlTask* t = (HphlTask*)malloc(sizeof(HphlTask));
+  if (!t) {
+    fprintf(stderr, "hphl: out of memory em task_create_async\n");
+    exit(1);
+  }
+  t->fn = NULL;
+  t->env = NULL;
+  t->result = 0;
+  t->task_id = __sync_add_and_fetch(&hphl_next_task_id, 1);
+  t->running = 1;
+  t->done = 0;
+  t->cancel = 0;
+  EnterCriticalSection(&hphl_q_cs);
+  {
+    HphlRegionTLS* e = hphl_region_tls();
+    t->region = e->depth >= 0 ? e->stack[e->depth] : NULL;
+  }
+  if (t->region) t->region->count++;
+  t->next = hphl_all;
+  hphl_all = t;
+  hphl_pending++;
   LeaveCriticalSection(&hphl_q_cs);
   return t;
+}
+
+/* Conclui uma tarefa assíncrona, gravando seu payload e acordando quem espera nela (await). */
+void hphl_task_complete_async(void* task, int64_t result) {
+  if (!task) return;
+  HphlTask* t = (HphlTask*)task;
+  EnterCriticalSection(&hphl_q_cs);
+  if (!t->done) {
+    t->result = (long long)result;
+    t->done = 1;
+    if (t->region) {
+      t->region->count--;
+      if (t->region->count == 0)
+        WakeAllConditionVariable(&t->region->cv);
+    }
+    hphl_pending--;
+    if (hphl_pending == 0) WakeAllConditionVariable(&hphl_q_drained);
+    WakeAllConditionVariable(&hphl_q_finished);
+  }
+  LeaveCriticalSection(&hphl_q_cs);
 }
 
 /* cancelamento COOPERATIVO (v0.23.0): nÃ£o preempta nem mata â€” sÃ³ sinaliza o
@@ -375,6 +565,34 @@ long long hphl_worker_count(void) {
   return hphl_pool_size;
 }
 
+/* ID do worker corrente (-1 se thread principal ou criada fora do pool) */
+int hphl_current_worker_id(void) {
+  return hphl_worker_id;
+}
+
+/* Telemetria lock-free/alloc-free para o Crash & Diagnostics Engine v2.2 */
+int hphl_active_worker_pool_size(void) {
+  return hphl_pool_size;
+}
+
+unsigned long long hphl_current_task_id(void) {
+  if (hphl_task_tls_index == TLS_OUT_OF_INDEXES) return 0;
+  HphlTask** slot = (HphlTask**)TlsGetValue(hphl_task_tls_index);
+  HphlTask* cur = slot ? *slot : NULL;
+  return cur ? cur->task_id : 0;
+}
+
+const void* hphl_current_task_fn(void) {
+  if (hphl_task_tls_index == TLS_OUT_OF_INDEXES) return NULL;
+  HphlTask** slot = (HphlTask**)TlsGetValue(hphl_task_tls_index);
+  HphlTask* cur = slot ? *slot : NULL;
+  return cur ? (const void*)cur->fn : NULL;
+}
+
+int hphl_pending_task_count(void) {
+  return hphl_pending;
+}
+
 /* aguarda e devolve o payload da tarefa (t.Wait() / await). Tarefa ainda na
  * fila Ã© executada inline pelo esperador (work stealing): sem deadlock de
  * workers. Tarefa jÃ¡ concluÃ­da NUNCA faz syscall â€” devolve o result direto
@@ -383,7 +601,8 @@ long long hphl_worker_count(void) {
 long long hphl_wait_task(HphlTask* t) {
   EnterCriticalSection(&hphl_q_cs);
   if (!t->done && !t->running) {
-    /* remove da fila (preserva a ordem dos demais) e roda aqui */
+    /* remove da fila global (preserva a ordem dos demais) e roda aqui */
+    int found = 0;
     for (int i = 0; i < hphl_q_count; i++) {
       int idx = (hphl_q_head + i) % hphl_q_cap;
       if (hphl_queue[idx] == t) {
@@ -395,13 +614,38 @@ long long hphl_wait_task(HphlTask* t) {
         hphl_q_tail = (hphl_q_tail - 1 + hphl_q_cap) % hphl_q_cap;
         hphl_queue[hphl_q_tail] = NULL; /* slot liberado (sem ponteiro Ã³rfÃ£o) */
         hphl_q_count--;
+        found = 1;
         break;
       }
     }
-    t->running = 1;
     LeaveCriticalSection(&hphl_q_cs);
-    hphl_task_run(t);
-    return t->result;
+
+    if (found) {
+      t->running = 1;
+      hphl_task_run(t);
+      return t->result;
+    }
+
+    /* tenta remover da deque local */
+    if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
+      if (hphl_deque_remove(&hphl_worker_deques[hphl_worker_id], t)) {
+        t->running = 1;
+        hphl_task_run(t);
+        return t->result;
+      }
+    }
+
+    /* tenta remover de qualquer outra deque de worker */
+    for (int i = 0; i < hphl_pool_size; i++) {
+      if (i == hphl_worker_id) continue;
+      if (hphl_deque_remove(&hphl_worker_deques[i], t)) {
+        t->running = 1;
+        hphl_task_run(t);
+        return t->result;
+      }
+    }
+
+    EnterCriticalSection(&hphl_q_cs);
   }
   while (!t->done) /* libera o lock enquanto espera; sem perda de wakeup */
     SleepConditionVariableCS(&hphl_q_finished, &hphl_q_cs, INFINITE);
@@ -424,6 +668,11 @@ void hphl_join_tasks(void) {
   hphl_q_head = 0;
   hphl_q_tail = 0;
   hphl_q_count = 0;
+  for (int i = 0; i < hphl_pool_size; i++) {
+    hphl_worker_deques[i].head = 0;
+    hphl_worker_deques[i].tail = 0;
+    hphl_worker_deques[i].count = 0;
+  }
   LeaveCriticalSection(&hphl_q_cs);
   while (head) {
     HphlTask* n = head->next;
@@ -479,12 +728,28 @@ void hphl_region_join(void) {
       hphl_task_run(t);
       continue;
     }
-    /* fila vazia: o resto da regiao esta RODANDO em outro worker â€” dorme
-     * ate o termino (o termino sinaliza a cv da regiao, sob o mesmo lock).
-     * ATENCAO: SleepConditionVariableCS RE-ADQUIRE o lock ao acordar â€” sem o
-     * Leave abaixo, o Enter do topo do loop incrementa a RECURSAO do CS a
-     * cada wake e o thread sai do join segurando o lock para sempre (bug
-     * v0.22.7: deadlock classico com regioes aninhadas + fila vazia). */
+    LeaveCriticalSection(&hphl_q_cs);
+
+    /* Fase 2.6: Tenta desempilhar da deque local ou roubar de outros workers */
+    HphlTask* t = NULL;
+    if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
+      t = hphl_deque_pop_local(&hphl_worker_deques[hphl_worker_id]);
+    }
+    if (!t && hphl_pool_size > 0) {
+      for (int i = 0; i < hphl_pool_size; i++) {
+        if (i == hphl_worker_id) continue;
+        t = hphl_deque_steal(&hphl_worker_deques[i]);
+        if (t) break;
+      }
+    }
+    if (t) {
+      t->running = 1;
+      hphl_task_run(t);
+      continue;
+    }
+
+    EnterCriticalSection(&hphl_q_cs);
+    if (r->count == 0) break;
     SleepConditionVariableCS(&r->cv, &hphl_q_cs, INFINITE);
     LeaveCriticalSection(&hphl_q_cs);
   }
@@ -753,6 +1018,10 @@ long long hphl_atomic_sub_i64(volatile long long* p, long long delta) {
 long long hphl_atomic_cas_i64(volatile long long* p, long long expected, long long desired) {
   __atomic_compare_exchange_n(p, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
   return expected;  /* se falhou, retorna o valor real visto */
+}
+
+long long hphl_atomic_cas_bool(volatile long long* p, long long expected, long long desired) {
+  return __atomic_compare_exchange_n(p, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
 }
 
 /* M_RV1 F10: forward decls do track/untrack (definidos mais abaixo, apos

@@ -324,7 +324,16 @@ public bool ImGuiBeginChildFlags(string id, double w, double h, bool border, int
   return Hphl_igBeginChild(id, w, h, border, flags);
 }
 
+public int ImGuiWindowFlags_NoTitleBar() { return 1; }
+public int ImGuiWindowFlags_NoResize() { return 2; }
+public int ImGuiWindowFlags_NoMove() { return 4; }
+public int ImGuiWindowFlags_NoScrollbar() { return 8; }
+public int ImGuiWindowFlags_NoCollapse() { return 32; }
+public int ImGuiWindowFlags_NoBackground() { return 128; }
 public int ImGuiWindowFlags_HorizontalScrollbar() { return 2048; }
+public int ImGuiWindowFlags_NoBringToFrontOnFocus() { return 8192; }
+public int ImGuiWindowFlags_NoNavFocus() { return 131072; }
+public int ImGuiWindowFlags_NoDocking() { return 524288; }
 
 public void ImGuiEndChild() {
   Hphl_igEndChild();

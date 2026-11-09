@@ -840,7 +840,7 @@ class Semantic {
                 this.VarPut(d.name, d.fullTy != "" ? d.fullTy : (d.retType + "[]"));
             } else if (d.kind == PK.Enum) {
                 this.EnumPut(d.name, d.owner);
-            } else if (d.kind == PK.Class || d.kind == PK.Struct || d.kind == PK.Actor) {
+            } else if (d.kind == PK.Class || d.kind == PK.Struct || d.kind == PK.Actor || d.kind == PK.Interface) {
                 string body = "";
                 Pm pf = d.params;
                 while (pf != null) {

@@ -274,43 +274,104 @@ static int img_next_int(const char** p, long long* v) {
   return 1;
 }
 
-/* PPM P3 -> lista [w, h, r,g,b...]. Lista vazia se erro. */
+/* Leitor universal de imagens: PPM (P3 ASCII, P6 Binario) e BMP (24/32-bit uncompressed).
+   Retorna lista [w, h, r, g, b, ...]. Lista vazia se erro. */
 void* hphl_img_ppm_load(const char* path) {
   void* out = hphl_list_new();
   if (!out || !path) return out ? out : hphl_list_new();
-  FILE* f = fopen(path, "r");
+  FILE* f = fopen(path, "rb");
   if (!f) return out;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
   fseek(f, 0, SEEK_SET);
-  if (sz <= 0 || sz > (1 << 26)) { fclose(f); return out; }
-  char* txt = (char*)malloc((size_t)sz + 1);
-  if (!txt) { fclose(f); return out; }
-  size_t rd = fread(txt, 1, (size_t)sz, f);
+  if (sz <= 0 || sz > (1 << 28)) { fclose(f); return out; }
+  unsigned char* data = (unsigned char*)malloc((size_t)sz + 1);
+  if (!data) { fclose(f); return out; }
+  size_t rd = fread(data, 1, (size_t)sz, f);
   fclose(f);
-  txt[rd] = 0;
-  const char* p = txt;
-  while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-  if (p[0] != 'P' || p[1] != '3') { free(txt); return out; }
-  p += 2;
-  long long w = 0, h = 0, mx = 0;
-  if (!img_next_int(&p, &w) || !img_next_int(&p, &h) ||
-      !img_next_int(&p, &mx)) {
-    free(txt);
+  data[rd] = 0;
+
+  /* 1. Formato Windows BMP (24-bit ou 32-bit nao comprimido) */
+  if (rd >= 54 && data[0] == 'B' && data[1] == 'M') {
+    unsigned int offset = (unsigned int)(data[10] | (data[11] << 8) | (data[12] << 16) | (data[13] << 24));
+    int w = (int)(data[18] | (data[19] << 8) | (data[20] << 16) | (data[21] << 24));
+    int h = (int)(data[22] | (data[23] << 8) | (data[24] << 16) | (data[25] << 24));
+    int bpp = (int)(data[28] | (data[29] << 8));
+    int comp = (int)(data[30] | (data[31] << 8) | (data[32] << 16) | (data[33] << 24));
+    int topDown = 0;
+    if (h < 0) { h = -h; topDown = 1; }
+    if (w > 0 && h > 0 && w <= 100000 && h <= 100000 && (bpp == 24 || bpp == 32) && comp == 0 && offset < rd) {
+      hphl_list_add_i(out, (long long)w);
+      hphl_list_add_i(out, (long long)h);
+      int bytesPerPixel = bpp / 8;
+      int rowStride = ((w * bytesPerPixel + 3) / 4) * 4;
+      for (int y = 0; y < h; y++) {
+        int srcY = topDown ? y : (h - 1 - y);
+        size_t rowOffset = (size_t)offset + (size_t)srcY * (size_t)rowStride;
+        for (int x = 0; x < w; x++) {
+          size_t pxOffset = rowOffset + (size_t)x * (size_t)bytesPerPixel;
+          if (pxOffset + 2 < rd) {
+            unsigned char b = data[pxOffset];
+            unsigned char g = data[pxOffset + 1];
+            unsigned char r = data[pxOffset + 2];
+            hphl_list_add_i(out, (long long)r);
+            hphl_list_add_i(out, (long long)g);
+            hphl_list_add_i(out, (long long)b);
+          } else {
+            hphl_list_add_i(out, 0);
+            hphl_list_add_i(out, 0);
+            hphl_list_add_i(out, 0);
+          }
+        }
+      }
+      free(data);
+      return out;
+    }
+  }
+
+  /* 2. Formato PPM (P3 ASCII ou P6 Binario) */
+  const char* p = (const char*)data;
+  while (*p && (*p == 32 || *p == 9 || *p == 10 || *p == 13)) p++;
+  if (p[0] == 'P' && (p[1] == '3' || p[1] == '6')) {
+    int isP6 = (p[1] == '6');
+    p += 2;
+    long long w = 0, h = 0, mx = 0;
+    if (!img_next_int(&p, &w) || !img_next_int(&p, &h) || !img_next_int(&p, &mx)) {
+      free(data);
+      return out;
+    }
+    if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || mx <= 0 || mx > 65535) {
+      free(data);
+      return out;
+    }
+    hphl_list_add_i(out, w);
+    hphl_list_add_i(out, h);
+    if (isP6) {
+      if (*p && (*p == 32 || *p == 9 || *p == 10 || *p == 13)) p++;
+      const unsigned char* rawPixels = (const unsigned char*)p;
+      size_t pixelStart = (size_t)(rawPixels - data);
+      size_t totalChannels = (size_t)w * (size_t)h * 3;
+      for (size_t i = 0; i < totalChannels; i++) {
+        long long v = 0;
+        if (pixelStart + i < rd) {
+          v = (long long)rawPixels[i];
+        }
+        if (mx != 255) v = v * 255 / mx;
+        hphl_list_add_i(out, img_clamp_u8(v));
+      }
+    } else {
+      for (long long i = 0; i < w * h * 3; i++) {
+        long long v = 0;
+        if (!img_next_int(&p, &v)) break;
+        if (mx != 255) v = v * 255 / mx;
+        hphl_list_add_i(out, img_clamp_u8(v));
+      }
+    }
+    free(data);
     return out;
   }
-  if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || mx <= 0 || mx > 65535) {
-    free(txt);
-    return out;
-  }
-  hphl_list_add_i(out, w);
-  hphl_list_add_i(out, h);
-  for (long long i = 0; i < w * h * 3; i++) {
-    long long v = 0;
-    if (!img_next_int(&p, &v)) break;
-    if (mx != 255) v = v * 255 / mx;
-    hphl_list_add_i(out, img_clamp_u8(v));
-  }
-  free(txt);
+
+  free(data);
   return out;
 }
+

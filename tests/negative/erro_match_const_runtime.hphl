@@ -1,0 +1,18 @@
+// erro_match_const_runtime.hphl — const com valor de runtime não pode ser
+// padrão de match: o semântico deve recusar em vez de tratá-lo como binding.
+
+module main;
+
+int RuntimeValue() {
+  return 3;
+}
+
+void Main() {
+  const int X = RuntimeValue();
+  int v = 3;
+  string s = match (v) {
+    X => "x",
+    _ => "other",
+  };
+  print(s + "\n");
+}

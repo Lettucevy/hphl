@@ -1,0 +1,75 @@
+module cv.Pooling;
+
+// ============================================================================
+// REDUÇÃO ESPACIAL DE CARACTERÍSTICAS (Max Pooling & Average Pooling)
+// ============================================================================
+
+// Executa Max Pooling 2D com stride igual a poolSize
+public void MaxPool2D(list<double> input, int inW, int inH, int poolSize, list<double> output) {
+    if (inW <= 0 || inH <= 0 || poolSize <= 0) return;
+    int outW = inW / poolSize;
+    int outH = inH / poolSize;
+
+    int oh = 0;
+    while (oh < outH) {
+        int ow = 0;
+        while (ow < outW) {
+            double maxVal = input[(oh * poolSize) * inW + (ow * poolSize)];
+            int ph = 0;
+            while (ph < poolSize) {
+                int ih = oh * poolSize + ph;
+                if (ih < inH) {
+                    int inRow = ih * inW;
+                    int pw = 0;
+                    while (pw < poolSize) {
+                        int iw = ow * poolSize + pw;
+                        if (iw < inW) {
+                            double v = input[inRow + iw];
+                            if (v > maxVal) maxVal = v;
+                        }
+                        pw = pw + 1;
+                    }
+                }
+                ph = ph + 1;
+            }
+            output.Add(maxVal);
+            ow = ow + 1;
+        }
+        oh = oh + 1;
+    }
+}
+
+// Executa Average Pooling 2D
+public void AvgPool2D(list<double> input, int inW, int inH, int poolSize, list<double> output) {
+    if (inW <= 0 || inH <= 0 || poolSize <= 0) return;
+    int outW = inW / poolSize;
+    int outH = inH / poolSize;
+    double invCount = 1.0 / (double)(poolSize * poolSize);
+
+    int oh = 0;
+    while (oh < outH) {
+        int ow = 0;
+        while (ow < outW) {
+            double sum = 0.0;
+            int ph = 0;
+            while (ph < poolSize) {
+                int ih = oh * poolSize + ph;
+                if (ih < inH) {
+                    int inRow = ih * inW;
+                    int pw = 0;
+                    while (pw < poolSize) {
+                        int iw = ow * poolSize + pw;
+                        if (iw < inW) {
+                            sum = sum + input[inRow + iw];
+                        }
+                        pw = pw + 1;
+                    }
+                }
+                ph = ph + 1;
+            }
+            output.Add(sum * invCount);
+            ow = ow + 1;
+        }
+        oh = oh + 1;
+    }
+}

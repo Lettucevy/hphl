@@ -195,6 +195,19 @@ Official extensions are provided for Visual Studio Code and Cursor:
 
 ---
 
+## Repository Structure
+
+| Directory | Purpose |
+| :--- | :--- |
+| **`compiler/`** | The native HP-HL compiler toolchain (`hphlc`), lexer, parser, semantic analyzer, HIR/MIR, and x64/LLVM backends. |
+| **`packages/`** | Official modular libraries (`tensor`, `nn`, `rl`, `autograd`, `cv`, `llm`, `skia`, `window`, `imgui`, etc.). |
+| **`samples/`** | Complete interactive mini-projects and showcases (`ai_race` 60 FPS simulator, `llm_chat` Conversational AI, `cv_detector` Real Image Vision, `llm_generator` Transformer). |
+| **`examples/`** | Raw language code snippets and feature-focused reference implementations (syntax, concurrency, memory policies, stdlib). |
+| **`docs/`** | Canonical language specifications, architecture guides, tutorials, and manual pages. |
+| **`tools/`** | Build pipelines (`build.ps1`), test harnesses (`test.ps1`), and SDK packaging scripts. |
+
+---
+
 ## Documentation
 
 - [Getting Started & Installation](docs/installation.md)

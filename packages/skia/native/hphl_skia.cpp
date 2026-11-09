@@ -77,6 +77,17 @@ typedef const void* (*fn_sk_data_get_data)(const void*);
 typedef size_t (*fn_sk_data_get_size)(const void*);
 typedef void  (*fn_sk_data_unref)(void*);
 
+// Decodificacao de imagens (PNG/WebP/JPEG/GIF/BMP/ICO) pelo codec nativo do
+// Skia. Usada pelo decodificador de texturas da engine, que antes so lia o
+// cabecalho dos containers WebP e preenchia o restante com um xadrez
+// procedural (o "checker verde" de textura ausente).
+typedef void* (*fn_sk_data_new_with_copy)(const void*, size_t);
+typedef void* (*fn_sk_data_new_from_file)(const char*);
+typedef void* (*fn_sk_image_new_from_encoded)(const void*, const void*);
+typedef int32_t (*fn_sk_image_get_width)(const void*);
+typedef int32_t (*fn_sk_image_get_height)(const void*);
+typedef bool (*fn_sk_image_read_pixels)(const void*, sk_imageinfo_t*, void*, size_t, int, int, int);
+
 // Global Function Pointers
 static fn_sk_surface_new_raster_direct g_sk_surface_new_raster_direct = NULL;
 static fn_sk_surface_get_canvas        g_sk_surface_get_canvas = NULL;
@@ -129,8 +140,16 @@ static fn_sk_data_get_data             g_sk_data_get_data = NULL;
 static fn_sk_data_get_size             g_sk_data_get_size = NULL;
 static fn_sk_data_unref                g_sk_data_unref = NULL;
 
+static fn_sk_data_new_with_copy        g_sk_data_new_with_copy = NULL;
+static fn_sk_data_new_from_file        g_sk_data_new_from_file = NULL;
+static fn_sk_image_new_from_encoded    g_sk_image_new_from_encoded = NULL;
+static fn_sk_image_get_width           g_sk_image_get_width = NULL;
+static fn_sk_image_get_height          g_sk_image_get_height = NULL;
+static fn_sk_image_read_pixels         g_sk_image_read_pixels = NULL;
+
 // Rendering State
 static HMODULE g_hSkia = NULL;
+static bool    g_skiaApiReady = false;
 static void*   g_surface = NULL;
 static void*   g_canvas = NULL;
 static void*   g_defaultFont = NULL;
@@ -140,18 +159,20 @@ static int     g_height = 0;
 static BITMAPINFO g_bmi;
 
 static bool LoadSkiaSharp() {
-    if (g_hSkia) return true;
-    g_hSkia = LoadLibraryA("libSkiaSharp.dll");
-    if (!g_hSkia) g_hSkia = LoadLibraryA("packages\\skia\\libSkiaSharp.dll");
-    if (!g_hSkia) g_hSkia = LoadLibraryA("..\\packages\\skia\\libSkiaSharp.dll");
-    if (!g_hSkia) return false;
+    if (g_skiaApiReady) return true;
+    if (!g_hSkia) {
+        g_hSkia = LoadLibraryA("libSkiaSharp.dll");
+        if (!g_hSkia) g_hSkia = LoadLibraryA("packages\\skia\\libSkiaSharp.dll");
+        if (!g_hSkia) g_hSkia = LoadLibraryA("..\\packages\\skia\\libSkiaSharp.dll");
+        if (!g_hSkia) return false;
+    }
 
     char modPath[MAX_PATH] = {0};
     GetModuleFileNameA(g_hSkia, modPath, sizeof(modPath));
     printf("[hphl_skia] Loaded Skia DLL from: %s\n", modPath);
     fflush(stdout);
 
-    #define LOAD_PROC(name) g_##name = (fn_##name)GetProcAddress(g_hSkia, #name); if (!g_##name) return false;
+    #define LOAD_PROC(name) g_##name = (fn_##name)GetProcAddress(g_hSkia, #name); if (!g_##name) { fprintf(stderr, "[hphl_skia] simbolo ausente: %s\n", #name); return false; }
     LOAD_PROC(sk_surface_new_raster_direct);
     LOAD_PROC(sk_surface_get_canvas);
     LOAD_PROC(sk_surface_unref);
@@ -205,7 +226,58 @@ static bool LoadSkiaSharp() {
     LOAD_PROC(sk_data_unref);
     #undef LOAD_PROC
 
+    g_skiaApiReady = true;
     return true;
+}
+
+// Carrega apenas os simbolos de decodificacao. Separado de LoadSkiaSharp para
+// que a decodificacao de texturas funcione mesmo quando a engine nao criou um
+// SkiaCanvas (o editor le texturas antes de qualquer init de canvas).
+static bool LoadDecodeProcs() {
+    if (!g_hSkia) {
+        g_hSkia = LoadLibraryA("libSkiaSharp.dll");
+        if (!g_hSkia) {
+            // O hphl_skia.dll pode estar num diretorio que nao e o cwd (build
+            // do editor, testes, P/Invoke). Procura o codec ao lado dele.
+            HMODULE self = GetModuleHandleA("hphl_skia.dll");
+            if (self) {
+                char selfPath[MAX_PATH] = {0};
+                DWORD n = GetModuleFileNameA(self, selfPath, MAX_PATH);
+                if (n > 0) {
+                    char* slash = strrchr(selfPath, '\\');
+                    if (slash) {
+                        slash[1] = '\0';
+                        strncat(selfPath, "libSkiaSharp.dll", MAX_PATH - strlen(selfPath) - 1);
+                        g_hSkia = LoadLibraryA(selfPath);
+                    }
+                }
+            }
+        }
+        if (!g_hSkia) g_hSkia = LoadLibraryA("packages\\skia\\libSkiaSharp.dll");
+        if (!g_hSkia) g_hSkia = LoadLibraryA("..\\packages\\skia\\libSkiaSharp.dll");
+        if (!g_hSkia) {
+            fprintf(stderr, "[hphl_skia] libSkiaSharp.dll nao encontrada\n");
+            return false;
+        }
+    }
+    if (!g_sk_data_new_with_copy)
+        g_sk_data_new_with_copy = (fn_sk_data_new_with_copy)GetProcAddress(g_hSkia, "sk_data_new_with_copy");
+    if (!g_sk_data_new_from_file)
+        g_sk_data_new_from_file = (fn_sk_data_new_from_file)GetProcAddress(g_hSkia, "sk_data_new_from_file");
+    if (!g_sk_image_new_from_encoded)
+        g_sk_image_new_from_encoded = (fn_sk_image_new_from_encoded)GetProcAddress(g_hSkia, "sk_image_new_from_encoded");
+    if (!g_sk_image_get_width)
+        g_sk_image_get_width = (fn_sk_image_get_width)GetProcAddress(g_hSkia, "sk_image_get_width");
+    if (!g_sk_image_get_height)
+        g_sk_image_get_height = (fn_sk_image_get_height)GetProcAddress(g_hSkia, "sk_image_get_height");
+    if (!g_sk_image_read_pixels)
+        g_sk_image_read_pixels = (fn_sk_image_read_pixels)GetProcAddress(g_hSkia, "sk_image_read_pixels");
+    if (!g_sk_image_unref)
+        g_sk_image_unref = (fn_sk_image_unref)GetProcAddress(g_hSkia, "sk_image_unref");
+    if (!g_sk_data_unref)
+        g_sk_data_unref = (fn_sk_data_unref)GetProcAddress(g_hSkia, "sk_data_unref");
+    return g_sk_image_new_from_encoded && g_sk_image_get_width && g_sk_image_get_height &&
+           g_sk_image_read_pixels && g_sk_image_unref && g_sk_data_unref;
 }
 
 static void RecreateSurface(int w, int h) {
@@ -476,8 +548,8 @@ __declspec(dllexport) double Hphl_Skia_MeasureText(const char* text, double font
 }
 
 __declspec(dllexport) bool Hphl_Skia_SaveImagePng(const uint32_t* pixels, int w, int h, const char* filePath) {
-    if (!LoadSkiaSharp()) return false;
-    if (!pixels || w <= 0 || h <= 0 || !filePath || !g_sk_image_new_raster_copy || !g_sk_image_encode || !g_sk_data_get_data || !g_sk_data_get_size) return false;
+    if (!LoadSkiaSharp()) { fprintf(stderr, "[hphl_skia] SaveImagePng: LoadSkiaSharp falhou\n"); return false; }
+    if (!pixels || w <= 0 || h <= 0 || !filePath || !g_sk_image_new_raster_copy || !g_sk_image_encode || !g_sk_data_get_data || !g_sk_data_get_size) { fprintf(stderr, "[hphl_skia] SaveImagePng: argumentos/simbolos invalidos\n"); return false; }
     sk_imageinfo_t info;
     memset(&info, 0, sizeof(info));
     info.colorspace = NULL;
@@ -486,10 +558,10 @@ __declspec(dllexport) bool Hphl_Skia_SaveImagePng(const uint32_t* pixels, int w,
     info.colorType = 4; // RGBA_8888
     info.alphaType = 3; // UNPREMUL
     void* img = g_sk_image_new_raster_copy(&info, pixels, (size_t)w * 4);
-    if (!img) return false;
+    if (!img) { fprintf(stderr, "[hphl_skia] SaveImagePng: sk_image_new_raster_copy nulo\n"); return false; }
     void* data = g_sk_image_encode(img);
     if (g_sk_image_unref) g_sk_image_unref(img);
-    if (!data) return false;
+    if (!data) { fprintf(stderr, "[hphl_skia] SaveImagePng: sk_image_encode nulo\n"); return false; }
     const void* bytes = g_sk_data_get_data(data);
     size_t size = g_sk_data_get_size(data);
     bool ok = false;
@@ -500,6 +572,103 @@ __declspec(dllexport) bool Hphl_Skia_SaveImagePng(const uint32_t* pixels, int w,
     }
     if (g_sk_data_unref) g_sk_data_unref(data);
     return ok;
+}
+
+__declspec(dllexport) bool Hphl_Skia_DecodeImageMemory(const void* data, int length, int* outW, int* outH, void** outPixels) {
+    if (!data || length <= 0 || !outW || !outH || !outPixels) return false;
+    *outW = 0;
+    *outH = 0;
+    *outPixels = NULL;
+    if (!LoadDecodeProcs()) return false;
+    if (!g_sk_data_new_with_copy) return false;
+
+    void* skData = g_sk_data_new_with_copy(data, (size_t)length);
+    if (!skData) return false;
+    void* image = g_sk_image_new_from_encoded(skData, NULL);
+    g_sk_data_unref(skData);
+    if (!image) return false;
+
+    int w = (int)g_sk_image_get_width(image);
+    int h = (int)g_sk_image_get_height(image);
+    if (w <= 0 || h <= 0 || w > 32768 || h > 32768) {
+        g_sk_image_unref(image);
+        return false;
+    }
+
+    void* pixels = malloc((size_t)w * (size_t)h * 4);
+    if (!pixels) {
+        g_sk_image_unref(image);
+        return false;
+    }
+
+    sk_imageinfo_t info;
+    memset(&info, 0, sizeof(info));
+    info.colorspace = NULL;
+    info.width = w;
+    info.height = h;
+    info.colorType = 4; // RGBA_8888
+    info.alphaType = 3; // UNPREMUL
+    bool ok = g_sk_image_read_pixels(image, &info, pixels, (size_t)w * 4, 0, 0, 0 /* allow cache */);
+    g_sk_image_unref(image);
+    if (!ok) {
+        free(pixels);
+        return false;
+    }
+
+    *outW = w;
+    *outH = h;
+    *outPixels = pixels;
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_Skia_DecodeImageFile(const char* path, int* outW, int* outH, void** outPixels) {
+    if (!path || !outW || !outH || !outPixels) return false;
+    *outW = 0;
+    *outH = 0;
+    *outPixels = NULL;
+    if (!LoadDecodeProcs() || !g_sk_data_new_from_file) return false;
+
+    void* skData = g_sk_data_new_from_file(path);
+    if (!skData) return false;
+    void* image = g_sk_image_new_from_encoded(skData, NULL);
+    g_sk_data_unref(skData);
+    if (!image) return false;
+
+    int w = (int)g_sk_image_get_width(image);
+    int h = (int)g_sk_image_get_height(image);
+    if (w <= 0 || h <= 0 || w > 32768 || h > 32768) {
+        g_sk_image_unref(image);
+        return false;
+    }
+
+    void* pixels = malloc((size_t)w * (size_t)h * 4);
+    if (!pixels) {
+        g_sk_image_unref(image);
+        return false;
+    }
+
+    sk_imageinfo_t info;
+    memset(&info, 0, sizeof(info));
+    info.colorspace = NULL;
+    info.width = w;
+    info.height = h;
+    info.colorType = 4; // RGBA_8888
+    info.alphaType = 3; // UNPREMUL
+    bool ok = g_sk_image_read_pixels(image, &info, pixels, (size_t)w * 4, 0, 0, 0 /* allow cache */);
+    g_sk_image_unref(image);
+    if (!ok) {
+        free(pixels);
+        return false;
+    }
+
+    *outW = w;
+    *outH = h;
+    *outPixels = pixels;
+    return true;
+}
+
+__declspec(dllexport) void Hphl_Skia_FreeBuffer(void* buffer) {
+    if (buffer) free(buffer);
 }
 
 __declspec(dllexport) void Hphl_Skia_Present(void* hwnd) {

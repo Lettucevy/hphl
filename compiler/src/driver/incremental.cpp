@@ -168,6 +168,58 @@ bool IncrementalCache::needsRecompile(const std::string& filePath, const std::st
   return true; // Conteúdo realmente mudou
 }
 
+static std::string formatTypeForAbi(const Type& t) {
+  switch (t.kind) {
+    case Type::Kind::Void: return "void";
+    case Type::Kind::Int: return "int" + (t.bits != 64 ? std::to_string(t.bits) : "");
+    case Type::Kind::UInt: return "uint" + (t.bits != 64 ? std::to_string(t.bits) : "");
+    case Type::Kind::Float: return "float" + (t.bits != 64 ? std::to_string(t.bits) : "");
+    case Type::Kind::Bool: return "bool";
+    case Type::Kind::Char: return "char";
+    case Type::Kind::String: return "string";
+    case Type::Kind::Ptr: return "ptr" + (t.elem ? "<" + formatTypeForAbi(*t.elem) + ">" : "");
+    case Type::Kind::Handle: return "handle:" + t.name;
+    case Type::Kind::Class: {
+      std::string s = "class:" + t.name;
+      if (!t.genericArgs.empty()) {
+        s += "<";
+        for (size_t i = 0; i < t.genericArgs.size(); i++) {
+          if (i > 0) s += ",";
+          s += formatTypeForAbi(t.genericArgs[i]);
+        }
+        s += ">";
+      }
+      return s;
+    }
+    case Type::Kind::Enum: return "enum:" + t.name;
+    case Type::Kind::Array:
+      return formatTypeForAbi(t.elem ? *t.elem : Type()) + "[" + std::to_string(t.arraySize) + "]";
+    case Type::Kind::List:
+      return "list<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + ">";
+    case Type::Kind::Map:
+      return "map<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + "," + formatTypeForAbi(t.elem2 ? *t.elem2 : Type()) + ">";
+    case Type::Kind::Tuple: {
+      std::string s = "(";
+      for (size_t i = 0; i < t.tupleElems.size(); i++) {
+        if (i > 0) s += ",";
+        s += formatTypeForAbi(t.tupleElems[i]);
+      }
+      s += ")";
+      return s;
+    }
+    case Type::Kind::Option:
+      return "option<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + ">";
+    case Type::Kind::Result:
+      return "result<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + "," + formatTypeForAbi(t.elem2 ? *t.elem2 : Type()) + ">";
+    case Type::Kind::Task:
+      return "task<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + ">";
+    case Type::Kind::Channel:
+      return "channel<" + formatTypeForAbi(t.elem ? *t.elem : Type()) + ">";
+    default:
+      return t.name.empty() ? "unknown" : t.name;
+  }
+}
+
 std::string IncrementalCache::computeAbiHash(const std::vector<const Decl*>& decls) {
   std::ostringstream ss;
 
@@ -177,9 +229,9 @@ std::string IncrementalCache::computeAbiHash(const std::vector<const Decl*>& dec
     if (d->kind == DeclKind::Function) {
       const auto* fn = static_cast<const FunctionDecl*>(d);
       if (fn->access == Access::Public) {
-        ss << "fn:" << fn->name << ":" << fn->returnType.name << "(";
+        ss << "fn:" << fn->name << ":" << formatTypeForAbi(fn->returnType) << "(";
         for (const auto& p : fn->params) {
-          if (p) ss << p->name << ":" << p->type.name << ",";
+          if (p) ss << p->name << ":" << formatTypeForAbi(p->type) << ",";
         }
         ss << ");\n";
       }
@@ -190,15 +242,15 @@ std::string IncrementalCache::computeAbiHash(const std::vector<const Decl*>& dec
         if (!cl->base.empty()) ss << " extends " << cl->base;
         ss << "{\n";
         for (const auto& f : cl->fields) {
-          if (f && f->access == Access::Public) {
-            ss << "  field:" << f->name << ":" << f->type.name << ";\n";
+          if (f) {
+            ss << "  field:" << f->name << ":" << formatTypeForAbi(f->type) << ":" << (int)f->access << ";\n";
           }
         }
         for (const auto& m : cl->methods) {
           if (m && m->access == Access::Public) {
-            ss << "  method:" << m->name << ":" << m->returnType.name << "(";
+            ss << "  method:" << m->name << ":" << formatTypeForAbi(m->returnType) << "(";
             for (const auto& p : m->params) {
-              if (p) ss << p->name << ":" << p->type.name << ",";
+              if (p) ss << p->name << ":" << formatTypeForAbi(p->type) << ",";
             }
             ss << ");\n";
           }
@@ -212,7 +264,7 @@ std::string IncrementalCache::computeAbiHash(const std::vector<const Decl*>& dec
         for (const auto& e : en->entries) {
           ss << "  " << e.name << "=" << e.value << "(";
           for (const auto& p : e.params) {
-            ss << p.name << ":" << p.type.name << ",";
+            ss << p.name << ":" << formatTypeForAbi(p.type) << ",";
           }
           ss << ");\n";
         }
@@ -221,7 +273,7 @@ std::string IncrementalCache::computeAbiHash(const std::vector<const Decl*>& dec
     } else if (d->kind == DeclKind::GlobalVar) {
       const auto* gv = static_cast<const VarDecl*>(d);
       if (gv->access == Access::Public) {
-        ss << "var:" << gv->name << ":" << gv->type.name << ";\n";
+        ss << "var:" << gv->name << ":" << formatTypeForAbi(gv->type) << ";\n";
       }
     }
   }

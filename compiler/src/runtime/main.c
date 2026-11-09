@@ -19,3 +19,4 @@
 #include "gc/gc.c"
 #include "img/img.c"
 #include "mem/mem.c"
+#include "tensor/tensor.c"

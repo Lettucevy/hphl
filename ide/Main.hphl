@@ -33,7 +33,12 @@ void Main() {
       bool rootSet = false;
       for (int ai = 1; ai < cliArgs.Length; ai++) {
         string given = Path.Normalize(cliArgs[ai]);
-        if (file_exists(given)) {
+        if (dir_exists(given)) {
+          if (!rootSet) {
+            app.vm.SetProjectRoot(given);
+            rootSet = true;
+          }
+        } else if (file_exists(given)) {
           if (!rootSet) {
             string folder = Path.Directory(given);
             if (str_len(folder) > 0 && folder != ".") {

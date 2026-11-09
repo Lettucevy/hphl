@@ -6,6 +6,7 @@ public class FileService {
   public FileService() {}
 
   public bool IsSupportedFile(string name) {
+    if (starts_with(name, "_ide_") || starts_with(name, ".")) return false;
     return ends_with(name, ".hphl") || ends_with(name, ".hpkg") || ends_with(name, ".json") ||
            ends_with(name, ".toml") || ends_with(name, ".s") || ends_with(name, ".ll") ||
            ends_with(name, ".md") || ends_with(name, ".txt") || ends_with(name, ".c") ||

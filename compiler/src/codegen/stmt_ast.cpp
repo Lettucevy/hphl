@@ -12,7 +12,12 @@ extern "C" int hphl_set_class_desc(int size, int nbytes, const unsigned char* bm
 
 namespace hphl {
 void Codegen::genBlock(BlockStmt* b) {
+  astDeferScopes_.emplace_back();
   for (auto& s : b->stmts) genStmt(s.get());
+  for (auto it = astDeferScopes_.back().rbegin(); it != astDeferScopes_.back().rend(); ++it) {
+    genStmt(*it);
+  }
+  astDeferScopes_.pop_back();
 }
 
 void Codegen::genStmt(Stmt* s) {
@@ -174,6 +179,15 @@ genExpr(st->value.get());
           else emitText("movq %rax, " + slotRef(retSlot_));
         }
       }
+      for (auto it = astDeferScopes_.rbegin(); it != astDeferScopes_.rend(); ++it) {
+        for (auto dit = it->rbegin(); dit != it->rend(); ++dit) {
+          genStmt(*dit);
+        }
+      }
+      for (int i = (int)scratchStack_.size() - 1; i >= 0; i--) {
+        emitText("movq " + slotRef(scratchStack_[i]) + ", %rcx");
+        emitRuntimeCall("hphl_scratch_reset");
+      }
       emitText("jmp .Lret_" + fnLabel(curFn_));
       break;
     }
@@ -186,6 +200,23 @@ genExpr(st->value.get());
     }
     case StmtKind::Lock: {
       genLockStmt(static_cast<LockStmt*>(s));
+      break;
+    }
+    case StmtKind::Scratch: {
+      auto st = static_cast<ScratchBlockStmt*>(s);
+      int markSlot = nextSlot_++;
+      emitRuntimeCall("hphl_scratch_mark");
+      emitText("movq %rax, " + slotRef(markSlot));
+      scratchStack_.push_back(markSlot);
+      scopes_.emplace_back();
+      if (st->block) genBlock(st->block.get());
+      for (auto& [name, loc] : scopes_.back()) {
+        emitText("movq $0, " + slotRef(loc.slot));
+      }
+      scopes_.pop_back();
+      scratchStack_.pop_back();
+      emitText("movq " + slotRef(markSlot) + ", %rcx");
+      emitRuntimeCall("hphl_scratch_reset");
       break;
     }
     case StmtKind::Spawn: {
@@ -339,6 +370,13 @@ genExpr(st->value.get());
       loopStack_.pop_back();
       break;
     }
+    case StmtKind::Defer: {
+      auto st = static_cast<DeferStmt*>(s);
+      if (st->body && !astDeferScopes_.empty()) {
+        astDeferScopes_.back().push_back(st->body.get());
+      }
+      break;
+    }
   }
 }
 
@@ -385,6 +423,10 @@ void Codegen::genTryStmt(TryStmt* st) {
     emitText("movq " + slotRef(lockStack_[i]) + ", %rcx");
     emitRuntimeCall("hphl_lock_end");
   }
+  for (int i = (int)scratchStack_.size() - 1; i >= 0; i--) {
+    emitText("movq " + slotRef(scratchStack_[i]) + ", %rcx");
+    emitRuntimeCall("hphl_scratch_reset");
+  }
   // M21 4.1: cleanup de Shared slots (refcount) no caminho de throw
   for (int i = (int)heapSlots_.size() - 1; i >= 0; i--) {
     auto &hs = heapSlots_[i];
@@ -417,19 +459,26 @@ void Codegen::genTryStmt(TryStmt* st) {
 }
 
 void Codegen::genLockStmt(LockStmt* st) {
-  // M20-A 4.1: spill %rax (obj) em slot temporï¿½rio para cleanup em exception
+  // M20-A 4.1: spill %rax (obj/mutex) em slot temporário para cleanup em exception
   int lockSlot = nextSlot_++;
-  genExpr(st->target.get());     // alvo em %rax (identidade do objeto)
+  genExpr(st->target.get());     // alvo em %rax (identidade do objeto ou handle de mutex)
   emitText("movq %rax, " + slotRef(lockSlot));
-  emitText("movq %rax, %rcx");   // hphl_lock_begin(void* obj)
-  emitRuntimeCall("hphl_lock_begin");
+  emitText("movq %rax, %rcx");
+  bool isMutex = st->target->exprType.kind == Type::Kind::Mutex;
+  if (isMutex)
+    emitRuntimeCall("hphl_mutex_lock");
+  else
+    emitRuntimeCall("hphl_lock_begin");
   lockStack_.push_back(lockSlot);
   scopes_.emplace_back();
   genBlock(st->body.get());
   scopes_.pop_back();
   lockStack_.pop_back();
   emitText("movq " + slotRef(lockSlot) + ", %rcx");
-  emitRuntimeCall("hphl_lock_end");
+  if (isMutex)
+    emitRuntimeCall("hphl_mutex_unlock");
+  else
+    emitRuntimeCall("hphl_lock_end");
 }
 
 // cria a funÃ§Ã£o sintÃ©tica de uma tarefa (`spawn`/`parallel`); a emissÃ£o do
@@ -786,6 +835,7 @@ void Codegen::genVarDecl(VarDecl* v) {
   l.policy = v->storage;
   l.slot = nextSlot_++;
   l.atomic = v->atomic;
+  l.memoryOrder = v->memoryOrder;
   if (v->isGlobal) {
     l.isGlobal = true;
     l.globalLabel = ".Lg_" + v->name;
@@ -794,9 +844,12 @@ void Codegen::genVarDecl(VarDecl* v) {
   // arrays stack: reserva slots contÃ­guos; slots DECRESCEM no frame, entÃ£o a
   // base do array Ã© o ÃšLTIMO slot do bloco (endereÃ§o mais baixo) para que os
   // elementos base+i*elSize fiquem todos dentro do bloco
-  if (!v->isGlobal && l.type.kind == Type::Kind::Array &&
+  if (!v->isGlobal && (l.type.kind == Type::Kind::Array || l.type.isVector()) &&
       !isPointerPolicy(v->storage)) {
-    int slots = (typeSize(l.type) + 7) / 8;
+    int totalBytes = (l.type.isSoa && l.type.elem && l.type.elem->kind == Type::Kind::Class)
+                         ? sem_.soaTotalBytes(l.type.elem->name, l.type.arraySize)
+                         : typeSize(l.type);
+    int slots = (totalBytes + 7) / 8;
     nextSlot_ += slots - 1;
     l.slot += slots - 1;
   }
@@ -804,7 +857,7 @@ void Codegen::genVarDecl(VarDecl* v) {
   scopes_.back()[v->name] = l;
   if (debug_ && !v->isGlobal)
     dbgAddLocal(v->name, l.type, l.slot, false, false,
-                l.type.kind == Type::Kind::Array &&
+                (l.type.kind == Type::Kind::Array || l.type.isVector()) &&
                     !isPointerPolicy(v->storage));
 
   if (v->isGlobal) {
@@ -822,7 +875,10 @@ void Codegen::genVarDecl(VarDecl* v) {
       gcRefSlots_.push_back(l.slot);  // M28 28.1
     } else if (!v->init) {
       // v0.46: array stack nasce ZERADO (antes ficava com lixo da frame)
-      long long qwords = (typeSize(l.type) + 7) / 8;
+      int totalBytes = (l.type.isSoa && l.type.elem && l.type.elem->kind == Type::Kind::Class)
+                           ? sem_.soaTotalBytes(l.type.elem->name, l.type.arraySize)
+                           : typeSize(l.type);
+      long long qwords = (totalBytes + 7) / 8;
       emitText("leaq " + slotRefMem(l.slot) + ", %rdi");
       emitText("xorl %eax, %eax");
       emitText("movq $" + std::to_string(qwords) + ", %rcx");
@@ -982,6 +1038,52 @@ emitText("movq %rax, " + slotRef(l.slot));
   }
 
   // normal (stack)
+  if (l.type.isVector()) {
+    if (v->init) {
+      if (v->init->kind == ExprKind::ArrayLit) {
+        auto* al = static_cast<ArrayLitExpr*>(v->init.get());
+        int count = (int)al->elements.size();
+        int elemBytes = l.type.bits / 8;
+        for (int i = 0; i < count; i++) {
+          genExpr(al->elements[i].get());
+          int byteOffset = i * elemBytes;
+          std::string memRef = (byteOffset == 0) ? slotRefMem(l.slot) : ("-" + std::to_string(8 * (l.slot + 1) - byteOffset) + "(%rbp)");
+          if (l.type.kind == Type::Kind::Float) {
+            if (l.type.bits == 32) {
+              if (isFloatType(al->elements[i]->exprType)) emitText("cvtsd2ss %xmm0, %xmm0");
+              else emitText("cvtsi2ss %eax, %xmm0");
+              emitText("movss %xmm0, " + memRef);
+            } else {
+              if (!isFloatType(al->elements[i]->exprType)) emitText("cvtsi2sd %rax, %xmm0");
+              emitText("movsd %xmm0, " + memRef);
+            }
+          } else {
+            if (elemBytes == 1) emitText("movb %al, " + memRef);
+            else if (elemBytes == 2) emitText("movw %ax, " + memRef);
+            else if (elemBytes == 4) emitText("movl %eax, " + memRef);
+            else emitText("movq %rax, " + memRef);
+          }
+        }
+      } else {
+        genExpr(v->init.get());
+        if (l.type.totalBits() <= 128) {
+          emitText("movups %xmm0, " + slotRefMem(l.slot));
+        } else {
+          emitText("vmovups %ymm0, " + slotRefMem(l.slot));
+        }
+      }
+    } else {
+      if (l.type.totalBits() <= 128) {
+        emitText("xorps %xmm0, %xmm0");
+        emitText("movups %xmm0, " + slotRefMem(l.slot));
+      } else {
+        emitText("vxorps %ymm0, %ymm0, %ymm0");
+        emitText("vmovups %ymm0, " + slotRefMem(l.slot));
+      }
+    }
+    return;
+  }
+
   if (v->init) {
     genExpr(v->init.get());
     if (isFloatType(l.type)) {
