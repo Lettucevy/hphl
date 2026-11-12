@@ -665,6 +665,13 @@ struct Pattern {
   long long rangeLo = 0;
   long long rangeHi = 0;
   std::string path;           // Variant/Struct: caminho nomeado (Enum.V, Mod.T)
+  // Posição da variante em `EnumDecl::entries` (Variant sobre enum).
+  //
+  // NÃO é a tag. `entries` é indexado por POSIÇÃO e `constValue` guarda a
+  // TAG; com valores explícitos (`enum E { A = 5, B(int x) }`) os dois
+  // divergem, e usar a tag como índice sai do vetor. O codegen precisa da
+  // posição para achar o tipo do payload — ver hir.cpp e match_pattern.cpp.
+  int entryIndex = -1;
   std::string bindName;       // Bind: nome
   Type bindType;              // Bind: tipo resolvido
   std::vector<std::string> subNames;   // Struct: campos (paralelo a subs)

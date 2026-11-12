@@ -176,7 +176,10 @@ void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExp
           subType = i == 0 ? *t.elem : *t.elem2;
         } else {
           auto* en = sem_.enums().at(t.name);
-          subType = en->entries[p->constValue].params[i].type;
+          // `entries` é indexado por POSIÇÃO; `p->entryIndex` é a posição.
+          // Usar `p->constValue` (a TAG) aqui saía do vetor quando o enum
+          // tinha valor explícito.
+          subType = en->entries[p->entryIndex].params[i].type;
         }
         emitText("movq " + slotRef(cellSlot) + ", %r10");
         genPatternAt(p->subs[i].get(), subType,

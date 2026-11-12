@@ -98,6 +98,7 @@ std::unique_ptr<Pattern> clonePattern(const Pattern& p) {
   np->rangeLo = p.rangeLo;
   np->rangeHi = p.rangeHi;
   np->path = p.path;
+  np->entryIndex = p.entryIndex;
   np->bindName = p.bindName;
   np->bindType = p.bindType;
   np->subNames = p.subNames;
@@ -6111,6 +6112,7 @@ void Semantic::checkNestedPattern(Pattern* p, const Type& want, int line) {
                          std::to_string(entry.params.size()) + " padrão(ões), veio " +
                          std::to_string(p->subs.size()));
         p->constValue = entry.value; // tag
+        p->entryIndex = idx;         // POSIÇÃO em entries (≠ tag quando há valor explícito)
         for (size_t i = 0; i < p->subs.size(); i++)
           checkNestedPattern(p->subs[i].get(), entry.params[i].type, line);
         return;

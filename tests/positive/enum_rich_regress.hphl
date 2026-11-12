@@ -1,0 +1,85 @@
+// enum_rich_regress.hphl — regressão dos bugs de enum rico no backend IR/LLVM.
+//
+// Dois bugsVivem no caminho HIR (compartilhado por llvm, ir, aarch64 e wasm):
+//
+// P0-1  O padrão de match guardava a TAG da variante em `constValue`, e o
+//       codegen usava esse valor como ÍNDICE do vetor `entries` (que é
+//       indexado por POSIÇÃO). Com valores explícitos, tag != índice, e o
+//       acesso sai do vetor.
+//       (compiler/src/hir/hir.cpp:1084, compiler/src/codegen/match_pattern.cpp:179)
+//
+// P0-2  O IR alocava a célula do enum rico com `malloc(i64 16)` fixo, mas
+//       gravava cada payload em 8*(i+1). Com 2+ payloads, a escrita passa do
+//       fim da alocação.
+//       (compiler/src/irgen/irgen.cpp:4808)
+//
+// O x64 tem caminho próprio e está correto — por isso este teste só tem
+// valor se ele RODAR (não só compilar) nos backends IR. Ver tools/test.ps1.
+//
+// NOTA: o x64 e o IR divergem também no valor da tag gravada pelo construtor
+// (IR grava o índice, x64 grava a tag). Com valores explícitos isso muda o
+// resultado do match — o que é exatamente o que este teste fixaria.
+
+enum Pacote {
+    // tag 5 na posição 0 — tag e posição não coincidem
+    Perdido = 5,
+    // tag 6 na posição 1 — e este tem 3 payloads
+    Recebido(int seq, string host, int bytes),
+}
+
+string rotulo(Pacote p) {
+    return match (p) {
+        Pacote.Perdido => "perdido",
+        Pacote.Recebido(seq, host, bytes) => "recebido",
+    };
+}
+
+int numSeq(Pacote p) {
+    return match (p) {
+        Pacote.Perdido => -1,
+        Pacote.Recebido(seq, host, bytes) => seq,
+    };
+}
+
+int soma(Pacote p) {
+    return match (p) {
+        Pacote.Perdido => 0,
+        Pacote.Recebido(seq, host, bytes) => seq + bytes,
+    };
+}
+
+void Main() {
+    // variante sem payload, com tag explícita
+    Pacote p1 = Pacote.Perdido;
+    print(rotulo(p1));
+    print("\n");
+    print(numSeq(p1));
+    print("\n");
+    print(soma(p1));
+    print("\n");
+
+    // variante com 3 payloads — o construtor precisa de 8 + 8*3 = 32 bytes
+    Pacote p2 = Pacote.Recebido(7, "srv-a", 100);
+    print(rotulo(p2));
+    print("\n");
+    print(numSeq(p2));
+    print("\n");
+    print(soma(p2));
+    print("\n");
+
+    // o payload tem de sobreviver à construção (se a célula for curta, o
+    // valor lido volta corrompido)
+    if (numSeq(p2) == 7) {
+        print("seq ok\n");
+    } else {
+        print("seq CORROMPIDO\n");
+    }
+
+    if (soma(p2) == 107) {
+        print("soma ok\n");
+    } else {
+        print("soma CORROMPIDA\n");
+    }
+
+    print("done\n");
+}

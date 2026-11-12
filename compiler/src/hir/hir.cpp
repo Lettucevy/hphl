@@ -1081,7 +1081,10 @@ private:
             // payload do variante (Ok=0 → ok, Err=1 → err)
             subType = p->constValue == 0 ? *t.elem : *t.elem2;
           } else {
-            subType = sem_.enums().at(t.name)->entries[p->constValue].params[k].type;
+            // `entries` é indexado por POSIÇÃO; `p->entryIndex` é a posição.
+            // Usar `p->constValue` (a TAG) aqui saía do vetor quando o enum
+            // tinha valor explícito — e o resultado era lido como lixo.
+            subType = sem_.enums().at(t.name)->entries[p->entryIndex].params[k].type;
           }
           auto la = std::make_unique<HirLoadAt>();
           la->subject = cloneSubject(*subject);
