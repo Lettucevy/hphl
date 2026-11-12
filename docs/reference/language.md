@@ -336,17 +336,41 @@ Generic interfaces are partially supported (warning for full monomorphization in
 ### Enums
 
 ```hp-hl
-enum Cor : int {
+enum Cor {
     Vermelho = 0,
     Verde = 1,
     Azul = 2
 }
+```
 
-enum Result<T, E> {
-    Ok(T value),
-    Err(E error)
+Values may be explicit integer literals; without one they auto-increment from
+the previous value. A variant may carry a payload, which makes the enum a sum
+type:
+
+```hp-hl
+enum Rede {
+    Desconectado,
+    Conectando(string endereco),
+    Conectado(int ping, string host)
 }
 ```
+
+> **Not implemented yet.** The following are parsed but have no effect, and
+> are documented here so the reference does not promise more than the
+> compiler delivers:
+>
+> - **Base type** — `enum Cor : int { ... }` parses, but the base type is
+>   discarded: every enum currently uses the same fixed representation.
+> - **Nested enums** — `Game.Difficulty.Easy` is not resolved as a type.
+> - **Generic enums** — `enum Result<T, E> { ... }` is rejected at parse time.
+>   Use the built-in `Option<T>` / `Result<T, E>` instead.
+>
+> `derive` is a **prefix** on the declaration (`derive Serializable public
+> enum GameEvent { ... }`); the postfix form was removed.
+
+`derive` accepts `Equatable`, `Comparable` and `Serializable`. Note that
+`Comparable` currently only allows ordering against an **integer**, not
+against another enum value.
 
 ### Actors
 
@@ -387,10 +411,14 @@ return;    // exit function
 match (x) {
     0 => "zero",
     1 => "one",
-    n if n > 0 => "positive",
+    n when n > 0 => "positive",
     _ => "other"
 }
 ```
+
+The guard keyword is `when` (not `if`). A guard must be a `bool`; if it
+evaluates to false the next arm is tried. If every arm fails, the program
+panics at runtime.
 
 ```hp-hl
 match (opt) {
@@ -398,6 +426,38 @@ match (opt) {
     None => print("empty")
 }
 ```
+
+### Pattern matching
+
+Subject binding binds the matched value to a name. The syntax is
+`name @ pattern` — the name comes **before** the pattern:
+
+```hp-hl
+match (estado) {
+    c @ Conectando(endereco) => print(c),
+    _ => print("desconectado")
+}
+```
+
+Patterns also work on collections and structs:
+
+```hp-hl
+match (lista) {          // list<T>: prefix + optional rest
+    [] => 0,
+    [a, b, ..resto] => a + b,
+    _ => -1,
+}
+
+match (ponto) {          // struct: field names are required
+    Posicao(x: 0, y: 0, z: _) => "origem",
+    Posicao(x: px, y: _, z: _) => "x = " + toString(px),
+    _ => "outro",
+}
+```
+
+Array patterns require an exact element count and do not allow `..resto`.
+A pattern on a `class` is rejected — struct patterns require a `struct`
+subject.
 
 Patterns also work on `string` (content comparison) and `char`
 (including ranges). A string/char subject requires a trailing `_`:

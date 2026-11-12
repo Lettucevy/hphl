@@ -43,6 +43,93 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 - **`read_bytes(path, dst, cap) -> int`**: raw binary read into the caller's buffer (`mem_alloc`), returning bytes read and -1 on error. `read_file` truncates at the first NUL (HP-HL strings are NUL-terminated), so no HPHL code could ever see a byte past it — which blocked every binary format (glTF buffers, SPIR-V parsing, PNG decode) at the language level. Sizing goes through the existing `stat` + `json_get("size")` path, and -1 (not 0) on missing/unreadable keeps "not found" distinct from "empty". Test: `tests/positive/read_bytes.hphl` with a committed 32-byte fixture (`byte[i] = (i*17)%256`, NUL-first so `read_file` returns `""`), since no HPHL code can author NUL bytes.
 - **`file_hash(path) -> int`**: FNV-1a 64 over the raw file bytes, without materializing the content. Exists because HP-HL `string` is NUL-terminated: `read_file` returns only the chunk before the first zero byte, useless for png/spv/mesh (which start with fixed headers — nearly every PNG in the project would collide on the same hash). Same FNV-1a 64 the hand-written HP-HL code implements over strings, and both sides must agree bit for bit.
+
+### Fixed
+
+- **Valor de struct devolvido por método `alwaysinline` virava lixo de pilha**
+  (backend IR/LLVM). O IR marca a **definição** do método como `alwaysinline`
+  mas **não** marca o call site — então o LLVM não inlineia, o frame do callee
+  morre, e o ponteiro devolvido passa a apontar para dado residual da pilha.
+  A causa era uma condição em `irgen.cpp` que pulava a cópia do struct no
+  `return` quando a função era `alwaysinline` (o x64 copia sempre).
+
+  Sintoma no engine: `EntityManager.Spawn()` devolvia
+  `index = 1215764769` (`0x484F4C41` — "ALOH", lixo de pilha) em vez de `0`.
+  Como esse índice vira **limite de array** em
+  `TransformStore.Ensure`/`NetIdStore.Ensure`
+  (`while (sparse.Length <= index)`), um único `Spawn` corrompido fazia a
+  lista crescer até 1,2 bilhão de entradas — **loop efetivo infinito**, que
+  travava todos os checks do engine em paralelo sem timeout.
+
+  Corrigido: a cópia do struct no `return` acontece sempre, como no x64.
+
+- **Inteiros de largura fixa não eram truncados no backend IR/LLVM**.
+  `normalizeUInt` estava **declarado** em `irgen.h` e nunca definido nem
+  chamado — o mesmo padrão de declaração morta de `genHirPatternAt`. Todo
+  inteiro vive num slot `i64` no IR, então `u32 x = a << 26` guardava 58
+  bits e a comparação seguinte lia lixo. Como o índice de array/list/span
+  também é `i64` (não há `sext` — tudo já é `i64`), um `u32` com lixo virava
+  offset gigante e causava **heap out-of-bounds**.
+
+  Corrigido com `Irgen::normalizeUInt` + `genHirExpr` como wrapper de
+  `genHirExprRaw` (espelha `emitUIntNormalize` do x64). Corrigiu
+  `uint_ops` e `static_byte_literals`.
+
+- **Backend LLVM/IR não compilava NENHUM programa** (regressão de `7ee2841`).
+  `SBType` ganhou o membro `Int64` e `file_hash` passou a retornar `SBType::Int64`,
+  mas os dois `switch` de `irgen.cpp` (retorno e parâmetros) não foram
+  atualizados — o tipo de retorno ficava **vazio** e o IR gerado saía
+  `declare  @hphl_file_hash(ptr)`, que o LLVM rejeita com
+  `error: expected type`. Como a declaração é emitida para todo módulo,
+  **qualquer** programa falhava em `--backend llvm` (e em `ir`, `aarch64`,
+  `wasm`, que compartilham o `irgen`). O x64 não era afetado — tem caminho
+  próprio. **O build `--backend llvm` do ProkionEngine estava quebrado** (o
+  `hpproj.json` declara `llvm` em todos os targets).
+  Corrigido em `irgen.cpp` com `case SBType::Int64` nos dois `switch`.
+
+- **Crash do compilador em `match` sobre enum rico com valor explícito**
+  (acesso fora dos limites). O padrão de `match` guardava a **tag** da
+  variante em `constValue`, e o codegen usava esse valor como **índice** do
+  vetor `EnumDecl::entries` (indexado por **posição**). Com valores
+  explícitos (`enum E { A = 5, B(int x) }`) os dois divergem, e o acesso saía
+  do vetor — o compilador crashava com *Heap Out-of-Bounds* em
+  `Lowerer::wrapPattern`, em código **válido**. Atinge todos os backends
+  (o caminho HIR é compartilhado; só o fallback AST por template evitava).
+  O `Pattern` do AST passou a carregar `entryIndex` (a posição) separado da
+  tag (`ast.h`, `semantic.cpp`, `hir/hir.cpp`, `codegen/match_pattern.cpp`).
+
+- **Overflow de heap na célula de enum rico no backend IR/LLVM**. A célula era
+  alocada com `malloc(i64 16)` fixo, mas cada payload é gravado em
+  `8*(i+1)` — uma variante com 2+ payloads escrevia **8 bytes ou mais depois
+  do fim** da alocação. E a tag gravada era o **índice** da entrada, não a
+  tag: com valores explícitos, o `match` comparava a tag real contra o índice
+  e **nunca casava**. Agora a célula é alocada com `8 + 8*n` e a tag correta
+  (`entries[index].value`), espelhando o x64.
+
+- **A suíte não rodava os binários dos backends que não são x64**. O bloco
+  de execução em `tools/test.ps1` tinha `Backend -eq "x64"` hardcoded, então
+  `llvm`/`ir`/`aarch64`/`wasm` só eram verificados por "compilou" — nunca
+  executados. O backend LLVM é o do engine, e foi nele que sobreviveram os
+  dois bugs acima. Agora o `llvm` (que produz e linka `.exe`) também executa.
+
+- **A suíte `selfhost` era um no-op silencioso**. `Run-Selfhost` procurava
+  `tests/selfhost/`, que não existe (os testes estão em `selfhost/tst_*.hphl`),
+  imprimia "SKIP" e seguia — o CI ficava verde sem rodar nada. Apontado para
+  o diretório certo, filtrando os programas autônomos.
+
+- **O CI não rodava em branch nenhuma**. O trigger apontava para
+  `[master, m-sprint3-v092, m-sprint4-v093, m-sprint5-v094]`, branches que
+  não existem mais; o repositório está em `dev-v2`. Agora o push roda em
+  qualquer branch e o PR em `main`/`dev-v2`.
+
+- **`tools/test.ps1` agora é multiplataforma**. O binário do `build.sh` (Unix)
+  não tem extensão `.exe`, e o path era hardcoded para Windows — por isso o
+  job Unix do CI só rodava `hello.hphl` à mão. Nova suite `-Suite ci`
+  (positive + negative + selfhost + os 5 backends) é a que o CI usa.
+
+- **Novo teste de regressão**: `tests/positive/enum_rich_regress.hphl` cobre
+  enum rico com tag explícita e com 3 payloads nos backends que executam.
+
 - **Selfhost Modularization & Parity Milestones**:
   - Selfhost compiler modularized under `selfhost/src/` (`ast/ast.hphl`, `frontend/token.hphl`, `frontend/lexer.hphl`, `frontend/parser.hphl`, `semantic/semantic.hphl`, `codegen/codegen.hphl`, `main.hphl`).
   - Dynamic collections in selfhost with 100% byte-for-byte parity against `hphlc.exe`: `list<T>` (`add`, `len`, `cap`, `list[i] = v`, `foreach`) and native `map<K, V>`.

@@ -4,6 +4,62 @@ This page tracks confirmed HP-HL issues that have a workaround but no final fix
 yet. Each entry should include the affected versions, symptoms, root cause,
 workaround, and the planned correction.
 
+## Enum features that are parsed but silently ignored
+
+**Status:** open (no workaround needed — the feature simply does not apply)  
+**Affected area:** language, `compiler/src/frontend/parser.cpp`,
+`compiler/src/semantic/semantic.cpp`  
+**Affected workloads:** any program using an enum with an explicit base type,
+a nested enum, or a visibility modifier.
+
+These are documented here because the compiler **accepts** the syntax without
+complaining, so a reader of the code can reasonably believe the feature is
+active. In each case it is not.
+
+| Written | What actually happens | Where |
+|---|---|---|
+| `enum Cor : int { ... }` | The base type is parsed and then **discarded**. Every enum uses the same fixed representation. | `parser.cpp:769-772`; `EnumDecl::baseType` is written but never read |
+| `enum Game { enum Difficulty { Easy } }` | The nested enum is parsed into `ClassDecl::enums` and **never registered as a type**. `Game.Difficulty.Easy` does not resolve. | `parser.cpp:740-747`; `ast.h:93` |
+| `internal enum E { ... }` | The visibility modifier is parsed but **never applied** to the enum, so `internal` enums leak out of their module. | `parser.cpp:476-480`, `parser.cpp:590-597` |
+| `enum E { A = -1 }` | Rejected: *"esperava valor inteiro"*. The lexer does not fold the sign into the literal. (The selfhost parser does accept it.) | `parser.cpp:792` |
+| `enum E { A = 1 + 1 }` | Rejected: only an integer literal is accepted as a value. | `parser.cpp:791-792` |
+| `enum E { A, A }` | Accepted. Duplicate variant names are not checked; the first match wins. | `semantic.cpp:5978-5985` |
+
+**Workaround:** declare enums at module top level, without a base type, and
+with unique variant names.
+
+**Planned correction:** the v2 enum work (see `COMPAT.md`) reworks enum
+typing and representation; each of these rows is either implemented or turned
+into a compile error — silently accepting syntax that does nothing is the
+part that has to go.
+
+## `derive Equatable` on an enum is a no-op
+
+**Status:** open  
+**Affected area:** language, `compiler/src/semantic/semantic.cpp:3647-3657`
+
+`derive Equatable` on an enum compiles and changes nothing: the derived
+equality path only exists for classes, and enums fall through to the generic
+integer comparison. `derive Comparable` does work, but only against an
+**integer** operand — comparing two enum-typed variables is rejected with
+*"comparação exige números"*.
+
+**Workaround:** compare enums with `==`, and order them against an integer.
+
+## `print` on an enum prints the tag, not the variant name
+
+**Status:** open (changing in v2)  
+**Affected area:** language, `compiler/src/semantic/semantic.cpp:4450-4459`
+
+`print(someEnum)` prints the numeric tag. There is no `.name` accessor and
+no name-based serialization outside the DAP debugger
+(`compiler/src/dap/formatting.inc`). `print` on an enum **with a payload** is
+rejected outright: *"print de enum com dados não suportado; use match"*.
+
+**Workaround:** use `match` to turn the enum into a string.
+
+**Planned correction:** v2 makes `print(enum)` print the variant name.
+
 ## GC is not thread-safe across spawned tasks
 
 **Status:** open (workaround available)  
