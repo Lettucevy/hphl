@@ -477,6 +477,7 @@ std::string Irgen::generate() {
         if (i) sig += ", ";
         switch (sb.params[i]) {
           case SBType::Int: sig += "i64"; break;
+          case SBType::Int64: sig += "i64"; break;
           case SBType::Float: sig += "double"; break;
           case SBType::Str: sig += "ptr"; break;
           case SBType::Bool: sig += "i64"; break;
@@ -490,6 +491,7 @@ std::string Irgen::generate() {
       std::string retTy;
       switch (sb.ret) {
         case SBType::Int: retTy = "i64"; break;
+        case SBType::Int64: retTy = "i64"; break;
         case SBType::Float: retTy = "double"; break;
         case SBType::Str: retTy = "ptr"; break;
         case SBType::Bool: retTy = "i64"; break;
@@ -2365,7 +2367,23 @@ void Irgen::genHirReturn(const HirReturn* r) {
       val = ext;
     }
     std::string converted = convertForStore(val, actualTypeOf(r->value.get()), retTy);
-    if (isStructType(curFnRetType_) && !curFnAlwaysInline_) {
+    // Struct e' tipo de valor: o valor que ESCAPA (return) tem de estar num
+    // bloco independente, nao num temporario de frame.
+    //
+    // Antes isto tinha `&& !curFnAlwaysInline_`: a copia era pulada em
+    // funcoes `alwaysinline`, achando que o frame do callee nao existia
+    // (porque o LLVM inlineia). Mas a definicao e' `alwaysinline` e o
+    // CALL SITE nao e — o LLVM nao inlineia, o frame do callee morre, e o
+    // ponteiro devolvido passa a apontar para lixo de pilha.
+    //
+    // Sintoma: `EntityManager.Spawn()` devolvia `index = 1215764769`
+    // (0x484F4C41, dado residual da pilha) em vez de 0. Como esse index
+    // virava limite de array em `Ensure()` (`while (sparse.Length <= index)`),
+    // um unico Spawn corrompido travava o processo em loop efetivo infinito.
+    //
+    // O x64 copia SEMPRE (codegen/expr_hir.cpp: genStructCopy no return).
+    // Aqui tambem: a copia e' o que mantem o valor vivo apos o return.
+    if (isStructType(curFnRetType_)) {
       converted = genStructCopy(curFnRetType_, converted);
     }
     emitScopeReleases(excludeVar); // M33/v2 Fase 3: libera antes do pop e ret
@@ -3200,6 +3218,45 @@ std::string Irgen::toI8Store(const std::string& val, const HirExpr* src,
 
 std::string Irgen::genHirExpr(const HirExpr* e) {
   if (!e) return "0";
+  // UInt < 64 precisa voltar a [0, 2^W) em TODO ponto de valor.
+  //
+  // O IR representa todo inteiro num slot i64, então `u32 x = a << 26`
+  // guardava 58 bits e a comparação seguinte lia lixo nos bits altos. Como
+  // o índice de array/list/span também é i64 (não há sext — ver genHirIndex),
+  // um u32 com lixo virava offset gigante e provocava heap out-of-bounds.
+  //
+  // O x64 faz a mesma normalização em emitUIntNormalize
+  // (codegen/emit_helpers.cpp). Aqui ela vive em normalizeUInt.
+  std::string v = genHirExprRaw(e);
+  return this->normalizeUInt(v, e->type);
+}
+
+// UInt de largura fixa volta para [0, 2^W). Espelha emitUIntNormalize do x64:
+//   W <= 8  -> and 0xFF        (movzbl)
+//   W <= 16 -> and 0xFFFF      (movzwl)
+//   W <= 32 -> and 0xFFFFFFFF  (movl)
+//   W <  64 -> shl/lshr (sem sinal)
+std::string Irgen::normalizeUInt(const std::string& v, const Type& t) {
+  if (t.kind != Type::Kind::UInt || t.isVector()) return v;
+  int W = t.bits == 0 ? 64 : t.bits;
+  if (W >= 64) return v;
+  std::string r = newTemp();
+  if (W <= 8) {
+    out_ << "  " << r << " = and i64 " << v << ", 255\n";
+  } else if (W <= 16) {
+    out_ << "  " << r << " = and i64 " << v << ", 65535\n";
+  } else if (W <= 32) {
+    out_ << "  " << r << " = and i64 " << v << ", 4294967295\n";
+  } else {
+    int s = 64 - W;
+    std::string t1 = newTemp();
+    out_ << "  " << t1 << " = shl i64 " << v << ", " << s << "\n";
+    out_ << "  " << r << " = lshr i64 " << t1 << ", " << s << "\n";
+  }
+  return r;
+}
+
+std::string Irgen::genHirExprRaw(const HirExpr* e) {
   switch (e->kind) {
     case HirExprKind::IntLit:    return genHirIntLit(static_cast<const HirIntLit*>(e));
     case HirExprKind::FloatLit:  return genHirFloatLit(static_cast<const HirFloatLit*>(e));
@@ -4804,11 +4861,27 @@ std::string Irgen::genHirCall(const HirCall* c) {
     }
     case HirCallKind::EnumCtor: {
       // variante de enum com dados: aloca célula (tag i64 em +0, payload em +8..+8*n)
+      //
+      // O tamanho tem de ser 8 + 8*n: com `malloc(i64 16)` fixo, uma variante
+      // com 2+ payloads escrevia em +8*(i+1) e passava do fim da alocação
+      // (overflow de heap). O x64 calcula o tamanho certo — ver
+      // codegen/expr_hir.cpp genHirEnumCtor.
+      //
+      // E a tag gravada é `entries[index].value`, NÃO o índice: com valores
+      // explícitos os dois divergem, e o `match` compara a tag.
       std::string h = newTemp();
-      out_ << "  " << h << " = call noalias ptr @malloc(i64 16)\n";
+      out_ << "  " << h << " = call noalias ptr @calloc(i64 1, i64 "
+           << (8 + 8 * (long long)c->args.size()) << ")\n";
       std::string p0 = newTemp();
       out_ << "  " << p0 << " = bitcast ptr " << h << " to i64*\n";
-      out_ << "  store i64 " << c->index << ", i64* " << p0 << ", align 8\n";
+      long long ctorTag = 0;
+      {
+        auto it = sem_.enums().find(c->enumCanon);
+        if (it != sem_.enums().end() && c->index >= 0 &&
+            c->index < (int)it->second->entries.size())
+          ctorTag = it->second->entries[c->index].value;
+      }
+      out_ << "  store i64 " << ctorTag << ", i64* " << p0 << ", align 8\n";
       for (size_t i = 0; i < c->args.size(); i++) {
         std::string val = genHirExpr(c->args[i].get());
         std::string argTy = llvmType(c->args[i]->type);
