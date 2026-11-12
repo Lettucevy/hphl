@@ -46,6 +46,47 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Fixed
 
+- **Backend LLVM/IR: o IR e o x64 divergiam em casos que o x64 tratava e o
+  IR não.** Fechados 6 bugs cujo sintoma era outro (o `u32` sem truncamento,
+  o `addr_of` de struct local, o literal de lista, o array `fixed`, o store
+  em elemento de Span, e `list<T>(n)` / `map.Length` sem caso no switch).
+  A razão pela qual nenhum aparecia: **o gate rodava só o x64, e só
+  verificava "compilou"** — nunca executava o binário do IR.
+
+  Os que vale nomear:
+
+  - **Struct `[layout(C)]` com 8 bytes por campo.** O IR carregava e
+    guardava todo campo com `llvmType` (i64 = 8 bytes), mas num struct
+    `[layout(C)]` um `u32` ocupa 4. No load, o `sType` vinha junto com o
+    padding vizinho; no store, 8 bytes num campo de 4 **piscaram** no
+    `u32` vizinho — em `VkSwapchainCreateInfoKHR`, `flags` (+16) e
+    `imageUsage` (+20) estão a 4 bytes de distância. Agora a largura vem de
+    `typeSizeC` (a mesma fonte do layout), espelhando o x64.
+  - **`addr_of` de struct local devolvia o endereço do SLOT, não do BLOCO.**
+    O slot do IR guarda o ponteiro do bloco (no x64 o storage é inline no
+    slot). `mem_zero(addr_of(info), sizeof(info))` zerava o próprio slot,
+    apagando o ponteiro, e a linha seguinte (`info.campo = ...`) achava
+    null. O conserto precisou ser específico do consumidor: `addr_of` quer
+    o bloco, mas um argumento `ref` de struct quer o slot (o callee carrega
+    o slot) — daí o parâmetro `structBlock` em `genLValueAddress`.
+  - **`list<T> x = {e1, e2, ...}` não virava lista.** O init é um
+    `ArrayLit` (que no IR monta um array) e o bloco genérico do fim do
+    `genHirVarDecl` reavaliava o init e guardava o resultado por cima da
+    lista. `x.Length` lia o primeiro elemento em vez do count. O x64 tem o
+    `return` equivalente.
+  - **Escrita em elemento de Span escrevia na célula do span.** O endereço
+    do elemento é o ponteiro de DADOS (primeiro campo da célula), não o
+    handle; o caminho de store do IR usava o handle, então
+    `s1[1] = 999` num `Span<int> s1 = arr[2..6]` não alterava `arr[3]`.
+  - **Array `fixed` com stride/load/store do IR (8 bytes) em vez do C (4).**
+    `fixed u32 X[8]` dentro de um struct `[layout(C)]` escrevia fora do
+    bloco de 36 bytes (heap out-of-bounds). O x64 tinha o caso `isFixed`;
+    o IR não.
+  - **`HirCallKind::ListNew` e `MapLen` não existiam no IR.** `list<T>(n)`
+    caía no caminho de "chamada normal", que precisa de `c->resolved` — e o
+    construtor de list não tem função resolvida. A expressão avaliava para
+    null.
+
 - **Valor de struct devolvido por método `alwaysinline` virava lixo de pilha**
   (backend IR/LLVM). O IR marca a **definição** do método como `alwaysinline`
   mas **não** marca o call site — então o LLVM não inlineia, o frame do callee
