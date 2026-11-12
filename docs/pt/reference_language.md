@@ -60,6 +60,80 @@ O HP-HL suporta estruturas familiares de controle:
 - `switch`, `case`, `default`
 - `break`, `continue`, `return`
 
+### `match` — Casamento de Padrões
+
+O `match` é o construtor de despacho por valor do HP-HL. Ele funciona
+como expressão (o valor do braço) ou como instrução (bloco no braço):
+
+```hphl
+string Estado(int s) {
+    return match (s) {
+        0 => "zero",
+        1 => "one",
+        n when n > 0 => "positivo",
+        _ => "outro"
+    };
+}
+
+match (estado) {
+    Conectado(ping) => { print(ping); }
+    _ => { print("desconectado"); }
+}
+```
+
+**Padrões disponíveis:**
+
+| Padrão | Exemplo | Nota |
+|---|---|---|
+| Seletor | `_` | Casa com qualquer valor |
+| Constante | `5`, `'A'`, `"texto"` | `string` compara por **conteúdo** |
+| Variante | `Conexao(ping, host)` | Enum com payload, `Option`, `Result` |
+| Faixa | `1..25` | Só literais; **inclusiva** nas duas pontas |
+| Ligação | `x` | Liga o valor |
+| Ligação do sujeito | `nome @ padrao` | O nome vem **antes** do padrão |
+| Lista | `[a, b, ..resto]` | `..resto` exige nome |
+| Struct | `Posicao(x: 0, y: _)` | Nome de campo **obrigatório** |
+
+**Guardas:** a palavra é `when` (não `if`), e a guarda tem de ser `bool`.
+Se ela for falsa, o próximo braço é testado.
+
+**Exaustividade:** o compilador **verifica** que o `match` cobre todos os
+casos. Para um `enum`, todas as variantes precisam estar cobertas (ou há um
+`_`). Para `int`, `char` e `string`, um `_` final é **obrigatório**. Para
+`list`, é preciso `_`, `[..resto]`, ou `[]` mais um braço `..resto`.
+
+Se nenhum braço casar em runtime, o programa entra em panic.
+
+> Uma guarda que pode falhar **não satisfaz** a exaustividade: um braço
+> `A when cond => ...` conta como cobertura de `A`, mas `A` pode não casar
+> — nesse caso o programa entra em panic em runtime. Prefira `when` só
+> quando houver um `_` de reserva.
+
+### Enums
+
+```hphl
+enum Cor {
+    Vermelho = 0,
+    Verde = 1,
+    Azul = 2
+}
+
+enum Rede {
+    Desconectado,
+    Conectando(string endereco),
+    Conectado(int ping, string host)
+}
+```
+
+Sem valor explícito, os valores incrementam a partir de 0. `derive` é
+**prefixo** à declaração (`derive Serializable public enum E { ... }`) e
+aceita `Equatable`, `Comparable` e `Serializable`.
+
+> **Não implementado ainda** (aceito pelo compilador, mas sem efeito):
+> o tipo base (`enum E : u8`), enums aninhados, e `internal enum`
+> (o modificador de visibilidade não é aplicado). Enums genéricos
+> (`enum Result<T, E>`) são **rejeitados** — use `Option<T>` / `Result<T, E>`.
+
 ---
 
 ## Interoperabilidade Nativa FFI
