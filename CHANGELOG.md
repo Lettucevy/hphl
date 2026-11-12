@@ -46,6 +46,15 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Fixed
 
+- **`enum`: nome de variante duplicado agora é erro; valor negativo agora é
+  aceito.** `enum E { A, B, A }` era aceito em silêncio e `findEnumEntry`
+  devolvia a primeira ocorrência — `E.A` e o braço de `match` podiam resolver
+  entradas diferentes sem nenhum diagnóstico. Valores duplicados (aliases)
+  continuam válidos; só o nome precisa ser único. E `Erro = -1` era recusado
+  no parser porque o sinal é um token separado, embora a tag sempre tenha
+  sido um `i64` com sinal. Testes: `tests/positive/enum_neg_values.hphl` e
+  `tests/negative/erro_enum_dup_variant.hphl`.
+
 - **Backend LLVM/IR: o IR e o x64 divergiam em casos que o x64 tratava e o
   IR não.** Fechados 6 bugs cujo sintoma era outro (o `u32` sem truncamento,
   o `addr_of` de struct local, o literal de lista, o array `fixed`, o store

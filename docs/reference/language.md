@@ -343,9 +343,11 @@ enum Cor {
 }
 ```
 
-Values may be explicit integer literals; without one they auto-increment from
-the previous value. A variant may carry a payload, which makes the enum a sum
-type:
+Values may be explicit integer literals — including negative ones (`Erro = -1`)
+— or auto-increment from the previous value when omitted. Variant **names**
+must be unique within the enum; two variants may share the same value (an
+alias), but a repeated name is a compile error. A variant may carry a payload,
+which makes the enum a sum type:
 
 ```hp-hl
 enum Rede {

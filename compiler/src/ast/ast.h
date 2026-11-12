@@ -795,6 +795,7 @@ struct EnumParam {
 
 struct EnumEntry {
   std::string name;
+  int line = 0;                      // linha da variante (diagnóstico)
   long long value = 0;
   bool hasPayload = false;           // variante com dados (tipos de soma)
   std::vector<EnumParam> params;     // parâmetros do payload

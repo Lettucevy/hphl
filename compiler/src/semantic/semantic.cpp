@@ -944,6 +944,15 @@ void Semantic::registerDeclarations() {
     } else if (auto en = dynamic_cast<EnumDecl*>(d.get())) {
       std::string canon = canonicalType(en->name, en->line);
       if (enums_.count(canon)) error(en->line, "enum '" + en->name + "' duplicado");
+      // Nomes de variante duplicados eram aceitos silenciosamente e o
+      // primeiro venceria em findEnumEntry — `E.A` construía uma variante e
+      // o `match` casava outra. Valores duplicados (aliases) continuam
+      // permitidos; só o NOME tem de ser único.
+      std::set<std::string> variantNames;
+      for (auto& e : en->entries)
+        if (!variantNames.insert(e.name).second)
+          error(e.line, "variante '" + e.name + "' duplicada no enum '" +
+                            en->name + "'");
       enums_[canon] = en;
       simpleEnums_[en->name].push_back(canon);
       if (!topScope().symbols.count(en->name)) {

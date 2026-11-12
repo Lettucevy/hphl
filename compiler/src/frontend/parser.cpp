@@ -774,6 +774,7 @@ std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
   long long next = 0;
   while (!check(TokenType::RBrace) && !check(TokenType::EndOfFile)) {
     EnumEntry entry;
+    entry.line = current().line;
     entry.name = expectIdentifier("variante do enum").text;
     // payload de dados: `Connected(int ping)`, `Connecting(string addr)`
     if (match(TokenType::LParen)) {
@@ -789,7 +790,13 @@ std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
       expect(TokenType::RParen, "')' para fechar payload");
     }
     if (match(TokenType::Assign)) {
-      entry.value = expect(TokenType::IntLiteral, "valor inteiro").intValue;
+      // `A = -1` — o sinal é um token separado, como em qualquer expressão.
+      // Sem isto o parser exigia IntLiteral logo após '=' e recusava
+      // qualquer valor negativo, embora a tag seja um i64 com sinal.
+      bool negValue = match(TokenType::Minus);
+      if (!negValue) match(TokenType::Plus);
+      long long raw = expect(TokenType::IntLiteral, "valor inteiro").intValue;
+      entry.value = negValue ? -raw : raw;
       next = entry.value + 1;
     } else {
       entry.value = next++;

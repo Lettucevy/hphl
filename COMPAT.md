@@ -93,3 +93,15 @@ broken direction**, not intentional semantics:
 
 Programs that relied on the old behaviour did so by accident, and were
 already broken. See `CHANGELOG.md` for the details.
+
+### Fixed in `1.4.0-dev` — rejects silently ambiguous programs
+
+- **Duplicate variant names in an enum are now a compile error.** Before,
+  `enum E { A, B, A }` was accepted and `findEnumEntry` returned the first
+  match, so `E.A` and a `match` arm on `A` could resolve to different entries
+  with no diagnostic. No valid program can depend on this: the two entries
+  are indistinguishable by name and the source does not say which one is
+  meant. Duplicate **values** (aliases) remain legal.
+- **Negative enum values are now accepted** (`Erro = -1`). This is purely
+  additive: the parser used to reject the sign token even though the tag is a
+  signed `i64`. No migration needed.

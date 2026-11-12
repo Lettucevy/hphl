@@ -21,9 +21,11 @@ active. In each case it is not.
 | `enum Cor : int { ... }` | The base type is parsed and then **discarded**. Every enum uses the same fixed representation. | `parser.cpp:769-772`; `EnumDecl::baseType` is written but never read |
 | `enum Game { enum Difficulty { Easy } }` | The nested enum is parsed into `ClassDecl::enums` and **never registered as a type**. `Game.Difficulty.Easy` does not resolve. | `parser.cpp:740-747`; `ast.h:93` |
 | `internal enum E { ... }` | The visibility modifier is parsed but **never applied** to the enum, so `internal` enums leak out of their module. | `parser.cpp:476-480`, `parser.cpp:590-597` |
-| `enum E { A = -1 }` | Rejected: *"esperava valor inteiro"*. The lexer does not fold the sign into the literal. (The selfhost parser does accept it.) | `parser.cpp:792` |
 | `enum E { A = 1 + 1 }` | Rejected: only an integer literal is accepted as a value. | `parser.cpp:791-792` |
-| `enum E { A, A }` | Accepted. Duplicate variant names are not checked; the first match wins. | `semantic.cpp:5978-5985` |
+
+**Fixed in `1.4.0-dev`:** `enum E { A = -1 }` is now accepted (the sign is
+part of the value), and `enum E { A, A }` is now a **compile error** instead
+of silently keeping the first entry. See `CHANGELOG.md`.
 
 **Workaround:** declare enums at module top level, without a base type, and
 with unique variant names.
