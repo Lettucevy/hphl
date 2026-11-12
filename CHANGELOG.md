@@ -46,6 +46,15 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Fixed
 
+- **`return` dentro de um braço de bloco do `match` era rejeitado.** O
+  `checkMatch` checava os statements dos braços com `void` como tipo de
+  retorno, então `match (q) { Q.A => { return 1; } ... }` falhava com
+  *"função sem retorno não pode retornar valor"* em código válido — o
+  `return` pertence à função que contém o match. Agora os braços usam o
+  `returnType` da função corrente (lambdas e `spawn` já desviam antes de
+  olhar esse tipo). Teste: `tests/positive/match_return_arm.hphl` (enum e
+  inteiro), mesma saída no x64 e no llvm.
+
 - **`enum`: nome de variante duplicado agora é erro; valor negativo agora é
   aceito.** `enum E { A, B, A }` era aceito em silêncio e `findEnumEntry`
   devolvia a primeira ocorrência — `E.A` e o braço de `match` podiam resolver

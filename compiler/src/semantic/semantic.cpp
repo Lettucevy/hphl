@@ -6337,7 +6337,15 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected) {
       arm.yieldType = yieldType;
     } else {
       anyBlock = true;
-      for (auto& s : arm.body) checkStatement(s.get(), Type::makeVoid());
+      // Braços de bloco são statements, mas um `return` dentro deles
+      // pertence à FUNÇÃO que contém o match — não ao match. Passar void
+      // aqui fazia `match (q) { Q.A => { return 1; } ... }` falhar com
+      // "função sem retorno não pode retornar valor" em código válido.
+      // Lambdas/spawn já desviam antes de olhar o returnType (inLambdaDepth_,
+      // inSpawnExpr_), então o tipo da função corrente é o correto.
+      Type armReturn =
+          currentFunction_ ? currentFunction_->returnType : Type::makeVoid();
+      for (auto& s : arm.body) checkStatement(s.get(), armReturn);
     }
     popScope();
   }
