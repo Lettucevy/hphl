@@ -6511,6 +6511,15 @@ std::string Irgen::genHirCast(const HirCast* cs) {
 
 
 std::string Irgen::convertForStore(const std::string& v, const Type& srcT, const std::string& dstTy) {
+  // `null` é a constante de ponteiro. Quando o slot de destino é um inteiro
+  // (enum rico, Option e Result são handles i64), o valor nulo precisa virar
+  // 0. Sem isto sai `store i64 null` e o LLVM rejeita com
+  // "null must be a pointer type" (default de temp de match, por exemplo).
+  if (v == "null") {
+    if (isPtrStr(dstTy)) return "null";
+    if (dstTy == "double" || dstTy == "float") return "0.0";
+    return "0";
+  }
   std::string srcTy = llvmType(srcT);
   if (isConstantOperand(v)) {
     bool isPtrDst = isPtrStr(dstTy);
