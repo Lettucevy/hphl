@@ -252,6 +252,16 @@ static bool isGlobalArrayObject(const HirExpr* e) {
 static long long arrayElementStride(const HirExpr* object, const Type& elemType) {
   if (elemType.kind == Type::Kind::Array)
     return isGlobalArrayObject(object) ? globalSizeBytes(elemType) : 8;
+  // Array FIXED (inline dentro do struct, layout C): o elemento tem a
+  // LARGURA DO C (u32 = 4 bytes), nao o slot i64 do IR. Sem isto,
+  // `fixed u32 X[8]` dentro de um struct [layout(C)] usava stride 8 e
+  // escrevia 8 bytes por elemento — passando do fim do bloco de 36 bytes
+  // (heap out-of-bounds).
+  //
+  // Espelha codegen/expr_hir.cpp (x64): `ex->object->type.isFixed ?
+  // typeSizeC(elem) : typeSize(elem)`.
+  if (object && object->type.isFixed && object->type.elem)
+    return typeSizeC(*object->type.elem);
   return typeSize(elemType);
 }
 
@@ -2106,7 +2116,29 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
   std::string llvmTy = llvmType(vd->type);
   if (vd->type.kind == Type::Kind::List) {
     // list: init com valor avalia e guarda; sem init cria vazia (ver x64)
-    if (vd->init) {
+    //
+    // B10: `list<T> xs = {e1, e2, ...}` — o init e' um ArrayLit, que no IR
+    // monta um ARRAY (elementos no offset 0). Guardar esse ponteiro como se
+    // fosse a lista dava `xs.Length` = o primeiro elemento (o count da
+    // lista esta no offset 0, mas no array o offset 0 e' o elemento 0).
+    //
+    // Aqui a lista e' criada e os elementos adicionados — como o x64 faz
+    // (codegen/expr_hir.cpp:984).
+    if (vd->init && vd->init->kind == HirExprKind::ArrayLit) {
+      const HirArrayLit* al = static_cast<const HirArrayLit*>(vd->init.get());
+      std::string nt = newTemp();
+      out_ << "  " << nt << " = call noalias ptr @hphl_list_new()\n";
+      for (auto& el : al->elements) {
+        std::string val = genHirExpr(el.get());
+        if (el->type.kind == Type::Kind::Float) {
+          out_ << "  call void @hphl_list_add_f(ptr " << nt << ", double " << val << ")\n";
+        } else {
+          out_ << "  call void @hphl_list_add_i(ptr " << nt << ", i64 " << val << ")\n";
+        }
+      }
+      out_ << "  store ptr " << nt << ", ptr " << allocaName << ", align 8\n";
+      dbgMirrorStore(vd->name, nt, vd->type);
+    } else if (vd->init) {
       std::string val = toI8Store(genHirExpr(vd->init.get()), vd->init.get(), vd->type);
       std::string converted = convertForStore(val, actualTypeOf(vd->init.get()), llvmTy);
       out_ << "  store " << llvmTy << " " << converted << ", ptr " << allocaName << ", align 8\n";
@@ -2134,6 +2166,14 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
         escapeLocal(vd->name);
       }
     }
+    // RETURN: a lista ja foi montada e guardada acima. Sem isto, o bloco
+    // generico do fim reavaliava `vd->init` e guardava o resultado POR
+    // CIMA da lista — e como o init de `list<T> x = {e1, e2}` e' um
+    // ArrayLit (que no IR monta um ARRAY, nao uma lista), o slot ficava
+    // com um array: `x.Length` lia o primeiro elemento em vez do count.
+    //
+    // O x64 tem o mesmo `return` (codegen/expr_hir.cpp:1050).
+    return;
   }
   if (vd->type.kind == Type::Kind::Map) {
     int tag = 0;
@@ -4194,6 +4234,26 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
   if (i->type.kind == Type::Kind::Array && isGlobalArr) return ptrTmp;
   std::string valTmp = newTemp();
   std::string elemType = llvmType(i->type);
+  // Elemento de array FIXED: o storage tem a largura do C (u32 = 4 bytes),
+  // entao o load tem de ser de 4 bytes (e depois alargado). Carregar i64
+  // leria o elemento vizinho junto.
+  if (i->object->type.isFixed && i->object->type.elem) {
+    std::string cTy = llvmCFieldType(i->type);
+    int align = typeAlignC(i->type);
+    if (align < 1) align = 1;
+    out_ << "  " << valTmp << " = load " << cTy << ", ptr " << ptrTmp
+         << ", align " << align << "\n";
+    if (cTy == elemType) return valTmp;
+    std::string ext = newTemp();
+    if (i->type.kind == Type::Kind::UInt || i->type.kind == Type::Kind::Char) {
+      out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    } else if (i->type.kind == Type::Kind::Bool) {
+      out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
+    } else {
+      out_ << "  " << ext << " = sext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    }
+    return ext;
+  }
   out_ << "  " << valTmp << " = load " << elemType << ", ptr " << ptrTmp << ", align 8\n";
   return valTmp;
 }
@@ -4474,6 +4534,24 @@ std::string Irgen::genHirCall(const HirCall* c) {
       // FFI (glfwSetScrollCallback, etc.) chama; sem box {code,env} e sem
       // env como 1o arg, o ABI e' o da C.
       return fnLabel(c->addrOfTarget);
+    }
+    case HirCallKind::ListNew: {
+      // B11: list<T>(n) — aloca list com capacidade inicial.
+      // Sem este caso a chamada caia no caminho de "chamada normal", que
+      // precisa de `c->resolved` — e o construtor de list nao tem funcao
+      // resolvida. Resultado: a expressao avaliava para null e o primeiro
+      // `xs.Length` dava NullReferenceError.
+      std::string cap = genHirExpr(c->args[0].get());
+      std::string cap64 = extendToI64(cap, c->args[0]->type);
+      std::string h = newTemp();
+      out_ << "  " << h << " = call noalias ptr @hphl_list_with_cap(i64 " << cap64 << ")\n";
+      return h;
+    }
+    case HirCallKind::MapLen: {
+      std::string m = genHirExpr(c->args[0].get());
+      std::string h = newTemp();
+      out_ << "  " << h << " = call i64 @hphl_map_len(" << llvmCallOperand(m, llvmType(c->args[0]->type)) << ")\n";
+      return h;
     }
     case HirCallKind::ListAdd: {
       if (c->args[1]->kind == HirExprKind::Var) {
@@ -6151,27 +6229,55 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         out_ << "  " << index64 << " = sext " << llvmType(idx->index->type) << " " << index << " to i64\n";
       }
       std::string base = obj;
+      long long stride = arrayElementStride(idx->object.get(), idx->type);
       if (idx->object->type.kind == Type::Kind::List) {
         std::string varName = (idx->object->kind == HirExprKind::Var)
                                   ? static_cast<const HirVar*>(idx->object.get())->name
                                   : "";
         base = emitListIndexBase(obj, index64, varName);
+      } else if (idx->object->type.kind == Type::Kind::Span) {
+        // Span: o elemento vive no ponteiro de DADOS do span (primeiro
+        // campo da celula), nao no handle. Usar o handle escrevia DENTRO da
+        // celula do span — e nunca chegava ao array de origem, que e o
+        // que um span de custo zero promete.
+        //
+        // Sintoma: `s1[1] = 999` num `Span<int> s1 = arr[2..6]` nao
+        // alterava `arr[3]`, e `span_slice` dava heap out-of-bounds.
+        //
+        // Espelha codegen/expr_hir.cpp (x64): `addq (%r10), %rax`, onde
+        // (%r10) e o primeiro campo da celula do span.
+        base = newTemp();
+        out_ << "  " << base << " = load ptr, ptr " << obj << ", align 8\n";
+        stride = spanElementStride(*idx->object->type.elem);
+        if (stride <= 0) stride = 8;
       }
       // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
       // contígua (packed [N x i8])
-      long long stride = arrayElementStride(idx->object.get(), idx->type);
       std::string scaledIdx = newTemp();
       out_ << "  " << scaledIdx << " = mul i64 " << index64 << ", " << stride << "\n";
       std::string ptrTmp = newTemp();
       out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(base, "ptr")
            << ", i64 " << scaledIdx << "\n";
-      std::string storeVal = convertForStore(value, actualTypeOf(a->value.get()), targetType);
-      if (isPtrStr(targetType)) {
+      // Elemento de array FIXED: o storage tem a largura do C (u32 = 4
+      // bytes). Guardar i64 escreveria 8 bytes e PISCARIA no elemento
+      // vizinho — e, no fim do array, passaria do fim do bloco.
+      bool fixedElem = idx->object->type.isFixed && idx->object->type.elem;
+      std::string storeTy = targetType;
+      int storeAlign = 8;
+      if (fixedElem) {
+        storeTy = llvmCFieldType(idx->type);
+        storeAlign = typeAlignC(idx->type);
+        if (storeAlign < 1) storeAlign = 1;
+      }
+      std::string storeVal = convertForStore(value, actualTypeOf(a->value.get()), storeTy);
+      if (isPtrStr(storeTy)) {
         std::string pc = newTemp();
-        out_ << "  " << pc << " = bitcast ptr " << ptrTmp << " to " << targetType << "\n";
-        out_ << "  store " << targetType << " " << storeVal << ", " << ptrTo(targetType) << " " << pc << ", align 8\n";
+        out_ << "  " << pc << " = bitcast ptr " << ptrTmp << " to " << storeTy << "\n";
+        out_ << "  store " << storeTy << " " << storeVal << ", " << ptrTo(storeTy) << " " << pc
+             << ", align " << storeAlign << "\n";
       } else {
-        out_ << "  store " << targetType << " " << storeVal << ", ptr " << ptrTmp << ", align 8\n";
+        out_ << "  store " << storeTy << " " << storeVal << ", ptr " << ptrTmp
+             << ", align " << storeAlign << "\n";
       }
       if (isGcPointerField(idx->type)) {
         emitWriteBarrier(obj, ptrTmp);
