@@ -5372,6 +5372,14 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
         }
         // `Enum.FromInt(n)` �?? enum simples �?? Option<Enum> (Some/None)
         if (mem->member == "FromInt" && c->args.size() == 1) {
+          // Enum rico: o indice nao basta para construir a variante (falta
+          // o payload). Antes isto compilava e gerava uma celula de Option
+          // com o inteiro no lugar do payload — o `Some(q)` seguinte lia um
+          // ponteiro invalido.
+          if (isRichEnum(objType.name))
+            error(c->line, "'" + objType.name + ".FromInt' não é suportado: " +
+                               "o enum tem variantes com dados e um índice não " +
+                               "basta para construí-las");
           Type at = checkExpr(c->args[0].get());
           if (!at.isInteger())
             error(c->args[0]->line,
@@ -6056,6 +6064,30 @@ void Semantic::checkNestedPattern(Pattern* p, const Type& want, int line) {
         error(line, "faixa no padrao exige inteiro ou char");
       return;
     case Pattern::K::Bind: {
+      // Variante de enum SEM qualificador: `SEG` num match sobre `Dia`.
+      //
+      // Sem isto o identificador solto virava BINDING (catch-all) e o
+      // primeiro braço engolia todos os valores — silenciosamente. O caso
+      // que denunciava: `match (q) { A => 1, B => 2, _ => 3 }` com
+      // `B(int x)` imprimia 1 para `Q.B(5)`, porque `A` casava tudo.
+      //
+      // Só resolve quando o nome É uma variante do enum do sujeito; um
+      // identificador que não é variante continua sendo binding (ex.:
+      // `match (d) { x => ... }` liga o valor).
+      if (want.kind == Type::Kind::Enum) {
+        auto* en = enums_[want.name];
+        int idx = findEnumEntry(en, p->bindName);
+        if (idx >= 0) {
+          auto& entry = en->entries[idx];
+          if (entry.hasPayload)
+            error(line, "variante '" + entry.name + "' tem dados; use '" +
+                            want.name + "." + entry.name + "(...)'");
+          p->kind = Pattern::K::Const;
+          p->constValue = entry.value;
+          p->path = want.name + "." + entry.name;
+          return;
+        }
+      }
       // Identificador solto no padrão: se houver uma constante visível com
       // esse nome, ele é um padrão constante, não um binding. Locais mutáveis
       // (e nomes inexistentes) continuam funcionando como binding, então
@@ -6239,28 +6271,35 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected) {
     }
     Pattern* p = arm.pattern.get();
     checkNestedPattern(p, st, arm.line);
+    // Exaustividade: SÓ conta braço SEM guarda. Uma guarda pode falhar em
+    // runtime, então `A when cond => ...` não garante que `A` case. Antes,
+    // `covered.insert`, `hasWildcard` e os flags de list rodavam mesmo com
+    // guarda — o match passava na checagem e panicava em runtime.
     if (p->kind == Pattern::K::Wildcard) {
-      hasWildcard = true;
-      if (isListSubj) hasListAll = true;
-      if (isArraySubj) hasArrayAll = true;
+      if (!arm.guard) {
+        hasWildcard = true;
+        if (isListSubj) hasListAll = true;
+        if (isArraySubj) hasArrayAll = true;
+      }
     } else if (p->kind == Pattern::K::Const || p->kind == Pattern::K::Variant) {
-      if (isEnum || isOpt || isRes) {
+      if ((isEnum || isOpt || isRes) && !arm.guard) {
         covered.insert(p->constValue);
-        if (!arm.guard) {
-          // duplicidade só conta para variantes sem sub-patterns (ex. `None`,
-          // `Dia.TERCA`); `Some(...)` difere pelo payload
-          if (p->subs.empty() && coveredPlain.count(p->constValue))
-            error(arm.line,
-                  "padrão duplicado no match (braço anterior sem guarda)");
-          coveredPlain.insert(p->constValue);
-        }
+        // duplicidade só conta para variantes sem sub-patterns (ex. `None`,
+        // `Dia.TERCA`); `Some(...)` difere pelo payload
+        if (p->subs.empty() && coveredPlain.count(p->constValue))
+          error(arm.line,
+                "padrão duplicado no match (braço anterior sem guarda)");
+        coveredPlain.insert(p->constValue);
       }
     } else if (p->kind == Pattern::K::List) {
       if (isListSubj) {
         if (p->hasRest) {
           if (p->subs.empty() && !arm.guard) hasListAll = true;
-          hasListRest = true;
-        } else if (p->subs.empty()) {
+          // `hasListRest` = "casa QUALQUER lista não-vazia": `[..r]` e
+          // `[a, ..r]` casam (len >= 0/1), mas `[a, b, ..r]` exige len >= 2
+          // e NÃO cobre uma lista de 1 elemento (ver hir.cpp:1137).
+          if (!arm.guard && p->subs.size() <= 1) hasListRest = true;
+        } else if (p->subs.empty() && !arm.guard) {
           hasListEmpty = true;
         }
       }
@@ -6313,22 +6352,24 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected) {
         error(m->line, "match não exaustivo: '" + std::string(names[tag]) +
                            "' não coberto (adicione '_')");
   } else if (isListSubj) {
-    // `[]` + braço com `..resto` cobre 0 e �?� prefixo; `_` ou `[..r]` cobre tudo
+    // `[]` + braço com `..resto` cobre 0 e o prefixo; `_` ou `[..r]` cobre tudo
     if (!hasWildcard && !hasListAll && !(hasListEmpty && hasListRest))
-      error(m->line, "match sobre list exige '_'/'[..resto]' ou '[]' + braço '..resto'");
+      error(m->line, "match sobre list exige '_'/'[..resto]' ou '[]' + braço "
+                     "'..resto' (todos sem guarda)");
   } else if (isArraySubj) {
     if (!hasWildcard && !hasArrayAll)
-      error(m->line, "match sobre array exige um padr�o do tamanho exato ou '_'");
+      error(m->line, "match sobre array exige um padrão do tamanho exato ou '_' "
+                     "(sem guarda)");
   } else if (st.kind == Type::Kind::String) {
     // strings: cobertura total nao e verificavel — exige '_' final
     if (!hasWildcard)
-      error(m->line, "match sobre string exige um padrao '_' final");
+      error(m->line, "match sobre string exige um padrao '_' final sem guarda");
   } else if (st.kind == Type::Kind::Char) {
     if (!hasWildcard)
-      error(m->line, "match sobre char exige um padrão '_' final");
+      error(m->line, "match sobre char exige um padrão '_' final sem guarda");
   } else {
     if (!hasWildcard)
-      error(m->line, "match sobre inteiro exige um padrão '_' final");
+      error(m->line, "match sobre inteiro exige um padrão '_' final sem guarda");
   }
 
   m->exprType = anyYield ? yieldType : Type::makeVoid();

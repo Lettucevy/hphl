@@ -1,0 +1,20 @@
+// Variante COM dados escrita sem qualificador e sem '(..)' no match:
+// nao ha como casar o payload, entao tem de ser erro — nao um binding
+// catch-all que engole todos os valores.
+enum Q {
+    A,
+    B(int x),
+}
+
+int f(Q q) {
+    return match (q) {
+        A => 1,
+        B => 2,
+        _ => 3,
+    };
+}
+
+void Main() {
+    print(f(Q.B(5)));
+    print("\n");
+}

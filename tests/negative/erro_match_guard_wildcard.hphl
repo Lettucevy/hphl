@@ -1,0 +1,12 @@
+// `_ when cond` nao e um catch-all: a guarda pode falhar. Antes do fix,
+// hasWildcard era marcado mesmo com guarda e o match passava na checagem.
+int f(int x) {
+    return match (x) {
+        _ when x > 0 => 1,
+    };
+}
+
+void Main() {
+    print(f(3));
+    print("\n");
+}

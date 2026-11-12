@@ -1,0 +1,16 @@
+// FromInt de enum rico: um indice nao basta para construir uma variante
+// com dados. Antes do fix isto compilava e gerava uma celula de Option com
+// o inteiro no lugar do payload — o `Some(q)` seguinte lia um ponteiro
+// invalido.
+enum Q {
+    A,
+    B(int x),
+}
+
+void Main() {
+    Option<Q> o = Q.FromInt(0);
+    match (o) {
+        Some(q) => { print("some\n"); }
+        None => { print("none\n"); }
+    }
+}

@@ -1,0 +1,20 @@
+// Guarda que falha cai para o proximo braco em runtime — e o `_` de reserva
+// e o que satisfaz a exaustividade.
+enum Q {
+    A,
+    B,
+}
+
+int f(Q q) {
+    return match (q) {
+        Q.B when false => 2,
+        _ => 1,
+    };
+}
+
+void Main() {
+    print(f(Q.A));
+    print(" ");
+    print(f(Q.B));
+    print("\n");
+}
