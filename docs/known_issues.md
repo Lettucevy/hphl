@@ -69,6 +69,19 @@ rejected outright: *"print de enum com dados não suportado; use match"*.
 **Not affected:** single-threaded programs, and tasks that only use
 `mem_alloc`/raw pointers plus strings created before `spawn`.
 
+> **Also visible on the LLVM/IR backend.** `tests/positive/threads.hphl`
+> fails there with `0xC0000374` (heap corruption) on most runs, and
+> occasionally hangs instead of crashing. It passes on the x64 backend.
+> This is the same GC race, not a separate IR bug: `threads.hphl` spawns
+> five tasks, and the ones that call `ga.Creditar(1)` take a `lock` — which
+> allocates a managed object inside the task. Whether the race is hit
+> depends on CPU contention, so the failure is intermittent.
+>
+> It was only visible once the test suite started **executing** the
+> backend's binaries — until then the LLVM backend was only checked for
+> "it compiled", and a program that compiles to a heap-corrupting binary
+> counted as a pass.
+
 ### Symptoms
 
 - Intermittent process exit with `0xC0000374`
