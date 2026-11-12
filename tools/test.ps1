@@ -1,10 +1,10 @@
 #!/usr/bin/env powershell
 # tools/test.ps1 — Runs the HP-HL test suite
-# Usage: powershell -File tools/test.ps1 [-Suite positive|negative|all|selfhost|x64|llvm|ir|aarch64|wasm]
+# Usage: powershell -File tools/test.ps1 [-Suite positive|negative|all|ci|selfhost|x64|llvm|ir|aarch64|wasm]
 # Default: all
 
 param(
-    [ValidateSet("positive", "negative", "all", "backends", "selfhost", "x64", "llvm", "ir", "aarch64", "wasm", "debug", "lsp", "dap")]
+    [ValidateSet("positive", "negative", "all", "ci", "backends", "selfhost", "x64", "llvm", "ir", "aarch64", "wasm", "debug", "lsp", "dap")]
     [string]$Suite = "all",
     [switch]$Verbose,
     [switch]$Help
@@ -13,7 +13,19 @@ param(
 $ErrorActionPreference = "Continue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir = (Resolve-Path (Join-Path $ScriptDir "..")).Path
-$CompilerExe = Join-Path $RootDir "compiler\bin\hphlc.exe"
+# Multiplataforma: no Windows o build.ps1 produce `hphlc.exe`; no Unix/macOS o
+# build.sh produz `hphlc` (sem extensao). Antes isto era hardcoded para
+# Windows, e por isso o job Unix do CI so rodava `hello.hphl` na mao — o gate
+# rodava em 1 dos 3 SOs.
+$OnWindows = if ($null -ne (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue)) {
+    [bool]$IsWindows
+} else {
+    $true   # Windows PowerShell 5.1 nao tem $IsWindows
+}
+$CompilerName = if ($OnWindows) { "hphlc.exe" } else { "hphlc" }
+$CompilerExe = Join-Path (Join-Path (Join-Path $RootDir "compiler") "bin") $CompilerName
+# Executavel gerado: `.exe` no Windows, sem extensao no Unix/macOS.
+$ExeSuffix = if ($OnWindows) { ".exe" } else { "" }
 $TestsDir = Join-Path $RootDir "tests"
 
 if ($Help) {
@@ -22,7 +34,7 @@ HP-HL Test Runner
 Usage: powershell -File tools/test.ps1 [options]
 
 Options:
-  -Suite <name>     Test suite to run: positive, negative, all, backends, selfhost, x64, llvm, ir, aarch64, wasm, debug, lsp, dap (default: all)
+  -Suite <name>     Test suite to run: positive, negative, all, ci, backends, selfhost, x64, llvm, ir, aarch64, wasm, debug, lsp, dap (default: all)
   -Verbose          Verbose output
   -Help             Show this help
 "@
@@ -95,7 +107,7 @@ function Run-Test {
             "ir"      { ".ll" }
             "aarch64" { ".cross.o" }
             "wasm"    { ".wasm" }
-            default   { ".exe" }
+            default   { $ExeSuffix }
         }
         $compilerArgs = @($File, "-o", "$TestsDir\_out\$name$outExt")
     }
@@ -131,8 +143,21 @@ function Run-Test {
     #  - a saida do binario vai para o relatorio de falha, porque sem ela o
     #    unico sintoma e "exit=1".
     $runNote = ""
-    if ($Expected -eq "ok" -and $exitCode -eq 0 -and $Backend -eq "x64" -and $src -notmatch '(?m)^\s*//\s*@no-run\b') {
-        $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name.exe")
+    # Executa o binario nos backends que produzem executavel rodavel:
+    #   x64  -> .exe nativo
+    #   llvm -> .exe linkado (mesmo caminho de codegen do IR)
+    # Nao executa em `ir` (--no-link, so .ll), `aarch64` (.cross.o) nem
+    # `wasm` (.wasm, precisa de um runner JS): nesses casos so da para
+    # verificar que o compilador nao quebrou.
+    #
+    # Antes isto era `Backend -eq "x64"` apenas. O backend LLVM -- que e o
+    # backend do engine -- nunca teve um programa EXECUTADO pela suite:
+    # "compilou" contava como passou. Foi assim que o overflow de heap da
+    # celula de enum rico (irgen.cpp: malloc(i64 16) fixo com 3 payloads)
+    # sobreviveu. Ver tests/positive/enum_rich_regress.hphl.
+    $runnable = ($Backend -eq "x64" -or $Backend -eq "llvm")
+    if ($Expected -eq "ok" -and $exitCode -eq 0 -and $runnable -and $src -notmatch '(?m)^\s*//\s*@no-run\b') {
+        $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name$ExeSuffix")
         if (Test-Path $exe) {
             $prev = Get-Location
             Set-Location (Join-Path $TestsDir "_out")
@@ -159,7 +184,7 @@ function Run-Test {
     # APÓS executar. O compilador retorna 0, mas a execução falha.
     # Executamos o binário gerado para validar o exit code real.
     if ($Expected -eq "error" -and $exitCode -eq 0) {
-        $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name.exe")
+        $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name$ExeSuffix")
         if (Test-Path $exe) {
             & $exe 2>&1 | Out-Null
             $exitCode = $LASTEXITCODE
@@ -176,7 +201,7 @@ function Run-Test {
     }
 
     # Clean up generated artifacts
-    Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.exe")) -ErrorAction SilentlyContinue
+    Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name$ExeSuffix")) -ErrorAction SilentlyContinue
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name*.tmp.s")) -ErrorAction SilentlyContinue
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name*.tmp.o")) -ErrorAction SilentlyContinue
     Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.ll")) -ErrorAction SilentlyContinue
@@ -224,13 +249,26 @@ function Run-Negative {
 }
 
 function Run-Selfhost {
-    $dir = Join-Path $TestsDir "selfhost"
+    # Os testes do selfhost moram em <root>/selfhost/, NÃO em tests/selfhost/
+    # (que nunca existiu). A suite procurava o path errado, imprimia "SKIP"
+    # e seguia — um no-op silencioso que fazia o CI verde sem rodar nada.
+    #
+    # Só `tst_*.hphl` e `demo.hphl` são programas autônomos: `main.hphl` é o
+    # compilador amalgamado e `src/` são módulos (importam uns aos outros).
+    $dir = Join-Path $RootDir "selfhost"
     if (-not (Test-Path $dir)) {
         Write-Host "SKIP: selfhost/ not found (no selfhost tests)" -ForegroundColor Yellow
         return
     }
-    Get-ChildItem -Path $dir -Filter "*.hphl" | ForEach-Object {
-        Run-Test -File $_.FullName -Expected "ok"
+    $files = @(Get-ChildItem -Path $dir -Filter "tst_*.hphl")
+    $demo = Join-Path $dir "demo.hphl"
+    if (Test-Path $demo) { $files += Get-Item $demo }
+    if ($files.Count -eq 0) {
+        Write-Host "SKIP: no tst_*.hphl in selfhost/" -ForegroundColor Yellow
+        return
+    }
+    foreach ($f in $files) {
+        Run-Test -File $f.FullName -Expected "ok"
     }
 }
 
@@ -284,6 +322,20 @@ switch ($Suite) {
         Run-Positive
         Run-Negative
         Run-Selfhost
+    }
+    # O que o CI tem que rodar. `all` NAO inclua backends (5x o tempo, e
+    # localmente ninguem quer), mas o CI precisa: o backend LLVM/IR e o do
+    # engine, e era nele que viviam os bugs de enum rico. `all` tambem nao
+    # checa os executaveis dos backends que produzem .exe.
+    "ci" {
+        Run-Positive
+        Run-Negative
+        Run-Selfhost
+        Run-Backend "x64"
+        Run-Backend "llvm"
+        Run-Backend "ir"
+        Run-Backend "aarch64"
+        Run-Backend "wasm"
     }
     default { Write-Host "Unknown suite: $Suite" -ForegroundColor Red; exit 1 }
 }
