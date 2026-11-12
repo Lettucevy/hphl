@@ -386,7 +386,10 @@ private:
   std::string genHirVar(const HirVar* v);
   std::string genHirThis(const HirThis* t);
   // endereço de um lvalue (args ref/out)
-  std::string genLValueAddress(const HirExpr* e);
+  // `structBlock`: para `addr_of` de struct local, devolve o endereco do
+  // BLOCO (o slot guarda o ponteiro). Para argumento `ref`, devolve o
+  // endereco do SLOT (o callee carrega o slot). Ver a nota em irgen.cpp.
+  std::string genLValueAddress(const HirExpr* e, bool structBlock = false);
   std::string genHirMember(const HirMember* m);
   std::string genHirIndex(const HirIndex* i);
   struct HoistedListBuffer {

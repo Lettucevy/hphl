@@ -135,6 +135,50 @@ std::string Irgen::llvmReturnType(const Type& t) {
   return llvmType(t);
 }
 
+// Tipo do campo na LARGURA DO LAYOUT C (para struct [layout(C)]).
+//
+// `llvmType` devolve o slot do IR (i64 para todo inteiro) — que e o tamanho
+// real do campo num struct normal do HP-HL, mas NAO num struct [layout(C)],
+// onde um u32 ocupa 4 bytes. Carregar i64 de um campo de 4 bytes le o
+// vizinho junto e, se o campo nao estiver alinhado a 8, e um load
+// desalinhado (UB).
+//
+// A largura vem de typeSizeC, que e a mesma fonte do layout (semantic.cpp:
+// layoutClass usa typeSizeC + typeAlignC para [layout(C)]).
+//
+// Espelha codegen/expr_hir.cpp (x64): movzbl / movzwl / movl / movq.
+static std::string llvmCFieldType(const Type& t) {
+  if (t.isVector()) {
+    int lanes = t.vectorLanes > 0 ? t.vectorLanes : 4;
+    bool isFloatVec = (t.kind == Type::Kind::Float || (t.elem && t.elem->kind == Type::Kind::Float));
+    std::string el = isFloatVec ? (t.bits <= 32 ? "float" : "double")
+                                : ("i" + std::to_string(t.bits > 0 ? t.bits : 32));
+    return "<" + std::to_string(lanes) + " x " + el + ">";
+  }
+  switch (t.kind) {
+    case Type::Kind::Float:
+      return t.bits <= 32 ? "float" : "double";
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+    case Type::Kind::Int:
+    case Type::Kind::UInt: {
+      int sz = typeSizeC(t);
+      if (sz <= 1) return "i8";
+      if (sz <= 2) return "i16";
+      if (sz <= 4) return "i32";
+      return "i64";
+    }
+    // typeSizeC(Enum) = 4 (o enum C padrao). No IR o enum e i64, mas no
+    // layout C o campo ocupa 4 bytes.
+    case Type::Kind::Enum:
+      return "i32";
+    // Todo o resto (String, Class, List, Map, Span, Option, Result, Task,
+    // Ptr, Handle, Func, Array, Tuple) e ponteiro de 8 bytes no layout C.
+    default:
+      return "ptr";
+  }
+}
+
 std::string Irgen::llvmFieldType(const Type& t) {
   if (t.isVector()) {
     int lanes = t.vectorLanes > 0 ? t.vectorLanes : 4;
@@ -3482,8 +3526,26 @@ std::string tmp = newTemp();
   }
 }
 
-// endereço de um lvalue (args ref/out): devolve o ponteiro da célula
-std::string Irgen::genLValueAddress(const HirExpr* e) {
+// Endereco de um lvalue (args ref/out): devolve o ponteiro da celula.
+//
+// `structBlock` distingue os dois consumidores, que NAO querem a mesma coisa:
+//
+//   - `addr_of(x)` (FFI): quer o endereco do BLOCO da struct. O slot local
+//     guarda o ponteiro do bloco; devolver o slot daria o endereco do
+//     PONTEIRO, e `mem_zero(addr_of(info), sizeof(info))` zerava o proprio
+//     slot, apagando o ponteiro — a linha seguinte (`info.campo = ...`)
+//     achava null. Sintoma: `VkAllocSwapchainCI2Old` (VkSwapchainCreateInfoKHR
+//     e' [layout(C)]) morria com NullReferenceError no primeiro campo.
+//
+//   - argumento `ref` de struct: quer o endereco do SLOT. O callee carrega o
+//     slot (o param e' um ref-slot) e usa o bloco; passar o bloco aqui
+//     carregaria o bloco DUAS vezes e leria lixo. Sintoma: DeltaCheck e
+//     NetAppCheck quebravam com ACCESS VIOLATION.
+//
+// O x64 resolve os dois com `movq slot(%rip), %rax` porque la o slot da
+// struct e' o proprio bloco (inline). No IR o slot e' um ponteiro, entao os
+// dois consumidores divergem.
+std::string Irgen::genLValueAddress(const HirExpr* e, bool structBlock) {
   switch (e->kind) {
     case HirExprKind::Var: {
       const HirVar* v = static_cast<const HirVar*>(e);
@@ -3521,6 +3583,16 @@ std::string Irgen::genLValueAddress(const HirExpr* e) {
       // valor escrito. Espelha o que genHirExpr(Var) faz para arrays.
       if (v->type.kind == Type::Kind::Array && !slotName.empty() &&
           slotName.compare(0, 3, "%.l") == 0) {
+        std::string inner = newTemp();
+        out_ << "  " << inner << " = load ptr, ptr " << slotName << ", align 8\n";
+        return inner;
+      }
+      // STRUCT local: o slot guarda o PONTEIRO do bloco da struct (mesmo
+      // desenho do array). Para `addr_of` o que se quer e o endereco do
+      // BLOCO; devolver o slot daria o endereco do PONTEIRO.
+      // (Ver a nota de `structBlock` na assinatura.)
+      if (structBlock && isStructType(v->type) &&
+          !slotName.empty() && slotName.compare(0, 3, "%.l") == 0) {
         std::string inner = newTemp();
         out_ << "  " << inner << " = load ptr, ptr " << slotName << ", align 8\n";
         return inner;
@@ -3926,10 +3998,44 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   // M10 (v0.45.2): campo-array FIXO é inline no objeto — devolver o ENDEREÇO
   // (como globais acima); carregar como escalar leria um ponteiro falso
   if (m->type.kind == Type::Kind::Array) return ptrTmp;
+
+  // Struct [layout(C)]: o campo tem a LARGURA DO C (u32 = 4 bytes), nao o
+  // slot i64 do IR. Carregar i64 leria o campo vizinho junto e, num campo
+  // nao alinhado a 8, seria um load desalinhado (UB).
+  //
+  // E o que quebrava `vulkan_structs` (VkApplicationInfo.sType, um u32 em +0)
+  // e `VkAllocAppInfo` no engine: o sType saia com o padding vizinho junto.
+  bool isLayoutC = false;
+  if (m->object && m->object->type.kind == Type::Kind::Class) {
+    auto it = sem_.classes().find(m->object->type.name);
+    if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+      isLayoutC = true;
+  }
+
   std::string valTmp = newTemp();
   std::string memberType = llvmType(m->type);
-  out_ << "  " << valTmp << " = load " << memberType << ", ptr " << ptrTmp << ", align 8\n";
-  return valTmp;
+  if (!isLayoutC) {
+    out_ << "  " << valTmp << " = load " << memberType << ", ptr " << ptrTmp << ", align 8\n";
+    return valTmp;
+  }
+
+  std::string cTy = llvmCFieldType(m->type);
+  int align = typeAlignC(m->type);
+  if (align < 1) align = 1;
+  out_ << "  " << valTmp << " = load " << cTy << ", ptr " << ptrTmp << ", align " << align << "\n";
+  if (cTy == memberType) return valTmp;
+
+  // Alarga para o tipo do IR: unsigned/char por zext, int por sext, bool por
+  // comparacao (o IR usa i1 para bool de 1 bit).
+  std::string ext = newTemp();
+  if (m->type.kind == Type::Kind::Bool) {
+    out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
+  } else if (m->type.kind == Type::Kind::UInt || m->type.kind == Type::Kind::Char) {
+    out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << memberType << "\n";
+  } else {
+    out_ << "  " << ext << " = sext " << cTy << " " << valTmp << " to " << memberType << "\n";
+  }
+  return ext;
 }
 
 std::string Irgen::emitListIndexBase(const std::string& listPtr, const std::string& idx64, const std::string& varName) {
@@ -4360,7 +4466,8 @@ std::string Irgen::genHirCall(const HirCall* c) {
     }
     case HirCallKind::AddrOf: {
       // FFI v2: addr_of(x) — endereço do lvalue como `ptr` (void*)
-      return genLValueAddress(c->args[0].get());
+      // Para struct local, o endereco do BLOCO (ver a nota de `structBlock`).
+      return genLValueAddress(c->args[0].get(), true);
     }
     case HirCallKind::AddrOfFunc: {
       // `&fn` — rótulo do código, cru. O símbolo `@_hphl_fn_N` é o que a
@@ -5993,13 +6100,34 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       std::string ptrTmp = newTemp();
       out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(obj, objType)
            << ", i64 " << fieldOffset << "\n";
-      std::string storeVal = convertForStore(value, actualTypeOf(a->value.get()), targetType);
-      if (isPtrStr(targetType)) {
+
+      // Struct [layout(C)]: o campo tem a LARGURA DO C (u32 = 4 bytes).
+      // Guardar i64 escreveria 8 bytes e PISCARIA no campo vizinho — em
+      // `VkSwapchainCreateInfoKHR`, `flags` (u32 em +16) e `imageUsage`
+      // (u32 em +20) ficam a 4 bytes de distancia, e o store do primeiro
+      // apagava o segundo.
+      bool isLayoutC = false;
+      if (m->object && m->object->type.kind == Type::Kind::Class) {
+        auto it = sem_.classes().find(m->object->type.name);
+        if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+          isLayoutC = true;
+      }
+      std::string storeTy = targetType;
+      int storeAlign = 8;
+      if (isLayoutC) {
+        storeTy = llvmCFieldType(m->type);
+        storeAlign = typeAlignC(m->type);
+        if (storeAlign < 1) storeAlign = 1;
+      }
+      std::string storeVal = convertForStore(value, actualTypeOf(a->value.get()), storeTy);
+      if (isPtrStr(storeTy)) {
         std::string pc = newTemp();
-        out_ << "  " << pc << " = bitcast ptr " << ptrTmp << " to " << targetType << "\n";
-        out_ << "  store " << targetType << " " << storeVal << ", " << ptrTo(targetType) << " " << pc << ", align 8\n";
+        out_ << "  " << pc << " = bitcast ptr " << ptrTmp << " to " << storeTy << "\n";
+        out_ << "  store " << storeTy << " " << storeVal << ", " << ptrTo(storeTy) << " " << pc
+             << ", align " << storeAlign << "\n";
       } else {
-        out_ << "  store " << targetType << " " << storeVal << ", ptr " << ptrTmp << ", align 8\n";
+        out_ << "  store " << storeTy << " " << storeVal << ", ptr " << ptrTmp
+             << ", align " << storeAlign << "\n";
       }
       if (isGcPointerField(m->type)) {
         emitWriteBarrier(obj, ptrTmp);
