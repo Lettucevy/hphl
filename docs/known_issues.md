@@ -35,6 +35,28 @@ typing and representation; each of these rows is either implemented or turned
 into a compile error — silently accepting syntax that does nothing is the
 part that has to go.
 
+## `==` on a rich enum compares only the tag
+
+**Status:** open (changing in v2)  
+**Affected area:** language/backends, `compiler/src/codegen/expr_hir.cpp`,
+`compiler/src/irgen/irgen.cpp`
+
+For an enum with payloads — and for `Option`/`Result`, which use the same cell
+layout — `==`/`!=` compare the variant tag in `+0` and ignore the payload.
+`Frozen(7) == Frozen(8)` is true, and `Some(1) == Some(2)` is true. Comparing
+the cell handles instead would always be false, because each construction
+allocates a new cell.
+
+The LLVM backend used to compare handles (always false) and the x64 backend
+lost the lhs tag when the rhs was an inline constructor (the `calloc` call
+clobbers `%rdx`). Both are fixed in `1.4.0-dev`; the tag-only contract is now
+consistent across backends.
+
+**Workaround:** use `match` when the payload matters.
+
+**Planned correction:** v2 defines value equality (tag + payload) for enums
+with data; see `COMPAT.md`.
+
 ## `derive Equatable` on an enum is a no-op
 
 **Status:** open  

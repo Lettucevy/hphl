@@ -1594,8 +1594,14 @@ void Codegen::genBinary(BinaryExpr* b) {
     if (richEnum) {
       genExpr(b->lhs.get());
       emitText("movq (%rax), %rdx"); // tag
+      // Preserva a tag do lhs: avaliar um construtor inline no rhs chama
+      // calloc e clobbera %rdx (caller-saved).
+      emitText("subq $16, %rsp");
+      emitText("movq %rdx, (%rsp)");
       genExpr(b->rhs.get());
       emitText("movq (%rax), %rax"); // tag
+      emitText("movq (%rsp), %rdx");
+      emitText("addq $16, %rsp");
       emitText("cmpq %rdx, %rax");
       emitText(b->op == BinOp::Eq ? "sete %al" : "setne %al");
       emitText("movzbl %al, %eax");

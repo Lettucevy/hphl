@@ -55,6 +55,9 @@ two enum variables is an error.
 
 - `match` over an enum gets real exhaustiveness checking over the variants.
 - `derive Equatable` on an enum stops being a no-op.
+- `==` on an enum with payloads compares tag **and** payload; today only the
+  tag is compared (`Frozen(7) == Frozen(8)` is true). See
+  `docs/known_issues.md`.
 - Two different enums can no longer be compared or assigned to each other by
   accident.
 

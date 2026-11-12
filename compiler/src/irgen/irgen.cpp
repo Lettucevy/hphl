@@ -5524,6 +5524,39 @@ if (b->op == BinOp::Ne) {
       out_ << "  " << i1res << " = icmp " << pred << " i64 " << c << ", 0\n";
       return i1res;
     }
+    // enum rico / Option / Result: o valor e' uma celula com a tag i64 em +0.
+    // Comparar os handles crus daria sempre false (cada construcao aloca uma
+    // celula distinta). O x64 compara a tag (expr_hir.cpp:3888); espelha aqui.
+    bool richEnum = ((lhsT.kind == Type::Kind::Enum &&
+                      rhsT.kind == Type::Kind::Enum &&
+                      sem_.isRichEnum(lhsT.name)) ||
+                     (lhsT.isOption() && rhsT.isOption()) ||
+                     (lhsT.isResult() && rhsT.isResult()));
+    if (richEnum) {
+      std::string lp = convertForStore(lhs, lhsT, "ptr");
+      std::string rp = convertForStore(rhs, rhsT, "ptr");
+      std::string ltag = newTemp();
+      out_ << "  " << ltag << " = load i64, ptr " << lp << ", align 8\n";
+      std::string rtag = newTemp();
+      out_ << "  " << rtag << " = load i64, ptr " << rp << ", align 8\n";
+      std::string cmp = newTemp();
+      out_ << "  " << cmp << " = icmp " << (b->op == BinOp::Eq ? "eq" : "ne")
+           << " i64 " << ltag << ", " << rtag << "\n";
+      return cmp;
+    }
+    // bool: comparacoes e `!` produzem i1, enquanto variaveis/campos bool
+    // produzem i8. Normaliza os dois lados para i8 antes do icmp; sem isto
+    // `(!x) == false` emitia `icmp eq i8 %i1, 0` (IR invalido).
+    if (lhsT.kind == Type::Kind::Bool && exprProducesI1(b->lhs.get())) {
+      std::string z = newTemp();
+      out_ << "  " << z << " = zext i1 " << lhs << " to i8\n";
+      lhs = z;
+    }
+    if (rhsT.kind == Type::Kind::Bool && exprProducesI1(b->rhs.get())) {
+      std::string z = newTemp();
+      out_ << "  " << z << " = zext i1 " << rhs << " to i8\n";
+      rhs = z;
+    }
     if (lhsT.isVector() && rhsT.isVector()) {
       bool isFloatVec = (lhsT.kind == Type::Kind::Float || (lhsT.elem && lhsT.elem->kind == Type::Kind::Float));
       std::string cmpPred = isFloatVec ? "fcmp oeq" : "icmp eq";
@@ -5772,9 +5805,14 @@ std::string Irgen::genHirUnary(const HirUnary* u) {
   std::string opType = llvmType(u->operand->type);
   std::string tmp = newTemp();
   switch (u->op) {
-    case UnOp::Not:
-      out_ << "  " << tmp << " = icmp eq " << opType << " " << operand << ", 0\n";
+    case UnOp::Not: {
+      // Comparações e `!` já produzem i1, mas llvmType(Bool) é i8. Usar o
+      // tipo declarado emitia `icmp eq i8 %cmp, 0` com %cmp i1 (IR inválido)
+      // em qualquer `!(a == b)`. O tipo real do operando manda.
+      std::string cmpTy = exprProducesI1(u->operand.get()) ? "i1" : opType;
+      out_ << "  " << tmp << " = icmp eq " << cmpTy << " " << operand << ", 0\n";
       break;
+    }
     case UnOp::Neg:
       if (u->operand->type.kind == Type::Kind::Float) {
         out_ << "  " << tmp << " = fneg " << opType << " " << operand << "\n";
@@ -6512,9 +6550,10 @@ std::string Irgen::genHirCast(const HirCast* cs) {
 
 std::string Irgen::convertForStore(const std::string& v, const Type& srcT, const std::string& dstTy) {
   // `null` é a constante de ponteiro. Quando o slot de destino é um inteiro
-  // (enum rico, Option e Result são handles i64), o valor nulo precisa virar
-  // 0. Sem isto sai `store i64 null` e o LLVM rejeita com
-  // "null must be a pointer type" (default de temp de match, por exemplo).
+  // (enum rico é um handle i64), o valor nulo precisa virar 0. Sem isto sai
+  // `store i64 null` e o LLVM rejeita com "null must be a pointer type"
+  // (default de temp de match, por exemplo). Option/Result já são ponteiros
+  // para a célula, então `null` continua `null`.
   if (v == "null") {
     if (isPtrStr(dstTy)) return "null";
     if (dstTy == "double" || dstTy == "float") return "0.0";

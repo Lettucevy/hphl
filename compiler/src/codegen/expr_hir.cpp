@@ -3893,8 +3893,15 @@ void Codegen::genHirBinary(HirBinary* b) {
     if (richEnum) {
       genHirExpr(b->lhs.get());
       emitText("movq (%rax), %rdx");
+      // A tag do lhs precisa sobreviver a avaliacao do rhs: um construtor
+      // inline chama calloc e clobbera %rdx (caller-saved). Sem o staging,
+      // `g == Cursor.Frozen(7)` comparava a tag com lixo.
+      emitText("subq $16, %rsp");
+      emitText("movq %rdx, (%rsp)");
       genHirExpr(b->rhs.get());
       emitText("movq (%rax), %rax");
+      emitText("movq (%rsp), %rdx");
+      emitText("addq $16, %rsp");
       emitText("cmpq %rdx, %rax");
       emitText(b->op == BinOp::Eq ? "sete %al" : "setne %al");
       emitText("movzbl %al, %eax");

@@ -1,0 +1,27 @@
+// bool_not_cmp.hphl - `!` e comparacoes produzem i1 no LLVM, mas operadores
+// binarios esperam i8. Regressao de `!(a == b)` e `(!x) == false`, que
+// emitiam `icmp eq i8 %i1, 0` (IR invalido).
+//
+// O x64 ja estava correto; o teste roda nos dois backends para garantir a
+// paridade.
+
+void Main() {
+  assert(!(1 == 2));
+  assert(!(1 != 1));
+
+  bool x = true;
+  assert(!x == false);
+  assert((!x) != true);
+
+  bool y = false;
+  assert(!y);
+  assert(!y == true);
+
+  int a = 3;
+  int b = 4;
+  assert(!(a == b));
+  assert((a < b) == true);
+  assert(!(a < b) == false);
+
+  print("ok\n");
+}
