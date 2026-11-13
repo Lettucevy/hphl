@@ -37,14 +37,17 @@ selfhost too. An item listed as open below is "not done yet", not "permanently
 out of scope". The canonical status/backlog page is
 [`docs/v2-status.md`](docs/v2-status.md).
 
+**No push while on `dev-v2`.** The user signals when ProkionEngine is ready;
+only then do we prepare the release and merge `dev-v2` → `main`.
+
 ## Breaking changes
 
 ### v2 — enums become a real type
 
 **Status:** in progress in `1.4.0-dev` (language v2). The engine
 (`ProkionEngine`) is the validation harness (102/102). The selfhost implements
-the same v2 rules and is byte-identical on the 23-target e2e, which is a CI
-gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
+the same v2 enum rules and is byte-identical on the 23-target e2e, which is a
+CI gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
 [`docs/v2-status.md`](docs/v2-status.md) for the living backlog.
 
 The root cause: `E.A` used to be typed as `int`, not as the enum type. That
@@ -76,6 +79,9 @@ compiled, and why ordering two enum variables was an error.
   use `(int)e`.
 - Enums remain rejected in `extern`/FFI signatures. Pass an `int` at the
   boundary and convert with `E.FromInt` / `(int)e`.
+- `internal enum` is visible only inside its module; `public` is the default.
+- `enum E : T`, nested enums, generic enums and top-level `private`/`protected`
+  enums are **compile errors**. The old syntax was parsed and silently ignored.
 
 #### What breaks
 
@@ -90,6 +96,11 @@ compiled, and why ordering two enum variables was an error.
 | `switch (d)` over an enum-typed variable | **accepted for simple enums**; `case` labels are still tags | prefer `match (d) { Dia.A => ... }` |
 | `print(d)` prints the tag | prints the variant name | `print((int)d)` for the numeric form |
 | `enum E { A = 1 }` in an `extern` signature | still an error — FFI does not accept enums | use `int` at the boundary |
+| `enum E : T { ... }` | error — the base type is not supported | remove `: T` |
+| `enum` nested in a class | error — nested enums are not supported | move the enum to module level |
+| `enum E<T> { ... }` | error — generic enums are not supported | use `Option<T>` / `Result<T, E>` |
+| `private enum E { ... }` / `protected enum` | error — top-level enums are `public` or `internal` | use `internal` for module visibility |
+| `internal enum E` used from another module | error — the modifier is now enforced | make it `public`, or keep the use inside the module |
 
 #### What improves
 
@@ -109,11 +120,11 @@ See [`docs/v2-status.md`](docs/v2-status.md) for the canonical list and status.
   is true). Value equality remains open; use `match`. See
   `docs/known_issues.md`.
 - [ ] `derive Equatable` on an enum is still a no-op.
-- [ ] Silent enum syntax (`enum E : T`, nested enums, `internal enum`, generic
-  enums) is unchanged: each item must be implemented or turned into a compile
-  error.
 - [ ] Surface `(E)n` does not parse; use `E.FromInt(n)`.
 - [ ] Enum in `extern`/FFI remains rejected; decide the boundary representation.
+- [ ] Selfhost module visibility: the selfhost does not implement modules or
+  visibility, so `internal enum` is public there. `hphlc` enforces it; the
+  selfhost gap is recorded here explicitly (policy §4).
 
 #### Migration guide
 
@@ -146,6 +157,9 @@ broken direction**, not intentional semantics:
 - `match` over a rich enum with explicit tag values **crashed the compiler**.
 - A rich enum cell was allocated with a fixed 16 bytes in the IR backend,
   overflowing the heap with 2+ payloads.
+- `return (int)e;` was parsed as a tuple literal and failed. The parser now
+  only treats `return (...)` as a tuple when there is a top-level comma, so
+  the v2 migration form works.
 
 Programs that relied on the old behaviour did so by accident, and were
 already broken. See `CHANGELOG.md` for the details.

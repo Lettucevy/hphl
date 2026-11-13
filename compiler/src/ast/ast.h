@@ -90,7 +90,6 @@ struct ClassDecl : Decl {
   std::vector<std::unique_ptr<VarDecl>> fields;
   std::vector<std::unique_ptr<PropertyDecl>> properties; // get/set
   std::vector<std::unique_ptr<FunctionDecl>> methods;
-  std::vector<std::unique_ptr<EnumDecl>> enums;
   std::vector<std::string> derives;  // derive Equatable/Comparable/Hashable/Cloneable
   ClassDecl() : Decl(DeclKind::Class) {}
 };
@@ -807,7 +806,6 @@ struct EnumEntry {
 struct EnumDecl : Decl {
   Access access = Access::Public;
   std::string name;
-  Type baseType = Type::makeInt(32);
   std::vector<EnumEntry> entries;
   bool anyPayload = false;           // enum com pelo menos uma variante com dados
   std::vector<std::string> derives;  // derive Equatable / derive Comparable

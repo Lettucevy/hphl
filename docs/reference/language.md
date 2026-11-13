@@ -411,18 +411,22 @@ match (c) {
 (aliases render the first name; rich enums ignore the payload). Use `(int)e`
 for the numeric tag.
 
-> **Not implemented yet.** The following are parsed but have no effect, and
-> are documented here so the reference does not promise more than the
-> compiler delivers:
+`internal enum` is visible only inside its module; `public` is the default.
+
+> **Rejected enum syntax (v2).** These used to parse and have no effect; they
+> are now compile errors:
 >
-> - **Base type** — `enum Cor : int { ... }` parses, but the base type is
->   discarded: every enum uses the same fixed representation.
-> - **Nested enums** — `Game.Difficulty.Easy` is not resolved as a type.
-> - **Generic enums** — `enum Result<T, E> { ... }` is rejected at parse time.
->   Use the built-in `Option<T>` / `Result<T, E>` instead.
-> - **FFI** — enums are rejected in `extern` signatures; pass an `int`.
-> - **layout(C)** — a rich enum cannot be a field of a `layout(C)` struct
->   (the field would be a 32-bit tag, but the value is a cell handle).
+> - **Base type** — `enum Cor : int { ... }`; every enum uses the same fixed
+>   representation.
+> - **Nested enums** — declare the enum at module level.
+> - **Generic enums** — `enum Result<T, E> { ... }`; use the built-in
+>   `Option<T>` / `Result<T, E>` instead.
+> - **Top-level `private`/`protected`** — top-level enums are `public` or
+>   `internal`.
+>
+> **Other limits:** enums are rejected in `extern` signatures (pass an `int`);
+> a rich enum cannot be a field of a `layout(C)` struct (the field would be a
+> 32-bit tag, but the value is a cell handle).
 >
 > `derive` is a **prefix** on the declaration (`derive Serializable public
 > enum GameEvent { ... }`); the postfix form was removed.

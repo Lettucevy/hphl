@@ -1,0 +1,9 @@
+// enum generico nunca foi suportado; v2 rejeita com diagnostico explicito.
+enum Maybe<T> {
+    None,
+    Some(T value),
+}
+
+void Main() {
+    print("nunca\n");
+}

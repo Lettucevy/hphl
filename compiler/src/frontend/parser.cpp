@@ -588,11 +588,19 @@ std::vector<std::unique_ptr<Decl>> Parser::parseTopLevelDecl() {
     return one(std::move(cd));
   }
   if (check(TokenType::KwEnum)) {
+    Token enumTok = current();
     pos_++;
     auto en = parseEnumDecl(expectIdentifier("nome do enum"));
+    auto* ed = static_cast<EnumDecl*>(en.get());
+    ed->access = access;
+    // Visibilidade de nível superior: `public` (default) e `internal`.
+    // `private`/`protected` são modificadores de membros de tipo; aceitá-los
+    // aqui seria aceitar sintaxe que não faz nada.
+    if (access == Access::Private || access == Access::Protected)
+      error(enumTok, "enum de nível superior aceita apenas 'public' ou 'internal'");
     if (hasDerive) {
       // `derive` prefixo anexa os traços ao enum (posfixo não suportado)
-      static_cast<EnumDecl*>(en.get())->derives = traitDerives;
+      ed->derives = traitDerives;
     }
     return one(std::move(en));
   }
@@ -738,12 +746,9 @@ std::unique_ptr<Decl> Parser::parseClassDecl(bool isStruct, bool isInterface,
 
   while (!check(TokenType::RBrace) && !check(TokenType::EndOfFile)) {
     if (check(TokenType::KwEnum)) {
-      pos_++;
-      auto e = parseEnumDecl(expectIdentifier("enum aninhado"));
-      // enum aninhado: nome qualificado, armazenado na classe
-      static_cast<EnumDecl*>(e.get())->name = cls->name + "." + static_cast<EnumDecl*>(e.get())->name;
-      cls->enums.push_back(std::unique_ptr<EnumDecl>(static_cast<EnumDecl*>(e.release())));
-      continue;
+      // Enums aninhados eram parseados, guardados em ClassDecl::enums e nunca
+      // registrados — `Classe.Enum.A` não existia. Declare no nível do módulo.
+      error(current(), "enum aninhado não é suportado; declare o enum no nível do módulo");
     }
     auto member = parseMethodOrCtor(Access::Public, cls->name, cls->isInterface);
     if (member->kind == DeclKind::Function) {
@@ -766,10 +771,13 @@ std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
   auto en = std::make_unique<EnumDecl>();
   en->name = nameTok.text;
   en->line = nameTok.line;
-  if (match(TokenType::Colon)) {
-    en->baseType = parsePrimitiveType(current().type);
-    pos_++;
-  }
+  // `enum E : T` era parseado e descartado; a representação é fixa (v2).
+  if (check(TokenType::Colon))
+    error(current(), "enum não aceita tipo base; a representação é fixa (v2)");
+  // Enums genéricos nunca foram suportados: `Option<T>`/`Result<T, E>` cobrem
+  // os casos de uso. Rejeitar aqui dá um diagnóstico melhor que o '{' esperado.
+  if (check(TokenType::Lt))
+    error(current(), "enum genérico não é suportado; use Option<T> ou Result<T, E>");
   expect(TokenType::LBrace, "'{' para abrir enum");
   long long next = 0;
   while (!check(TokenType::RBrace) && !check(TokenType::EndOfFile)) {
@@ -2120,24 +2128,37 @@ std::unique_ptr<Stmt> Parser::parseReturn() {
   pos_++;
   if (!check(TokenType::Semicolon)) {
     // M10.1b: `return (e1, e2);` — literal de tupla (≥2 expressões separadas
-    // por vírgula; `(e)` continua sendo só parênteses)
+    // por vírgula; `(e)` continua sendo só parênteses). Só é tupla se houver
+    // uma vírgula de nível 0 dentro do parêntese: sem isto, `return (int)e;`
+    // era lido como tupla e o cast falhava antes de chegar na expressão.
+    bool isTupleReturn = false;
     if (check(TokenType::LParen)) {
-      size_t save = pos_;
+      int depth = 0;
+      for (size_t i = pos_ + 1; i < tokens_.size(); i++) {
+        auto tt = tokens_[i].type;
+        if (tt == TokenType::LParen || tt == TokenType::LBracket ||
+            tt == TokenType::LBrace) {
+          depth++;
+        } else if (tt == TokenType::RParen || tt == TokenType::RBracket ||
+                   tt == TokenType::RBrace) {
+          if (depth == 0) break; // fecha o parêntese externo
+          depth--;
+        } else if (tt == TokenType::Comma && depth == 0) {
+          isTupleReturn = true;
+          break;
+        } else if (tt == TokenType::EndOfFile) {
+          break;
+        }
+      }
+    }
+    if (isTupleReturn) {
       pos_++; // '('
       auto lit = std::make_unique<TupleLitExpr>();
       lit->line = current().line;
-      bool ok = true;
       lit->elements.push_back(parseExpression());
       while (match(TokenType::Comma)) lit->elements.push_back(parseExpression());
       expect(TokenType::RParen, "')' para fechar a tupla");
-      if (lit->elements.size() >= 2) {
-        s->value = std::move(lit);
-      } else {
-        // 1 elemento: expressão parenthesizada comum — reparsa do save
-        pos_ = save;
-        s->value = parseExpression();
-        (void)ok;
-      }
+      s->value = std::move(lit);
     } else {
       s->value = parseExpression();
     }

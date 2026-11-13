@@ -1,0 +1,8 @@
+// `abstract` nao se aplica a enum; v2 rejeita em vez de ignorar.
+abstract enum Incompleto {
+    A,
+}
+
+void Main() {
+    print("nunca\n");
+}

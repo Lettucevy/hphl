@@ -1,0 +1,9 @@
+// enum com tipo base era aceito e o tipo era descartado; v2 rejeita.
+enum Cor : int {
+    Vermelho,
+    Verde,
+}
+
+void Main() {
+    print("nunca\n");
+}

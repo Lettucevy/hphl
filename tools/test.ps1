@@ -139,8 +139,11 @@ function Run-Test {
         $outDir = Join-Path $TestsDir "_out"
         New-Item -ItemType Directory -Force -Path $outDir | Out-Null
         $tempProj = Join-Path $outDir ("$name.hpproj")
-        # Path relativo ao projeto (cwd = outDir)
-        $fileRel = "..\positive\$name.hphl" -replace '\\','/'
+        # Path relativo ao projeto (cwd = outDir). Precisa apontar para o
+        # arquivo real do teste: antes era fixo em ../positive, entao um
+        # negativo com import nem chegava a ser lido (falhava por path).
+        $testDirName = Split-Path (Split-Path $File -Parent) -Leaf
+        $fileRel = "..\$testDirName\$baseName" -replace '\\','/'
         # JSON sem BOM (PowerShell Set-Content -Encoding UTF8 adiciona BOM que
         # o parser do hphlc não aceita). Usamos File.WriteAllText com UTF8NoBom.
         $projJson = '{"entry_task":"main","output":"_out/' + $name + '.exe","tasks":{"main":{"sources":["' + $fileRel + '"]}}}'

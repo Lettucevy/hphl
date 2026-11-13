@@ -1,0 +1,11 @@
+// internal_enum.hphl - `internal enum` is visible inside its own module and
+// `public enum` is visible to importers (v2).
+import ModEnums as ME;
+
+void Main() {
+    ME.Open o = ME.Open.X;
+    print(o);
+    print("\n");
+    print(ME.secretTag());
+    print("\n");
+}

@@ -1,0 +1,7 @@
+// `internal enum` nao vaza para fora do modulo (v2).
+import "../positive/ModEnums.hphl" as ME;
+
+void Main() {
+    ME.Secret s = ME.Secret.A;
+    print((int)s);
+}

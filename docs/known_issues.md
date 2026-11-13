@@ -11,37 +11,6 @@ workaround, and the planned correction.
 > of scope. The canonical status page is
 > [`v2-status.md`](v2-status.md).
 
-## Enum features that are parsed but silently ignored
-
-**Status:** open — v2 backlog (no workaround needed — the feature simply does not apply)  
-**Affected area:** language, `compiler/src/frontend/parser.cpp`,
-`compiler/src/semantic/semantic.cpp`  
-**Affected workloads:** any program using an enum with an explicit base type,
-a nested enum, or a visibility modifier.
-
-These are documented here because the compiler **accepts** the syntax without
-complaining, so a reader of the code can reasonably believe the feature is
-active. In each case it is not.
-
-| Written | What actually happens | Where |
-|---|---|---|
-| `enum Cor : int { ... }` | The base type is parsed and then **discarded**. Every enum uses the same fixed representation. | `parser.cpp:769-772`; `EnumDecl::baseType` is written but never read |
-| `enum Game { enum Difficulty { Easy } }` | The nested enum is parsed into `ClassDecl::enums` and **never registered as a type**. `Game.Difficulty.Easy` does not resolve. | `parser.cpp:740-747`; `ast.h:93` |
-| `internal enum E { ... }` | The visibility modifier is parsed but **never applied** to the enum, so `internal` enums leak out of their module. | `parser.cpp:476-480`, `parser.cpp:590-597` |
-| `enum E { A = 1 + 1 }` | Rejected: only an integer literal is accepted as a value. | `parser.cpp:791-792` |
-
-**Fixed in `1.4.0-dev`:** `enum E { A = -1 }` is now accepted (the sign is
-part of the value), and `enum E { A, A }` is now a **compile error** instead
-of silently keeping the first entry. See `CHANGELOG.md`.
-
-**Workaround:** declare enums at module top level, without a base type, and
-with unique variant names.
-
-**Planned correction (v2 backlog):** the v2 enum typing (see `COMPAT.md`) has
-landed, but these rows are still open: each must be either implemented or
-turned into a compile error — silently accepting syntax that does nothing is
-the part that has to go. No date is attached; see `v2-status.md`.
-
 ## `==` on a rich enum compares only the tag
 
 **Status:** open — v2 backlog (not changed by the v2 enum typing)  

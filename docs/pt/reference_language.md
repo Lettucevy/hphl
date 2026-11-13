@@ -137,12 +137,12 @@ aceita `Equatable`, `Comparable` e `Serializable`.
 > [COMPAT.md](../../COMPAT.md); o backlog vivo está em
 > [v2-status.md](../v2-status.md).
 
-> **Itens abertos do backlog da v2** (aceitos pelo compilador, mas sem
-> efeito): o tipo base (`enum E : u8`), enums aninhados, e `internal enum`
-> (o modificador de visibilidade não é aplicado). Enums genéricos
-> (`enum Result<T, E>`) são **rejeitados** — use `Option<T>` / `Result<T, E>`.
-> Cada item será implementado ou vira erro de compilação; não há data
-> associada.
+> **Sintaxe de enum rejeitada na v2.** O que antes era aceito e ignorado
+> agora é erro de compilação: tipo base (`enum E : u8`), enums aninhados,
+> enums genéricos (`enum Result<T, E>`) e `private`/`protected` em enum de
+> nível superior. `internal enum` funciona: é visível só dentro do módulo;
+> `public` é o padrão. Para enum genérico, use `Option<T>` / `Result<T, E>`.
+> Não há data associada; veja [v2-status.md](../v2-status.md).
 
 ---
 

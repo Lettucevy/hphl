@@ -2189,6 +2189,10 @@ public class Parser {
         d.kind = PK.Enum;
         d.name = this.cur.text;
         this.Advance();
+        // v2: sintaxe silenciosa nao existe — tipo base e enum generico
+        // sao erros de compilacao (o hphlc tambem os rejeita).
+        if (this.AtPunct(":")) panic("parser: enum nao aceita tipo base");
+        if (this.AtPunct("<")) panic("parser: enum generico nao suportado");
         this.ExpectPunct("{");
         string names = "";
         while (!this.AtPunct("}")) {
@@ -2393,6 +2397,9 @@ public class Parser {
                 this.hasPush = svH;
                 this.pushed = svPu;
                 if (isAttr) { this.SkipAttributes(); continue; }
+            }
+            if (this.cur.text == "enum") {
+                panic("parser: enum aninhado nao suportado; declare no nivel do modulo");
             }
             if (this.cur.kind == TokenKind.Ident && this.cur.text == cname) {
                 // construtor OU campo do tipo da propria classe

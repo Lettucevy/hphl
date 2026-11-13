@@ -5,6 +5,11 @@
 **Release criterion:** v2 ships when **ProkionEngine is ready**. The engine is
 the validation harness; the selfhost follows and must stay byte-identical.
 
+**Release process:** while the work is on `dev-v2`, **nothing is pushed**. The
+user gives the signal when ProkionEngine is ready; only then do we prepare the
+release and merge `dev-v2` → `main`. Until that signal, every change stays
+local and the backlog keeps moving.
+
 This page is the canonical backlog for v2. It is a **living document**, not a
 fixed scope:
 
@@ -35,9 +40,11 @@ diagnosis. The compatibility policy and migration guide live in
 | Debugger | DAP formats enum values by variant name. |
 | Reflection | `VarGetI`/`VarSetI` (kind 8) work via explicit int ↔ enum conversion; rich enums stay out of the Inspector. |
 | Diagnostics | Duplicate variant names are a compile error; negative values (`Erro = -1`) are accepted. |
+| Silent enum syntax | `enum E : T`, nested enums and generic enums are compile errors; `internal enum` is enforced (visible only inside its module); top-level `private`/`protected` enums are errors. |
+| Cast in `return` | `return (int)e;` was parsed as a tuple literal and failed. The parser now only treats `return (...)` as a tuple when a top-level comma is present. Regression: `tests/positive/internal_enum.hphl`. |
 | Engine migration | ProkionEngine migrated to v2 typing and is the validation harness (102/102 checks, x64 + LLVM). |
-| Selfhost parity | Selfhost compiles under v2, enforces the same rules and implements D4. Byte-identical e2e on 23 targets; the e2e is a CI gate. |
-| Documentation | `COMPAT.md` policy + migration guide, enum section in the language reference, and `known_issues.md` entries. |
+| Selfhost parity | Selfhost compiles under v2, enforces the same enum rules and implements D4. Byte-identical e2e on 23 targets; the e2e is a CI gate. Module visibility is not implemented (see Open). |
+| Documentation | `COMPAT.md` policy + migration guide and the enum section in the language reference. |
 | Struct-field patterns | Found while bringing the selfhost to parity: `HirLoadAt` now reads fields/elements at the type width instead of always 8 bytes. Regression: `tests/positive/struct_pattern_fields.hphl`. |
 
 ## Open
@@ -48,11 +55,10 @@ diagnosis. The compatibility policy and migration guide live in
 | `derive Equatable` on an enum | Accepted but currently a no-op; enums use the backend's built-in comparison. |
 | Surface `(E)n` cast | Does not parse: cast detection requires a type-start token. Use `E.FromInt(n)` and `match`. |
 | Enum in `extern`/FFI | Still rejected; pass an `int` at the boundary and convert explicitly. Decide whether v2 gets a first-class boundary representation. |
-| Silent enum syntax | `enum E : T`, nested enums and `internal enum` are parsed but ignored. Each must be implemented or turned into a compile error. |
 | Constant expressions in enum values | Only an integer literal is accepted (`A = 1 + 1` is rejected). Decide whether to support constant folding. |
 | `switch` case labels by variant name | Labels are integer tags today; `match` is the recommended form. |
 | Serialization by name | `"OK"` ⇄ enum is not implemented. Decide whether it belongs to v2 or to a later language drop. |
-| Generic enums | `enum E<T>` is rejected; decide whether to implement or remove the syntax from the documentation. |
+| Selfhost module visibility | The selfhost does not implement modules/visibility, so `internal enum` is public there. `hphlc` enforces it; the gap is recorded in `COMPAT.md` (policy §4). |
 
 ## Needs decision — scope
 

@@ -55,6 +55,19 @@ All notable changes to the HP-HL project are documented here. The format follows
   rejeitado) e renderiza o nome da variante em `print`/`toString`/concatenação.
   O e2e byte-a-byte voltou a 23/23 e virou gate do CI (sem
   `continue-on-error`); `-Suite selfhost` 4/4.
+- **Sintaxe silenciosa de enum eliminada:** `enum E : T`, enums aninhados e
+  enums genéricos agora são erro de compilação; `internal enum` passa a ser
+  aplicado (visível só dentro do módulo) e `private`/`protected` em enum de
+  nível superior são erro. Antes a sintaxe era aceita e ignorada. O selfhost
+  rejeita as mesmas formas; a visibilidade de módulos ainda não é implementada
+  no selfhost (gap registrado em `COMPAT.md`).
+- **`return (int)e;` corrigido:** o parser tratava qualquer `return (` como
+  literal de tupla; agora só é tupla quando há uma vírgula de nível 0. É a
+  forma de migração recomendada pela v2, então precisava funcionar.
+- **Testes:** `tests/positive/internal_enum.hphl` + `ModEnums.hphl` e 6
+  negativos novos. O runner passou a compilar o arquivo real de um teste
+  negativo com `import` (antes usava um path fixo em `../positive`, então o
+  teste nem lia o próprio arquivo).
 
 ### Changed
 
