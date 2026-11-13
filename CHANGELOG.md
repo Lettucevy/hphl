@@ -19,6 +19,11 @@ All notable changes to the HP-HL project are documented here. The format follows
 
 ### Changed — v2: enum vira tipo de verdade (breaking)
 
+> **v2 em andamento.** Sem data ou previsão: só é lançada quando o
+> ProkionEngine estiver pronto. Esta lista é um backlog vivo — itens entram
+> conforme aparecem e são marcados como concluídos quando finalizados. Veja
+> [`docs/v2-status.md`](docs/v2-status.md).
+
 - **`E.A` passa a ter tipo `E`.** Não há conversão implícita entre `int` e
   enum em nenhuma direção: `Dia d = 0;` e `int n = d;` viram erro de
   compilação. Migração: `(int)d` para enum -> int (enum simples), e

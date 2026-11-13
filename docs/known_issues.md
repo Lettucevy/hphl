@@ -4,9 +4,16 @@ This page tracks confirmed HP-HL issues that have a workaround but no final fix
 yet. Each entry should include the affected versions, symptoms, root cause,
 workaround, and the planned correction.
 
+> **v2 living backlog.** The language entries on this page are the open part of
+> the v2 backlog. v2 has no release date or ETA — it ships when ProkionEngine
+> is ready. New items are added when discovered and marked **fixed** when
+> implemented and tested; an open item is "not done yet", not permanently out
+> of scope. The canonical status page is
+> [`v2-status.md`](v2-status.md).
+
 ## Enum features that are parsed but silently ignored
 
-**Status:** open (no workaround needed — the feature simply does not apply)  
+**Status:** open — v2 backlog (no workaround needed — the feature simply does not apply)  
 **Affected area:** language, `compiler/src/frontend/parser.cpp`,
 `compiler/src/semantic/semantic.cpp`  
 **Affected workloads:** any program using an enum with an explicit base type,
@@ -30,14 +37,14 @@ of silently keeping the first entry. See `CHANGELOG.md`.
 **Workaround:** declare enums at module top level, without a base type, and
 with unique variant names.
 
-**Planned correction:** the v2 enum typing (see `COMPAT.md`) has landed, but
-these rows are still open: each must be either implemented or turned into a
-compile error — silently accepting syntax that does nothing is the part that
-has to go.
+**Planned correction (v2 backlog):** the v2 enum typing (see `COMPAT.md`) has
+landed, but these rows are still open: each must be either implemented or
+turned into a compile error — silently accepting syntax that does nothing is
+the part that has to go. No date is attached; see `v2-status.md`.
 
 ## `==` on a rich enum compares only the tag
 
-**Status:** open (not changed by the v2 enum typing)  
+**Status:** open — v2 backlog (not changed by the v2 enum typing)  
 **Affected area:** language/backends, `compiler/src/codegen/expr_hir.cpp`,
 `compiler/src/irgen/irgen.cpp`
 
@@ -54,13 +61,13 @@ consistent across backends.
 
 **Workaround:** use `match` when the payload matters.
 
-**Planned correction:** value equality (tag + payload) for enums with data is
-still open. The v2 drop only made the type system strict; it did not change
-the comparison. See `COMPAT.md`.
+**Planned correction (v2 backlog):** value equality (tag + payload) for enums
+with data is still open. The v2 drop only made the type system strict; it did
+not change the comparison. No date is attached; see `v2-status.md`.
 
 ## `derive Equatable` on an enum is a no-op
 
-**Status:** open  
+**Status:** open — v2 backlog  
 **Affected area:** language, `compiler/src/semantic/semantic.cpp:3647-3657`
 
 `derive Equatable` on an enum compiles and changes nothing: the derived
@@ -85,7 +92,7 @@ concatenation render the variant **name** for simple and rich enums alike
 
 ## Surface cast `(E)n` does not parse
 
-**Status:** open (parser limitation)  
+**Status:** open — v2 backlog (parser limitation)  
 **Affected area:** `compiler/src/frontend/parser.cpp` (`isTypeStart`)
 
 `(Dia)1` and `(Dia)n` are rejected with a syntax error: cast detection
@@ -97,8 +104,9 @@ rule.
 **Workaround:** use `E.FromInt(n)` (returns `Option<E>`) and `match`, or name
 the variant directly. `(int)e` works normally.
 
-**Planned correction:** teach cast parsing to accept a parenthesized
-identifier type (with the same disambiguation used for `(T)expr`).
+**Planned correction (v2 backlog):** teach cast parsing to accept a
+parenthesized identifier type (with the same disambiguation used for
+`(T)expr`). No date is attached; see `v2-status.md`.
 
 ## GC is not thread-safe across spawned tasks
 

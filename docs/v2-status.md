@@ -1,0 +1,66 @@
+# HP-HL v2 — Status and Living Backlog
+
+**Status:** in progress.  
+**Release date:** none — there is no ETA.  
+**Release criterion:** v2 ships when **ProkionEngine is ready**. The engine is
+the validation harness; the selfhost follows and must stay byte-identical.
+
+This page is the canonical backlog for v2. It is a **living document**, not a
+fixed scope:
+
+- New items are added whenever a gap is found (compiler, docs, selfhost or
+  engine migration).
+- An item is marked **Done** only when it is implemented, covered by tests on
+  x64 and LLVM, and — for language changes — implemented by the selfhost too.
+- **Open** and **Needs decision** mean "not done yet", not "permanently out of
+  scope". Any item can move to Done in a later drop.
+
+When adding an item, give it a status and a one-line note; link to
+[`known_issues.md`](known_issues.md) when there is a workaround or a detailed
+diagnosis. The compatibility policy and migration guide live in
+[`COMPAT.md`](../COMPAT.md).
+
+## Done
+
+| Item | Notes |
+|---|---|
+| Enum is a real type | `E.A` has type `E`; no implicit `int` ↔ enum conversion in either direction. |
+| Explicit conversions | `(int)e` for simple enums; rich enum → `int` is an error. `E.FromInt(n)` returns `Option<E>`. |
+| Equality | `==`/`!=` only between values of the same enum. |
+| Ordering | `<`, `>`, `<=`, `>=` only between the same enum and only with `derive Comparable`. |
+| Arithmetic on enums | `+`, `-`, `*`, `/`, `++`/`--`, `~` and unary negation are compile errors; cast to `int` first. |
+| `switch` | Accepts a simple enum subject; `case` labels remain integer tags; rich enums are rejected (use `match`). |
+| `print`/`toString`/concatenation | Render the **variant name** (D4). Aliases render the first name; rich enums ignore the payload. |
+| Layout and GC | Simple enum in `layout(C)` is i32 (4 bytes) and is not a GC pointer; a rich enum is a GC pointer and is forbidden as a `layout(C)` field. |
+| Debugger | DAP formats enum values by variant name. |
+| Reflection | `VarGetI`/`VarSetI` (kind 8) work via explicit int ↔ enum conversion; rich enums stay out of the Inspector. |
+| Diagnostics | Duplicate variant names are a compile error; negative values (`Erro = -1`) are accepted. |
+| Engine migration | ProkionEngine migrated to v2 typing and is the validation harness (102/102 checks, x64 + LLVM). |
+| Selfhost parity | Selfhost compiles under v2, enforces the same rules and implements D4. Byte-identical e2e on 23 targets; the e2e is a CI gate. |
+| Documentation | `COMPAT.md` policy + migration guide, enum section in the language reference, and `known_issues.md` entries. |
+| Struct-field patterns | Found while bringing the selfhost to parity: `HirLoadAt` now reads fields/elements at the type width instead of always 8 bytes. Regression: `tests/positive/struct_pattern_fields.hphl`. |
+
+## Open
+
+| Item | Notes |
+|---|---|
+| Rich-enum value equality | `==`/`!=` still compare only the tag (`Frozen(7) == Frozen(8)` is true). Use `match` when the payload matters. See [`known_issues.md`](known_issues.md). |
+| `derive Equatable` on an enum | Accepted but currently a no-op; enums use the backend's built-in comparison. |
+| Surface `(E)n` cast | Does not parse: cast detection requires a type-start token. Use `E.FromInt(n)` and `match`. |
+| Enum in `extern`/FFI | Still rejected; pass an `int` at the boundary and convert explicitly. Decide whether v2 gets a first-class boundary representation. |
+| Silent enum syntax | `enum E : T`, nested enums and `internal enum` are parsed but ignored. Each must be implemented or turned into a compile error. |
+| Constant expressions in enum values | Only an integer literal is accepted (`A = 1 + 1` is rejected). Decide whether to support constant folding. |
+| `switch` case labels by variant name | Labels are integer tags today; `match` is the recommended form. |
+| Serialization by name | `"OK"` ⇄ enum is not implemented. Decide whether it belongs to v2 or to a later language drop. |
+| Generic enums | `enum E<T>` is rejected; decide whether to implement or remove the syntax from the documentation. |
+
+## Needs decision — scope
+
+| Item | Notes |
+|---|---|
+| Rich-enum reflection in the Inspector | Rich enums are currently omitted. Decide whether the Inspector should show the variant name and payload. |
+| Methods in enum / `impl` blocks | A larger language feature, not an enum-specific gap. Decide whether it is part of v2 or a separate language drop. |
+
+---
+
+_Last updated: 2026-11-12._

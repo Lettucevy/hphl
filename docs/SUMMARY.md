@@ -30,4 +30,5 @@
 - [Migration Guide](migration.md)
 
 ## Project Status
+- [HP-HL v2 Status & Living Backlog](v2-status.md)
 - [Known Issues](known_issues.md)

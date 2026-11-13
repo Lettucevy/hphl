@@ -1,6 +1,7 @@
 # Compatibility policy — HP-HL
 
-This file exists because the v2 roadmap requires it:
+This file exists because the v2 process requires it (the v2 plan is a living
+backlog — see [`docs/v2-status.md`](docs/v2-status.md)):
 
 > *"Nenhum breaking change de linguagem sem `COMPAT.md` + `[[deprecated]]` +
 > guia de migração."*
@@ -26,14 +27,25 @@ change semantics without a migration path.
 
 `1.4.0-dev` (`compiler/src/version.h`).
 
+## v2 is a living backlog
+
+v2 is **in progress**. It has no release date or ETA: it ships when
+**ProkionEngine is ready**. The list of v2 items is not a fixed scope — new
+items are added whenever a gap is found and marked **Done** only when they are
+implemented, tested on x64/LLVM and (for language changes) implemented by the
+selfhost too. An item listed as open below is "not done yet", not "permanently
+out of scope". The canonical status/backlog page is
+[`docs/v2-status.md`](docs/v2-status.md).
+
 ## Breaking changes
 
 ### v2 — enums become a real type
 
-**Status:** implemented in `1.4.0-dev` (language v2). The engine
+**Status:** in progress in `1.4.0-dev` (language v2). The engine
 (`ProkionEngine`) is the validation harness (102/102). The selfhost implements
 the same v2 rules and is byte-identical on the 23-target e2e, which is a CI
-gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`).
+gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
+[`docs/v2-status.md`](docs/v2-status.md) for the living backlog.
 
 The root cause: `E.A` used to be typed as `int`, not as the enum type. That
 single line is why `Dia d = 0;` compiled, why `Dia d = OtherEnum.X;`
@@ -88,14 +100,20 @@ compiled, and why ordering two enum variables was an error.
 - `print`/`toString`/concatenation agree with the DAP, which already showed
   the variant name.
 
-#### Not part of this change
+#### Open v2 items (living backlog)
 
-- Rich-enum `==`/`!=` still compares only the tag (`Frozen(7) == Frozen(8)`
+These are **not** permanently excluded — they are items that are not done yet.
+See [`docs/v2-status.md`](docs/v2-status.md) for the canonical list and status.
+
+- [ ] Rich-enum `==`/`!=` still compares only the tag (`Frozen(7) == Frozen(8)`
   is true). Value equality remains open; use `match`. See
   `docs/known_issues.md`.
-- `derive Equatable` on an enum is still a no-op.
-- Silent enum syntax (`enum E : T`, nested enums, `internal enum`, generic
-  enums) is unchanged.
+- [ ] `derive Equatable` on an enum is still a no-op.
+- [ ] Silent enum syntax (`enum E : T`, nested enums, `internal enum`, generic
+  enums) is unchanged: each item must be implemented or turned into a compile
+  error.
+- [ ] Surface `(E)n` does not parse; use `E.FromInt(n)`.
+- [ ] Enum in `extern`/FFI remains rejected; decide the boundary representation.
 
 #### Migration guide
 

@@ -360,6 +360,11 @@ enum Rede {
 **Enums are a real type (v2).** `Cor.Verde` has type `Cor`, not `int`, and
 there is no implicit conversion in either direction:
 
+> **v2 is in progress.** These are the current rules on `dev-v2`, not a
+> released version. v2 has no date or ETA — it ships when ProkionEngine is
+> ready. See [`v2-status.md`](../v2-status.md) for the living backlog and the
+> items that are still open.
+
 ```hp-hl
 Cor c = Cor.Verde;
 int tag = (int)c;               // ok: explicit enum -> int (simple enums only)

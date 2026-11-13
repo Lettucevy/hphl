@@ -211,6 +211,7 @@ Official extensions are provided for Visual Studio Code and Cursor:
 ## Documentation
 
 - [Getting Started & Installation](docs/installation.md)
+- [HP-HL v2 Status & Living Backlog](docs/v2-status.md)
 - [Language Overview](docs/reference/language.md)
 - [Memory Management Reference](docs/reference/memory.md)
 - [Foreign Function Interface (FFI)](docs/reference/ffi.md)

@@ -129,10 +129,20 @@ Sem valor explícito, os valores incrementam a partir de 0. `derive` é
 **prefixo** à declaração (`derive Serializable public enum E { ... }`) e
 aceita `Equatable`, `Comparable` e `Serializable`.
 
-> **Não implementado ainda** (aceito pelo compilador, mas sem efeito):
-> o tipo base (`enum E : u8`), enums aninhados, e `internal enum`
+> **v2 em andamento.** `E.A` tem tipo `E` (não `int`) e não há conversão
+> implícita entre `int` e enum em nenhuma direção; `(int)e` funciona para enum
+> simples e `E.FromInt(n)` devolve `Option<E>`. A v2 não tem data nem
+> previsão: só é lançada quando o ProkionEngine estiver pronto. A referência
+> canônica é [reference/language.md](../reference/language.md) (inglês) e
+> [COMPAT.md](../../COMPAT.md); o backlog vivo está em
+> [v2-status.md](../v2-status.md).
+
+> **Itens abertos do backlog da v2** (aceitos pelo compilador, mas sem
+> efeito): o tipo base (`enum E : u8`), enums aninhados, e `internal enum`
 > (o modificador de visibilidade não é aplicado). Enums genéricos
 > (`enum Result<T, E>`) são **rejeitados** — use `Option<T>` / `Result<T, E>`.
+> Cada item será implementado ou vira erro de compilação; não há data
+> associada.
 
 ---
 

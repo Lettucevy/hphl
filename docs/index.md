@@ -31,6 +31,7 @@ HP-HL is a compiled, statically-typed systems programming language designed spec
 | [FFI Reference](reference/ffi.md) | Comprehensive guide to linking native dynamic libraries and system APIs. |
 | [Standard Library](stdlib/index.md) | Standard modules (`std.io`, `std.math`, `std.collections`, `std.sync`). |
 | [Cookbook](cookbook/index.md) | Design patterns, idiomatic recipes, and practical examples. |
+| [v2 Status & Backlog](v2-status.md) | What is done and what is still open in v2. No date — v2 ships when ProkionEngine is ready. |
 
 ---
 
