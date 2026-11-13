@@ -28,60 +28,96 @@ change semantics without a migration path.
 
 ## Breaking changes
 
-### Planned — v2: enums become a real type
+### v2 — enums become a real type
 
-**Status:** planned, not yet implemented. The design decisions marked *TBD*
-below are open; the ones not marked are settled.
+**Status:** implemented in `1.4.0-dev` (language v2). The engine
+(`ProkionEngine`) is the validation harness; selfhost parity is tracked
+separately and is **not** part of this drop (see
+`DOCSLOCAIS/plano-linguagem-v2.md`, Fase 5).
 
-The root cause: `E.A` is currently typed as `int`, not as the enum type
-(`compiler/src/semantic/semantic.cpp:3505`). That single line is why
-`Dia d = 0;` compiles, why `Dia d = OtherEnum.X;` compiles, and why ordering
-two enum variables is an error.
+The root cause: `E.A` used to be typed as `int`, not as the enum type. That
+single line is why `Dia d = 0;` compiled, why `Dia d = OtherEnum.X;`
+compiled, and why ordering two enum variables was an error.
+
+#### Settled rules
+
+- `E.A` has type `E`.
+- No implicit conversion between `int` and an enum, in either direction.
+- `(int)e` is allowed for **simple** enums (it yields the tag). Casting a
+  **rich** enum (one with payloads) to `int` is a compile error.
+- There is no surface syntax for `(E)n`: the parser does not recognise
+  `(Ident)` as a type in cast position (`isTypeStart`). Use `E.FromInt(n)`,
+  which returns `Option<E>`. The semantic `(E)n` rule exists for code
+  synthesized by the compiler (reflection's `VarSetI`).
+- `==`/`!=` only between values of the **same** enum. Cross-enum comparison is
+  a compile error.
+- `<`, `>`, `<=`, `>=` only between the same enum and only with
+  `derive Comparable`. Otherwise compare `(int)a < (int)b`.
+- Arithmetic, `++`/`--`, `~` and unary negation on an enum are compile errors;
+  cast to `int` first.
+- `switch` accepts a **simple** enum subject. `case` labels remain integer tag
+  literals (parser limitation); `match` is the recommended form. A rich enum
+  is rejected as a `switch` subject.
+- `print`, `toString` and string concatenation render the **variant name**.
+  Aliases (two names for the same value) render the first name. For a rich
+  enum the name is rendered and the payload is ignored. For the numeric tag,
+  use `(int)e`.
+- Enums remain rejected in `extern`/FFI signatures. Pass an `int` at the
+  boundary and convert with `E.FromInt` / `(int)e`.
 
 #### What breaks
 
 | Before | After | Migration |
 |---|---|---|
 | `int d = Dia.QUINTA;` | error — `Dia.QUINTA` is now type `Dia` | `int d = (int)Dia.QUINTA;` |
-| `Dia d = 0;` | error | `Dia d = (Dia)0;` *(TBD: whether the int→enum cast is allowed at all)* |
-| `Dia d = OtherEnum.X;` | error — enum types are distinct | name the right enum |
-| `d1 < d2` (both enum-typed) | error — no longer "comparação exige números" | *(TBD: `Comparable` is expected to fix this)* |
-| `d + 1` (enum-typed variable) | error | *(TBD)* |
-| `switch (d)` over an enum-typed variable | error — *"switch exige valor inteiro"* | *(TBD: enable `switch` for enums, or deprecate `switch` in favour of `match`)* |
-| `print(d)` prints `2` | prints `QUINTA` | if the numeric form is wanted, use `(int)d` |
-| `enum E { A = 1 }` in an `extern` signature | error — FFI does not accept enums | *(TBD)* |
+| `Dia d = 0;` | error — no implicit int→enum | known value: `Dia d = Dia.SEG;`; runtime value: `Dia.FromInt(n)` + `match` |
+| `Dia d = OtherEnum.X;` | error — enum types are distinct | use the right enum, or `Dia.FromInt((int)OtherEnum.X)` |
+| `a == b` (different enums) | error | compare `(int)a == (int)b` if that is really intended |
+| `a < b` (same enum, no derive) | error | add `derive Comparable` to the enum, or compare `(int)a < (int)b` |
+| `d + 1`, `d++`, `-d` | error | `(int)d + 1` (the result is `int`; convert back with `FromInt` if needed) |
+| `switch (d)` over an enum-typed variable | **accepted for simple enums**; `case` labels are still tags | prefer `match (d) { Dia.A => ... }` |
+| `print(d)` prints the tag | prints the variant name | `print((int)d)` for the numeric form |
+| `enum E { A = 1 }` in an `extern` signature | still an error — FFI does not accept enums | use `int` at the boundary |
 
 #### What improves
 
-- `match` over an enum gets real exhaustiveness checking over the variants.
-- `derive Equatable` on an enum stops being a no-op.
-- `==` on an enum with payloads compares tag **and** payload; today only the
-  tag is compared (`Frozen(7) == Frozen(8)` is true). See
-  `docs/known_issues.md`.
+- `match` over an enum keeps real exhaustiveness checking over the variants
+  (and now also covers the name-rendering rewrite used by `print`).
 - Two different enums can no longer be compared or assigned to each other by
   accident.
+- `print`/`toString`/concatenation agree with the DAP, which already showed
+  the variant name.
 
-#### Migration guide (draft)
+#### Not part of this change
+
+- Rich-enum `==`/`!=` still compares only the tag (`Frozen(7) == Frozen(8)`
+  is true). Value equality remains open; use `match`. See
+  `docs/known_issues.md`.
+- `derive Equatable` on an enum is still a no-op.
+- Silent enum syntax (`enum E : T`, nested enums, `internal enum`, generic
+  enums) is unchanged.
+- Selfhost parity for v2 is pending (Fase 5).
+
+#### Migration guide
 
 The bulk of the migration is mechanical: wherever an enum value was assigned
-to an `int` or read as one, add an explicit cast. The compiler's
+to an `int` or read as one, add `(int)`. Wherever an `int` was assigned to an
+enum, name the variant or use `E.FromInt` + `match`. The compiler's
 `[[deprecated]]` attribute is not usable here — the old form is not
 deprecatable, it is simply an error under the new rules — so the migration is
 driven by the error messages.
 
-**Open design decisions** (see `DOCSLOCAIS/plano-linguagem-v2.md`, Fase 4):
+```hp-hl
+// before (v1)                    // after (v2)
+int d = Dia.QUINTA;                int d = (int)Dia.QUINTA;
+Dia e = 0;                         Dia e = Dia.SEGUNDA;
+Dia f = (Dia)n;                    Option<Dia> f = Dia.FromInt(n);
+if (d < e) { ... }                 if ((int)d < (int)e) { ... }   // or derive Comparable
+print(d);                          print(d);                      // now prints "QUINTA"
+```
 
-- Is `switch` over an enum enabled, or is `switch` deprecated in favour of
-  `match`?
-- Is arithmetic on an enum allowed at all, or forbidden without an explicit
-  cast?
-- Is the int→enum cast `(Dia)0` allowed? If not, how does one parse an
-  integer coming from I/O into an enum?
-- Is `enum E : u8` implemented for real (controlling the representation), or
-  rejected with an error? Today it is parsed and silently ignored.
-- Are nested enums implemented (the spec promises `Game.Difficulty.Easy`), or
-  removed from the spec? Today they are parsed and silently ignored.
-- Does `derive Comparable` gain enum-vs-enum ordering?
+The engine migration (102/102 checks, x64 + LLVM) is the reference diff for
+this guide.
 
 ### Fixed in `1.4.0-dev` — not breaking
 

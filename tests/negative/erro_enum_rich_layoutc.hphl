@@ -1,0 +1,19 @@
+// erro: v2 — enum rico não cabe no layout(C); o campo C é uma tag de 32 bits
+module main;
+
+enum Forma {
+  Circulo(int raio),
+  Ponto,
+}
+
+[layout(C)]
+struct S {
+  int id;
+  Forma f;
+}
+
+void Main() {
+  S s;
+  s.id = 1;
+  print(s.id);
+}

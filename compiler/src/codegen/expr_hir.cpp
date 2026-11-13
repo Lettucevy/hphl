@@ -1612,7 +1612,10 @@ void Codegen::genHirExpr(HirExpr* e) {
           else
             emitText("vmovups " + std::to_string(ex->fieldOffset) + "(%rdx), %ymm0");
         } else {
-          int b = ex->type.bits;
+          // layout(C): o campo enum é i32 (typeSizeC(Enum) = 4), mas o
+          // Type.bits do enum no runtime é 64. Ler 8 bytes de um campo de 4
+          // invadia o campo seguinte.
+          int b = ex->type.kind == Type::Kind::Enum ? 32 : ex->type.bits;
           if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
             if (ex->type.kind == Type::Kind::UInt)
               emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
@@ -2534,11 +2537,25 @@ void Codegen::genHirExpr(HirExpr* e) {
             genHirAddr(ex->target.get());
           }
           emitText("movq " + slotRef(t) + ", %rdx");
-          if (ex->type.bits <= 8) {
+          // layout(C): campo enum ocupa 4 bytes (typeSizeC), embora o enum
+          // tenha bits=64 no runtime. Gravar 8 bytes sobrescrevia o campo
+          // seguinte. Fora do layout(C) o slot continua tendo 8 bytes.
+          int storeBits = ex->type.bits;
+          if (ex->type.kind == Type::Kind::Enum &&
+              ex->target->kind == HirExprKind::Member) {
+            auto* sm = static_cast<HirMember*>(ex->target.get());
+            if (sm->object && sm->object->type.kind == Type::Kind::Class) {
+              auto cit2 = sem_.classes().find(sm->object->type.name);
+              if (cit2 != sem_.classes().end() && cit2->second.decl &&
+                  cit2->second.decl->isLayoutC)
+                storeBits = 32;
+            }
+          }
+          if (storeBits <= 8) {
             emitText("movb %dl, (%rax)");
-          } else if (ex->type.bits <= 16) {
+          } else if (storeBits <= 16) {
             emitText("movw %dx, (%rax)");
-          } else if (ex->type.bits <= 32) {
+          } else if (storeBits <= 32) {
             emitText("movl %edx, (%rax)");
           } else {
             emitText("movq %rdx, (%rax)");

@@ -1,0 +1,10 @@
+// erro: v2 (D1) — enums diferentes não se misturam
+module main;
+
+enum A { X, Y }
+enum B { P, Q }
+
+void Main() {
+  A a = B.P;
+  print(a);
+}

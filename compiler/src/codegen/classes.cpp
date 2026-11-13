@@ -25,9 +25,13 @@ bool Codegen::isGcPointer(const Type& t) {
     case Type::Kind::Task:
     case Type::Kind::Option:
     case Type::Kind::Result:
-    case Type::Kind::Enum:
     case Type::Kind::Func: // v0.95: closure box {code, env} é GC pointer
       return true;
+    // v2: enum simples é escalar (tag i64). Só o enum rico guarda uma célula
+    // no heap — marcar o simples como ponteiro fazia o GC tratar a tag como
+    // endereço (e o layout(C) de 4 bytes nem cabia num slot).
+    case Type::Kind::Enum:
+      return sem_.isRichEnum(t.name);
     default: return false;
   }
 }

@@ -1,0 +1,15 @@
+// erro: v2 (D1) — switch não aceita enum rico (payload não é comparável)
+module main;
+
+enum Forma {
+  Circulo(int raio),
+  Ponto,
+}
+
+void Main() {
+  Forma f = Forma.Circulo(3);
+  switch (f) {
+    case 0: print(1); break;
+    default: break;
+  }
+}

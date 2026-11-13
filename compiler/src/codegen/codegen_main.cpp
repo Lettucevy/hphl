@@ -614,8 +614,11 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
   case Type::Kind::Option:
   case Type::Kind::Result:
     return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+  case Type::Kind::Enum:
+    // v2: enum rico guarda uma célula no heap; o simples é escalar.
+    return sem_.isRichEnum(t.name);
   default:
-    return false; // Int/UInt/Float/Bool/Char/Enum/Void/Ptr/escalares
+    return false; // Int/UInt/Float/Bool/Char/Void/Ptr/escalares
   }
 }
 

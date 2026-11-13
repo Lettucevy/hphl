@@ -568,6 +568,9 @@ struct CallExpr : Expr {
   bool isStrEq = false;  // __hphl_str_eq(a, b) — igualdade de strings (v0.25.0)
   bool isStrCmp = false; // __hphl_str_cmp(a, b) — ordem lexicográfica (v0.25.0)
   bool isToStr = false;  // __hphl_to_str(x) / toString(x) — escalar → string (M5)
+  // v2 (D4): `toString(enum)` foi reescrito para um match que devolve o nome;
+  // a chamada vira passthrough do argumento (sem runtime ToStr).
+  bool isEnumName = false;
   bool isAddrOf = false; // FFI v2: addr_of(x) — endereço do lvalue como ptr (void*)
   bool isAddrOfFunc = false; // `&fn` — endereço do CÓDIGO de uma função (fnptr, ABI C).
                             // Não e' lvalue: nao ha box {code,env} nem env como

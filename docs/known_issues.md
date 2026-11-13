@@ -30,14 +30,14 @@ of silently keeping the first entry. See `CHANGELOG.md`.
 **Workaround:** declare enums at module top level, without a base type, and
 with unique variant names.
 
-**Planned correction:** the v2 enum work (see `COMPAT.md`) reworks enum
-typing and representation; each of these rows is either implemented or turned
-into a compile error — silently accepting syntax that does nothing is the
-part that has to go.
+**Planned correction:** the v2 enum typing (see `COMPAT.md`) has landed, but
+these rows are still open: each must be either implemented or turned into a
+compile error — silently accepting syntax that does nothing is the part that
+has to go.
 
 ## `==` on a rich enum compares only the tag
 
-**Status:** open (changing in v2)  
+**Status:** open (not changed by the v2 enum typing)  
 **Affected area:** language/backends, `compiler/src/codegen/expr_hir.cpp`,
 `compiler/src/irgen/irgen.cpp`
 
@@ -54,8 +54,9 @@ consistent across backends.
 
 **Workaround:** use `match` when the payload matters.
 
-**Planned correction:** v2 defines value equality (tag + payload) for enums
-with data; see `COMPAT.md`.
+**Planned correction:** value equality (tag + payload) for enums with data is
+still open. The v2 drop only made the type system strict; it did not change
+the comparison. See `COMPAT.md`.
 
 ## `derive Equatable` on an enum is a no-op
 
@@ -63,26 +64,41 @@ with data; see `COMPAT.md`.
 **Affected area:** language, `compiler/src/semantic/semantic.cpp:3647-3657`
 
 `derive Equatable` on an enum compiles and changes nothing: the derived
-equality path only exists for classes, and enums fall through to the generic
-integer comparison. `derive Comparable` does work, but only against an
-**integer** operand — comparing two enum-typed variables is rejected with
-*"comparação exige números"*.
+equality path only exists for classes, and enums use the backend's built-in
+comparison. `derive Comparable` does work under v2, but only between values of
+the **same** enum; comparing an enum with an integer requires `(int)e`.
 
-**Workaround:** compare enums with `==`, and order them against an integer.
+**Workaround:** compare same-enum values with `==`; order them with
+`derive Comparable`, or cast both sides to `int`.
 
-## `print` on an enum prints the tag, not the variant name
+## `print` on an enum printed the tag, not the variant name
 
-**Status:** open (changing in v2)  
-**Affected area:** language, `compiler/src/semantic/semantic.cpp:4450-4459`
+**Status:** fixed in `1.4.0-dev` (v2)  
+**Affected area:** language, `compiler/src/semantic/semantic.cpp`
 
-`print(someEnum)` prints the numeric tag. There is no `.name` accessor and
-no name-based serialization outside the DAP debugger
-(`compiler/src/dap/formatting.inc`). `print` on an enum **with a payload** is
-rejected outright: *"print de enum com dados não suportado; use match"*.
+`print(someEnum)` used to print the numeric tag, and `print` on an enum **with
+a payload** was rejected outright. Under v2, `print`, `toString` and string
+concatenation render the variant **name** for simple and rich enums alike
+(payload ignored). Aliases render the first name.
 
-**Workaround:** use `match` to turn the enum into a string.
+**Migration:** the numeric tag is still available as `(int)e`.
 
-**Planned correction:** v2 makes `print(enum)` print the variant name.
+## Surface cast `(E)n` does not parse
+
+**Status:** open (parser limitation)  
+**Affected area:** `compiler/src/frontend/parser.cpp` (`isTypeStart`)
+
+`(Dia)1` and `(Dia)n` are rejected with a syntax error: cast detection
+requires a type-start token, and a bare `Ident` followed by `)` is not
+recognised as a type. The semantic checker accepts `(E)n` for simple enums
+(reflection-generated `VarSetI` uses it), but source code cannot reach that
+rule.
+
+**Workaround:** use `E.FromInt(n)` (returns `Option<E>`) and `match`, or name
+the variant directly. `(int)e` works normally.
+
+**Planned correction:** teach cast parsing to accept a parenthesized
+identifier type (with the same disambiguation used for `(T)expr`).
 
 ## GC is not thread-safe across spawned tasks
 

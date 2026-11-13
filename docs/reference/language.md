@@ -357,22 +357,74 @@ enum Rede {
 }
 ```
 
+**Enums are a real type (v2).** `Cor.Verde` has type `Cor`, not `int`, and
+there is no implicit conversion in either direction:
+
+```hp-hl
+Cor c = Cor.Verde;
+int tag = (int)c;               // ok: explicit enum -> int (simple enums only)
+// int x = c;                  // error
+// Cor d = 0;                  // error
+
+Option<Cor> parsed = Cor.FromInt(tag);   // int -> enum, checked
+Cor e = match (parsed) {
+    Some(x) => x,
+    None    => Cor.Vermelho,
+};
+```
+
+Casting a **rich** enum (one with payloads) to `int` is a compile error — use
+`match` to inspect the payload. There is no surface `(Cor)n` cast; use
+`Cor.FromInt(n)` (see `docs/known_issues.md`).
+
+`==`/`!=` only compare values of the **same** enum. Ordering (`<`, `>`, `<=`,
+`>=`) requires `derive Comparable` on the enum; comparing an enum with an
+integer requires `(int)e`:
+
+```hp-hl
+derive Comparable
+enum Nivel { Baixo, Medio, Alto }
+
+if (Nivel.Baixo < Nivel.Alto) { ... }   // ok (same enum + derive)
+// if (Nivel.Baixo == OutroEnum.X) ...  // error: different enums
+// if (Nivel.Baixo < 2) ...             // error: compare (int)Nivel.Baixo
+```
+
+Arithmetic, `++`/`--`, `~` and unary negation are not defined on enums; cast to
+`int` first. `switch` accepts a **simple** enum, but its `case` labels are
+still integer tags; prefer `match`:
+
+```hp-hl
+match (c) {
+    Cor.Vermelho => { ... }
+    Cor.Verde    => { ... }
+    Cor.Azul     => { ... }
+}
+```
+
+`print`, `toString` and string concatenation render the variant **name**
+(aliases render the first name; rich enums ignore the payload). Use `(int)e`
+for the numeric tag.
+
 > **Not implemented yet.** The following are parsed but have no effect, and
 > are documented here so the reference does not promise more than the
 > compiler delivers:
 >
 > - **Base type** — `enum Cor : int { ... }` parses, but the base type is
->   discarded: every enum currently uses the same fixed representation.
+>   discarded: every enum uses the same fixed representation.
 > - **Nested enums** — `Game.Difficulty.Easy` is not resolved as a type.
 > - **Generic enums** — `enum Result<T, E> { ... }` is rejected at parse time.
 >   Use the built-in `Option<T>` / `Result<T, E>` instead.
+> - **FFI** — enums are rejected in `extern` signatures; pass an `int`.
+> - **layout(C)** — a rich enum cannot be a field of a `layout(C)` struct
+>   (the field would be a 32-bit tag, but the value is a cell handle).
 >
 > `derive` is a **prefix** on the declaration (`derive Serializable public
 > enum GameEvent { ... }`); the postfix form was removed.
 
-`derive` accepts `Equatable`, `Comparable` and `Serializable`. Note that
-`Comparable` currently only allows ordering against an **integer**, not
-against another enum value.
+`derive` accepts `Equatable`, `Comparable` and `Serializable`. `Equatable` on
+an enum is still a no-op; `Comparable` enables same-enum ordering. Rich-enum
+`==` still compares only the tag (`docs/known_issues.md`).
 
 ### Actors
 

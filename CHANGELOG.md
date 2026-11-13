@@ -17,6 +17,34 @@ All notable changes to the HP-HL project are documented here. The format follows
   workaround com buffers crus dentro da task. Detalhes, reprodução e plano de
   correção: [`docs/known_issues.md`](docs/known_issues.md).
 
+### Changed — v2: enum vira tipo de verdade (breaking)
+
+- **`E.A` passa a ter tipo `E`.** Não há conversão implícita entre `int` e
+  enum em nenhuma direção: `Dia d = 0;` e `int n = d;` viram erro de
+  compilação. Migração: `(int)d` para enum -> int (enum simples), e
+  `E.FromInt(n)` + `match` (ou nomear a variante) para int -> enum.
+- **`==`/`!=` só entre o mesmo enum.** Comparação entre enums diferentes é
+  erro. Ordenação (`<`, `>`, `<=`, `>=`) exige `derive Comparable` no enum.
+- **Aritmética, `++`/`--`, `~` e negação unária em enum são erro.** Use
+  `(int)e` antes da operação.
+- **`switch` aceita enum simples**; os `case` continuam sendo tags inteiras.
+  `match` é o caminho recomendado. Enum rico é rejeitado como sujeito.
+- **`print`/`toString`/concatenação imprimem o NOME da variante** (aliases
+  mantêm o primeiro nome; enum rico ignora o payload). Para a tag numérica,
+  use `(int)e`.
+- **`(E)n` não existe na superfície** (limitação do parser): use
+  `E.FromInt(n)`, que devolve `Option<E>`.
+- **Enum em `extern`/FFI continua rejeitado**; passe `int` na borda.
+- **GC:** enum simples deixou de ser classificado como ponteiro GC (só o
+  enum rico guarda célula no heap); `typeMayHoldRef` agora enxerga enum rico.
+  Enum rico também é rejeitado como campo de struct `layout(C)`; enum simples
+  nesse layout é i32 (4 bytes) nos dois backends — o x64 lia/gravava 8 bytes e
+  invadia o campo seguinte.
+- **Testes:** `tests/positive/enum_v2_typing.hphl` e 8 negativos novos; o
+  runner agora aplica timeout real por teste (180s compilação, 60s execução),
+  então a corrida de GC do `threads.hphl` falha em vez de pendurar a suíte.
+- **Engine:** ProkionEngine migrado para a tipagem v2 (102/102 checks).
+
 ### Changed
 
 - **Versão da linguagem em `1.4.0-dev`** (`compiler/src/version.h`, fonte única): `--version`,

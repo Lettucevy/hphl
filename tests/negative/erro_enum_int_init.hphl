@@ -1,0 +1,9 @@
+// erro: v2 (D1) — inteiro não converte implicitamente para enum
+module main;
+
+enum Dia { SEG, TER }
+
+void Main() {
+  Dia d = 0;
+  print(d);
+}

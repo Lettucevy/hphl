@@ -1,0 +1,9 @@
+// erro: v2 (D1) — enum vs inteiro em comparação exige cast
+module main;
+
+enum Dia { SEG, TER }
+
+void Main() {
+  Dia d = Dia.SEG;
+  if (d == 0) { print(1); }
+}

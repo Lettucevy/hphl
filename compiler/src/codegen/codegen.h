@@ -172,7 +172,7 @@ private:
   static int dbgTypeCode(const Type& t);
   static int dbgElemCode(const Type& t); // 0 se sem elemento
   static std::string dbgTypeName(const Type& t); // tipo can├┤nico (F1.2)
-  static bool isGcPointer(const Type& t); // M21.1: true se slot ├⌐ ponteiro GC
+  bool isGcPointer(const Type& t); // M21.1: true se slot ├⌐ ponteiro GC
 
   /* M21.1 1.2: descri├º├úo de classe para GC scan preciso */
   struct ClassDescInfo {

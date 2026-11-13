@@ -2692,7 +2692,13 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
     case StmtKind::Switch: {
       auto st = static_cast<SwitchStmt*>(s);
       Type stType = checkExpr(st->subject.get());
-      if (!stType.isInteger()) error(st->line, "switch exige valor inteiro");
+      // v2 (D1): enum simples pode ser sujeito de switch. Os `case` continuam
+      // literais inteiros (tags) — para nomes de variante e exaustividade use
+      // `match`. Enum com dados não cabe num case (o payload não é comparável).
+      if (stType.kind == Type::Kind::Enum && isRichEnum(stType.name))
+        error(st->line, "switch não aceita enum com dados; use match");
+      else if (!stType.isInteger() && stType.kind != Type::Kind::Enum)
+        error(st->line, "switch exige valor inteiro ou enum simples");
       // atribuição definida: qualquer case pode ser executado (ou nenhum) →
       // depois do switch vale a interseção de todos os caminhos com o anterior
       std::set<std::string> before = outAssigned_;
@@ -3512,7 +3518,9 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
             } else {
               ex->isEnumConst = true;
               ex->enumValue = entry.value;
-              ex->exprType = Type::makeInt(0); // literal: cabe em qualquer inteiro
+              // v2 (D1): a variante tem o tipo do enum, não um literal int.
+              // `Dia d = 0;` e `int x = Dia.SEG;` deixam de compilar sem cast.
+              ex->exprType = objType;
             }
             return ex->exprType;
           }
@@ -3684,12 +3692,18 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
             return ex->exprType;
           }
         }
-        // `derive Comparable` — enum simples pode usar <, >, <=, >=
-        bool ltCmp = lt.kind == Type::Kind::Enum && derived(lt.name, "Comparable") &&
-                     rt.isInteger();
-        bool rtCmp = rt.kind == Type::Kind::Enum && derived(rt.name, "Comparable") &&
-                     lt.isInteger();
-        if (ltCmp || rtCmp) {
+        // `derive Comparable` — v2: ordenação só entre o MESMO enum, e só
+        // com o derive. Enum vs int exige cast explícito `(int)e`, senão
+        // `Dia.SEG < 3` voltaria a ser uma comparação implícita int↔enum.
+        bool sameEnum = lt.kind == Type::Kind::Enum &&
+                        rt.kind == Type::Kind::Enum && lt.name == rt.name;
+        if (sameEnum && derived(lt.name, "Comparable")) {
+          ex->exprType = Type::makeBool();
+          return ex->exprType;
+        }
+        if (sameEnum) {
+          error(e->line, "comparação de ordem entre enums exige "
+                         "'derive Comparable' (ou compare '(int)a < (int)b')");
           ex->exprType = Type::makeBool();
           return ex->exprType;
         }
@@ -3708,6 +3722,12 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         // operando j� foi checkExpr'ado � a valida��o � feita aqui para n�o
         // re-checkar a sub�rvore.
         auto wrap = [&](std::unique_ptr<Expr>& operand, const Type& ot, bool isLhs) {
+          // v2 (D4): enum concatena pelo nome da variante
+          if (ot.kind == Type::Kind::Enum) {
+            int line = operand->line;
+            operand = makeEnumNameMatch(std::move(operand), ot, line);
+            return;
+          }
           auto callee = std::make_unique<IdentExpr>();
           callee->name = "__hphl_to_str";
           callee->line = operand->line;
@@ -3817,8 +3837,25 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       if (operandType.kind == Type::Kind::Enum && isRichEnum(operandType.name) &&
           target.isInteger())
         error(e->line, "cast de enum com dados para inteiro não suportado; use match");
-      // `(int)Enum.Const` �?? enum simples: o valor é o inteiro da variante
+      // `(int)Enum.Const` — enum simples: o valor é o inteiro da variante
       if (operandType.kind == Type::Kind::Enum && target.isInteger()) {
+        ex->exprType = target;
+        return target;
+      }
+      // v2 (D1): `(Enum)n` — conversão explícita de inteiro para enum simples.
+      // É o caminho de quem sabe que o valor é uma tag válida; para o caminho
+      // seguro use `Enum.FromInt(n)` (Option<Enum>). Enum rico não pode ser
+      // construído a partir de um índice (falta o payload).
+      if (target.kind == Type::Kind::Enum && operandType.isInteger()) {
+        if (isRichEnum(target.name))
+          error(e->line, "cast de inteiro para enum com dados não suportado; "
+                         "construa a variante com '" + target.name + ".Variante(...)'");
+        ex->exprType = target;
+        return target;
+      }
+      // cast para o mesmo tipo é no-op (ex.: `(Dia)x` com x já Dia)
+      if (target.kind == Type::Kind::Enum && operandType.kind == Type::Kind::Enum &&
+          target.name == operandType.name) {
         ex->exprType = target;
         return target;
       }
@@ -4464,8 +4501,12 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
         Type t = checkExpr(a.get());
         if (t.kind == Type::Kind::Void) error(a->line, "print n�o aceita void");
         if (t.kind == Type::Kind::Class) error(a->line, "print de classe n�o implementado no M1");
-        if (t.kind == Type::Kind::Enum && isRichEnum(t.name))
-          error(a->line, "print de enum com dados n�o suportado; use match");
+        // v2 (D4): enum imprime o NOME da variante (antes: a tag numérica).
+        // A reescrita para um match mantém os dois backends alinhados.
+        if (t.kind == Type::Kind::Enum) {
+          int line = a->line;
+          a = makeEnumNameMatch(std::move(a), t, line);
+        }
       }
       if (ident->name == "println") {
         // M5 (v0.36.0): println = print + '\n' � o literal � anexado aqui
@@ -4522,6 +4563,14 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       if (c->args.size() != 1)
         error(c->line, ident->name + "() espera exatamente 1 argumento");
       Type at = checkExpr(c->args[0].get());
+      // v2 (D4): toString(enum) devolve o nome da variante
+      if (at.kind == Type::Kind::Enum) {
+        int line = c->args[0]->line;
+        c->args[0] = makeEnumNameMatch(std::move(c->args[0]), at, line);
+        c->isEnumName = true;
+        c->exprType = Type::makeString();
+        return c->exprType;
+      }
       if (at.kind == Type::Kind::String)
         error(c->args[0]->line, ident->name + "() de string � redundante (� string)");
       if (!(at.isInteger() || at.kind == Type::Kind::Float ||
@@ -6241,8 +6290,41 @@ void Semantic::checkNestedPattern(Pattern* p, const Type& want, int line) {
   }
 }
 
-Type Semantic::checkMatch(MatchExpr* m, const Type& expected) {
-  Type st = checkExpr(m->subject.get());
+std::unique_ptr<Expr> Semantic::makeEnumNameMatch(std::unique_ptr<Expr> subject,
+                                                  const Type& enumType, int line) {
+  auto m = std::make_unique<MatchExpr>();
+  m->line = line;
+  m->subject = std::move(subject);
+  EnumDecl* en = enums_[enumType.name];
+  std::set<long long> seen; // aliases de valor: o primeiro nome vence
+  for (auto& entry : en->entries) {
+    if (!seen.insert(entry.value).second) continue;
+    MatchArm arm;
+    arm.line = line;
+    auto p = std::make_unique<Pattern>();
+    if (entry.hasPayload) {
+      p->kind = Pattern::K::Variant;
+      for (size_t i = 0; i < entry.params.size(); i++)
+        p->add(std::make_unique<Pattern>()); // wildcard: payload ignorado
+    } else {
+      p->kind = Pattern::K::Const;
+    }
+    p->path = enumType.name + "." + entry.name;
+    arm.pattern = std::move(p);
+    auto lit = std::make_unique<StringLitExpr>();
+    lit->value = entry.name;
+    lit->line = line;
+    arm.yield = std::move(lit);
+    m->arms.push_back(std::move(arm));
+  }
+  // O sujeito já foi checado por quem chamou (print/toString/concat); só os
+  // padrões e os yields precisam passar pelo checker.
+  checkMatch(m.get(), Type::makeString(), true);
+  return m;
+}
+
+Type Semantic::checkMatch(MatchExpr* m, const Type& expected, bool subjectChecked) {
+  Type st = subjectChecked ? m->subject->exprType : checkExpr(m->subject.get());
   bool isStructSubj = st.kind == Type::Kind::Class && classes_[st.name].decl->isStruct;
   bool isListSubj = st.kind == Type::Kind::List;
   bool isArraySubj = st.kind == Type::Kind::Array;
@@ -7376,9 +7458,11 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
   }
   // literais inteiros (bits == 0) cabem em qualquer alvo numérico
   // FFI v2: literal 0 também cabe em `ptr` (NULL estilo C)
+  //
+  // v2 (D1): enum NÃO está nesta lista. `Dia d = 0;` precisa de cast
+  // explícito `(Dia)0` (ou de `Dia.FromInt(0)`, que devolve Option<Dia>).
   if (value.kind == Type::Kind::Int && value.bits == 0) {
-    return target.isNumeric() || target.kind == Type::Kind::Enum ||
-           target.kind == Type::Kind::Ptr;
+    return target.isNumeric() || target.kind == Type::Kind::Ptr;
   }
   // numérico �?? numérico (M1: ampliações permitidas, casting explícito para estreitar)
   if (target.isNumeric() && value.isNumeric()) {
@@ -8639,6 +8723,20 @@ void Semantic::layoutClass(ClassInfo& ci) {
     validateAtomicDecl(f->line, ft, f->atomic);
     if (f->isSoa) ft.isSoa = true;
     validateSoaType(ft, f->line);
+    // layout(C) representa enum como tag de 32 bits; um enum rico é um handle
+    // de célula (ponteiro) e seria truncado silenciosamente.
+    // Nota: layoutClass roda antes da resolução de payloads (que preenche
+    // anyPayload), então isRichEnum() ainda responderia false aqui — inspeciona
+    // as entradas diretamente.
+    if (ci.decl->isLayoutC && ft.kind == Type::Kind::Enum) {
+      auto eit = enums_.find(ft.name);
+      bool rich = eit != enums_.end() &&
+                  std::any_of(eit->second->entries.begin(), eit->second->entries.end(),
+                              [](const EnumEntry& e) { return e.hasPayload; });
+      if (rich)
+        error(f->line, "enum com dados não pode ser campo de struct layout(C); "
+                       "o valor é um handle de célula, não uma tag de 32 bits");
+    }
     // M10 (v0.45): dimensão simbólica só existe em templates — placeholder
     // (a instância recalcula o layout com o valor concreto)
     if (ft.kind == Type::Kind::Array && ft.arraySize == -1) {

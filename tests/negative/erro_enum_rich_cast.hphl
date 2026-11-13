@@ -1,0 +1,13 @@
+// erro: v2 (D1) — cast de enum rico para inteiro não existe
+module main;
+
+enum Forma {
+  Circulo(int raio),
+  Ponto,
+}
+
+void Main() {
+  Forma f = Forma.Circulo(3);
+  int n = (int)f;
+  print(n);
+}

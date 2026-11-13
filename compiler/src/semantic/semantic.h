@@ -204,7 +204,14 @@ SymbolInfo declareVar(const std::string& name, const Type& t, StoragePolicy poli
                      long long& num, std::string& str, bool& isString);
   void checkNew(NewExpr* n);
   void checkArrayInit(Expr* init, const Type& target);
-  Type checkMatch(MatchExpr* m, const Type& expected = Type());
+  Type checkMatch(MatchExpr* m, const Type& expected = Type(),
+                  bool subjectChecked = false);
+  // v2 (D4): sintetiza `match (e) { E.A => "A", E.B => "B", ... }` para que
+  // print/toString/concat imprimam o NOME da variante em vez da tag. Reusa o
+  // lowering de match (os dois backends já o implementam); aliases de valor
+  // (dois nomes para a mesma tag) mantêm o primeiro nome.
+  std::unique_ptr<Expr> makeEnumNameMatch(std::unique_ptr<Expr> subject,
+                                          const Type& enumType, int line);
   Type checkOptCtor(OptCtorExpr* o, const Type& expected);
   Type checkTry(TryExpr* t);
   Type checkOptMember(OptMemberExpr* om);

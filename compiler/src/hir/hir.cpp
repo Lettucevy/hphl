@@ -1639,6 +1639,9 @@ private:
 
   // --- expressões ---
   std::unique_ptr<HirExpr> lowerCall(CallExpr* c) {
+    // v2 (D4): toString(enum) já foi reescrito para um match de nome;
+    // a chamada só repassa o valor do argumento.
+    if (c->isEnumName) return lowerExpr(c->args[0].get());
     // `e?.M(args)` — chamada condicional
     if (c->callee->kind == ExprKind::OptMember) return lowerOptCall(c);
     // v0.95 (lambdas): `f(args)` com f valor `func` - call indireto

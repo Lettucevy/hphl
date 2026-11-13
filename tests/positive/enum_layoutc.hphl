@@ -1,0 +1,58 @@
+// enum_layoutc.hphl — v2: enum simples é i32 (4 bytes) em struct [layout(C)],
+// mas continua slot de 8 bytes no runtime (struct/classe normal). Cobre load e
+// store dos dois lados: no x64, ler/gravar 8 bytes num campo de 4 invadia o
+// campo seguinte.
+module main;
+
+enum Dia { SEG, TER, QUA = 10 }
+
+[layout(C)]
+struct Cabecalho {
+  int id;
+  Dia d;
+  int tail;
+}
+
+struct Runtime {
+  int id;
+  Dia d;
+  int tail;
+}
+
+class Holder {
+  public int id;
+  public Dia d;
+  public int tail;
+}
+
+void Main() {
+  // layout(C): campo de 4 bytes, vizinhos intactos.
+  Cabecalho h;
+  h.id = 7;
+  h.d = Dia.QUA;
+  h.tail = 9;
+  assert(h.id == 7);
+  assert(h.d == Dia.QUA);
+  assert((int)h.d == 10);
+  assert(h.tail == 9);
+
+  // Runtime (struct normal): slot de 8 bytes.
+  Runtime r;
+  r.id = 1;
+  r.d = Dia.TER;
+  r.tail = 2;
+  assert(r.id == 1);
+  assert(r.d == Dia.TER);
+  assert(r.tail == 2);
+
+  // Classe: slot de 8 bytes.
+  Holder o = new Holder();
+  o.id = 3;
+  o.d = Dia.SEG;
+  o.tail = 4;
+  assert(o.id == 3);
+  assert(o.d == Dia.SEG);
+  assert(o.tail == 4);
+
+  print("enum-layoutc ok\n");
+}

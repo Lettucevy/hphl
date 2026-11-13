@@ -15,7 +15,7 @@ void Main() {
     print("\n");
 
     // qualified enum constant (Mod.Enum.CONST)
-    int st = MC.State.RUNNING;
+    MC.State st = MC.State.RUNNING;
     print("state = ");
     print(st);
     print("\n");

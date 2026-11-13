@@ -70,7 +70,7 @@ void Main() {
     print(p.Apresentar());
     print("\n");
 
-    int d = Dia.QUINTA;
+    Dia d = Dia.QUINTA;
     print("quinta = ");
     print(d);
     print("\n");

@@ -6833,9 +6833,11 @@ bool Irgen::isGcPointerField(const Type& t) {
     case Type::Kind::Task:
     case Type::Kind::Option:
     case Type::Kind::Result:
-    case Type::Kind::Enum:
     case Type::Kind::Func:
       return true;
+    // v2: enum simples é escalar (tag i64); só o rico guarda célula no heap.
+    case Type::Kind::Enum:
+      return sem_.isRichEnum(t.name);
     default: return false;
   }
 }
@@ -6875,6 +6877,9 @@ bool Irgen::typeMayHoldRef(const Type& t, int depth) const {
     case Type::Kind::Option:
     case Type::Kind::Result:
       return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+    case Type::Kind::Enum:
+      // v2: enum rico guarda uma célula no heap; o simples é escalar.
+      return sem_.isRichEnum(t.name);
     default:
       return false;
   }

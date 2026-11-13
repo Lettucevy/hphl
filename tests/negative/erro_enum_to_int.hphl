@@ -1,0 +1,10 @@
+// erro: v2 (D1) — enum não converte implicitamente para inteiro
+module main;
+
+enum Dia { SEG, TER }
+
+void Main() {
+  Dia d = Dia.SEG;
+  int n = d;
+  print(n);
+}
