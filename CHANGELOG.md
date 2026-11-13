@@ -48,8 +48,16 @@ All notable changes to the HP-HL project are documented here. The format follows
 - **`print`/`toString`/concatenação imprimem o NOME da variante** (aliases
   mantêm o primeiro nome; enum rico ignora o payload). Para a tag numérica,
   use `(int)e`.
-- **`(E)n` não existe na superfície** (limitação do parser): use
-  `E.FromInt(n)`, que devolve `Option<E>`.
+- **`(E)n` passa a existir na superfície.** `Dia d = (Dia)n;` converte um
+  inteiro para enum **simples** (sem checagem, por design); `(Mod.Dia)n`
+  também funciona, e `(Dia)d` para o mesmo enum é no-op. `(T)(expr)` só é cast
+  quando `T` é declarado no arquivo, então `(f)(2)` continua sendo chamada de
+  um valor função. Rejeitados: enum rico ↔ número, enum ↔ `float`/`double`,
+  enum ↔ outro enum, `(Classe)` de não-referência e tipo desconhecido. O alvo
+  resolvido do cast passou a ser gravado na AST: o LLVM usava o `Type` do
+  parser (`Kind::Class` para `(Dia)n`) e emitia `ptr` onde esperava `i64`.
+  Teste: `tests/positive/cast_enum_surface.hphl` + 6 negativos; o positivo
+  entrou no corpus e2e. O selfhost implementa as mesmas regras.
 - **Enum em `extern`/FFI continua rejeitado**; passe `int` na borda.
 - **GC:** enum simples deixou de ser classificado como ponteiro GC (só o
   enum rico guarda célula no heap); `typeMayHoldRef` agora enxerga enum rico.
@@ -66,7 +74,7 @@ All notable changes to the HP-HL project are documented here. The format follows
   rejeitado) e renderiza o nome da variante em `print`/`toString`/concatenação.
   O e2e byte-a-byte voltou a 23/23 e virou gate do CI (sem
   `continue-on-error`); `-Suite selfhost` 4/4. Com o label por nome de
-  variante no corpus, o gate está em 24/24.
+  variante e o cast `(E)n` no corpus, o gate está em 25/25.
 - **Sintaxe silenciosa de enum eliminada:** `enum E : T`, enums aninhados e
   enums genéricos agora são erro de compilação; `internal enum` passa a ser
   aplicado (visível só dentro do módulo) e `private`/`protected` em enum de

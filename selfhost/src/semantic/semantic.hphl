@@ -2133,12 +2133,39 @@ class Semantic {
         }
         if (n.kind == NK.Cast) {
             string srcTy = this.TypeOfExpr(n.left);
+            string tgt = n.text;
             // v2 (D1): enum rico e um handle de celula, nao uma tag; converter
-            // para inteiro truncaria o ponteiro. Enum simples pode.
-            if (this.IsEnum(srcTy) && this.IsRichEnum(srcTy)) {
-                this.AddErr("cast de enum com dados nao suportado; use match");
+            // para numero truncaria o ponteiro. Enum simples pode ir para int.
+            if (this.IsEnum(srcTy) && this.IsRichEnum(srcTy) && this.IsNumTy(tgt)) {
+                this.AddErr("cast de enum com dados para numero nao suportado; use match");
             }
-            return n.text;
+            // Enum so converte para inteiro; float/double exigem (int) antes.
+            if (this.IsEnum(srcTy) && this.IsFloatTy(tgt)) {
+                this.AddErr("cast de enum para float/double nao suportado; use (int)e primeiro");
+            }
+            // Inteiro -> enum rico nao tem payload; inteiro -> enum simples ok.
+            if (this.IsEnum(tgt) && this.IsRichEnum(tgt) && this.IsNumTy(srcTy)) {
+                this.AddErr("cast de numero para enum com dados nao suportado; construa a variante");
+            }
+            if (this.IsEnum(tgt) && this.IsFloatTy(srcTy)) {
+                this.AddErr("cast de float/double para enum nao suportado; use (int) primeiro");
+            }
+            // Sem conversao entre enums diferentes (v2 D1).
+            if (this.IsEnum(tgt) && this.IsEnum(srcTy) && srcTy != tgt) {
+                this.AddErr("cast entre enums diferentes ('" + srcTy + "' -> '" + tgt + "')");
+            }
+            // Classe so a partir de referencia; inteiro nao vira objeto.
+            if (this.ClsGet(tgt) != "" && this.IsNumTy(srcTy)) {
+                this.AddErr("cast para classe '" + tgt + "' exige uma referencia (classe, ptr ou handle)");
+            }
+            // Alvo do cast precisa existir (o hphlc tambem resolve o tipo).
+            string tb = this.BaseOfTy(tgt);
+            if (!(this.IsEnum(tgt) || this.ClsGet(tgt) != "" || this.IsNumTy(tgt) ||
+                  this.IsTyParam(tgt) || tb == "string" || tb == "ptr" ||
+                  tb == "handle" || tb == "void")) {
+                this.AddErr("tipo desconhecido '" + tgt + "'");
+            }
+            return tgt;
         }
         if (n.kind == NK.Un) {
             string t = this.TypeOfExpr(n.left);

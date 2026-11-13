@@ -3855,15 +3855,22 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       auto ex = static_cast<CastExpr*>(e);
       Type operandType = checkExpr(ex->operand.get());
       Type target = resolveType(ex->target, e->line);
+      // O HIR copia `target` e o LLVM usa esse tipo; deixá-lo não-resolvido
+      // fazia `(Dia)n` virar `ptr` (Kind::Class do parse) no backend LLVM.
+      ex->target = target;
       if (target.kind == Type::Kind::Void) error(e->line, "cast para void inválido");
       if (operandType.kind == Type::Kind::Enum && isRichEnum(operandType.name) &&
-          target.isInteger())
-        error(e->line, "cast de enum com dados para inteiro não suportado; use match");
+          target.isNumeric())
+        error(e->line, "cast de enum com dados para número não suportado; use match");
       // `(int)Enum.Const` — enum simples: o valor é o inteiro da variante
       if (operandType.kind == Type::Kind::Enum && target.isInteger()) {
         ex->exprType = target;
         return target;
       }
+      // v2: enum só converte para inteiro. `(float)e` exigiria `(int)e` antes;
+      // sem isso o codegen deixaria o valor no registrador errado.
+      if (operandType.kind == Type::Kind::Enum && target.isNumeric())
+        error(e->line, "cast de enum para float/double não suportado; use (int)e primeiro");
       // v2 (D1): `(Enum)n` — conversão explícita de inteiro para enum simples.
       // É o caminho de quem sabe que o valor é uma tag válida; para o caminho
       // seguro use `Enum.FromInt(n)` (Option<Enum>). Enum rico não pode ser
@@ -3875,11 +3882,26 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         ex->exprType = target;
         return target;
       }
+      if (target.kind == Type::Kind::Enum && operandType.isNumeric())
+        error(e->line, "cast de float/double para enum não suportado; use (int) primeiro");
       // cast para o mesmo tipo é no-op (ex.: `(Dia)x` com x já Dia)
       if (target.kind == Type::Kind::Enum && operandType.kind == Type::Kind::Enum &&
           target.name == operandType.name) {
         ex->exprType = target;
         return target;
+      }
+      // v2: com `(E)n` na superfície, casts entre enums diferentes passam a
+      // ser alcançáveis; não há conversão implícita nem reinterpretação.
+      if (target.kind == Type::Kind::Enum && operandType.kind == Type::Kind::Enum) {
+        error(e->line, "cast entre enums diferentes ('" + operandType.name + "' -> '" +
+                        target.name + "'); converta para int primeiro");
+      }
+      // v2: `(Classe)x` só entre referências. Um inteiro não vira objeto por
+      // cast (use `.as<T>()` para reinterpretar um ponteiro cru).
+      if (target.kind == Type::Kind::Class && !operandType.isPointer() &&
+          operandType.kind != Type::Kind::Void && operandType.kind != Type::Kind::Unknown) {
+        error(e->line, "cast para classe '" + target.name +
+                        "' exige uma referência (classe, ptr ou handle)");
       }
       if (!target.isNumeric() && !operandType.isNumeric() &&
           !(target.isPointer() && operandType.isPointer())) {

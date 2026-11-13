@@ -6,7 +6,85 @@
 namespace hphl {
 
 Parser::Parser(std::vector<Token> tokens, const std::string& filename)
-    : tokens_(std::move(tokens)), filename_(filename) {}
+    : tokens_(std::move(tokens)), filename_(filename) {
+  // v2: nomes de tipos declarados neste arquivo. `(T)(expr)` é ambíguo com
+  // uma chamada de valor função `(f)(args)`; só tratamos como cast quando o
+  // nome é um tipo declarado aqui (incluindo aliases de `using`/`use`).
+  for (size_t i = 0; i + 1 < tokens_.size(); i++) {
+    TokenType k = tokens_[i].type;
+    if (k == TokenType::KwClass || k == TokenType::KwStruct ||
+        k == TokenType::KwInterface || k == TokenType::KwActor ||
+        k == TokenType::KwEnum) {
+      if (tokens_[i + 1].type == TokenType::Identifier)
+        declaredTypes_.insert(tokens_[i + 1].text);
+    } else if (k == TokenType::KwUsing && tokens_[i + 1].type == TokenType::Identifier) {
+      declaredTypes_.insert(tokens_[i + 1].text);
+    } else if (k == TokenType::Identifier && tokens_[i].text == "use" &&
+               i + 1 < tokens_.size() && tokens_[i + 1].type == TokenType::Identifier) {
+      // `public use Mod.Nome;` — o nome local é o último segmento.
+      size_t j = i + 1;
+      std::string last = tokens_[j].text;
+      j++;
+      while (j + 1 < tokens_.size() && tokens_[j].type == TokenType::Dot &&
+             tokens_[j + 1].type == TokenType::Identifier) {
+        last = tokens_[j + 1].text;
+        j += 2;
+      }
+      if (j < tokens_.size() && tokens_[j].type == TokenType::Semicolon)
+        declaredTypes_.insert(last);
+    }
+  }
+}
+
+// v2: `(Ident(.Ident)*)` seguido de um token que inicia uma expressão é um
+// cast nomeado `(Enum)n`. Operadores binários/pós-fixos (`+`, `-`, `*`, `.`,
+// `[`, `++`, ...) mantêm a leitura como expressão entre parênteses, então
+// `(x) + 1` continua sendo soma. Para `(` depois do `)`, exige que o último
+// segmento seja um tipo declarado neste arquivo: `(f)(2)` continua chamando
+// o valor `f`, enquanto `(Dia)(n)` vira cast.
+bool Parser::namedCastAhead() const {
+  if (current().type != TokenType::Identifier) return false;
+  size_t i = pos_ + 1;
+  std::string last = current().text;
+  while (i < tokens_.size() && tokens_[i].type == TokenType::Dot) {
+    if (i + 1 >= tokens_.size() || tokens_[i + 1].type != TokenType::Identifier)
+      return false;
+    last = tokens_[i + 1].text;
+    i += 2;
+  }
+  if (i >= tokens_.size() || tokens_[i].type != TokenType::RParen) return false;
+  size_t after = i + 1;
+  if (after >= tokens_.size()) return false;
+  switch (tokens_[after].type) {
+    case TokenType::Identifier:
+    case TokenType::IntLiteral:
+    case TokenType::FloatLiteral:
+    case TokenType::StringLiteral:
+    case TokenType::CharLiteral:
+    case TokenType::ByteStringLiteral:
+    case TokenType::CStringLiteral:
+    case TokenType::Bang:
+    case TokenType::Tilde:
+    case TokenType::KwTrue:
+    case TokenType::KwFalse:
+    case TokenType::KwNull:
+    case TokenType::KwNew:
+    case TokenType::KwThis:
+    case TokenType::KwBase:
+    case TokenType::KwOk:
+    case TokenType::KwErr:
+    case TokenType::KwSome:
+    case TokenType::KwNone:
+    case TokenType::KwAwait:
+    case TokenType::KwCompiletime:
+    case TokenType::KwMatch:
+      return true;
+    case TokenType::LParen:
+      return declaredTypes_.count(last) > 0;
+    default:
+      return false;
+  }
+}
 
 const Token& Parser::peek(size_t lookahead) const {
   size_t i = pos_ + lookahead;
@@ -3124,8 +3202,9 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
       // v0.95 (lambdas): `(x) => x + 1`, `(x, y) => {...}`, `() => 42`
       if (auto lam = tryParseLambda(tok)) return lam;
       pos_++;
-      // cast? (tipo) expr
-      bool maybeCast = isTypeStart();
+      // cast? (tipo) expr — `(Enum)n` também (v2), desde que o token depois
+      // do ')' inicie uma expressão sem ser operador binário/pós-fixo.
+      bool maybeCast = isTypeStart() || namedCastAhead();
       if (maybeCast && current().type == TokenType::Identifier && peek(1).type == TokenType::Lt) {
         int depth = 0;
         bool foundClosingParen = false;

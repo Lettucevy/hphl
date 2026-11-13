@@ -1,0 +1,8 @@
+// erro: cast para tipo nomeado desconhecido.
+module main;
+
+void Main() {
+  int n = 1;
+  NaoExiste x = (NaoExiste)n;
+  print((int)x);
+}

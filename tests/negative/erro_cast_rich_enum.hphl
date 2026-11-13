@@ -1,0 +1,12 @@
+// erro: v2 — cast de inteiro para enum rico não é suportado (falta o payload).
+module main;
+
+enum Forma {
+  Ponto,
+  Circulo(int raio),
+}
+
+void Main() {
+  Forma f = (Forma)1;
+  print((int)f);
+}

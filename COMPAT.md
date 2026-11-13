@@ -46,7 +46,7 @@ only then do we prepare the release and merge `dev-v2` → `main`.
 
 **Status:** in progress in `1.4.0-dev` (language v2). The engine
 (`ProkionEngine`) is the validation harness (102/102). The selfhost implements
-the same v2 enum rules and is byte-identical on the 24-target e2e, which is a
+the same v2 enum rules and is byte-identical on the 25-target e2e, which is a
 CI gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
 [`docs/v2-status.md`](docs/v2-status.md) for the living backlog.
 
@@ -60,10 +60,13 @@ compiled, and why ordering two enum variables was an error.
 - No implicit conversion between `int` and an enum, in either direction.
 - `(int)e` is allowed for **simple** enums (it yields the tag). Casting a
   **rich** enum (one with payloads) to `int` is a compile error.
-- There is no surface syntax for `(E)n`: the parser does not recognise
-  `(Ident)` as a type in cast position (`isTypeStart`). Use `E.FromInt(n)`,
-  which returns `Option<E>`. The semantic `(E)n` rule exists for code
-  synthesized by the compiler (reflection's `VarSetI`).
+- `(E)n` is a surface cast from an integer to a **simple** enum (`Dia d =
+  (Dia)n;`), including the qualified form `(Mod.Dia)n`; `(E)e` for the same
+  enum is a no-op. It is unchecked by design — use `E.FromInt(n)` (returns
+  `Option<E>`) when the tag comes from outside. Rich enum ↔ number,
+  enum ↔ `float`/`double`, enum ↔ a different enum and `(Class)nonRef` are
+  compile errors. `(T)(expr)` is only read as a cast when `T` is declared in
+  the file, so `(f)(2)` keeps calling a function value.
 - `==`/`!=` only between values of the **same** enum. Cross-enum comparison is
   a compile error.
 - `<`, `>`, `<=`, `>=` only between the same enum and only with
@@ -114,6 +117,8 @@ compiled, and why ordering two enum variables was an error.
   the variant name.
 - `switch` labels can name the variant instead of hard-coding its tag, so
   reordering or renumbering an enum no longer silently changes the branch.
+- `(E)n` is now available when the tag is known to be valid; `E.FromInt(n)`
+  remains the checked path for untrusted input.
 
 #### Open v2 items (living backlog)
 
@@ -124,7 +129,6 @@ See [`docs/v2-status.md`](docs/v2-status.md) for the canonical list and status.
   is true). Value equality remains open; use `match`. See
   `docs/known_issues.md`.
 - [ ] `derive Equatable` on an enum is still a no-op.
-- [ ] Surface `(E)n` does not parse; use `E.FromInt(n)`.
 - [ ] Enum in `extern`/FFI remains rejected; decide the boundary representation.
 - [ ] Duplicate `switch` case labels are not diagnosed (`case 0:` plus
   `case Dia.SEG:` when `SEG == 0` compiles; the first match wins). Decide

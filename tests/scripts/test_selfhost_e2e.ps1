@@ -135,7 +135,8 @@ $Corpus = @(
     "tests/positive/visibility_members.hphl",
     "tests/positive/interface_as_type.hphl",
     "tests/positive/poly.hphl",
-    "tests/positive/switch_enum_names.hphl"
+    "tests/positive/switch_enum_names.hphl",
+    "tests/positive/cast_enum_surface.hphl"
 )
 
 $E2EOut = New-Item -ItemType Directory -Force -Path (Join-Path $RootDir "tests\_out\selfhost_e2e")

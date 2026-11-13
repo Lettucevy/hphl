@@ -2,6 +2,7 @@
 #include "ast/ast.h"
 #include "lexer.h"
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace hphl {
@@ -16,6 +17,13 @@ private:
   std::vector<Token> tokens_;
   size_t pos_ = 0;
   std::string filename_;
+
+  // v2: tipos declarados neste arquivo (class/struct/interface/actor/enum,
+  // aliases `using` e `use`). Serve só para desambiguar `(T)(expr)` (cast)
+  // de `(f)(args)` (chamada de um valor função): `(` depois do `)` é
+  // pós-fixo de chamada e início de expressão ao mesmo tempo.
+  std::set<std::string> declaredTypes_;
+  bool namedCastAhead() const;
 
   // ">>" (Shr do lexer) fecha dois genéricos aninhados: consome um '>' aqui
   // e devolve um '>' residual para o tipo externo (ex.: list<list<int>>).

@@ -25,6 +25,10 @@ public class Parser {
     string[16] _qUseT;
     int _qUseC;
     string _pendDerives; // derives acumulados ate a proxima declaracao
+    // v2: tipos declarados ate aqui (enum/class/struct/interface/actor). Usado
+    // para desambiguar `(T)(expr)` (cast) de `(f)(args)` (chamada de valor).
+    string[64] _declTypes;
+    int _declTypeC;
 
     public Parser(Lexer lexer) {
         this.lx = lexer;
@@ -35,6 +39,29 @@ public class Parser {
         this._qModC = 0;
         this._qUseC = 0;
         this._pendDerives = "";
+        this._declTypeC = 0;
+    }
+
+    void QAddDeclType(string name) {
+        if (name == "") return;
+        for (int i = 0; i < this._declTypeC; i++) {
+            if (this._declTypes[i] == name) return;
+        }
+        if (this._declTypeC < 64) {
+            this._declTypes[this._declTypeC] = name;
+            this._declTypeC = this._declTypeC + 1;
+        }
+    }
+
+    bool IsDeclType(string name) {
+        for (int i = 0; i < this._declTypeC; i++) {
+            if (this._declTypes[i] == name) return true;
+        }
+        // `using Alias = Mod.Tipo;` também declara um nome de tipo local.
+        for (int i = 0; i < this._qUseC; i++) {
+            if (this._qUseA[i] == name) return true;
+        }
+        return false;
     }
 
     void QAddAlias(string a) {
@@ -735,26 +762,27 @@ public class Parser {
             }
 
             this.Advance();
-            // M15.4: cast `(type)expr` — tipo-keyword sempre; Ident quando
-            // algo unary vem depois do ')'
+            // M15.4: cast `(type)expr` — tipo-keyword sempre; Ident/qualificado
+            // quando o token depois do ')' inicia uma expressao (v2 `(E)n`).
             bool isCastTy = false;
             if (this.cur.kind == TokenKind.Keyword && this.IsTypeKw(this.cur.text)) {
                 isCastTy = true;
-            } else if (this.cur.kind == TokenKind.Ident) {
-                // Ident + ')' pode ser cast-classe ou paren de var: decide
-                // pelo token seguinte (precisa empurrar 1)
-                Token tyTok2 = this.cur;
-                this.Advance();
-                if (this.AtPunct(")")) {
-                    this.Advance();
-                    Node inner = this.ParseUnary();
-                    return this.ParseIndexPostfix(inner);
-                }
-                this.UndoAdvance(tyTok2, this.cur);
+            } else if (this.cur.kind == TokenKind.Ident && this.IsNamedCastAhead()) {
+                isCastTy = true;
             }
             if (isCastTy) {
                 string castTy = this.cur.text;
                 this.Advance(); // tipo
+                while (this.AtPunct(".")) {
+                    this.Advance();
+                    if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
+                        castTy = castTy + "." + this.cur.text;
+                        this.Advance();
+                    } else {
+                        panic("parser: esperado nome apos '.' no cast");
+                    }
+                }
+                castTy = this.ResolveQName(castTy);
                 this.ExpectPunct(")");
                 Node cv = this.ParseUnary();
                 Node cn = new Node();
@@ -1272,6 +1300,58 @@ public class Parser {
         es.expr = this.ParseExpr();
         this.ExpectPunct(";");
         return es;
+    }
+
+    // v2: `(Enum)n` — o token depois do ')' precisa iniciar uma expressao e
+    // nao pode continuar `(x)` como operador binario/pos-fixo. Para '(' a
+    // ambiguidade com `(f)(args)` e resolvida exigindo um tipo declarado.
+    bool StartsCastOperand(string last) {
+        if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Number ||
+            this.cur.kind == TokenKind.Str) return true;
+        if (this.cur.kind == TokenKind.Punct) {
+            if (this.cur.text == "(") return this.IsDeclType(last);
+            if (this.cur.text == "!" || this.cur.text == "~") return true;
+            return false;
+        }
+        if (this.cur.kind == TokenKind.Keyword) {
+            string k = this.cur.text;
+            if (k == "true" || k == "false" || k == "null" || k == "new" ||
+                k == "this" || k == "await" || k == "compiletime" ||
+                k == "comptime" || k == "match") return true;
+            return false;
+        }
+        return false;
+    }
+
+    bool IsNamedCastAhead() {
+        int savePos = this.lx.pos;
+        Token saveCur = this.cur;
+        bool savePush = this.hasPush;
+        Token savePushed = this.pushed;
+        string last = "";
+        bool ok = false;
+        if (this.cur.kind == TokenKind.Ident) {
+            last = this.cur.text;
+            this.Advance();
+            while (this.AtPunct(".")) {
+                this.Advance();
+                if (this.cur.kind != TokenKind.Ident) {
+                    last = "";
+                    break;
+                }
+                last = this.cur.text;
+                this.Advance();
+            }
+            if (last != "" && this.AtPunct(")")) {
+                this.Advance();
+                if (this.StartsCastOperand(last)) ok = true;
+            }
+        }
+        this.lx.pos = savePos;
+        this.cur = saveCur;
+        this.hasPush = savePush;
+        this.pushed = savePushed;
+        return ok;
     }
 
     bool IsTypeKw(string kw) {
@@ -2242,6 +2322,7 @@ public class Parser {
         Decl d = new Decl();
         d.kind = PK.Enum;
         d.name = this.cur.text;
+        this.QAddDeclType(d.name);
         this.Advance();
         // v2: sintaxe silenciosa nao existe — tipo base e enum generico
         // sao erros de compilacao (o hphlc tambem os rejeita).
@@ -2379,6 +2460,7 @@ public class Parser {
             panic("parser: esperado nome da classe");
         }
         string cname = this.cur.text;
+        this.QAddDeclType(cname);
         this.Advance();
         // M17 Fase 2.1: generics <T, U> da declaracao — parse manual: cada
         // param é o texto até ',' ou '>' (suporta `const int N` como 1 param).

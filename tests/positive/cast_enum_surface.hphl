@@ -1,0 +1,51 @@
+// cast_enum_surface.hphl - v2: `(E)n` na superfície para enum simples.
+// Cobre identificador, literal, mesmo enum, nome qualificado, operando entre
+// parênteses e a não-regressão de `(x) + 1` e `(f)(2)` (chamada de lambda).
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+  QUA = 10,
+  QUI,
+}
+
+void Main() {
+  int n = 10;
+
+  // inteiro -> enum simples
+  Dia d = (Dia)n;
+  assert(d == Dia.QUA);
+  assert((int)d == 10);
+
+  // literal direto
+  Dia e = (Dia)1;
+  assert(e == Dia.TER);
+
+  // cast para o mesmo enum é no-op
+  Dia f = (Dia)d;
+  assert(f == Dia.QUA);
+
+  // nome qualificado pelo módulo
+  Dia g = (main.Dia)10;
+  assert(g == Dia.QUA);
+
+  // operando entre parênteses (o tipo é declarado neste arquivo)
+  Dia h = (Dia)(n + 1);
+  assert(h == Dia.QUI);
+
+  // em expressão: (int)d + 1 continua exigindo cast explícito
+  Dia i = (Dia)((int)d + 1);
+  assert(i == Dia.QUI);
+
+  // não-regressão: parênteses de variável seguidos de operador binário
+  int x = 5;
+  int y = (x) + 1;
+  assert(y == 6);
+
+  // não-regressão: chamada de um valor função entre parênteses
+  var inc = (v) => v + 1;
+  assert((inc)(41) == 42);
+
+  print("cast-enum-surface ok\n");
+}

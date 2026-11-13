@@ -1,0 +1,18 @@
+// erro: v2 — cast entre enums diferentes não existe; converta para int antes.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+}
+
+enum Outro {
+  A,
+  B,
+}
+
+void Main() {
+  Dia d = Dia.SEG;
+  Outro o = (Outro)d;
+  print((int)o);
+}

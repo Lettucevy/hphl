@@ -379,8 +379,19 @@ Cor e = match (parsed) {
 ```
 
 Casting a **rich** enum (one with payloads) to `int` is a compile error — use
-`match` to inspect the payload. There is no surface `(Cor)n` cast; use
-`Cor.FromInt(n)` (see `docs/known_issues.md`).
+`match` to inspect the payload. A **simple** enum can be built from an integer
+tag with `(Cor)n` (including the qualified form `(Mod.Cor)n`); the cast is
+unchecked, so `Cor.FromInt(n)` remains the safe path when the tag comes from
+outside. Casting to a different enum, to/from `float`/`double`, or from a
+non-reference to a class is a compile error. `(T)(expr)` is only read as a cast
+when `T` is declared in the file, so `(f)(2)` still calls a function value.
+
+```hp-hl
+Cor c2 = (Cor)tag;              // unchecked: tag is known to be valid
+Cor c3 = (Cor)(tag + 1);        // operand may be parenthesized
+// Cor c4 = (Cor)1.5;           // error: use (int) first
+// Outro o = (Outro)c;          // error: different enum
+```
 
 `==`/`!=` only compare values of the **same** enum. Ordering (`<`, `>`, `<=`,
 `>=`) requires `derive Comparable` on the enum; comparing an enum with an

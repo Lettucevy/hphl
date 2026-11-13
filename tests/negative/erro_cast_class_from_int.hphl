@@ -1,0 +1,11 @@
+// erro: v2 — cast de inteiro para classe exige referência; use .as<T>().
+module main;
+
+class Caixa {
+  int v;
+}
+
+void Main() {
+  Caixa c = (Caixa)1;
+  print(c.v);
+}
