@@ -1,0 +1,10 @@
+// erro: v2 — valor de enum é inteiro; float não é aceito.
+module main;
+
+enum E {
+  A = 1.5,
+}
+
+void Main() {
+  print((int)E.A);
+}

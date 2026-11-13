@@ -63,6 +63,15 @@ All notable changes to the HP-HL project are documented here. The format follows
   parser (`Kind::Class` para `(Dia)n`) e emitia `ptr` onde esperava `i64`.
   Teste: `tests/positive/cast_enum_surface.hphl` + 6 negativos; o positivo
   entrou no corpus e2e. O selfhost implementa as mesmas regras.
+- **Valor de enum aceita expressão inteira constante.** `A = 1 + 1`,
+  `B = A + 1`, `C = 1 << 4`, `~0`, `-5`, parênteses e referências a variantes
+  **anteriores** do mesmo enum. Chamadas, variáveis, float, divisão por zero e
+  referência a variante posterior são erro de compilação. Puramente aditivo:
+  enum só com literais mantém os mesmos valores. O selfhost avalia as mesmas
+  formas e passou a parsear `<<`/`>>` (o codegen já os suportava); a busca de
+  variante usa uma flag em vez do sentinela `-1`, então tags negativas
+  funcionam. Teste: `tests/positive/enum_const_values.hphl` + 5 negativos; o
+  positivo entrou no corpus e2e (26/26).
 - **Enum em `extern`/FFI continua rejeitado**; passe `int` na borda.
 - **GC:** enum simples deixou de ser classificado como ponteiro GC (só o
   enum rico guarda célula no heap); `typeMayHoldRef` agora enxerga enum rico.
@@ -79,7 +88,8 @@ All notable changes to the HP-HL project are documented here. The format follows
   rejeitado) e renderiza o nome da variante em `print`/`toString`/concatenação.
   O e2e byte-a-byte voltou a 23/23 e virou gate do CI (sem
   `continue-on-error`); `-Suite selfhost` 4/4. Com o label por nome de
-  variante e o cast `(E)n` no corpus, o gate está em 25/25.
+  variante, o cast `(E)n` e as expressões constantes no corpus, o gate está em
+  26/26.
 - **Sintaxe silenciosa de enum eliminada:** `enum E : T`, enums aninhados e
   enums genéricos agora são erro de compilação; `internal enum` passa a ser
   aplicado (visível só dentro do módulo) e `private`/`protected` em enum de

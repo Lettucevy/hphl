@@ -46,7 +46,7 @@ only then do we prepare the release and merge `dev-v2` → `main`.
 
 **Status:** in progress in `1.4.0-dev` (language v2). The engine
 (`ProkionEngine`) is the validation harness (102/102). The selfhost implements
-the same v2 enum rules and is byte-identical on the 25-target e2e, which is a
+the same v2 enum rules and is byte-identical on the 26-target e2e, which is a
 CI gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
 [`docs/v2-status.md`](docs/v2-status.md) for the living backlog.
 
@@ -73,6 +73,11 @@ compiled, and why ordering two enum variables was an error.
   `derive Comparable`. Otherwise compare `(int)a < (int)b`.
 - Arithmetic, `++`/`--`, `~` and unary negation on an enum are compile errors;
   cast to `int` first.
+- Enum values accept integer constant expressions: literals (including
+  negative), unary `-`/`~`, `+ - * / %`, `& | ^ << >>`, parentheses and
+  references to **earlier** variants of the same enum (`B = A + 1`). Calls,
+  variables, floats, division by zero and forward references are compile
+  errors.
 - `switch` accepts a **simple** enum subject. A `case` label may be an integer
   tag or the variant name (`Dia.SEG`, or `Mod.Dia.SEG` for an imported
   module). A label from another enum, an unknown variant, or an enum label on
@@ -185,3 +190,6 @@ already broken. See `CHANGELOG.md` for the details.
 - **Negative enum values are now accepted** (`Erro = -1`). This is purely
   additive: the parser used to reject the sign token even though the tag is a
   signed `i64`. No migration needed.
+- **Enum values accept integer constant expressions** (`A = 1 + 1`,
+  `B = A + 1`, `C = 1 << 4`). Purely additive: every literal-only enum keeps
+  the same values. Forward references, calls and variables are compile errors.

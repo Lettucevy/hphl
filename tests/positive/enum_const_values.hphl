@@ -1,0 +1,45 @@
+// v2: valor de enum aceita expressão inteira constante — literais, unário
+// -/~, aritmética/bitwise/shift, parênteses e variantes anteriores.
+module main;
+
+enum Codigo {
+    A = 1 + 1,        // 2
+    B = A + 1,        // 3 (referência a variante anterior)
+    C = 1 << 4,       // 16
+    D = C | B,        // 19
+    E = ~0,           // -1
+    F = -5,           // -5
+    G = 7 % 4,        // 3
+    H,                // 4 (auto-incremento depois de G = 3)
+    I = (A + B) * 2,  // 10
+    J = 1 << 2 >> 1,  // 2 (shifts associativos à esquerda)
+    K = 100 / 7,      // 14
+    L = 0 - 3,        // -3
+    M = 255 & 15,     // 15
+    N = A ^ B,        // 1
+    O = +7,           // 7 (unário +)
+    P = -8 >> 1,      // -4 (shift aritmético)
+}
+
+void Main() {
+    if ((int)Codigo.A != 2) panic("A");
+    if ((int)Codigo.B != 3) panic("B");
+    if ((int)Codigo.C != 16) panic("C");
+    if ((int)Codigo.D != 19) panic("D");
+    if ((int)Codigo.E != -1) panic("E");
+    if ((int)Codigo.F != -5) panic("F");
+    if ((int)Codigo.G != 3) panic("G");
+    if ((int)Codigo.H != 4) panic("H");
+    if ((int)Codigo.I != 10) panic("I");
+    if ((int)Codigo.J != 2) panic("J");
+    if ((int)Codigo.K != 14) panic("K");
+    if ((int)Codigo.L != -3) panic("L");
+    if ((int)Codigo.M != 15) panic("M");
+    if ((int)Codigo.N != 1) panic("N");
+    if ((int)Codigo.O != 7) panic("O");
+    if ((int)Codigo.P != -4) panic("P");
+    // Duas variantes com o mesmo valor são aliases válidos.
+    if (Codigo.J != Codigo.A) panic("alias J/A");
+    print(Codigo.D);
+    print("\n");
+}

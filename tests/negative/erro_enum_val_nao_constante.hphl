@@ -1,0 +1,12 @@
+// erro: v2 — valor de enum exige expressão constante; variável não serve.
+module main;
+
+int externo = 3;
+
+enum E {
+  A = externo,
+}
+
+void Main() {
+  print((int)E.A);
+}

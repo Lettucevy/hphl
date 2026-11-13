@@ -38,6 +38,7 @@ class Semantic {
     int impC;
     string expTy;
     int _swLabelVal; // v2: valor do ultimo label de switch resolvido
+    bool _enumValOk; // EnumVal: true se a variante existe (tags podem ser negativas)
 
     string curOwner;
     Decl progHead;
@@ -63,6 +64,7 @@ class Semantic {
         this.impC = 0;
         this.expTy = "";
         this._swLabelVal = 0;
+        this._enumValOk = false;
         this.curOwner = "";
         this.curLambda = null;
         this.curLambdaBase = 0;
@@ -265,6 +267,7 @@ class Semantic {
     }
 
     int EnumVal(string ename, string variant) {
+        this._enumValOk = false;
         for (int i = 0; i < this.eC; i++) {
             if (this.eNames[i] != ename) continue;
             string vs = this.eVals[i];
@@ -284,7 +287,10 @@ class Semantic {
                         cur = (int)pv;
                         seg = sub_str(seg, 0, (int)eq);
                     }
-                    if (this.EnumSegName(seg) == variant) return cur;
+                    if (this.EnumSegName(seg) == variant) {
+                        this._enumValOk = true;
+                        return cur;
+                    }
                     cur = cur + 1;
                     start = k + 1;
                 }
@@ -314,7 +320,7 @@ class Semantic {
             else if (b != null && b.kind == NK.Member) en = b.text;
             if (en != "" && this.IsEnum(en)) {
                 int v = this.EnumVal(en, n.text);
-                if (v >= 0) {
+                if (this._enumValOk) {
                     this._swLabelVal = v;
                     return true;
                 }
@@ -1596,7 +1602,8 @@ class Semantic {
                 this.AddErr("'" + en + "' nao e enum");
                 return;
             }
-            if (this.EnumVal(en, vn) < 0) this.AddErr("variante ausente");
+            this.EnumVal(en, vn);
+            if (!this._enumValOk) this.AddErr("variante ausente");
             return;
         }
         if (pat.kind == NK.MatchVariant) {
@@ -1634,7 +1641,8 @@ class Semantic {
                     return;
                 }
             }
-            if (this.EnumVal(en, vn) < 0) {
+            this.EnumVal(en, vn);
+            if (!this._enumValOk) {
                 this.AddErr("variante ausente");
                 return;
             }
@@ -1933,7 +1941,7 @@ class Semantic {
         if (n.kind == NK.Member && n.left.kind == NK.Var &&
             this.IsEnum(n.left.text)) {
             int v = this.EnumVal(n.left.text, n.text);
-            if (v < 0) this.AddErr("variante ausente");
+            if (!this._enumValOk) this.AddErr("variante ausente");
             return n.left.text;
         }
         if (n.kind == NK.Member) {
@@ -2389,7 +2397,7 @@ class Semantic {
             }
             if (en != "" && this.IsEnum(en) && this.IsRichEnum(en)) {
                 int tag = this.EnumVal(en, evn);
-                if (tag < 0) {
+                if (!this._enumValOk) {
                     this.AddErr("variante ausente");
                     n.tyHint = en;
                     return en;

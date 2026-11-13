@@ -68,6 +68,8 @@ class CG {
 
     int eN;
 
+    bool _enumValOk; // EnumValOf: true se a variante existe (tags podem ser negativas)
+
     int cN2;
 
     string[2048] fNames;
@@ -148,6 +150,8 @@ class CG {
         this.ln = 0;
 
         this.gN = 0;
+
+        this._enumValOk = false;
 
         this.fN = 0;
 
@@ -623,6 +627,8 @@ class CG {
 
     int EnumValOf(string ename, string variant) {
 
+        this._enumValOk = false;
+
         for (int i = 0; i < this.eN; i++) {
 
             if (this.eN2[i] != ename) continue;
@@ -658,7 +664,10 @@ class CG {
                     var poX = index_of(seg, "(");
                     string segN = seg;
                     if ((int)poX > 0) segN = sub_str(seg, 0, (int)poX);
-                    if (segN == variant) return cur;
+                    if (segN == variant) {
+                        this._enumValOk = true;
+                        return cur;
+                    }
 
                     cur = cur + 1;
 
@@ -2478,11 +2487,15 @@ class CG {
 
             int ev = -9;
 
+            bool evFound = false;
+
             for (int ei = 0; ei < this.eN; ei++) {
 
                 if (this.eN2[ei] == n.left.text) {
 
                     ev = this.EnumValOf(n.left.text, n.text);
+
+                    evFound = this._enumValOk;
 
                     break;
 
@@ -2490,7 +2503,7 @@ class CG {
 
             }
 
-            if (ev >= 0) {
+            if (evFound) {
 
                 if (this.IsRichEnum(n.left.text)) {
                     int te = this.NewTmp();

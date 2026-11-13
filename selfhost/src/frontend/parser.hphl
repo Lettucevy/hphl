@@ -29,6 +29,8 @@ public class Parser {
     // para desambiguar `(T)(expr)` (cast) de `(f)(args)` (chamada de valor).
     string[64] _declTypes;
     int _declTypeC;
+    int _enumConstVal; // v2: valor do ultimo valor de enum avaliado
+    bool _enumValOk;   // EnumValInNames: true se a variante existe
 
     public Parser(Lexer lexer) {
         this.lx = lexer;
@@ -40,6 +42,8 @@ public class Parser {
         this._qUseC = 0;
         this._pendDerives = "";
         this._declTypeC = 0;
+        this._enumConstVal = 0;
+        this._enumValOk = false;
     }
 
     void QAddDeclType(string name) {
@@ -577,9 +581,21 @@ public class Parser {
     }
 
     Node ParseRel() {
-        Node l = this.ParseAdd();
+        Node l = this.ParseShift();
         while (this.AtPunct("<") || this.AtPunct(">") || this.AtPunct("<=") ||
                this.AtPunct(">=")) {
+            string op = this.cur.text;
+            this.Advance();
+            l = mkBin(op, l, this.ParseShift());
+        }
+        return l;
+    }
+
+    // Precedencia de shift (entre relacional e aditivo), igual ao hphlc.
+    // O codegen ja emitia shlq/sarq; so faltava o parser produzir o no.
+    Node ParseShift() {
+        Node l = this.ParseAdd();
+        while (this.AtPunct("<<") || this.AtPunct(">>")) {
             string op = this.cur.text;
             this.Advance();
             l = mkBin(op, l, this.ParseAdd());
@@ -2314,6 +2330,110 @@ public class Parser {
     }
 
     // enum Nome { A, B, C } -> valores sequenciais 0..n
+    // v2: inteiro -> texto decimal para guardar o valor calculado do enum.
+    string IntToStr(int v) {
+        if (v == 0) return "0";
+        bool neg = v < 0;
+        int x = v;
+        if (neg) x = 0 - x;
+        string res = "";
+        while (x > 0) {
+            int d = x % 10;
+            res = sub_str("0123456789", d, 1) + res;
+            x = x / 10;
+        }
+        if (neg) res = "-" + res;
+        return res;
+    }
+
+    // Valor de uma variante dentro da string acumulada `Variant[=valor],...`.
+    // Espelha Semantic.EnumVal para permitir `B = A + 1` no parser.
+    int EnumValInNames(string names, string variant) {
+        this._enumValOk = false;
+        var blen = str_len(names);
+        int cur = 0;
+        int start = 0;
+        for (int k = 0; k <= blen; k++) {
+            if (k == blen || sub_str(names, k, 1) == ",") {
+                string seg = sub_str(names, start, k - start);
+                var eq = index_of(seg, "=");
+                if ((int)eq > 0) {
+                    string sv = sub_str(seg, (int)eq + 1, str_len(seg) - (int)eq - 1);
+                    var po = index_of(sv, "(");
+                    string sv2 = sv;
+                    if ((int)po >= 0) sv2 = sub_str(sv, (int)po + 1, str_len(sv) - (int)po - 1);
+                    cur = (int)parse_int(sv2);
+                    seg = sub_str(seg, 0, (int)eq);
+                }
+                var po2 = index_of(seg, "(");
+                string nm = seg;
+                if ((int)po2 >= 0) nm = sub_str(seg, 0, (int)po2);
+                if (nm == variant) {
+                    this._enumValOk = true;
+                    return cur;
+                }
+                cur = cur + 1;
+                start = k + 1;
+            }
+        }
+        return -1;
+    }
+
+    // v2: expressao inteira constante — literais, unario -/~, aritmetica/
+    // bitwise e variantes anteriores do mesmo enum.
+    bool EvalEnumConst(Node n, string priorNames) {
+        this._enumConstVal = 0;
+        if (n == null) return false;
+        if (n.kind == NK.Num) {
+            // `parse_int("1.5")` pararia no ponto e devolveria 1: rejeita float
+            // e expoente para manter paridade com o hphlc.
+            if (contains(n.text, ".") || contains(n.text, "e") || contains(n.text, "E")) return false;
+            this._enumConstVal = (int)parse_int(n.text);
+            return true;
+        }
+        if (n.kind == NK.Var) {
+            int pv = this.EnumValInNames(priorNames, n.text);
+            if (!this._enumValOk) return false;
+            this._enumConstVal = pv;
+            return true;
+        }
+        if (n.kind == NK.Un) {
+            if (!this.EvalEnumConst(n.left, priorNames)) return false;
+            int v = this._enumConstVal;
+            if (n.op == "-") this._enumConstVal = 0 - v;
+            else if (n.op == "~") this._enumConstVal = ~v;
+            else return false;
+            return true;
+        }
+        if (n.kind == NK.Bin) {
+            if (!this.EvalEnumConst(n.left, priorNames)) return false;
+            int l = this._enumConstVal;
+            if (!this.EvalEnumConst(n.right, priorNames)) return false;
+            int r = this._enumConstVal;
+            if (n.op == "+") this._enumConstVal = l + r;
+            else if (n.op == "-") this._enumConstVal = l - r;
+            else if (n.op == "*") this._enumConstVal = l * r;
+            else if (n.op == "/") {
+                if (r == 0) return false;
+                this._enumConstVal = l / r;
+            } else if (n.op == "%") {
+                if (r == 0) return false;
+                this._enumConstVal = l % r;
+            } else if (n.op == "&") this._enumConstVal = l & r;
+            else if (n.op == "|") this._enumConstVal = l | r;
+            else if (n.op == "^") this._enumConstVal = l ^ r;
+            else if (n.op == "<<") {
+                if (r < 0 || r >= 64) return false;
+                this._enumConstVal = l << r;
+            } else if (n.op == ">>") {
+                if (r < 0 || r >= 64) return false;
+                this._enumConstVal = l >> r;
+            } else return false;
+            return true;
+        }
+        return false;
+    }
+
     Decl ParseEnum() {
         this.Advance(); // 'enum'
         if (!(this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword)) {
@@ -2335,6 +2455,7 @@ public class Parser {
             if (!(this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword)) {
                 panic("parser: esperado variante do enum");
             }
+            string priorNames = names;
             if (names != "") names = names + ",";
             names = names + this.cur.text;
             this.Advance();
@@ -2364,11 +2485,14 @@ public class Parser {
             }
             if (this.AtPunct("=")) {
                 this.Advance();
-                string vneg = "";
-                if (this.AtPunct("-")) { vneg = "-"; this.Advance(); }
-                if (this.cur.kind != TokenKind.Number) panic("parser: esperado valor do enum");
-                names = names + "=" + vneg + this.cur.text;
-                this.Advance();
+                // v2: expressao inteira constante; `+1` consome o sinal aqui
+                // porque o parser de expressoes nao tem unario '+'.
+                if (this.AtPunct("+")) this.Advance();
+                Node ve = this.ParseExpr();
+                if (!this.EvalEnumConst(ve, priorNames)) {
+                    panic("parser: valor do enum deve ser uma expressao inteira constante");
+                }
+                names = names + "=" + this.IntToStr(this._enumConstVal);
             }
             if (this.AtPunct(",")) { this.Advance(); continue; }
             break;

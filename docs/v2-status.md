@@ -40,11 +40,12 @@ diagnosis. The compatibility policy and migration guide live in
 | Debugger | DAP formats enum values by variant name. |
 | Reflection | `VarGetI`/`VarSetI` (kind 8) work via explicit int ↔ enum conversion; rich enums stay out of the Inspector. |
 | Diagnostics | Duplicate variant names are a compile error; negative values (`Erro = -1`) are accepted. |
+| Enum constant values | A variant value is an integer constant expression: literals, unary `-`/`~`, `+ - * / %`, `& | ^ << >>`, parentheses, and references to **earlier** variants of the same enum (`B = A + 1`). Calls, variables, floats, division by zero and forward references are compile errors. The selfhost parses shifts and evaluates the same forms. Regression: `tests/positive/enum_const_values.hphl` + 5 negatives; the positive is in the e2e corpus. |
 | Silent enum syntax | `enum E : T`, nested enums and generic enums are compile errors; `internal enum` is enforced (visible only inside its module); top-level `private`/`protected` enums are errors. |
 | Cast in `return` | `return (int)e;` was parsed as a tuple literal and failed. The parser now only treats `return (...)` as a tuple when a top-level comma is present. Regression: `tests/positive/internal_enum.hphl`. |
 | Surface `(E)n` cast | `(Dia)n` and `Mod.Dia.n` parse and convert an integer to a **simple** enum; `(Dia)d` (same enum) is a no-op. `(T)(expr)` is a cast only when `T` is declared in the file, so `(f)(2)` still calls a function value. Rejected: rich enum ↔ number, enum ↔ float/double, enum ↔ different enum, class from a non-reference, unknown target type. Regression: `tests/positive/cast_enum_surface.hphl` + 6 negatives. The resolved cast target is stored in the AST so the LLVM backend uses the enum's integer type (it previously emitted `ptr`). Selfhost implements the same rules. |
 | Engine migration | ProkionEngine migrated to v2 typing and is the validation harness (102/102 checks, x64 + LLVM). |
-| Selfhost parity | Selfhost compiles under v2, enforces the same enum rules, cast rules and switch-label grammar, and implements D4. Byte-identical e2e on 25 targets; the e2e is a CI gate. Module visibility is not implemented (see Open). |
+| Selfhost parity | Selfhost compiles under v2, enforces the same enum rules, cast rules and switch-label grammar, and implements D4. Byte-identical e2e on 26 targets; the e2e is a CI gate. Module visibility is not implemented (see Open). |
 | E2E harness | The selfhost driver now exits non-zero on semantic errors or a missing source (it returned 0 before). The e2e also removes the previous `selfhost_demo.s` before each target, so a failed compile cannot reuse the previous target's assembly. |
 | Documentation | `COMPAT.md` policy + migration guide and the enum section in the language reference. |
 | Struct-field patterns | Found while bringing the selfhost to parity: `HirLoadAt` now reads fields/elements at the type width instead of always 8 bytes. Regression: `tests/positive/struct_pattern_fields.hphl`. |
@@ -56,7 +57,6 @@ diagnosis. The compatibility policy and migration guide live in
 | Rich-enum value equality | `==`/`!=` still compare only the tag (`Frozen(7) == Frozen(8)` is true). Use `match` when the payload matters. See [`known_issues.md`](known_issues.md). |
 | `derive Equatable` on an enum | Accepted but currently a no-op; enums use the backend's built-in comparison. |
 | Enum in `extern`/FFI | Still rejected; pass an `int` at the boundary and convert explicitly. Decide whether v2 gets a first-class boundary representation. |
-| Constant expressions in enum values | Only an integer literal is accepted (`A = 1 + 1` is rejected). Decide whether to support constant folding. |
 | Serialization by name | `"OK"` ⇄ enum is not implemented. Decide whether it belongs to v2 or to a later language drop. |
 | Selfhost module visibility | The selfhost does not implement modules/visibility, so `internal enum` is public there. `hphlc` enforces it; the gap is recorded in `COMPAT.md` (policy §4). |
 

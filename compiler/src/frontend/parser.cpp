@@ -1,5 +1,7 @@
 #include "parser.h"
 #include "messages/message_loader.h"
+#include <limits>
+#include <map>
 #include <sstream>
 #include <unordered_map>
 
@@ -845,6 +847,79 @@ std::unique_ptr<Decl> Parser::parseClassDecl(bool isStruct, bool isInterface,
   return cls;
 }
 
+// v2: valor de enum é uma expressão inteira constante. Suporta literais,
+// unário `-`/`~`, aritmética/bitwise e referência a variantes anteriores do
+// mesmo enum (`B = A + 1`). Sem chamadas, casts ou variáveis externas.
+static bool evalEnumConstExpr(const Expr* e,
+                              const std::map<std::string, long long>& prior,
+                              long long& out) {
+  if (!e) return false;
+  switch (e->kind) {
+    case ExprKind::IntLit:
+      out = static_cast<const IntLitExpr*>(e)->value;
+      return true;
+    case ExprKind::Ident: {
+      auto it = prior.find(static_cast<const IdentExpr*>(e)->name);
+      if (it == prior.end()) return false;
+      out = it->second;
+      return true;
+    }
+    case ExprKind::Unary: {
+      auto u = static_cast<const UnaryExpr*>(e);
+      long long v = 0;
+      if (!evalEnumConstExpr(u->operand.get(), prior, v)) return false;
+      if (u->op == UnOp::Neg) {
+        out = (long long)(0ULL - (unsigned long long)v);
+        return true;
+      }
+      if (u->op == UnOp::BitNot) {
+        out = ~v;
+        return true;
+      }
+      return false;
+    }
+    case ExprKind::Binary: {
+      auto b = static_cast<const BinaryExpr*>(e);
+      long long l = 0, r = 0;
+      if (!evalEnumConstExpr(b->lhs.get(), prior, l) ||
+          !evalEnumConstExpr(b->rhs.get(), prior, r))
+        return false;
+      unsigned long long ul = (unsigned long long)l, ur = (unsigned long long)r;
+      switch (b->op) {
+        case BinOp::Add: out = (long long)(ul + ur); return true;
+        case BinOp::Sub: out = (long long)(ul - ur); return true;
+        case BinOp::Mul: out = (long long)(ul * ur); return true;
+        case BinOp::Div:
+          if (r == 0) return false;
+          if (l == std::numeric_limits<long long>::min() && r == -1) return false;
+          out = l / r;
+          return true;
+        case BinOp::Mod:
+          if (r == 0) return false;
+          if (l == std::numeric_limits<long long>::min() && r == -1) return false;
+          out = l % r;
+          return true;
+        case BinOp::BitAnd: out = (long long)(ul & ur); return true;
+        case BinOp::BitOr: out = (long long)(ul | ur); return true;
+        case BinOp::BitXor: out = (long long)(ul ^ ur); return true;
+        case BinOp::Shl:
+          if (r < 0 || r >= 64) return false;
+          out = (long long)(ul << r);
+          return true;
+        case BinOp::Shr:
+          if (r < 0 || r >= 64) return false;
+          // `>>` em inteiro é aritmético (o codegen emite sarq/ashr).
+          out = l >> r;
+          return true;
+        default:
+          return false;
+      }
+    }
+    default:
+      return false;
+  }
+}
+
 std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
   auto en = std::make_unique<EnumDecl>();
   en->name = nameTok.text;
@@ -858,6 +933,7 @@ std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
     error(current(), "enum genérico não é suportado; use Option<T> ou Result<T, E>");
   expect(TokenType::LBrace, "'{' para abrir enum");
   long long next = 0;
+  std::map<std::string, long long> prior;
   while (!check(TokenType::RBrace) && !check(TokenType::EndOfFile)) {
     EnumEntry entry;
     entry.line = current().line;
@@ -876,17 +952,20 @@ std::unique_ptr<Decl> Parser::parseEnumDecl(const Token& nameTok) {
       expect(TokenType::RParen, "')' para fechar payload");
     }
     if (match(TokenType::Assign)) {
-      // `A = -1` — o sinal é um token separado, como em qualquer expressão.
-      // Sem isto o parser exigia IntLiteral logo após '=' e recusava
-      // qualquer valor negativo, embora a tag seja um i64 com sinal.
-      bool negValue = match(TokenType::Minus);
-      if (!negValue) match(TokenType::Plus);
-      long long raw = expect(TokenType::IntLiteral, "valor inteiro").intValue;
-      entry.value = negValue ? -raw : raw;
+      // v2: expressão inteira constante, não só literal. `A = +1` consome o
+      // '+' aqui porque a AST de expressões não tem unário '+'.
+      match(TokenType::Plus);
+      Token valueTok = current();
+      auto valueExpr = parseExpression();
+      long long value = 0;
+      if (!evalEnumConstExpr(valueExpr.get(), prior, value))
+        error(valueTok, "valor de enum deve ser uma expressão inteira constante");
+      entry.value = value;
       next = entry.value + 1;
     } else {
       entry.value = next++;
     }
+    prior[entry.name] = entry.value;
     en->entries.push_back(entry);
     if (!match(TokenType::Comma)) break;
   }
