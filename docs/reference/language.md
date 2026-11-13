@@ -396,10 +396,18 @@ if (Nivel.Baixo < Nivel.Alto) { ... }   // ok (same enum + derive)
 ```
 
 Arithmetic, `++`/`--`, `~` and unary negation are not defined on enums; cast to
-`int` first. `switch` accepts a **simple** enum, but its `case` labels are
-still integer tags; prefer `match`:
+`int` first. `switch` accepts a **simple** enum. A `case` label may be the
+variant name (`Cor.Vermelho`, or `Mod.Cor.Vermelho` for an imported module) or
+the integer tag; `match` is still the recommended form when exhaustiveness
+matters:
 
 ```hp-hl
+switch (c) {
+    case Cor.Vermelho: /* ... */ break;
+    case Cor.Verde:    /* ... */ break;
+    default:           /* ... */ break;
+}
+
 match (c) {
     Cor.Vermelho => { ... }
     Cor.Verde    => { ... }

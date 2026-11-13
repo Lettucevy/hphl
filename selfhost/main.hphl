@@ -106,8 +106,7 @@ void Main() {
     gVisited = "";
     string src = LoadMerged(srcpath);
     if (src == "") {
-        println("[sh] fonte não encontrado: " + srcpath);
-        return;
+        panic("[sh] fonte nao encontrado: " + srcpath);
     }
     Parser p = new Parser(new Lexer(src));
     println("[sh] parse: iniciando");
@@ -123,8 +122,9 @@ void Main() {
     Semantic sem = new Semantic();
     int errs = sem.CheckProgram(prog);
     if (errs > 0) {
-        println("[sh] semantica: " + errs + " erro(s)");
-        return;
+        // Erro de compilacao precisa sair com codigo != 0; antes o driver
+        // retornava 0 e um script podia tratar a falha como sucesso.
+        panic("[sh] semantica: " + errs + " erro(s)");
     }
     println("[sh] semantica OK");
     CG cg = new CG();

@@ -614,6 +614,8 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& s) {
       for (auto& c : b.cases) {
         SwitchCase nc;
         nc.value = c.value;
+        nc.label = c.label;
+        nc.line = c.line;
         for (auto& st : c.body) nc.body.push_back(cloneStmt(*st));
         n->cases.push_back(std::move(nc));
       }
@@ -2699,6 +2701,26 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         error(st->line, "switch não aceita enum com dados; use match");
       else if (!stType.isInteger() && stType.kind != Type::Kind::Enum)
         error(st->line, "switch exige valor inteiro ou enum simples");
+      // v2: `case Dia.SEG:` resolve o nome da variante para a tag. Só vale o
+      // mesmo enum do sujeito; enum rico já foi rejeitado acima, então toda
+      // variante alcançável aqui é sem payload.
+      for (auto& c : st->cases) {
+        if (c.label.empty()) continue;
+        size_t dot = c.label.find_last_of('.');
+        std::string enumPart = c.label.substr(0, dot);
+        Type labelType = resolveType(Type::makeEnum(enumPart), c.line);
+        if (labelType.kind != Type::Kind::Enum)
+          error(c.line, "case '" + c.label + "' não é uma variante de enum");
+        if (stType.kind != Type::Kind::Enum)
+          error(c.line, "case '" + c.label + "' é um enum, mas o switch é sobre um inteiro");
+        if (labelType.name != stType.name)
+          error(c.line, "case '" + c.label + "' é do enum '" + labelType.name +
+                            "', mas o switch é sobre '" + stType.name + "'");
+        int idx = findEnumEntry(enums_.at(labelType.name), c.label);
+        if (idx < 0)
+          error(c.line, "variante '" + c.label + "' não existe em '" + labelType.name + "'");
+        c.value = enums_.at(labelType.name)->entries[(size_t)idx].value;
+      }
       // atribuição definida: qualquer case pode ser executado (ou nenhum) →
       // depois do switch vale a interseção de todos os caminhos com o anterior
       std::set<std::string> before = outAssigned_;

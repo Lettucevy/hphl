@@ -32,8 +32,19 @@ All notable changes to the HP-HL project are documented here. The format follows
   erro. Ordenação (`<`, `>`, `<=`, `>=`) exige `derive Comparable` no enum.
 - **Aritmética, `++`/`--`, `~` e negação unária em enum são erro.** Use
   `(int)e` antes da operação.
-- **`switch` aceita enum simples**; os `case` continuam sendo tags inteiras.
-  `match` é o caminho recomendado. Enum rico é rejeitado como sujeito.
+- **`switch` aceita enum simples e labels por nome de variante.** Labels como
+  `Dia.SEG` e `Mod.Dia.SEG` resolvem para a tag; tags inteiras continuam
+  aceitas e `case -1:` funciona em switch de inteiro. Label de outro enum,
+  variante inexistente ou label de enum em switch de inteiro são erro. Enum
+  rico é rejeitado como sujeito (`match`). Teste:
+  `tests/positive/switch_enum_names.hphl` + 3 negativos; o positivo entrou no
+  corpus e2e do selfhost.
+- **Selfhost: mesma gramática de label de `switch`.** O parser do selfhost
+  aceitava qualquer expressão (`case (Dia.SEG):`, `case 1 + 1:`) enquanto o
+  `hphlc` só aceita inteiro ou `Enum.Variante`; agora o selfhost também
+  restringe. O driver passou a sair com código != 0 em erro semântico ou fonte
+  ausente (antes retornava 0), e o e2e apaga `selfhost_demo.s` antes de cada
+  alvo: um erro sem gerar assembly não pode mais reutilizar o `.s` anterior.
 - **`print`/`toString`/concatenação imprimem o NOME da variante** (aliases
   mantêm o primeiro nome; enum rico ignora o payload). Para a tag numérica,
   use `(int)e`.
@@ -54,7 +65,8 @@ All notable changes to the HP-HL project are documented here. The format follows
   com `derive Comparable`; `switch` rejeita enum rico; cast de enum rico
   rejeitado) e renderiza o nome da variante em `print`/`toString`/concatenação.
   O e2e byte-a-byte voltou a 23/23 e virou gate do CI (sem
-  `continue-on-error`); `-Suite selfhost` 4/4.
+  `continue-on-error`); `-Suite selfhost` 4/4. Com o label por nome de
+  variante no corpus, o gate está em 24/24.
 - **Sintaxe silenciosa de enum eliminada:** `enum E : T`, enums aninhados e
   enums genéricos agora são erro de compilação; `internal enum` passa a ser
   aplicado (visível só dentro do módulo) e `private`/`protected` em enum de

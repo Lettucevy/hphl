@@ -134,7 +134,8 @@ $Corpus = @(
     "tests/positive/visibility.hphl",
     "tests/positive/visibility_members.hphl",
     "tests/positive/interface_as_type.hphl",
-    "tests/positive/poly.hphl"
+    "tests/positive/poly.hphl",
+    "tests/positive/switch_enum_names.hphl"
 )
 
 $E2EOut = New-Item -ItemType Directory -Force -Path (Join-Path $RootDir "tests\_out\selfhost_e2e")
@@ -168,6 +169,10 @@ try {
         $refOut = (& $refExe 2>&1 | Out-String)
 
         # 2. selfhost compile -> selfhost_demo.s (CWD must be repo root)
+        # Remove o assembly anterior: se o driver falhar sem gerar .s, o
+        # arquivo velho faria o alvo passar/falhar contra o programa errado.
+        $genAsm = Join-Path $RootDir "selfhost_demo.s"
+        Remove-Item $genAsm -ErrorAction SilentlyContinue
         $prevCwd = Get-Location
         Set-Location $RootDir
         try {
@@ -177,7 +182,6 @@ try {
         } finally {
             Set-Location $prevCwd
         }
-        $genAsm = Join-Path $RootDir "selfhost_demo.s"
         if ($shExit -ne 0 -or -not (Test-Path $genAsm)) {
             Write-Host "[FAIL] $rel (selfhost compile failed, exit=$shExit)" -ForegroundColor Red
             if ($Verbose) { Write-Host $shLog -ForegroundColor Gray }

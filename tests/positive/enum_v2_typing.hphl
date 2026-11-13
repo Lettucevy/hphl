@@ -72,7 +72,8 @@ void Main() {
   assert(Nivel.Alto > Nivel.Medio);
   assert(Nivel.Baixo <= Nivel.Baixo);
 
-  // switch em enum simples: cases são tags inteiras (match é o recomendado).
+  // switch em enum simples: tags inteiras continuam aceitas; nomes de
+  // variante também (ver switch_enum_names.hphl).
   int seen = -1;
   switch (d) {
     case 0: seen = 0; break;

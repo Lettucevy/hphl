@@ -1,0 +1,18 @@
+// switch com label de outro enum: erro (v2).
+enum Dia {
+    SEG,
+    TER,
+}
+
+enum Outro {
+    A,
+    B,
+}
+
+void Main() {
+    Dia d = Dia.SEG;
+    switch (d) {
+        case Outro.A: print("nunca\n"); break;
+        default: break;
+    }
+}

@@ -1145,8 +1145,9 @@ class Semantic {
             this.loopDepth = this.loopDepth - 1;
         } else if (s.kind == SK.Switch) {
             string st = this.TypeOfExpr(s.expr);
-            // v2 (D1): enum simples pode ser sujeito; os `case` seguem tags
-            // inteiras. Enum rico nao cabe num case — use match.
+            // v2 (D1): enum simples pode ser sujeito; `case` aceita tag
+            // inteira ou nome de variante (o parser resolve o caminho).
+            // Enum rico nao cabe num case — use match.
             if (this.IsEnum(st) && this.IsRichEnum(st)) {
                 this.AddErr("switch nao aceita enum com dados; use match");
             }

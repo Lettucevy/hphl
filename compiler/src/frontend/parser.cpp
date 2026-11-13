@@ -2068,10 +2068,27 @@ std::unique_ptr<Stmt> Parser::parseSwitch() {
   while (!check(TokenType::RBrace) && !check(TokenType::EndOfFile)) {
     if (check(TokenType::KwCase)) {
       pos_++;
-      auto v = expect(TokenType::IntLiteral, "valor do case");
       s->cases.push_back(SwitchCase{});
       currentCase = &s->cases.back();
-      currentCase->value = v.intValue;
+      currentCase->line = current().line;
+      if (check(TokenType::Minus)) {
+        pos_++;
+        auto v = expect(TokenType::IntLiteral, "valor do case");
+        currentCase->value = -v.intValue;
+      } else if (check(TokenType::IntLiteral)) {
+        currentCase->value = tokens_[pos_++].intValue;
+      } else if (atIdent() && peek(1).type == TokenType::Dot) {
+        // v2: `case Dia.SEG:` / `case Mod.Dia.SEG:` — a semântica resolve o
+        // caminho e confere que é o mesmo enum do sujeito.
+        std::string path = expectIdentifier("nome da variante").text;
+        while (match(TokenType::Dot)) {
+          path += ".";
+          path += expectIdentifier("nome do enum/variante").text;
+        }
+        currentCase->label = path;
+      } else {
+        error(current(), "case espera um inteiro ou 'Enum.Variante'");
+      }
       expect(TokenType::Colon, "':'");
     } else if (check(TokenType::KwDefault)) {
       pos_++;

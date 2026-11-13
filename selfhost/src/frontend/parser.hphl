@@ -2040,6 +2040,60 @@ public class Parser {
         return blk;
     }
 
+    // v2: label de switch e um inteiro (com sinal) ou um caminho
+    // `Enum.Variante` / `Mod.Enum.Variante`. O hphlc nao aceita expressao
+    // generica nem parenteses; o selfhost tambem nao deve aceitar — a
+    // paridade e de gramatica, nao so de semantica.
+    bool IsIntLiteralText(string t) {
+        if (index_of(t, ".") >= 0) return false;
+        if (index_of(t, "e") >= 0) return false;
+        if (index_of(t, "E") >= 0) return false;
+        return true;
+    }
+
+    Node ParseSwitchLabel() {
+        if (this.AtPunct("-")) {
+            this.Advance();
+            if (this.cur.kind != TokenKind.Number || !this.IsIntLiteralText(this.cur.text)) {
+                panic("parser: case espera um inteiro ou 'Enum.Variante'");
+            }
+            Node lit = mkNum(this.cur.text);
+            this.Advance();
+            Node neg = new Node();
+            neg.kind = NK.Un;
+            neg.op = "-";
+            neg.left = lit;
+            return neg;
+        }
+        if (this.cur.kind == TokenKind.Number) {
+            if (!this.IsIntLiteralText(this.cur.text)) {
+                panic("parser: case espera um inteiro ou 'Enum.Variante'");
+            }
+            Node lit = mkNum(this.cur.text);
+            this.Advance();
+            return lit;
+        }
+        if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
+            string q = this.cur.text;
+            this.Advance();
+            bool anyDot = false;
+            while (this.AtPunct(".")) {
+                anyDot = true;
+                this.Advance();
+                if (!(this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword)) {
+                    panic("parser: esperado nome apos '.' no case");
+                }
+                q = q + "." + this.cur.text;
+                this.Advance();
+            }
+            // Mesmo tratamento de nome qualificado que ParseIndexPostfix:
+            // remove o prefixo de modulo/alias e monta a cadeia final.
+            if (anyDot) return this.BuildQualChain(this.ResolveQName(q));
+        }
+        panic("parser: case espera um inteiro ou 'Enum.Variante'");
+        return null;
+    }
+
     Stmt ParseSwitch() {
         this.Advance(); // 'switch'
         this.ExpectPunct("(");
@@ -2054,7 +2108,7 @@ public class Parser {
             cs.kind = SK.Case;
             if (this.cur.text == "case") {
                 this.Advance();
-                cs.expr = this.ParseExpr();
+                cs.expr = this.ParseSwitchLabel();
             } else if (this.cur.text == "default") {
                 this.Advance();
                 cs.expr = null;

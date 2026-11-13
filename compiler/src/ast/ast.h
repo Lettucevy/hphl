@@ -268,6 +268,10 @@ struct StmtDestructure : Stmt {
 
 struct SwitchCase {
   long long value = 0;
+  // v2: label por nome de variante (`Dia.SEG`, `Mod.Dia.SEG`). Vazio quando o
+  // case usa um inteiro; a semântica resolve o nome para `value`.
+  std::string label;
+  int line = 0;
   std::vector<std::unique_ptr<Stmt>> body;
 };
 
