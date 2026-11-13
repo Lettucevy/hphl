@@ -244,6 +244,11 @@ struct HirCellTag : HirExpr {
 struct HirLoadAt : HirExpr {
   std::unique_ptr<HirExpr> subject;
   long long offset = 0;
+  // Payload de célula (Option/Result/enum rico): o slot tem sempre 8 bytes,
+  // mesmo quando o tipo é int (32 bits) — o construtor grava com movq/movsd.
+  // Fora de célula (campo de struct, elemento de array/list) a leitura segue
+  // a largura do tipo, como o store.
+  bool wide = false;
   HirLoadAt() : HirExpr(HirExprKind::LoadAt) {}
 };
 

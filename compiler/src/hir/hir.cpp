@@ -222,6 +222,7 @@ std::unique_ptr<HirExpr> cloneSubject(const HirExpr& e) {
       const auto& la = static_cast<const HirLoadAt&>(e);
       auto n = std::make_unique<HirLoadAt>();
       n->offset = la.offset;
+      n->wide = la.wide;
       n->subject = cloneSubject(*la.subject);
       n->type = la.type;
       return n;
@@ -1089,6 +1090,7 @@ private:
           auto la = std::make_unique<HirLoadAt>();
           la->subject = cloneSubject(*subject);
           la->offset = 8LL * (k + 1);  // payload i da célula em +8*(i+1)
+          la->wide = true;             // slot de payload: sempre 8 bytes
           la->type = subType;
           flow = blkOfWrap(
               wrapPattern(p->subs[k].get(), subType, std::move(la), std::move(flow)));
@@ -1529,6 +1531,7 @@ private:
       auto la = std::make_unique<HirLoadAt>();
       la->subject = hVar(cell, lt);
       la->offset = 8;
+      la->wide = true;  // payload de célula
       la->type = vt;
       out_->push_back(hExpr(hAssign(hVar(val, vt), std::move(la), vt)));
       out_ = eprev;
@@ -1624,6 +1627,7 @@ private:
         auto la = std::make_unique<HirLoadAt>();
         la->subject = hVar(cell, ot);
         la->offset = 8;
+        la->wide = true;  // payload de célula
         la->type = vt;
         out_->push_back(hExpr(hAssign(hVar(val, vt), std::move(la), vt)));
       }

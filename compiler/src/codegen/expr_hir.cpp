@@ -2831,10 +2831,38 @@ void Codegen::genHirExpr(HirExpr* e) {
     case HirExprKind::LoadAt: {
       auto ex = static_cast<HirLoadAt*>(e);
       genHirExpr(ex->subject.get());
-      if (isFloatType(ex->type)) {
-        emitText("movsd " + std::to_string(ex->offset) + "(%rax), %xmm0");
+      const std::string off = std::to_string(ex->offset) + "(%rax)";
+      if (ex->wide) {
+        // payload de célula: o slot é sempre de 8 bytes (ver HirLoadAt::wide)
+        if (isFloatType(ex->type)) emitText("movsd " + off + ", %xmm0");
+        else emitText("movq " + off + ", %rax");
+      } else if (isFloatType(ex->type)) {
+        if (ex->type.bits <= 32) {
+          emitText("movss " + off + ", %xmm0");
+          emitText("cvtss2sd %xmm0, %xmm0");
+        } else {
+          emitText("movsd " + off + ", %xmm0");
+        }
+      } else if (ex->type.isVector()) {
+        if (ex->type.totalBits() <= 128) emitText("movups " + off + ", %xmm0");
+        else emitText("vmovups " + off + ", %ymm0");
       } else {
-        emitText("movq " + std::to_string(ex->offset) + "(%rax), %rax");
+        // campo de struct/elemento de array/list: a leitura segue a largura
+        // do tipo, espelhando o store. Ler 8 bytes de um `int` (32 bits)
+        // apanhava o padding não inicializado e o padrão nunca casava.
+        int b = ex->type.bits;
+        if (ex->type.kind == Type::Kind::Bool || ex->type.kind == Type::Kind::Char || b <= 8) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movzbl " + off + ", %eax");
+          else emitText("movsbl " + off + ", %eax");
+        } else if (b <= 16) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movzwl " + off + ", %eax");
+          else emitText("movswl " + off + ", %eax");
+        } else if (b <= 32) {
+          if (ex->type.kind == Type::Kind::UInt) emitText("movl " + off + ", %eax");
+          else emitText("movslq " + off + ", %rax");
+        } else {
+          emitText("movq " + off + ", %rax");
+        }
       }
       break;
     }
