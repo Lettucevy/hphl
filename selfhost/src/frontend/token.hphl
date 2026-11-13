@@ -15,7 +15,7 @@ enum TokenKind {
 }
 
 class Token {
-    int kind;
+    TokenKind kind;
     string text;
-    Token(int k, string t) { this.kind = k; this.text = t; }
+    Token(TokenKind k, string t) { this.kind = k; this.text = t; }
 }

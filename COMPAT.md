@@ -31,9 +31,9 @@ change semantics without a migration path.
 ### v2 — enums become a real type
 
 **Status:** implemented in `1.4.0-dev` (language v2). The engine
-(`ProkionEngine`) is the validation harness; selfhost parity is tracked
-separately and is **not** part of this drop (see
-`DOCSLOCAIS/plano-linguagem-v2.md`, Fase 5).
+(`ProkionEngine`) is the validation harness (102/102). The selfhost implements
+the same v2 rules and is byte-identical on the 23-target e2e, which is a CI
+gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`).
 
 The root cause: `E.A` used to be typed as `int`, not as the enum type. That
 single line is why `Dia d = 0;` compiled, why `Dia d = OtherEnum.X;`
@@ -96,7 +96,6 @@ compiled, and why ordering two enum variables was an error.
 - `derive Equatable` on an enum is still a no-op.
 - Silent enum syntax (`enum E : T`, nested enums, `internal enum`, generic
   enums) is unchanged.
-- Selfhost parity for v2 is pending (Fase 5).
 
 #### Migration guide
 

@@ -692,6 +692,70 @@ class CG {
         return t;
     }
 
+    // v2/D4: nome da variante de enum para print/toString/concat.
+    // Espera a tag em %rax (ou o handle da célula, se enum rico) e devolve o
+    // handle da string do nome em %rax. Aliases mantêm o primeiro nome por
+    // valor; tag desconhecida cai no número — mesma regra do hphlc.
+    void GenEnumName(string ename) {
+        string b = this.BaseOfTy(ename);
+        int ei = -1;
+        for (int i = 0; i < this.eN; i++) {
+            if (this.eN2[i] == b) { ei = i; break; }
+        }
+        if (ei < 0) {
+            this.Emit("movq %rax, %rcx");
+            this.Emit("subq $32, %rsp");
+            this.Emit("call hphl_str_from_int");
+            this.Emit("addq $32, %rsp");
+            return;
+        }
+        if (this.IsRichEnum(b)) this.Emit("movq (%rax), %rax");
+        string done = this.NewLbl("en_name_done");
+        string vs = this.eV2[ei];
+        int blen = str_len(vs);
+        int cur = 0;
+        int start = 0;
+        int[256] seen;
+        int seenN = 0;
+        for (int k = 0; k <= blen; k++) {
+            if (k == blen || sub_str(vs, k, 1) == ",") {
+                string seg = sub_str(vs, start, k - start);
+                var eq = index_of(seg, "=");
+                if ((int)eq > 0) {
+                    string sv = sub_str(seg, (int)eq + 1, str_len(seg) - (int)eq - 1);
+                    var pv = parse_int(sv);
+                    cur = (int)pv;
+                    seg = sub_str(seg, 0, (int)eq);
+                }
+                var po = index_of(seg, "(");
+                string nm = seg;
+                if ((int)po > 0) nm = sub_str(seg, 0, (int)po);
+                bool dup = false;
+                for (int d = 0; d < seenN; d++) {
+                    if (seen[d] == cur) dup = true;
+                }
+                if (!dup) {
+                    seen[seenN] = cur;
+                    seenN = seenN + 1;
+                    string nextL = this.NewLbl("en_name_next");
+                    this.Emit("cmpq $" + cur + ", %rax");
+                    this.Emit("jne " + nextL);
+                    string lbl = this.InternStr("\"" + nm + "\"");
+                    this.Emit("leaq " + lbl + "(%rip), %rax");
+                    this.Emit("jmp " + done);
+                    this.Emit(nextL + ":");
+                }
+                cur = cur + 1;
+                start = k + 1;
+            }
+        }
+        this.Emit("movq %rax, %rcx");
+        this.Emit("subq $32, %rsp");
+        this.Emit("call hphl_str_from_int");
+        this.Emit("addq $32, %rsp");
+        this.Emit(done + ":");
+    }
+
     bool HasPolicy(string t) {
         return contains(t, "<") && (contains(t, "wrap") || contains(t, "checked") ||
                                     contains(t, "saturate") || contains(t, "promote"));
@@ -3407,13 +3471,24 @@ class CG {
 
             if (n.left.tyHint != "" && n.left.tyHint != "string") {
 
-                this.Emit("movq " + this.Off(a2) + ", %rcx");
+                if (this.IsEnum(n.left.tyHint)) {
 
-                this.Emit("subq $32, %rsp");
+                    // v2/D4: enum concatena como o nome da variante
+                    this.Emit("movq " + this.Off(a2) + ", %rax");
 
-                this.Emit("call hphl_str_from_int");
+                    this.GenEnumName(n.left.tyHint);
 
-                this.Emit("addq $32, %rsp");
+                } else {
+
+                    this.Emit("movq " + this.Off(a2) + ", %rcx");
+
+                    this.Emit("subq $32, %rsp");
+
+                    this.Emit("call hphl_str_from_int");
+
+                    this.Emit("addq $32, %rsp");
+
+                }
 
                 a2 = this.NewTmp();
 
@@ -3425,13 +3500,23 @@ class CG {
 
             if (n.right.tyHint != "" && n.right.tyHint != "string") {
 
-                this.Emit("movq " + this.Off(b2) + ", %rcx");
+                if (this.IsEnum(n.right.tyHint)) {
 
-                this.Emit("subq $32, %rsp");
+                    this.Emit("movq " + this.Off(b2) + ", %rax");
 
-                this.Emit("call hphl_str_from_int");
+                    this.GenEnumName(n.right.tyHint);
 
-                this.Emit("addq $32, %rsp");
+                } else {
+
+                    this.Emit("movq " + this.Off(b2) + ", %rcx");
+
+                    this.Emit("subq $32, %rsp");
+
+                    this.Emit("call hphl_str_from_int");
+
+                    this.Emit("addq $32, %rsp");
+
+                }
 
                 b2 = this.NewTmp();
 
@@ -3501,6 +3586,21 @@ class CG {
             int a = this.GenExpr(n.left);
 
             int b = this.GenExpr(n.right);
+
+            // v2/D4: enum participa da concatenação pelo nome da variante
+            if (this.IsEnum(n.left.tyHint)) {
+                this.Emit("movq " + this.Off(a) + ", %rax");
+                this.GenEnumName(n.left.tyHint);
+                a = this.NewTmp();
+                this.Emit("movq %rax, " + this.Off(a));
+            }
+
+            if (this.IsEnum(n.right.tyHint)) {
+                this.Emit("movq " + this.Off(b) + ", %rax");
+                this.GenEnumName(n.right.tyHint);
+                b = this.NewTmp();
+                this.Emit("movq %rax, " + this.Off(b));
+            }
 
             int t = this.NewTmp();
 
@@ -5357,10 +5457,16 @@ class CG {
 
         if (n.recv == null && (n.text == "toString" || n.text == "to_string")) {
             int sa = this.GenExpr(n.arg);
-            this.Emit("movq " + this.Off(sa) + ", %rcx");
-            this.Emit("subq $32, %rsp");
-            this.Emit("call hphl_str_from_int");
-            this.Emit("addq $32, %rsp");
+            if (this.IsEnum(n.arg.tyHint)) {
+                // v2/D4: toString de enum é o nome da variante
+                this.Emit("movq " + this.Off(sa) + ", %rax");
+                this.GenEnumName(n.arg.tyHint);
+            } else {
+                this.Emit("movq " + this.Off(sa) + ", %rcx");
+                this.Emit("subq $32, %rsp");
+                this.Emit("call hphl_str_from_int");
+                this.Emit("addq $32, %rsp");
+            }
             int trs = this.NewTmp();
             this.Emit("movq %rax, " + this.Off(trs));
             return trs;
@@ -5469,6 +5575,21 @@ class CG {
                     this.Emit("subq $32, %rsp");
 
                     this.Emit("call hphl_print_char");
+
+                    this.Emit("addq $32, %rsp");
+
+                } else if (this.IsEnum(marg.tyHint)) {
+
+                    // v2/D4: print de enum imprime o NOME da variante
+                    this.Emit("movq " + this.Off(a) + ", %rax");
+
+                    this.GenEnumName(marg.tyHint);
+
+                    this.Emit("movq %rax, %rcx");
+
+                    this.Emit("subq $32, %rsp");
+
+                    this.Emit("call hphl_print_string");
 
                     this.Emit("addq $32, %rsp");
 

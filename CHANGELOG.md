@@ -44,6 +44,12 @@ All notable changes to the HP-HL project are documented here. The format follows
   runner agora aplica timeout real por teste (180s compilação, 60s execução),
   então a corrida de GC do `threads.hphl` falha em vez de pendurar a suíte.
 - **Engine:** ProkionEngine migrado para a tipagem v2 (102/102 checks).
+- **Selfhost em paridade (Fase 5):** o selfhost compila sob a v2, aplica as
+  mesmas regras (sem int↔enum implícito; `==`/`!=` só mesmo enum; ordem só
+  com `derive Comparable`; `switch` rejeita enum rico; cast de enum rico
+  rejeitado) e renderiza o nome da variante em `print`/`toString`/concatenação.
+  O e2e byte-a-byte voltou a 23/23 e virou gate do CI (sem
+  `continue-on-error`); `-Suite selfhost` 4/4.
 
 ### Changed
 
@@ -73,6 +79,16 @@ All notable changes to the HP-HL project are documented here. The format follows
 - **`file_hash(path) -> int`**: FNV-1a 64 over the raw file bytes, without materializing the content. Exists because HP-HL `string` is NUL-terminated: `read_file` returns only the chunk before the first zero byte, useless for png/spv/mesh (which start with fixed headers — nearly every PNG in the project would collide on the same hash). Same FNV-1a 64 the hand-written HP-HL code implements over strings, and both sides must agree bit for bit.
 
 ### Fixed
+
+- **Pattern de campo de struct lia 8 bytes de um campo `int` (32 bits).** O
+  construtor grava o campo com `movl` (4 bytes), mas o lowering do match usava
+  `HirLoadAt` com `movq`; os 4 bytes de padding não inicializado faziam
+  qualquer padrão com valor falhar (`P(x: 1, y: 2, z: _)` nunca casava; só
+  wildcards funcionavam). `HirLoadAt` ganhou `wide`: payload de célula
+  (Option/Result/enum rico) é sempre slot de 8 bytes; campo de struct e
+  elemento de array/list seguem a largura do tipo, espelhando o store. Bug
+  encontrado usando o selfhost como oráculo. Regressão:
+  `tests/positive/struct_pattern_fields.hphl` (x64 e llvm).
 
 - **`return` dentro de um braço de bloco do `match` era rejeitado.** O
   `checkMatch` checava os statements dos braços com `void` como tipo de

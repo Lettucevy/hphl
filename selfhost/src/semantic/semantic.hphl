@@ -24,6 +24,7 @@ class Semantic {
     int cC;
     string[64] eNames;
     string[64] eVals;
+    string[64] eDeriv;
     int eC;
     // M23 2.3: tabela de instÃ¢ncias genÃ©ricas Foo<T> -> Foo_int
     string[64] genName;
@@ -232,7 +233,24 @@ class Semantic {
     void EnumPut(string name, string vals) {
         this.eNames[this.eC] = name;
         this.eVals[this.eC] = vals;
+        this.eDeriv[this.eC] = "";
         this.eC = this.eC + 1;
+    }
+
+    bool EnumHasDerive(string name, string d) {
+        for (int i = 0; i < this.eC; i++) {
+            if (this.eNames[i] != name) continue;
+            string ds = this.eDeriv[i];
+            int n = str_len(ds);
+            int start = 0;
+            for (int k = 0; k <= n; k++) {
+                if (k == n || sub_str(ds, k, 1) == ",") {
+                    if (this.TrimSpaces(sub_str(ds, start, k - start)) == d) return true;
+                    start = k + 1;
+                }
+            }
+        }
+        return false;
     }
 
     string EnumSegName(string seg) {
@@ -373,7 +391,8 @@ class Semantic {
         if (a == "null" || b == "null") return true;
         if (this.IsTyParam(a) || this.IsTyParam(b)) return true;
         if (this.IsNumTy(a) && this.IsNumTy(b)) return true;
-        if ((this.IsNumTy(a) && this.IsEnum(b)) || (this.IsNumTy(b) && this.IsEnum(a))) return true;
+        // v2 (D1): sem conversao implicita int<->enum em nenhuma direcao.
+        // `(int)e` cobre o caso explicito; FromInt cobre o caminho seguro.
         if ((a == "None" && this.IsOptionTy(b)) || (b == "None" && this.IsOptionTy(a))) return true;
         if (((a == "Ok" || a == "Err") && this.IsResultTy(b)) || ((b == "Ok" || b == "Err") && this.IsResultTy(a))) return true;
         if ((this.IsOptionTy(a) && this.IsOptionTy(b)) || (this.IsResultTy(a) && this.IsResultTy(b))) {
@@ -840,6 +859,7 @@ class Semantic {
                 this.VarPut(d.name, d.fullTy != "" ? d.fullTy : (d.retType + "[]"));
             } else if (d.kind == PK.Enum) {
                 this.EnumPut(d.name, d.owner);
+                this.eDeriv[this.eC - 1] = d.derives;
             } else if (d.kind == PK.Class || d.kind == PK.Struct || d.kind == PK.Actor || d.kind == PK.Interface) {
                 string body = "";
                 Pm pf = d.params;
@@ -1125,13 +1145,21 @@ class Semantic {
             this.loopDepth = this.loopDepth - 1;
         } else if (s.kind == SK.Switch) {
             string st = this.TypeOfExpr(s.expr);
+            // v2 (D1): enum simples pode ser sujeito; os `case` seguem tags
+            // inteiras. Enum rico nao cabe num case — use match.
+            if (this.IsEnum(st) && this.IsRichEnum(st)) {
+                this.AddErr("switch nao aceita enum com dados; use match");
+            }
             this.loopDepth = this.loopDepth + 1;
             Stmt cs = s.body;
             while (cs != null) {
                 if (cs.expr != null) {
                     string cv = this.TypeOfExpr(cs.expr);
                     if (cv != "" && st != "" && !this.Compat(cv, st)) {
-                        this.AddErr("case tipo '" + cv + "' incompativel com switch '" + st + "'");
+                        bool enumTag = this.IsEnum(st) && this.IsNumTy(cv);
+                        if (!enumTag) {
+                            this.AddErr("case tipo '" + cv + "' incompativel com switch '" + st + "'");
+                        }
                     }
                 }
                 this.CheckStmt(cs.body, retTy);
@@ -2103,7 +2131,12 @@ class Semantic {
             return "";
         }
         if (n.kind == NK.Cast) {
-            this.TypeOfExpr(n.left);
+            string srcTy = this.TypeOfExpr(n.left);
+            // v2 (D1): enum rico e um handle de celula, nao uma tag; converter
+            // para inteiro truncaria o ponteiro. Enum simples pode.
+            if (this.IsEnum(srcTy) && this.IsRichEnum(srcTy)) {
+                this.AddErr("cast de enum com dados nao suportado; use match");
+            }
             return n.text;
         }
         if (n.kind == NK.Un) {
@@ -2852,13 +2885,40 @@ class Semantic {
             }
             return "bool";
         }
-        if (op == "==") return "bool";
-        if (op == "!=") return "bool";
+        if (op == "==" || op == "!=") {
+            // v2 (D1): igualdade so entre o mesmo enum; enum-vs-int exige
+            // conversao explicita — `(int)e == n`.
+            bool le = this.IsEnum(l);
+            bool re = this.IsEnum(r);
+            if (le && re && l != r) {
+                this.AddErr("comparacao entre enums diferentes ('" + l + "' e '" + r + "')");
+            } else if (le && !re && r != "") {
+                this.AddErr("comparacao de enum com '" + r + "' (use (int) para comparar com inteiro)");
+            } else if (re && !le && l != "") {
+                this.AddErr("comparacao de '" + l + "' com enum (use (int) no enum)");
+            }
+            return "bool";
+        }
         if (op == "<" || op == ">" || op == "<=" || op == ">=") {
-            bool lok = (l == "" || this.IsNumTy(l) || l == r || this.IsEnum(l) || this.IsTyParam(l));
-            bool rok = (r == "" || this.IsNumTy(r) || l == r || this.IsEnum(r) || this.IsTyParam(r));
-            if (!lok || !rok) {
-                this.AddErr("'" + op + "' exige numericos (obteve '" + l + "' e '" + r + "')");
+            bool le = this.IsEnum(l);
+            bool re = this.IsEnum(r);
+            if (le || re) {
+                // v2 (D1): ordem so entre o mesmo enum e com derive Comparable.
+                if (le && re && l != r) {
+                    this.AddErr("ordem entre enums diferentes ('" + l + "' e '" + r + "')");
+                } else if (le && !re && r != "") {
+                    this.AddErr("ordem de enum com '" + r + "' (use (int) no enum)");
+                } else if (re && !le && l != "") {
+                    this.AddErr("ordem de '" + l + "' com enum (use (int) no enum)");
+                } else if (le && !this.EnumHasDerive(l, "Comparable")) {
+                    this.AddErr("enum '" + l + "' sem derive Comparable nao tem ordem");
+                }
+            } else {
+                bool lok = (l == "" || this.IsNumTy(l) || l == r || this.IsTyParam(l));
+                bool rok = (r == "" || this.IsNumTy(r) || l == r || this.IsTyParam(r));
+                if (!lok || !rok) {
+                    this.AddErr("'" + op + "' exige numericos (obteve '" + l + "' e '" + r + "')");
+                }
             }
             return "bool";
         }

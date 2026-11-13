@@ -24,6 +24,7 @@ public class Parser {
     string[16] _qUseA;
     string[16] _qUseT;
     int _qUseC;
+    string _pendDerives; // derives acumulados ate a proxima declaracao
 
     public Parser(Lexer lexer) {
         this.lx = lexer;
@@ -33,6 +34,7 @@ public class Parser {
         this._qAliasC = 0;
         this._qModC = 0;
         this._qUseC = 0;
+        this._pendDerives = "";
     }
 
     void QAddAlias(string a) {
@@ -2918,10 +2920,18 @@ if (this.cur.text == "module") {
             }
             if (this.cur.text == "derive") {
                 this.Advance();
-                while (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword || this.AtPunct(",") || this.AtPunct("(") || this.AtPunct(")")) {
+                string dv = "";
+                while (!this.AtEof() &&
+                       this.cur.text != "class" && this.cur.text != "struct" &&
+                       this.cur.text != "enum" && this.cur.text != "interface" &&
+                       this.cur.text != "actor") {
+                    if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
+                        if (dv != "") dv = dv + ",";
+                        dv = dv + this.cur.text;
+                    }
                     this.Advance();
-                    if (this.cur.text == "class" || this.cur.text == "struct" || this.cur.text == "enum" || this.cur.text == "interface" || this.cur.text == "actor") break;
                 }
+                this._pendDerives = dv;
                 continue;
             }
             bool isCls = this.cur.text == "class" || this.cur.text == "struct" || this.cur.text == "interface" || this.cur.text == "actor";
@@ -2934,6 +2944,8 @@ if (this.cur.text == "module") {
             }
             if (isEnum) {
                 Decl ed = this.ParseEnum();
+                ed.derives = this._pendDerives;
+                this._pendDerives = "";
                 ed.next = null;
                 tail.next = ed;
                 tail = ed;
@@ -2946,6 +2958,7 @@ if (this.cur.text == "module") {
             }
             if (isCls) {
                 Decl ch = this.ParseClass();
+                this._pendDerives = "";
                 while (ch != null) {
                     Decl nx = ch.next;
                     ch.next = null;
@@ -2956,6 +2969,7 @@ if (this.cur.text == "module") {
                 continue;
             }
             Decl d = this.ParseDecl();
+            this._pendDerives = "";
             if (modAsync && d.kind == PK.Fn) d.isAsync = true;
             if (modAtomic && (d.kind == PK.GVar || d.kind == PK.Fn)) d.isAtomic = true;
             if (modTls && d.kind == PK.GVar) d.isTls = true;

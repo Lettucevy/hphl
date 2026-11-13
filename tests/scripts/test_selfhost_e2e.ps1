@@ -194,7 +194,7 @@ try {
             $fail++; $failures += $rel
             continue
         }
-        & $Gcc -o $shExe2 $shObj $RuntimeObj -lws2_32 -lwsock32 -lbcrypt -lz 2>&1 | Out-Null
+        & $Gcc -o $shExe2 $shObj $RuntimeObj -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[FAIL] $rel (selfhost .exe failed to link)" -ForegroundColor Red
             $fail++; $failures += $rel

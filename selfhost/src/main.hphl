@@ -37,7 +37,7 @@ void Main() {
     string dump = "";
     Decl dd = prog;
     while (dd != null) {
-        dump = dump + "[d] kind=" + dd.kind + " name=" + dd.name + " ret=" + dd.retType + "\n";
+        dump = dump + "[d] kind=" + (int)dd.kind + " name=" + dd.name + " ret=" + dd.retType + "\n";
         dd = dd.next;
     }
     write_file("selfhost_dump.txt", dump);

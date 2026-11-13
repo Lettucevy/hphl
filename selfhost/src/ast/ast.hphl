@@ -36,7 +36,7 @@ enum NK {
 }
 
 class Node {
-    int kind;
+    NK kind;
     string text; // valor de Num(literal)/Var(nome)/Str(conteúdo)/Un(op)/Call(nome)
     string op;   // operador de Bin
     Node left;   // Bin/Un: filho esquerdo (Un usa left)
@@ -169,7 +169,7 @@ enum SK {
 }
 
 class Stmt {
-    int kind;
+    SK kind;
     string name;  // VarDecl: tipo | Assign: alvo
     string text;  // VarDecl: nome da variável
     string op;    // Assign: "=" "+=" ...
@@ -240,7 +240,7 @@ void pmAdd(Pm head, Pm p) {
 }
 
 class Decl {
-    int kind;      // PK.Fn / PK.GVar / PK.GVarArray
+    PK kind;      // PK.Fn / PK.GVar / PK.GVarArray
     string retType;
     string name;
     string owner;      // metodo: classe dona | Enum: nomes das variantes (a,b,c)
@@ -255,6 +255,7 @@ class Decl {
     bool isAsync;      // async fn (roda em task; chamada devolve task<T>)
     string whereParam; // M33: parametro de tipo do where
     string whereCons;  // M33: constraints do where (csv)
+    string derives;    // csv de derive (ex.: "Equatable,Comparable")
     Stmt body;         // Fn (Block)
     Decl next;
     // M23.1 2.3: generic args em usos (não declaração). Ex: 'new Caixa<int>(42)'

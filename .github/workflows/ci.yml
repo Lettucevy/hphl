@@ -143,11 +143,9 @@ jobs:
         done
         echo "All examples build OK on Unix"
 
-  # Paridade do selfhost (stdout byte-a-byte). CONTINUE-ON-ERROR de
-  # proposito: o selfhost esta congelado desde 2026-09-22 e o gap com o
-  # hphlc C++ so fecha na Fase 5 do plano. O que NAO pode acontecer e o job
-  # sumir em silencio — antes ele nem rodava (branches mortos no trigger).
-  # Quando o selfhost for trazido a paridade, tire o continue-on-error.
+  # Paridade do selfhost (stdout byte-a-byte). Gate real desde a Fase 5:
+  # o selfhost compila sob a v2, aplica a semantica v2 e o e2e de 23 alvos
+  # bate byte-a-byte com o hphlc. Sem continue-on-error — regressao quebra o CI.
   #
   # Roda em windows-latest (e nao ubuntu) porque os scripts de selfhost usam
   # o path `compiler\bin\hphlc.exe` hardcoded — no Unix o build.sh produz
@@ -156,7 +154,6 @@ jobs:
     name: selfhost parity (byte-a-byte)
     runs-on: windows-latest
     needs: test
-    continue-on-error: true
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -176,9 +173,12 @@ jobs:
       run: |
         $env:Path = "/ucrt64/bin;$env:Path"
         powershell -ExecutionPolicy Bypass -File tools/build.ps1
-    - name: Selfhost e2e
+    - name: Selfhost compiles itself
       shell: pwsh
       run: powershell -ExecutionPolicy Bypass -File tests/scripts/test_selfhost.ps1
+    - name: Selfhost e2e (byte-a-byte)
+      shell: pwsh
+      run: powershell -ExecutionPolicy Bypass -File tests/scripts/test_selfhost_e2e.ps1
 
   # Fase 2 (contencao de crashes): modo estrito dev — HPHL_SAFE + GC pressure +
   # ASan/UBSan no runtime. Ubuntu-only (rapido); release/bench nunca usam isso.
