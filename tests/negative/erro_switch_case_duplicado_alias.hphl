@@ -1,0 +1,23 @@
+// erro: v2 — duas variantes alias têm o mesmo valor; os dois cases colidem.
+module main;
+
+enum Estado {
+  Inativo = 1,
+  Parado = 1,
+  Ativo = 2,
+}
+
+void Main() {
+  Estado e = Estado.Inativo;
+  switch (e) {
+    case Estado.Inativo:
+      print("inativo\n");
+      break;
+    case Estado.Parado:
+      print("parado\n");
+      break;
+    case Estado.Ativo:
+      print("ativo\n");
+      break;
+  }
+}

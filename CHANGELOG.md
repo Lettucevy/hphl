@@ -39,6 +39,11 @@ All notable changes to the HP-HL project are documented here. The format follows
   rico é rejeitado como sujeito (`match`). Teste:
   `tests/positive/switch_enum_names.hphl` + 3 negativos; o positivo entrou no
   corpus e2e do selfhost.
+- **Labels duplicados de `switch` viram erro.** A comparação é pelo valor
+  resolvido: `case 0:` + `case Dia.SEG:` (quando `SEG == 0`) e duas variantes
+  alias com o mesmo valor são rejeitadas nos dois compiladores. Testes:
+  `tests/negative/erro_switch_case_duplicado.hphl` e
+  `erro_switch_case_duplicado_alias.hphl`.
 - **Selfhost: mesma gramática de label de `switch`.** O parser do selfhost
   aceitava qualquer expressão (`case (Dia.SEG):`, `case 1 + 1:`) enquanto o
   `hphlc` só aceita inteiro ou `Enum.Variante`; agora o selfhost também

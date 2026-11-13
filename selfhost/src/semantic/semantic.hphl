@@ -37,6 +37,7 @@ class Semantic {
     string[32] impPath;
     int impC;
     string expTy;
+    int _swLabelVal; // v2: valor do ultimo label de switch resolvido
 
     string curOwner;
     Decl progHead;
@@ -61,6 +62,7 @@ class Semantic {
         this.reflC = 0;
         this.impC = 0;
         this.expTy = "";
+        this._swLabelVal = 0;
         this.curOwner = "";
         this.curLambda = null;
         this.curLambdaBase = 0;
@@ -289,6 +291,36 @@ class Semantic {
             }
         }
         return -1;
+    }
+
+    // v2: valor inteiro constante de um label de switch. O parser so aceita
+    // inteiro (com sinal) ou caminho Enum.Variante; devolve false se o label
+    // nao puder ser resolvido (nesse caso o erro de tipo/variante ja apareceu).
+    bool SwitchLabelValue(Node n) {
+        this._swLabelVal = 0;
+        if (n == null) return false;
+        if (n.kind == NK.Num) {
+            this._swLabelVal = (int)parse_int(n.text);
+            return true;
+        }
+        if (n.kind == NK.Un && n.op == "-" && n.left != null && n.left.kind == NK.Num) {
+            this._swLabelVal = 0 - (int)parse_int(n.left.text);
+            return true;
+        }
+        if (n.kind == NK.Member) {
+            Node b = n.left;
+            string en = "";
+            if (b != null && b.kind == NK.Var) en = b.text;
+            else if (b != null && b.kind == NK.Member) en = b.text;
+            if (en != "" && this.IsEnum(en)) {
+                int v = this.EnumVal(en, n.text);
+                if (v >= 0) {
+                    this._swLabelVal = v;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     string EnumSegPayload(string ename, string variant) {
@@ -1152,6 +1184,8 @@ class Semantic {
                 this.AddErr("switch nao aceita enum com dados; use match");
             }
             this.loopDepth = this.loopDepth + 1;
+            int[64] seenVals;
+            int seenC = 0;
             Stmt cs = s.body;
             while (cs != null) {
                 if (cs.expr != null) {
@@ -1160,6 +1194,21 @@ class Semantic {
                         bool enumTag = this.IsEnum(st) && this.IsNumTy(cv);
                         if (!enumTag) {
                             this.AddErr("case tipo '" + cv + "' incompativel com switch '" + st + "'");
+                        }
+                    }
+                    // v2: `case 0:` + `case Dia.SEG:` (SEG == 0) e aliases de
+                    // variante colidem no mesmo valor — erro nos dois compiladores.
+                    if (this.SwitchLabelValue(cs.expr)) {
+                        int lv = this._swLabelVal;
+                        bool dup = false;
+                        for (int si = 0; si < seenC; si++) {
+                            if (seenVals[si] == lv) dup = true;
+                        }
+                        if (dup) {
+                            this.AddErr("case duplicado no switch (mesmo valor)");
+                        } else if (seenC < 64) {
+                            seenVals[seenC] = lv;
+                            seenC = seenC + 1;
                         }
                     }
                 }

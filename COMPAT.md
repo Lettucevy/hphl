@@ -76,8 +76,10 @@ compiled, and why ordering two enum variables was an error.
 - `switch` accepts a **simple** enum subject. A `case` label may be an integer
   tag or the variant name (`Dia.SEG`, or `Mod.Dia.SEG` for an imported
   module). A label from another enum, an unknown variant, or an enum label on
-  an integer subject is a compile error. A rich enum is rejected as a
-  `switch` subject; use `match`.
+  an integer subject is a compile error. Duplicate labels are a compile error:
+  the comparison is by resolved value, so `case 0:` plus `case Dia.SEG:` (when
+  `SEG == 0`) and two aliases of the same value are rejected. A rich enum is
+  rejected as a `switch` subject; use `match`.
 - `print`, `toString` and string concatenation render the **variant name**.
   Aliases (two names for the same value) render the first name. For a rich
   enum the name is rendered and the payload is ignored. For the numeric tag,
@@ -130,9 +132,6 @@ See [`docs/v2-status.md`](docs/v2-status.md) for the canonical list and status.
   `docs/known_issues.md`.
 - [ ] `derive Equatable` on an enum is still a no-op.
 - [ ] Enum in `extern`/FFI remains rejected; decide the boundary representation.
-- [ ] Duplicate `switch` case labels are not diagnosed (`case 0:` plus
-  `case Dia.SEG:` when `SEG == 0` compiles; the first match wins). Decide
-  whether to make it a compile error in both compilers.
 - [ ] Selfhost module visibility: the selfhost does not implement modules or
   visibility, so `internal enum` is public there. `hphlc` enforces it; the
   selfhost gap is recorded here explicitly (policy §4).

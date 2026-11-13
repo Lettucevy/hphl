@@ -1,0 +1,21 @@
+// erro: v2 — `case 0:` e `case Dia.SEG:` (SEG == 0) colidem no mesmo valor.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+}
+
+void Main() {
+  Dia d = Dia.SEG;
+  switch (d) {
+    case 0:
+      print("zero\n");
+      break;
+    case Dia.SEG:
+      print("seg\n");
+      break;
+    default:
+      break;
+  }
+}

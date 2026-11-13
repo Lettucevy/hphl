@@ -34,7 +34,7 @@ diagnosis. The compatibility policy and migration guide live in
 | Equality | `==`/`!=` only between values of the same enum. |
 | Ordering | `<`, `>`, `<=`, `>=` only between the same enum and only with `derive Comparable`. |
 | Arithmetic on enums | `+`, `-`, `*`, `/`, `++`/`--`, `~` and unary negation are compile errors; cast to `int` first. |
-| `switch` | Accepts a simple enum subject; `case` labels accept an integer tag or `Enum.Variant` / `Mod.Enum.Variant`; cross-enum, unknown-variant and enum-on-int labels are errors. Rich enums are rejected (use `match`). Regression: `tests/positive/switch_enum_names.hphl`. |
+| `switch` | Accepts a simple enum subject; `case` labels accept an integer tag or `Enum.Variant` / `Mod.Enum.Variant`; cross-enum, unknown-variant and enum-on-int labels are errors. Duplicate labels (same resolved value, including aliases and `case 0:` + `case Dia.SEG:`) are a compile error in both compilers. Rich enums are rejected (use `match`). Regression: `tests/positive/switch_enum_names.hphl` + 2 duplicate-label negatives. |
 | `print`/`toString`/concatenation | Render the **variant name** (D4). Aliases render the first name; rich enums ignore the payload. |
 | Layout and GC | Simple enum in `layout(C)` is i32 (4 bytes) and is not a GC pointer; a rich enum is a GC pointer and is forbidden as a `layout(C)` field. |
 | Debugger | DAP formats enum values by variant name. |
@@ -57,7 +57,6 @@ diagnosis. The compatibility policy and migration guide live in
 | `derive Equatable` on an enum | Accepted but currently a no-op; enums use the backend's built-in comparison. |
 | Enum in `extern`/FFI | Still rejected; pass an `int` at the boundary and convert explicitly. Decide whether v2 gets a first-class boundary representation. |
 | Constant expressions in enum values | Only an integer literal is accepted (`A = 1 + 1` is rejected). Decide whether to support constant folding. |
-| Duplicate `switch` case labels | Not diagnosed: `case 0:` plus `case Dia.SEG:` (when `SEG == 0`) compiles and the first match wins. Decide whether to make it a compile error in both compilers. |
 | Serialization by name | `"OK"` ⇄ enum is not implemented. Decide whether it belongs to v2 or to a later language drop. |
 | Selfhost module visibility | The selfhost does not implement modules/visibility, so `internal enum` is public there. `hphlc` enforces it; the gap is recorded in `COMPAT.md` (policy §4). |
 

@@ -2721,6 +2721,17 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
           error(c.line, "variante '" + c.label + "' não existe em '" + labelType.name + "'");
         c.value = enums_.at(labelType.name)->entries[(size_t)idx].value;
       }
+      // v2: labels duplicados são erro — `case 0:` e `case Dia.SEG:` (SEG == 0)
+      // chegam ao mesmo valor, e duas variantes alias também colidem.
+      std::map<long long, std::string> seenLabels;
+      for (auto& c : st->cases) {
+        std::string shown = c.label.empty() ? std::to_string(c.value) : c.label;
+        auto it = seenLabels.find(c.value);
+        if (it != seenLabels.end())
+          error(c.line, "case duplicado: '" + shown + "' e '" + it->second +
+                            "' valem " + std::to_string(c.value));
+        seenLabels[c.value] = shown;
+      }
       // atribuição definida: qualquer case pode ser executado (ou nenhum) →
       // depois do switch vale a interseção de todos os caminhos com o anterior
       std::set<std::string> before = outAssigned_;
