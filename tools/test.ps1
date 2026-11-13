@@ -52,6 +52,53 @@ $fail = 0
 $skipped = 0
 $failures = @()
 
+# M32: executa um processo com TIMEOUT real e captura stdout+stderr.
+# O comentario do Run-Test prometia timeout por teste, mas `& $exe` nao tem
+# limite: um programa que trava (ex.: a corrida de GC do threads.hphl no LLVM)
+# segurava a suite inteira. Usa System.Diagnostics.Process direto porque
+# Start-Process -PassThru no PowerShell 5 nao popula ExitCode.
+function Invoke-Capture {
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments = @(),
+        [int]$TimeoutMs = 60000
+    )
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $quoted = @()
+    foreach ($a in $Arguments) {
+        if ($a -match '[\s"]') {
+            $quoted += '"' + ($a -replace '"', '\"') + '"'
+        } else {
+            $quoted += $a
+        }
+    }
+    $psi.Arguments = ($quoted -join ' ')
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    try {
+        $null = $p.Start()
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($TimeoutMs)) {
+            try { $p.Kill() } catch { }
+            $null = $p.WaitForExit(5000)
+            return @{ ExitCode = -1; TimedOut = $true; Output = "" }
+        }
+        $text = ""
+        try { $text = $outTask.Result + $errTask.Result } catch { }
+        return @{ ExitCode = $p.ExitCode; TimedOut = $false; Output = $text }
+    } catch {
+        return @{ ExitCode = -1; TimedOut = $false; Output = $_.Exception.Message }
+    } finally {
+        $p.Dispose()
+    }
+}
+
 function Run-Test {
     param(
         [string]$File,
@@ -118,8 +165,10 @@ function Run-Test {
         "wasm"    { $compilerArgs += @("--backend", "llvm", "--target", "wasm32-unknown-unknown") }
     }
 
-    $output = & $CompilerExe @compilerArgs 2>&1
-    $exitCode = $LASTEXITCODE
+    $compileRes = Invoke-Capture -FilePath $CompilerExe -Arguments $compilerArgs -TimeoutMs 180000
+    $output = $compileRes.Output
+    $exitCode = $compileRes.ExitCode
+    if ($compileRes.TimedOut) { $output = "TIMEOUT na compilacao (180s). " + $output }
 
     if ($prevCwd) { Set-Location $prevCwd }
 
@@ -162,8 +211,10 @@ function Run-Test {
             $prev = Get-Location
             Set-Location (Join-Path $TestsDir "_out")
             try {
-                $runOut = & $exe 2>&1 | Out-String
-                $runExit = $LASTEXITCODE
+                $runRes = Invoke-Capture -FilePath $exe -Arguments @() -TimeoutMs 60000
+                $runOut = $runRes.Output
+                $runExit = $runRes.ExitCode
+                if ($runRes.TimedOut) { $runOut = "TIMEOUT depois de 60s. " + $runOut }
             } catch {
                 $runOut = $_.Exception.Message
                 $runExit = 1
@@ -186,8 +237,8 @@ function Run-Test {
     if ($Expected -eq "error" -and $exitCode -eq 0) {
         $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name$ExeSuffix")
         if (Test-Path $exe) {
-            & $exe 2>&1 | Out-Null
-            $exitCode = $LASTEXITCODE
+            $negRes = Invoke-Capture -FilePath $exe -Arguments @() -TimeoutMs 60000
+            $exitCode = $negRes.ExitCode
             Remove-Item $exe -ErrorAction SilentlyContinue
             Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.tmp.s")) -ErrorAction SilentlyContinue
             Remove-Item ([System.IO.Path]::Combine($TestsDir, "_out", "$name.tmp.o")) -ErrorAction SilentlyContinue
