@@ -56,6 +56,10 @@ void Irgen::emitNullCheck(const std::string& aPtr, const std::string& aWhat, int
   out_ << okL << ":\n";
 }
 
+static bool isFloatType(const Type& t) {
+  return t.kind == Type::Kind::Float;
+}
+
 // ---------------------------------------------------------------------------
 // Tipo HP-HL → tipo LLVM IR
 // ---------------------------------------------------------------------------
@@ -135,6 +139,76 @@ std::string Irgen::llvmReturnType(const Type& t) {
   return llvmType(t);
 }
 
+std::string Irgen::llvmFfiType(const Type& t) const {
+  switch (t.kind) {
+    case Type::Kind::Void:
+      return "void";
+    case Type::Kind::Float: {
+      if (t.bits == 16) return "half";
+      if (t.bits == 32) return "float";
+      if (t.bits >= 128) return "fp128";
+      return "double";
+    }
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+      return "i8";
+    case Type::Kind::Int:
+    case Type::Kind::UInt: {
+      int sz = typeSizeC(t);
+      if (sz <= 1) return "i8";
+      if (sz <= 2) return "i16";
+      if (sz <= 4) return "i32";
+      return "i64";
+    }
+    case Type::Kind::Enum: {
+      int sz = typeSizeC(t);
+      if (sz <= 1) return "i8";
+      if (sz <= 2) return "i16";
+      if (sz <= 4) return "i32";
+      return "i64";
+    }
+    case Type::Kind::Class: {
+      if (isStructType(t)) {
+        int sz = structSize(t);
+        if (sz == 1) return "i8";
+        if (sz == 2) return "i16";
+        if (sz == 4) return "i32";
+        if (sz == 8) return "i64";
+      }
+      return "ptr";
+    }
+    case Type::Kind::Ptr:
+    case Type::Kind::String:
+    case Type::Kind::Task:
+      return "ptr";
+    default:
+      return "ptr";
+  }
+}
+
+std::string Irgen::llvmCallingConvPrefix(CallingConv cc) const {
+  const std::string& triple = sem_.targetTriple();
+  bool isX86 = triple.empty() || triple.find("x86_64") != std::string::npos ||
+               triple.find("i686") != std::string::npos || triple.find("i386") != std::string::npos;
+  switch (cc) {
+    case CallingConv::Cdecl: return "ccc ";
+    case CallingConv::Stdcall: return isX86 ? "x86_stdcallcc " : "";
+    case CallingConv::Fastcall: return isX86 ? "x86_fastcallcc " : "";
+    case CallingConv::Win64: return isX86 ? "win64cc " : "";
+    case CallingConv::SysV64: return isX86 ? "x86_64_sysvcc " : "";
+    default: return "";
+  }
+}
+
+bool Irgen::isFfiSigned(const Type& t) const {
+  if (t.kind == Type::Kind::Int) return true;
+  if (t.kind == Type::Kind::Enum) {
+    if (t.elem && t.elem->kind == Type::Kind::UInt) return false;
+    return true;
+  }
+  return false;
+}
+
 // Tipo do campo na LARGURA DO LAYOUT C (para struct [layout(C)]).
 //
 // `llvmType` devolve o slot do IR (i64 para todo inteiro) — que e o tamanho
@@ -168,10 +242,13 @@ static std::string llvmCFieldType(const Type& t) {
       if (sz <= 4) return "i32";
       return "i64";
     }
-    // typeSizeC(Enum) = 4 (o enum C padrao). No IR o enum e i64, mas no
-    // layout C o campo ocupa 4 bytes.
-    case Type::Kind::Enum:
-      return "i32";
+    case Type::Kind::Enum: {
+      int sz = typeSizeC(t);
+      if (sz <= 1) return "i8";
+      if (sz <= 2) return "i16";
+      if (sz <= 4) return "i32";
+      return "i64";
+    }
     // Todo o resto (String, Class, List, Map, Span, Option, Result, Task,
     // Ptr, Handle, Func, Array, Tuple) e ponteiro de 8 bytes no layout C.
     default:
@@ -209,6 +286,13 @@ std::string Irgen::llvmFieldType(const Type& t) {
       if (t.bits == 16) return "i16";
       if (t.bits == 32) return "i32";
       return "i8";
+    }
+    case Type::Kind::Enum: {
+      int bits = t.bits > 0 ? t.bits : 32;
+      if (bits <= 8) return "i8";
+      if (bits <= 16) return "i16";
+      if (bits <= 32) return "i32";
+      return "i64";
     }
     default:
       return llvmType(t);
@@ -252,6 +336,10 @@ static bool isGlobalArrayObject(const HirExpr* e) {
 static long long arrayElementStride(const HirExpr* object, const Type& elemType) {
   if (elemType.kind == Type::Kind::Array)
     return isGlobalArrayObject(object) ? globalSizeBytes(elemType) : 8;
+  if (object && object->type.kind == Type::Kind::List && object->type.elem)
+    return listElemSize(*object->type.elem);
+  if (object && object->type.kind == Type::Kind::Span && object->type.elem)
+    return spanElementStride(*object->type.elem);
   // Array FIXED (inline dentro do struct, layout C): o elemento tem a
   // LARGURA DO C (u32 = 4 bytes), nao o slot i64 do IR. Sem isto,
   // `fixed u32 X[8]` dentro de um struct [layout(C)] usava stride 8 e
@@ -260,9 +348,9 @@ static long long arrayElementStride(const HirExpr* object, const Type& elemType)
   //
   // Espelha codegen/expr_hir.cpp (x64): `ex->object->type.isFixed ?
   // typeSizeC(elem) : typeSize(elem)`.
-  if (object && object->type.isFixed && object->type.elem)
+  if (object && object->type.elem)
     return typeSizeC(*object->type.elem);
-  return typeSize(elemType);
+  return typeSizeC(elemType);
 }
 
 // Comprimento constante de um array, para o bounds check. Devolve -1 quando o
@@ -624,6 +712,8 @@ std::string Irgen::generate() {
   // listas
   out_ << "declare noalias ptr @hphl_list_new()\n";
   out_ << "declare noalias ptr @hphl_list_with_cap(i64)\n";
+  out_ << "declare noalias ptr @hphl_list_new_elem(i64, i64)\n";
+  out_ << "declare noalias ptr @hphl_list_with_cap_elem(i64, i64, i64)\n";
   out_ << "declare void @hphl_list_add_i(ptr, i64)\n";
   out_ << "declare void @hphl_list_add_f(ptr, double)\n";
   out_ << "declare i64 @hphl_list_pop(ptr)\n";
@@ -873,13 +963,28 @@ std::string Irgen::generate() {
       if (!hf.decl || !hf.decl->isExtern) continue;
       if (!declared.insert(hf.decl->name).second) continue;
       Type rt = hf.decl->hasReturnType ? hf.decl->returnType : Type::makeVoid();
+      bool isExternSret = false;
+      if (isStructType(rt)) {
+        int sz = structSize(rt);
+        if (!(sz == 1 || sz == 2 || sz == 4 || sz == 8)) isExternSret = true;
+      }
       std::string sig = "@" + hf.decl->name + "(";
+      if (isExternSret) {
+        sig += "ptr";
+        if (!hf.params.empty()) sig += ", ";
+      }
       for (size_t i = 0; i < hf.params.size(); i++) {
         if (i) sig += ", ";
-        sig += llvmType(hf.params[i].second);
+        sig += llvmFfiType(hf.params[i].second);
+      }
+      if (hf.decl->isVarargs) {
+        if (!hf.params.empty() || isExternSret) sig += ", ";
+        sig += "...";
       }
       sig += ")";
-      out_ << "declare " << llvmReturnType(rt) << " " << sig << "\n";
+      std::string ccPrefix = llvmCallingConvPrefix(hf.decl->callConv);
+      std::string declRet = isExternSret ? "ptr" : llvmFfiType(rt);
+      out_ << "declare " << ccPrefix << declRet << " " << sig << "\n";
     }
   }
 
@@ -2127,7 +2232,10 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
     if (vd->init && vd->init->kind == HirExprKind::ArrayLit) {
       const HirArrayLit* al = static_cast<const HirArrayLit*>(vd->init.get());
       std::string nt = newTemp();
-      out_ << "  " << nt << " = call noalias ptr @hphl_list_new()\n";
+      long long elemSz = vd->type.elem ? listElemSize(*vd->type.elem) : 8;
+      long long scan = vd->type.elem ? (listScan(*vd->type.elem) ? 1 : 0) : 1;
+      out_ << "  " << nt << " = call noalias ptr @hphl_list_new_elem(i64 " << elemSz
+           << ", i64 " << scan << ")\n";
       for (auto& el : al->elements) {
         std::string val = genHirExpr(el.get());
         if (el->type.kind == Type::Kind::Float) {
@@ -2146,7 +2254,10 @@ void Irgen::genHirVarDecl(const HirVarDecl* vd) {
     } else {
       // list: objeto criado na declaração (o epílogo só libera criados)
       std::string nt = newTemp();
-      out_ << "  " << nt << " = call noalias ptr @hphl_list_new()\n";
+      long long elemSz = vd->type.elem ? listElemSize(*vd->type.elem) : 8;
+      long long scan = vd->type.elem ? (listScan(*vd->type.elem) ? 1 : 0) : 1;
+      out_ << "  " << nt << " = call noalias ptr @hphl_list_new_elem(i64 " << elemSz
+           << ", i64 " << scan << ")\n";
       out_ << "  store ptr " << nt << ", ptr " << allocaName << ", align 8\n";
       dbgMirrorStore(vd->name, nt, vd->type);
     }
@@ -3685,7 +3796,7 @@ std::string Irgen::genLValueAddress(const HirExpr* e, bool structBlock) {
       }
       // sub-array: local/heap = ponteiro (8 bytes); global = linha contígua
       // (packed [N x i8]) — endereço da linha, sem load (valor inexistente)
-      long long stride = arrayElementStride(ix->object.get(), ix->type);
+      long long stride = ix->isListBuffer ? listElemSize(ix->type) : arrayElementStride(ix->object.get(), ix->type);
       std::string scaled = newTemp();
       out_ << "  " << scaled << " = mul i64 " << idx64 << ", " << stride << "\n";
       std::string addr = newTemp();
@@ -3869,6 +3980,13 @@ std::string Irgen::genHirMember(const HirMember* m) {
     out_ << "  " << tmp << " = load i64, ptr " << llvmInstrOperand(obj, "ptr") << ", align 8\n";
     return tmp;
   }
+  if (m->isStringLength) {
+    std::string obj = genHirExpr(m->object.get());
+    emitNullCheck(obj, "string.Length");
+    std::string tmp = newTemp();
+    out_ << "  " << tmp << " = call i64 @hphl_str_len(" << llvmCallOperand(obj, "ptr") << ")\n";
+    return tmp;
+  }
   if (m->isMapLength) {
     std::string obj = genHirExpr(m->object.get());
     emitNullCheck(obj, "map.Length");
@@ -4035,6 +4153,45 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   std::string ptrTmp = newTemp();
   out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(obj, objType)
        << ", i64 " << fieldOffset << "\n";
+
+  std::string memberType = llvmType(m->type);
+  std::string valTmp = newTemp();
+
+  // ABI-003: Bitfield load
+  if (m->bitWidth > 0) {
+    int uSz = m->bitUnitSize > 0 ? m->bitUnitSize : 4;
+    std::string unitTy = "i" + std::to_string(uSz * 8);
+    out_ << "  " << valTmp << " = load " << unitTy << ", ptr " << ptrTmp << ", align 1\n";
+    std::string shifted = valTmp;
+    if (m->bitOffset > 0) {
+      shifted = newTemp();
+      out_ << "  " << shifted << " = lshr " << unitTy << " " << valTmp << ", " << m->bitOffset << "\n";
+    }
+    unsigned long long mask = (1ULL << m->bitWidth) - 1;
+    std::string masked = newTemp();
+    out_ << "  " << masked << " = and " << unitTy << " " << shifted << ", " << mask << "\n";
+    if (m->type.kind == Type::Kind::Bool) {
+      std::string bTmp = newTemp();
+      out_ << "  " << bTmp << " = icmp ne " << unitTy << " " << masked << ", 0\n";
+      return bTmp;
+    }
+    std::string ext = newTemp();
+    if (m->type.kind == Type::Kind::UInt || m->type.kind == Type::Kind::Char) {
+      out_ << "  " << ext << " = zext " << unitTy << " " << masked << " to " << memberType << "\n";
+    } else {
+      int sh = (uSz * 8) - m->bitWidth;
+      if (sh > 0) {
+        std::string s1 = newTemp();
+        out_ << "  " << s1 << " = shl " << unitTy << " " << masked << ", " << sh << "\n";
+        std::string s2 = newTemp();
+        out_ << "  " << s2 << " = ashr " << unitTy << " " << s1 << ", " << sh << "\n";
+        out_ << "  " << ext << " = sext " << unitTy << " " << s2 << " to " << memberType << "\n";
+      } else {
+        out_ << "  " << ext << " = sext " << unitTy << " " << masked << " to " << memberType << "\n";
+      }
+    }
+    return ext;
+  }
   // M10 (v0.45.2): campo-array FIXO é inline no objeto — devolver o ENDEREÇO
   // (como globais acima); carregar como escalar leria um ponteiro falso
   if (m->type.kind == Type::Kind::Array) return ptrTmp;
@@ -4046,14 +4203,15 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   // E o que quebrava `vulkan_structs` (VkApplicationInfo.sType, um u32 em +0)
   // e `VkAllocAppInfo` no engine: o sType saia com o padding vizinho junto.
   bool isLayoutC = false;
+  bool isPacked = false;
   if (m->object && m->object->type.kind == Type::Kind::Class) {
     auto it = sem_.classes().find(m->object->type.name);
-    if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
-      isLayoutC = true;
+    if (it != sem_.classes().end() && it->second.decl) {
+      if (it->second.decl->isLayoutC) isLayoutC = true;
+      if (it->second.decl->isPacked) isPacked = true;
+    }
   }
 
-  std::string valTmp = newTemp();
-  std::string memberType = llvmType(m->type);
   if (!isLayoutC) {
     out_ << "  " << valTmp << " = load " << memberType << ", ptr " << ptrTmp << ", align 8\n";
     return valTmp;
@@ -4061,6 +4219,7 @@ if (m->isGlobalRef && m->resolvedGlobal) {
 
   std::string cTy = llvmCFieldType(m->type);
   int align = typeAlignC(m->type);
+  if (isPacked) align = 1;
   if (align < 1) align = 1;
   out_ << "  " << valTmp << " = load " << cTy << ", ptr " << ptrTmp << ", align " << align << "\n";
   if (cTy == memberType) return valTmp;
@@ -4070,7 +4229,8 @@ if (m->isGlobalRef && m->resolvedGlobal) {
   std::string ext = newTemp();
   if (m->type.kind == Type::Kind::Bool) {
     out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
-  } else if (m->type.kind == Type::Kind::UInt || m->type.kind == Type::Kind::Char) {
+  } else if (m->type.kind == Type::Kind::UInt || m->type.kind == Type::Kind::Char ||
+             (m->type.kind == Type::Kind::Enum && m->type.elem && m->type.elem->kind == Type::Kind::UInt)) {
     out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << memberType << "\n";
   } else {
     out_ << "  " << ext << " = sext " << cTy << " " << valTmp << " to " << memberType << "\n";
@@ -4183,8 +4343,24 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
     std::string addr = genLValueAddress(i);
     std::string valTmp = newTemp();
     std::string elemType = llvmType(i->type);
-    out_ << "  " << valTmp << " = load " << elemType << ", ptr " << addr << "\n";
-    return valTmp;
+    std::string cTy = llvmCFieldType(i->type);
+    int align = typeAlignC(i->type);
+    if (align < 1) align = 1;
+    out_ << "  " << valTmp << " = load " << cTy << ", ptr " << addr
+         << ", align " << align << "\n";
+    if (cTy == elemType) return valTmp;
+    std::string ext = newTemp();
+    if (isFloatType(i->type)) {
+      out_ << "  " << ext << " = fpext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    } else if (i->type.kind == Type::Kind::UInt || i->type.kind == Type::Kind::Char ||
+        (i->type.kind == Type::Kind::Enum && i->type.elem && i->type.elem->kind == Type::Kind::UInt)) {
+      out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    } else if (i->type.kind == Type::Kind::Bool) {
+      out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
+    } else {
+      out_ << "  " << ext << " = sext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    }
+    return ext;
   }
   if (!i->isListBuffer && i->object->type.kind == Type::Kind::String) {
     // s[i] — byte stride + OOB devolve 0, via runtime (igual ao x64 —
@@ -4225,7 +4401,7 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
   // contígua (packed [N x i8]) — neste caso o resultado é o ENDEREÇO da
   // linha (sem load; o valor só existe como elemento)
   bool isGlobalArr = isGlobalArrayObject(i->object.get());
-  long long stride = arrayElementStride(i->object.get(), i->type);
+  long long stride = i->isListBuffer ? listElemSize(i->type) : arrayElementStride(i->object.get(), i->type);
   std::string scaledIdx = newTemp();
   out_ << "  " << scaledIdx << " = mul i64 " << idx64 << ", " << stride << "\n";
   std::string ptrTmp = newTemp();
@@ -4234,10 +4410,14 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
   if (i->type.kind == Type::Kind::Array && isGlobalArr) return ptrTmp;
   std::string valTmp = newTemp();
   std::string elemType = llvmType(i->type);
-  // Elemento de array FIXED: o storage tem a largura do C (u32 = 4 bytes),
+  // Elemento de array FIXED, list<T> ou buffer de list: o storage tem a largura do C (u32 = 4 bytes),
   // entao o load tem de ser de 4 bytes (e depois alargado). Carregar i64
   // leria o elemento vizinho junto.
-  if (i->object->type.isFixed && i->object->type.elem) {
+  bool narrowStorage = (i->object->type.isFixed && i->object->type.elem) ||
+                       (i->object->type.kind == Type::Kind::Array && i->object->type.elem) ||
+                       (i->object->type.kind == Type::Kind::List && i->object->type.elem) ||
+                       i->isListBuffer;
+  if (narrowStorage) {
     std::string cTy = llvmCFieldType(i->type);
     int align = typeAlignC(i->type);
     if (align < 1) align = 1;
@@ -4245,7 +4425,10 @@ std::string Irgen::genHirIndex(const HirIndex* i) {
          << ", align " << align << "\n";
     if (cTy == elemType) return valTmp;
     std::string ext = newTemp();
-    if (i->type.kind == Type::Kind::UInt || i->type.kind == Type::Kind::Char) {
+    if (isFloatType(i->type)) {
+      out_ << "  " << ext << " = fpext " << cTy << " " << valTmp << " to " << elemType << "\n";
+    } else if (i->type.kind == Type::Kind::UInt || i->type.kind == Type::Kind::Char ||
+        (i->type.kind == Type::Kind::Enum && i->type.elem && i->type.elem->kind == Type::Kind::UInt)) {
       out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << elemType << "\n";
     } else if (i->type.kind == Type::Kind::Bool) {
       out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
@@ -4274,22 +4457,28 @@ std::string Irgen::genHirArrayLit(const HirArrayLit* a) {
     return vec;
   }
   int count = (int)a->elements.size();
+  Type elType = a->type.elem ? *a->type.elem : (count > 0 ? a->elements[0]->type : Type::makeInt(32));
+  long long elemStride = (elType.kind == Type::Kind::Array) ? 8 : typeSizeC(elType);
+  if (elemStride <= 0) elemStride = 8;
+  long long totalBytes = (long long)count * elemStride;
   std::string mallocTmp = newTemp();
-  out_ << "  " << mallocTmp << " = call noalias ptr @malloc(i64 " << (count * 8) << ")\n";
+  out_ << "  " << mallocTmp << " = call noalias ptr @malloc(i64 " << totalBytes << ")\n";
   if (count == 0) return mallocTmp;
   std::string tmp = mallocTmp;
   for (int i = 0; i < count; i++) {
     std::string val = genHirExpr(a->elements[i].get());
-    std::string elemType = llvmType(a->elements[i]->type);
+    std::string elemType = llvmCFieldType(elType);
     std::string gep = newTemp();
     std::string elemPtrTy = (elemType == "ptr") ? "ptr" : (elemType + "*");
     std::string byteOff = newTemp();
-    out_ << "  " << byteOff << " = mul i64 " << i << ", 8\n";
+    out_ << "  " << byteOff << " = mul i64 " << i << ", " << elemStride << "\n";
     out_ << "  " << gep << " = getelementptr inbounds i8, ptr " << tmp << ", i64 " << byteOff << "\n";
     std::string addr = newTemp();
     out_ << "  " << addr << " = bitcast ptr " << gep << " to " << elemPtrTy << "\n";
     std::string casted = convertForStore(val, a->elements[i]->type, elemType);
-    out_ << "  store " << elemType << " " << casted << ", " << elemPtrTy << " " << addr << ", align 8\n";
+    int align = typeAlignC(elType);
+    if (align < 1) align = 1;
+    out_ << "  store " << elemType << " " << casted << ", " << elemPtrTy << " " << addr << ", align " << align << "\n";
   }
   return tmp;
 }
@@ -4507,13 +4696,13 @@ std::string Irgen::genHirCall(const HirCall* c) {
         out_ << "  " << z64 << " = zext i8 " << v << " to i64\n";
         out_ << "  " << tmp << " = call ptr @hphl_str_from_char(i64 " << z64 << ")\n";
       } else if (at.kind == Type::Kind::Float) {
-        // f32 precisa fpext p/ double; f64 jÃ¡ é double (arg já vem "double v")
-        if (at.bits < 64) {
+        std::string fTy = llvmType(at);
+        if (fTy != "double") {
           std::string d = newTemp();
-          out_ << "  " << d << " = fpext float " << arg << " to double\n";
+          out_ << "  " << d << " = fpext " << fTy << " " << v << " to double\n";
           out_ << "  " << tmp << " = call ptr @hphl_str_from_float(double " << d << ")\n";
         } else {
-          out_ << "  " << tmp << " = call ptr @hphl_str_from_float(" << arg << ")\n";
+          out_ << "  " << tmp << " = call ptr @hphl_str_from_float(double " << v << ")\n";
         }
       } else if (at.kind == Type::Kind::UInt) {
         std::string v64 = extendToI64(v, at);
@@ -4543,8 +4732,11 @@ std::string Irgen::genHirCall(const HirCall* c) {
       // `xs.Length` dava NullReferenceError.
       std::string cap = genHirExpr(c->args[0].get());
       std::string cap64 = extendToI64(cap, c->args[0]->type);
+      long long elemSz = c->type.elem ? listElemSize(*c->type.elem) : 8;
+      long long scan = c->type.elem ? (listScan(*c->type.elem) ? 1 : 0) : 1;
       std::string h = newTemp();
-      out_ << "  " << h << " = call noalias ptr @hphl_list_with_cap(i64 " << cap64 << ")\n";
+      out_ << "  " << h << " = call noalias ptr @hphl_list_with_cap_elem(i64 " << cap64
+           << ", i64 " << elemSz << ", i64 " << scan << ")\n";
       return h;
     }
     case HirCallKind::MapLen: {
@@ -4588,18 +4780,67 @@ std::string Irgen::genHirCall(const HirCall* c) {
       std::string raw = newTemp();
       out_ << "  " << raw << " = call i64 @hphl_list_pop(" << llvmCallOperand(list, "ptr") << ")\n";
       std::string ety = llvmType(et);
-      if (ety == "i64") return raw;
-      if (ety == "double" || ety == "float" || ety == "half" || ety == "fp128") {
-        std::string dbl = newTemp();
-        out_ << "  " << dbl << " = bitcast i64 " << raw << " to double\n";
-        if (ety == "double") return dbl;
-        return convertForStore(dbl, Type::makeFloat(64), ety);
+      if (isFloatType(et)) {
+        if (et.bits <= 32) {
+          std::string i32v = newTemp();
+          out_ << "  " << i32v << " = trunc i64 " << raw << " to i32\n";
+          std::string flt = newTemp();
+          out_ << "  " << flt << " = bitcast i32 " << i32v << " to float\n";
+          if (ety == "float") return flt;
+          std::string dbl = newTemp();
+          out_ << "  " << dbl << " = fpext float " << flt << " to double\n";
+          return dbl;
+        } else {
+          std::string dbl = newTemp();
+          out_ << "  " << dbl << " = bitcast i64 " << raw << " to double\n";
+          if (ety == "double") return dbl;
+          return convertForStore(dbl, Type::makeFloat(64), ety);
+        }
       }
       if (ety == "ptr") {
         std::string pv = newTemp();
         out_ << "  " << pv << " = inttoptr i64 " << raw << " to ptr\n";
         return pv;
       }
+      if (et.kind == Type::Kind::Bool || et.kind == Type::Kind::Char || (et.isInteger() && et.bits <= 8)) {
+        std::string i8v = newTemp();
+        out_ << "  " << i8v << " = trunc i64 " << raw << " to i8\n";
+        if (ety == "i8") return i8v;
+        if (et.kind == Type::Kind::Bool) {
+          std::string b = newTemp();
+          out_ << "  " << b << " = icmp ne i8 " << i8v << ", 0\n";
+          return b;
+        }
+        std::string ext = newTemp();
+        if (et.kind == Type::Kind::UInt || et.kind == Type::Kind::Char)
+          out_ << "  " << ext << " = zext i8 " << i8v << " to " << ety << "\n";
+        else
+          out_ << "  " << ext << " = sext i8 " << i8v << " to " << ety << "\n";
+        return ext;
+      }
+      if (et.isInteger() && et.bits <= 16) {
+        std::string i16v = newTemp();
+        out_ << "  " << i16v << " = trunc i64 " << raw << " to i16\n";
+        if (ety == "i16") return i16v;
+        std::string ext = newTemp();
+        if (et.kind == Type::Kind::UInt)
+          out_ << "  " << ext << " = zext i16 " << i16v << " to " << ety << "\n";
+        else
+          out_ << "  " << ext << " = sext i16 " << i16v << " to " << ety << "\n";
+        return ext;
+      }
+      if ((et.isInteger() && et.bits <= 32) || et.kind == Type::Kind::Enum) {
+        std::string i32v = newTemp();
+        out_ << "  " << i32v << " = trunc i64 " << raw << " to i32\n";
+        if (ety == "i32") return i32v;
+        std::string ext = newTemp();
+        if (et.kind == Type::Kind::UInt)
+          out_ << "  " << ext << " = zext i32 " << i32v << " to " << ety << "\n";
+        else
+          out_ << "  " << ext << " = sext i32 " << i32v << " to " << ety << "\n";
+        return ext;
+      }
+      if (ety == "i64") return raw;
       std::string tv = newTemp();
       out_ << "  " << tv << " = trunc i64 " << raw << " to " << ety << "\n";
       return tv;
@@ -4786,6 +5027,13 @@ std::string Irgen::genHirCall(const HirCall* c) {
       out_ << okL << ":\n";
       std::string p8 = newTemp();
       out_ << "  " << p8 << " = getelementptr inbounds i8, ptr " << obj << ", i64 8\n";
+      if (llvmType(c->type) == "float") {
+        std::string dTmp = newTemp();
+        out_ << "  " << dTmp << " = load double, ptr " << p8 << ", align 8\n";
+        std::string fTmp = newTemp();
+        out_ << "  " << fTmp << " = fptrunc double " << dTmp << " to float\n";
+        return fTmp;
+      }
       std::string val = newTemp();
       out_ << "  " << val << " = load " << llvmType(c->type) << ", ptr " << p8 << ", align 8\n";
       return val;
@@ -4809,6 +5057,13 @@ std::string Irgen::genHirCall(const HirCall* c) {
       out_ << okL << ":\n";
       std::string p8 = newTemp();
       out_ << "  " << p8 << " = getelementptr inbounds i8, ptr " << obj << ", i64 8\n";
+      if (llvmType(c->type) == "float") {
+        std::string dTmp = newTemp();
+        out_ << "  " << dTmp << " = load double, ptr " << p8 << ", align 8\n";
+        std::string fTmp = newTemp();
+        out_ << "  " << fTmp << " = fptrunc double " << dTmp << " to float\n";
+        return fTmp;
+      }
       std::string val = newTemp();
       out_ << "  " << val << " = load " << llvmType(c->type) << ", ptr " << p8 << ", align 8\n";
       return val;
@@ -4832,6 +5087,13 @@ std::string Irgen::genHirCall(const HirCall* c) {
       out_ << okL << ":\n";
       std::string p8 = newTemp();
       out_ << "  " << p8 << " = getelementptr inbounds i8, ptr " << obj << ", i64 8\n";
+      if (llvmType(c->type) == "float") {
+        std::string dTmp = newTemp();
+        out_ << "  " << dTmp << " = load double, ptr " << p8 << ", align 8\n";
+        std::string fTmp = newTemp();
+        out_ << "  " << fTmp << " = fptrunc double " << dTmp << " to float\n";
+        return fTmp;
+      }
       std::string val = newTemp();
       out_ << "  " << val << " = load " << llvmType(c->type) << ", ptr " << p8 << ", align 8\n";
       return val;
@@ -5133,50 +5395,98 @@ std::string Irgen::genHirCall(const HirCall* c) {
           }
         } else {
           arg = genHirExpr(c->args[i].get());
-          // Coercao do bool para o tipo do parametro: uma comparacao (i1)
-          // passada para um parametro bool (i8) quebra o LLVM. Ver
-          // `coerceBoolArg`.
-          arg = this->coerceBoolArg(arg, c->args[i].get(),
-                                    c->resolved->params[p]->type);
-          // struct por valor: cópia independente na callee se não for bloco fresco
-          if (c->resolved && p < c->resolved->params.size() &&
-              isStructType(c->resolved->params[p]->type) &&
-              !isFreshAlloc(c->args[i].get()))
-            arg = genStructStackCopy(c->resolved->params[p]->type, arg);
-          // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param.
-          // M32: tambem quando os DOIS sao float mas com largura diferente
-          // (`1.5` e double, param `float` e float32). Sem isto o call saia
-          // com `float %t` onde %t era double: "'%t94' defined with type
-          // 'double' but expected 'float'". O x64 converte com
-          // cvtss2sd/cvtsd2ss no caminho do call, entao de novo so o llvm
-          // quebrava.
-          if (c->resolved && p < c->resolved->params.size() &&
-              c->resolved->params[p]->type.kind == Type::Kind::Float &&
-              (c->args[i]->type.kind != Type::Kind::Float ||
-               llvmType(c->args[i]->type) != llvmType(c->resolved->params[p]->type)))
-            arg = convertForStore(arg, c->args[i]->type,
-                                  llvmType(c->resolved->params[p]->type));
+          if (c->resolved && p < c->resolved->params.size()) {
+            // Coercao do bool para o tipo do parametro: uma comparacao (i1)
+            // passada para um parametro bool (i8) quebra o LLVM. Ver
+            // `coerceBoolArg`.
+            arg = this->coerceBoolArg(arg, c->args[i].get(),
+                                      c->resolved->params[p]->type);
+            // struct por valor: cópia independente na callee se não for bloco fresco
+            if (isStructType(c->resolved->params[p]->type) &&
+                !isFreshAlloc(c->args[i].get())) {
+              if (c->resolved->isExtern) {
+                int sz = structSize(c->resolved->params[p]->type);
+                if (sz > 8 || (sz != 1 && sz != 2 && sz != 4 && sz != 8)) {
+                  arg = genStructStackCopy(c->resolved->params[p]->type, arg);
+                }
+              } else {
+                arg = genStructStackCopy(c->resolved->params[p]->type, arg);
+              }
+            }
+            // FFI v2 fix: arg int p/ param float — converte p/ o tipo do param.
+            // M32: tambem quando os DOIS sao float mas com largura diferente
+            // (`1.5` e double, param `float` e float32). Sem isto o call saia
+            // com `float %t` onde %t era double: "'%t94' defined with type
+            // 'double' but expected 'float'". O x64 converte com
+            // cvtss2sd/cvtsd2ss no caminho do call, entao de novo so o llvm
+            // quebrava.
+            if (c->resolved->params[p]->type.kind == Type::Kind::Float &&
+                (c->args[i]->type.kind != Type::Kind::Float ||
+                 llvmType(c->args[i]->type) != llvmType(c->resolved->params[p]->type)))
+              arg = convertForStore(arg, c->args[i]->type,
+                                    llvmType(c->resolved->params[p]->type));
+          } else {
+            // Varargs argument
+            if (exprProducesI1(c->args[i].get())) {
+              std::string ext = newTemp();
+              out_ << "  " << ext << " = zext i1 " << arg << " to i32\n";
+              arg = ext;
+            } else if (llvmType(c->args[i]->type) == "float") {
+              std::string ext = newTemp();
+              out_ << "  " << ext << " = fpext float " << arg << " to double\n";
+              arg = ext;
+            } else if (c->args[i]->type.kind == Type::Kind::Int || c->args[i]->type.kind == Type::Kind::UInt) {
+              std::string curTy = llvmType(c->args[i]->type);
+              if (curTy == "i8" || curTy == "i16") {
+                std::string ext = newTemp();
+                bool sign = (c->args[i]->type.kind == Type::Kind::Int);
+                out_ << "  " << ext << " = " << (sign ? "sext" : "zext") << " "
+                     << curTy << " " << arg << " to i32\n";
+                arg = ext;
+              }
+            }
+          }
         }
         if (!args.empty()) args += ", ";
         // use the parameter type from the function signature for type matching
         // (params de função não incluem o receiver → ajuste de índice)
         std::string argType;
         if (c->resolved && p < c->resolved->params.size()) {
-          argType = llvmType(c->resolved->params[p]->type);
+          if (c->resolved->isExtern) {
+            argType = llvmFfiType(c->resolved->params[p]->type);
+          } else {
+            argType = llvmType(c->resolved->params[p]->type);
+          }
         } else {
-          argType = llvmType(c->args[i]->type);
+          // Varargs argument
+          if (c->args[i]->type.kind == Type::Kind::Float) {
+            argType = "double";
+          } else if (c->args[i]->type.kind == Type::Kind::Bool) {
+            argType = "i32";
+          } else if (c->args[i]->type.kind == Type::Kind::Int || c->args[i]->type.kind == Type::Kind::UInt) {
+            int sz = typeSizeC(c->args[i]->type);
+            if (sz <= 4) argType = "i32";
+            else argType = "i64";
+          } else {
+            argType = llvmFfiType(c->args[i]->type);
+          }
         }
         std::string wantTy = argIsRef ? ptrTo(argType) : argType;
-    // FFI: builtin da std que DEVOLVE ponteiro cru (mem_peek_ptr) chega
-    // aqui como i64, porque o HIR tipa a chamada como int. Passar esse
-    // i64 direto num param `ptr` gerava IR invalido - o erro so aparecia
-    // no uso INLINE (lstrlenA(mem_peek_ptr(b, 0))); com atribuicao a um
-    // local o inttoptr do store mascareva o bug. Converte na fronteira.
-    if (wantTy == "ptr" && !argIsRef && runtimeCallReturnsRawPtr(c->args[i].get())) {
-      std::string raw = newTemp();
-      out_ << "  " << raw << " = " << toRawPtr(arg) << "\n";
-      arg = raw;
-    }
+        bool isStructArg = isStructType(c->args[i]->type) ||
+                           (c->resolved && p < c->resolved->params.size() &&
+                            isStructType(c->resolved->params[p]->type));
+        if (c->resolved && c->resolved->isExtern && !argIsRef && isStructArg &&
+            (wantTy == "i8" || wantTy == "i16" || wantTy == "i32" || wantTy == "i64")) {
+          std::string loaded = newTemp();
+          out_ << "  " << loaded << " = load " << wantTy << ", ptr " << arg << ", align 1\n";
+          arg = loaded;
+        } else if (c->resolved && c->resolved->isExtern && !argIsRef && p < c->resolved->params.size()) {
+          arg = convertForStore(arg, c->args[i]->type, wantTy);
+        } else if (wantTy == "ptr" && !argIsRef && runtimeCallReturnsRawPtr(c->args[i].get())) {
+          std::string raw = newTemp();
+          out_ << "  " << raw << " = " << toRawPtr(arg) << "\n";
+          arg = raw;
+        }
     // M32: literal/variavel inteira passada para param `ptr`.
     //
     // `P2(111, 222)` com `void P2(ptr a, ptr b)` gerava `call ... (ptr 111,
@@ -5235,7 +5545,21 @@ std::string Irgen::genHirCall(const HirCall* c) {
           out_ << "  call void " << fp << "(" << args << ")\n";
           if (wasmEh_) emitWasmExcGuard();
         } else {
-          out_ << "  call void " << fname << "(" << args << ")\n";
+          std::string ccPrefix = "";
+          std::string varargsSig = "";
+          if (c->resolved && c->resolved->isExtern) {
+            ccPrefix = llvmCallingConvPrefix(c->resolved->callConv);
+            if (c->resolved->isVarargs) {
+              varargsSig = "(";
+              for (size_t p = 0; p < c->resolved->params.size(); p++) {
+                if (p) varargsSig += ", ";
+                varargsSig += llvmFfiType(c->resolved->params[p]->type);
+              }
+              if (!c->resolved->params.empty()) varargsSig += ", ";
+              varargsSig += "...) ";
+            }
+          }
+          out_ << "  call " << ccPrefix << "void " << varargsSig << fname << "(" << args << ")\n";
           if (wasmEh_) emitWasmExcGuard();
         }
         return "";
@@ -5264,32 +5588,41 @@ std::string Irgen::genHirCall(const HirCall* c) {
         bool ffiNarrow = false;
         bool ffiSign = false;
         std::string ffiTy;
+        bool ffiStructScalar = false;
+        int ffiStructSz = 0;
+        bool isExternSret = false;
+        std::string sretBuf;
         if (c->resolved && c->resolved->isExtern) {
           const Type& rt = c->resolved->returnType;
-          if (rt.kind == Type::Kind::Int && rt.bits < 64) {
-            int b = rt.bits <= 8 ? 8 : (rt.bits <= 16 ? 16 : 32);
-            ffiTy = "i" + std::to_string(b);
-            ffiNarrow = true;
-            ffiSign = true;
-          } else if (rt.kind == Type::Kind::UInt && rt.bits < 64) {
-            int b = rt.bits <= 8 ? 8 : (rt.bits <= 16 ? 16 : 32);
-            ffiTy = "i" + std::to_string(b);
-            ffiNarrow = true;
-          } else if (rt.kind == Type::Kind::Bool ||
-                     rt.kind == Type::Kind::Char) {
-            // LLVM: `call i8 @foo()` devolve i8 correto (não há bits altos
-            // indefinidos como no x64). Manter i8 evita quebras em contextos
-            // que esperam i8 (return de função char/bool, argumentos,
-            // armazenamento em variável). O zext p/ i64 sÃ³ é necessário no
-            // x64 (emitExternRetNormalize, movzbl %al).
-            ffiNarrow = false;
+          if (isStructType(rt)) {
+            int sz = structSize(rt);
+            if (sz == 1 || sz == 2 || sz == 4 || sz == 8) {
+              ffiStructScalar = true;
+              ffiStructSz = sz;
+              ffiTy = (sz == 1 ? "i8" : (sz == 2 ? "i16" : (sz == 4 ? "i32" : "i64")));
+            } else {
+              isExternSret = true;
+              sretBuf = newTemp();
+              out_ << "  " << sretBuf << " = call noalias ptr @hphl_shared_alloc(i64 " << sz << ")\n";
+              args = "ptr " + sretBuf + (args.empty() ? "" : ", " + args);
+            }
+          } else {
+            ffiTy = llvmFfiType(rt);
+            if (rt.kind == Type::Kind::Int || rt.kind == Type::Kind::UInt || rt.kind == Type::Kind::Enum) {
+              if (ffiTy != "i64") {
+                ffiNarrow = true;
+                ffiSign = isFfiSigned(rt);
+              }
+            }
           }
         }
         std::string retTy =
+            isExternSret ? "ptr" :
+            ffiStructScalar ? ffiTy :
             ffiNarrow ? ffiTy
                       : ((c->resolved &&
                           c->resolved->returnType.kind != Type::Kind::Void)
-                             ? llvmReturnType(c->resolved->returnType)
+                             ? (c->resolved->isExtern ? llvmFfiType(c->resolved->returnType) : llvmReturnType(c->resolved->returnType))
                              : llvmReturnType(c->type));
         if (virt) {
           std::string vt = newTemp();
@@ -5304,8 +5637,36 @@ std::string Irgen::genHirCall(const HirCall* c) {
                << fp << "(" << args << ")\n";
           if (wasmEh_) emitWasmExcGuard();
         } else {
-          out_ << "  " << tmp << " = call " << retTy << " " << fname << "(" << args << ")\n";
+          std::string ccPrefix = "";
+          std::string varargsSig = "";
+          if (c->resolved && c->resolved->isExtern) {
+            ccPrefix = llvmCallingConvPrefix(c->resolved->callConv);
+            if (c->resolved->isVarargs) {
+              varargsSig = "(";
+              if (isExternSret) {
+                varargsSig += "ptr";
+                if (!c->resolved->params.empty()) varargsSig += ", ";
+              }
+              for (size_t p = 0; p < c->resolved->params.size(); p++) {
+                if (p) varargsSig += ", ";
+                varargsSig += llvmFfiType(c->resolved->params[p]->type);
+              }
+              if (!c->resolved->params.empty() || isExternSret) varargsSig += ", ";
+              varargsSig += "...) ";
+            }
+          }
+          out_ << "  " << tmp << " = call " << ccPrefix << retTy << " " << varargsSig << fname << "(" << args << ")\n";
           if (wasmEh_) emitWasmExcGuard();
+        }
+        if (isExternSret) {
+          return sretBuf;
+        }
+        if (ffiStructScalar) {
+          std::string buf = newTemp();
+          out_ << "  " << buf << " = call noalias ptr @hphl_shared_alloc(i64 "
+               << ffiStructSz << ")\n";
+          out_ << "  store " << ffiTy << " " << tmp << ", ptr " << buf << ", align 1\n";
+          return buf;
         }
         // FFI: normaliza o retorno C estreito para o slot i64 do HP-HL.
         if (ffiNarrow) {
@@ -5942,16 +6303,32 @@ std::string Irgen::genHirUnary(const HirUnary* u) {
                                     ? static_cast<const HirVar*>(ix->object.get())->name
                                     : "";
           base = emitListIndexBase(obj, idx64, varName);
+        } else if (ix->object->type.kind == Type::Kind::Span) {
+          base = newTemp();
+          out_ << "  " << base << " = load ptr, ptr " << obj << ", align 8\n";
         }
         // sub-array (int[2][2]): local/heap = ponteiro (8 bytes); global = linha
         // contígua (packed [N x i8])
-        long long stride = arrayElementStride(ix->object.get(), ix->type);
+        long long stride = ix->isListBuffer ? listElemSize(ix->type) : arrayElementStride(ix->object.get(), ix->type);
         std::string scaled = newTemp();
         out_ << "  " << scaled << " = mul i64 " << idx64 << ", " << stride << "\n";
         std::string addr = newTemp();
         out_ << "  " << addr << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(base, "ptr")
              << ", i64 " << scaled << "\n";
-        out_ << "  store " << opType << " " << newVal << ", ptr " << addr << ", align 8\n";
+        bool narrow = (ix->object && (ix->object->type.isFixed ||
+                                      ix->object->type.kind == Type::Kind::Array ||
+                                      ix->object->type.kind == Type::Kind::List ||
+                                      ix->object->type.kind == Type::Kind::Span)) ||
+                      ix->isListBuffer;
+        std::string storeTy = opType;
+        int storeAlign = 8;
+        if (narrow) {
+          storeTy = llvmCFieldType(ix->type);
+          storeAlign = typeAlignC(ix->type);
+          if (storeAlign < 1) storeAlign = 1;
+        }
+        std::string convVal = convertForStore(newVal, ix->type, storeTy);
+        out_ << "  store " << storeTy << " " << convVal << ", ptr " << addr << ", align " << storeAlign << "\n";
         stored = true;
       }
       if (!stored) return (u->op == UnOp::PreInc || u->op == UnOp::PreDec) ? newVal : operand;
@@ -5973,7 +6350,26 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
   // 2. Compound assignment: load target, compute, store
 
   if (a->op == AssignOp::Plain) {
-    std::string value = toI8Store(genHirExpr(a->value.get()), a->value.get(), a->type);
+    std::string value;
+    if (a->value->kind == HirExprKind::ArrayLit && a->target->type.kind == Type::Kind::List) {
+      const HirArrayLit* al = static_cast<const HirArrayLit*>(a->value.get());
+      std::string nt = newTemp();
+      long long elemSz = a->target->type.elem ? listElemSize(*a->target->type.elem) : 8;
+      long long scan = a->target->type.elem ? (listScan(*a->target->type.elem) ? 1 : 0) : 1;
+      out_ << "  " << nt << " = call noalias ptr @hphl_list_new_elem(i64 " << elemSz
+           << ", i64 " << scan << ")\n";
+      for (auto& el : al->elements) {
+        std::string val = genHirExpr(el.get());
+        if (el->type.kind == Type::Kind::Float) {
+          out_ << "  call void @hphl_list_add_f(ptr " << nt << ", double " << val << ")\n";
+        } else {
+          out_ << "  call void @hphl_list_add_i(ptr " << nt << ", i64 " << val << ")\n";
+        }
+      }
+      value = nt;
+    } else {
+      value = toI8Store(genHirExpr(a->value.get()), a->value.get(), a->type);
+    }
     // propriedade set: chama set_X(receiver, value) em vez de gravar o campo
     // (espelha o codegen x64 — genHirAssign/genHirMember fazem o get)
     if (a->target->kind == HirExprKind::Member) {
@@ -6202,6 +6598,11 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         std::string fTy = llvmFieldType(m->type);
         std::string convVal = convertForStore(value, actualTypeOf(a->value.get()), fTy);
         int align = typeAlignC(m->type);
+        if (m->object && m->object->type.kind == Type::Kind::Class) {
+          auto it = sem_.classes().find(m->object->type.name);
+          if (it != sem_.classes().end() && it->second.decl && it->second.decl->isPacked)
+            align = 1;
+        }
         if (align <= 0) align = 1;
         out_ << "  store " << fTy << " " << convVal << ", ptr " << addr << ", align " << align << "\n";
         return convVal;
@@ -6216,6 +6617,38 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       std::string ptrTmp = newTemp();
       out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(obj, objType)
            << ", i64 " << fieldOffset << "\n";
+
+      // ABI-003: Bitfield store (read-modify-write)
+      if (m->bitWidth > 0) {
+        int uSz = m->bitUnitSize > 0 ? m->bitUnitSize : 4;
+        std::string unitTy = "i" + std::to_string(uSz * 8);
+        std::string curVal = newTemp();
+        out_ << "  " << curVal << " = load " << unitTy << ", ptr " << ptrTmp << ", align 1\n";
+        unsigned long long mask = ((1ULL << m->bitWidth) - 1);
+        unsigned long long clearMask = ~(mask << m->bitOffset);
+        if (uSz == 1) { clearMask &= 0xFFULL; mask &= 0xFFULL; }
+        else if (uSz == 2) { clearMask &= 0xFFFFULL; mask &= 0xFFFFULL; }
+        else if (uSz == 4) { clearMask &= 0xFFFFFFFFULL; mask &= 0xFFFFFFFFULL; }
+        std::string cleared = newTemp();
+        out_ << "  " << cleared << " = and " << unitTy << " " << curVal << ", " << clearMask << "\n";
+        std::string valTy = llvmType(actualTypeOf(a->value.get()));
+        std::string valTrunc = value;
+        if (valTy != unitTy) {
+          valTrunc = newTemp();
+          out_ << "  " << valTrunc << " = trunc " << valTy << " " << value << " to " << unitTy << "\n";
+        }
+        std::string valMasked = newTemp();
+        out_ << "  " << valMasked << " = and " << unitTy << " " << valTrunc << ", " << mask << "\n";
+        std::string valShifted = valMasked;
+        if (m->bitOffset > 0) {
+          valShifted = newTemp();
+          out_ << "  " << valShifted << " = shl " << unitTy << " " << valMasked << ", " << m->bitOffset << "\n";
+        }
+        std::string updated = newTemp();
+        out_ << "  " << updated << " = or " << unitTy << " " << cleared << ", " << valShifted << "\n";
+        out_ << "  store " << unitTy << " " << updated << ", ptr " << ptrTmp << ", align 1\n";
+        return value;
+      }
 
       // Struct [layout(C)]: o campo tem a LARGURA DO C (u32 = 4 bytes).
       // Guardar i64 escreveria 8 bytes e PISCARIA no campo vizinho — em
@@ -6267,12 +6700,13 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
         out_ << "  " << index64 << " = sext " << llvmType(idx->index->type) << " " << index << " to i64\n";
       }
       std::string base = obj;
-      long long stride = arrayElementStride(idx->object.get(), idx->type);
+      long long stride = idx->isListBuffer ? listElemSize(idx->type) : arrayElementStride(idx->object.get(), idx->type);
       if (idx->object->type.kind == Type::Kind::List) {
         std::string varName = (idx->object->kind == HirExprKind::Var)
                                   ? static_cast<const HirVar*>(idx->object.get())->name
                                   : "";
         base = emitListIndexBase(obj, index64, varName);
+        stride = listElemSize(idx->type);
       } else if (idx->object->type.kind == Type::Kind::Span) {
         // Span: o elemento vive no ponteiro de DADOS do span (primeiro
         // campo da celula), nao no handle. Usar o handle escrevia DENTRO da
@@ -6296,13 +6730,17 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       std::string ptrTmp = newTemp();
       out_ << "  " << ptrTmp << " = getelementptr inbounds i8, ptr " << llvmInstrOperand(base, "ptr")
            << ", i64 " << scaledIdx << "\n";
-      // Elemento de array FIXED: o storage tem a largura do C (u32 = 4
+      // Elemento de array FIXED, list<T> ou Span: o storage tem a largura do C (u32 = 4
       // bytes). Guardar i64 escreveria 8 bytes e PISCARIA no elemento
       // vizinho — e, no fim do array, passaria do fim do bloco.
-      bool fixedElem = idx->object->type.isFixed && idx->object->type.elem;
+      bool narrowElem = (idx->object->type.isFixed && idx->object->type.elem) ||
+                        (idx->object->type.kind == Type::Kind::Array && idx->object->type.elem) ||
+                        (idx->object->type.kind == Type::Kind::List && idx->object->type.elem) ||
+                        (idx->object->type.kind == Type::Kind::Span && idx->object->type.elem) ||
+                        idx->isListBuffer;
       std::string storeTy = targetType;
       int storeAlign = 8;
-      if (fixedElem) {
+      if (narrowElem) {
         storeTy = llvmCFieldType(idx->type);
         storeAlign = typeAlignC(idx->type);
         if (storeAlign < 1) storeAlign = 1;
@@ -6477,7 +6915,23 @@ std::string Irgen::genHirAssign(const HirAssign* a) {
       return convVal;
     }
     std::string addr = genLValueAddress(a->target.get());
-    out_ << "  store " << lType << " " << result << ", ptr " << addr << ", align 8\n";
+    std::string storeTy = lType;
+    int storeAlign = 8;
+    if (a->target->kind == HirExprKind::Index) {
+      const HirIndex* ix = static_cast<const HirIndex*>(a->target.get());
+      bool narrow = (ix->object && (ix->object->type.isFixed ||
+                                    ix->object->type.kind == Type::Kind::Array ||
+                                    ix->object->type.kind == Type::Kind::List ||
+                                    ix->object->type.kind == Type::Kind::Span)) ||
+                    ix->isListBuffer;
+      if (narrow) {
+        storeTy = llvmCFieldType(ix->type);
+        storeAlign = typeAlignC(ix->type);
+        if (storeAlign < 1) storeAlign = 1;
+      }
+    }
+    std::string convVal = convertForStore(result, a->target->type, storeTy);
+    out_ << "  store " << storeTy << " " << convVal << ", ptr " << addr << ", align " << storeAlign << "\n";
   }
   return result;
 }
@@ -6495,13 +6949,30 @@ std::string Irgen::genHirCast(const HirCast* cs) {
   // int to int
   if (srcT.kind == Type::Kind::Int || srcT.kind == Type::Kind::UInt || srcT.kind == Type::Kind::Bool || srcT.kind == Type::Kind::Char) {
     if (dstT.kind == Type::Kind::Int || dstT.kind == Type::Kind::UInt || dstT.kind == Type::Kind::Bool || dstT.kind == Type::Kind::Char) {
-      if (dstT.bits > srcT.bits)
-        out_ << "  " << tmp << " = sext " << srcTy << " " << src << " to " << dstTy << "\n";
-      else if (dstT.bits < srcT.bits)
-        out_ << "  " << tmp << " = trunc " << srcTy << " " << src << " to " << dstTy << "\n";
-      else
-        out_ << "  " << tmp << " = bitcast " << srcTy << " " << src << " to " << dstTy << "\n";
-      return tmp;
+      auto intBitsOf = [](const std::string& ty) -> int {
+        if (ty == "i1") return 1;
+        if (ty == "i8") return 8;
+        if (ty == "i16") return 16;
+        if (ty == "i32") return 32;
+        if (ty == "i64") return 64;
+        if (ty == "i128") return 128;
+        return 0;
+      };
+      int srcBits = intBitsOf(srcTy);
+      int dstBits = intBitsOf(dstTy);
+      if (srcBits > 0 && dstBits > 0) {
+        if (dstBits > srcBits) {
+          if (srcT.kind == Type::Kind::UInt || srcT.kind == Type::Kind::Char || srcT.kind == Type::Kind::Bool)
+            out_ << "  " << tmp << " = zext " << srcTy << " " << src << " to " << dstTy << "\n";
+          else
+            out_ << "  " << tmp << " = sext " << srcTy << " " << src << " to " << dstTy << "\n";
+        } else if (dstBits < srcBits) {
+          out_ << "  " << tmp << " = trunc " << srcTy << " " << src << " to " << dstTy << "\n";
+        } else {
+          out_ << "  " << tmp << " = bitcast " << srcTy << " " << src << " to " << dstTy << "\n";
+        }
+        return tmp;
+      }
     }
   }
   // float to float
@@ -6735,16 +7206,19 @@ std::string Irgen::genHirNew(const HirNew* n) {
   }
   if (n->isList) {
     // `new list<T>()` / `new list<T>(cap)` — espelha genHirNew do x64
+    long long elemSz = n->type.elem ? listElemSize(*n->type.elem) : 8;
+    long long scan = n->type.elem ? (listScan(*n->type.elem) ? 1 : 0) : 1;
     if (n->args.empty()) {
       std::string h = newTemp();
-      out_ << "  " << h << " = call noalias ptr @hphl_list_new()\n";
+      out_ << "  " << h << " = call noalias ptr @hphl_list_new_elem(i64 " << elemSz
+           << ", i64 " << scan << ")\n";
       return h;
     }
     std::string cap = genHirExpr(n->args[0].get());
     std::string cap64 = extendToI64(cap, n->args[0]->type);
     std::string h = newTemp();
-    out_ << "  " << h << " = call noalias ptr @hphl_list_with_cap(i64 "
-         << cap64 << ")\n";
+    out_ << "  " << h << " = call noalias ptr @hphl_list_with_cap_elem(i64 "
+         << cap64 << ", i64 " << elemSz << ", i64 " << scan << ")\n";
     return h;
   }
   if (n->isArrayNew) {
@@ -6854,7 +7328,6 @@ bool Irgen::typeMayHoldRef(const Type& t, int depth) const {
       std::string canon = canonClassName(t.name);
       auto it = sem_.classes().find(canon);
       if (it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct) {
-        if (it->second.decl->isLayoutC) return false;
         for (const auto& f : it->second.fields) {
           if (typeMayHoldRef(f.second.first, depth + 1)) return true;
         }
@@ -7230,7 +7703,6 @@ void Irgen::analyzeGcAwareFunctions(const HirProgram& hir) {
       }
       case HirStmtKind::Try:
       case HirStmtKind::Throw:
-      case HirStmtKind::Lock:
       case HirStmtKind::Scratch:
       case HirStmtKind::Spawn:
       case HirStmtKind::Parallel:
@@ -7494,8 +7966,39 @@ std::string Irgen::genHirLoadAt(const HirLoadAt* la) {
        << ", i64 " << offsetBytes << "\n";
   std::string valTmp = newTemp();
   std::string memberType = llvmType(la->type);
-  out_ << "  " << valTmp << " = load " << memberType << ", ptr " << ptrTmp << ", align 8\n";
-  return valTmp;
+  bool isLayoutC = false;
+  if (la->subject && la->subject->type.kind == Type::Kind::Class) {
+    auto cit = sem_.classes().find(la->subject->type.name);
+    if (cit != sem_.classes().end() && cit->second.decl && cit->second.decl->isLayoutC)
+      isLayoutC = true;
+  }
+  if (!isLayoutC) {
+    if (la->wide && memberType == "float") {
+      std::string dTmp = newTemp();
+      out_ << "  " << dTmp << " = load double, ptr " << ptrTmp << ", align 8\n";
+      std::string fTmp = newTemp();
+      out_ << "  " << fTmp << " = fptrunc double " << dTmp << " to float\n";
+      return fTmp;
+    }
+    out_ << "  " << valTmp << " = load " << memberType << ", ptr " << ptrTmp << ", align 8\n";
+    return valTmp;
+  }
+  std::string cTy = llvmCFieldType(la->type);
+  int align = typeAlignC(la->type);
+  if (align < 1) align = 1;
+  out_ << "  " << valTmp << " = load " << cTy << ", ptr " << ptrTmp << ", align " << align << "\n";
+  if (cTy == memberType) return valTmp;
+
+  std::string ext = newTemp();
+  if (la->type.kind == Type::Kind::Bool) {
+    out_ << "  " << ext << " = icmp ne " << cTy << " " << valTmp << ", 0\n";
+  } else if (la->type.kind == Type::Kind::UInt || la->type.kind == Type::Kind::Char ||
+             (la->type.kind == Type::Kind::Enum && la->type.elem && la->type.elem->kind == Type::Kind::UInt)) {
+    out_ << "  " << ext << " = zext " << cTy << " " << valTmp << " to " << memberType << "\n";
+  } else {
+    out_ << "  " << ext << " = sext " << cTy << " " << valTmp << " to " << memberType << "\n";
+  }
+  return ext;
 }
 
 std::string Irgen::genHirOptCtor(const HirOptCtor* oc) {
@@ -7773,6 +8276,8 @@ void Irgen::collectArrayBytes(Expr* el, const Type& arrayType, std::vector<uint8
       collectArrayBytes(c.get(), elemType, bytes);
     return;
   }
+  long long sz = typeSizeC(arrayType);
+  if (sz <= 0) sz = 8;
   if (el->kind == ExprKind::Comptime) {
     auto* ct = static_cast<ComptimeExpr*>(el);
     if (ct->isEvaluated) {
@@ -7781,29 +8286,35 @@ void Irgen::collectArrayBytes(Expr* el, const Type& arrayType, std::vector<uint8
         return;
       }
       long long val = ct->intVal;
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < sz; i++) {
         bytes.push_back(static_cast<uint8_t>(val & 0xFF));
         val >>= 8;
       }
       return;
     }
   }
-  // always 8-byte stride per element (matches x64 .quad layout)
   if (el->kind == ExprKind::IntLit) {
     long long val = static_cast<IntLitExpr*>(el)->value;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < sz; i++) {
       bytes.push_back(static_cast<uint8_t>(val & 0xFF));
       val >>= 8;
     }
   } else if (el->kind == ExprKind::FloatLit) {
     double d = static_cast<FloatLitExpr*>(el)->value;
-    uint64_t raw;
-    memcpy(&raw, &d, sizeof(raw));
-    for (int i = 0; i < 8; i++) { bytes.push_back(static_cast<uint8_t>(raw & 0xFF)); raw >>= 8; }
+    if (sz == 4) {
+      float f = (float)d;
+      uint32_t raw;
+      memcpy(&raw, &f, sizeof(raw));
+      for (int i = 0; i < 4; i++) { bytes.push_back(static_cast<uint8_t>(raw & 0xFF)); raw >>= 8; }
+    } else {
+      uint64_t raw;
+      memcpy(&raw, &d, sizeof(raw));
+      for (int i = 0; i < 8; i++) { bytes.push_back(static_cast<uint8_t>(raw & 0xFF)); raw >>= 8; }
+    }
   } else if (el->kind == ExprKind::BoolLit) {
     uint8_t v = static_cast<BoolLitExpr*>(el)->value ? 1 : 0;
     bytes.push_back(v);
-    for (int i = 1; i < 8; i++) bytes.push_back(0);
+    for (int i = 1; i < sz; i++) bytes.push_back(0);
   } else if (el->kind == ExprKind::Unary) {
     // Literais negativos em inicializador de array (mesmo fix do x64).
     auto ue = static_cast<UnaryExpr*>(el);
@@ -7815,21 +8326,41 @@ void Irgen::collectArrayBytes(Expr* el, const Type& arrayType, std::vector<uint8
     } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
       val = ~static_cast<IntLitExpr*>(ue->operand.get())->value;
       known = true;
+    } else if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::FloatLit) {
+      double d = -static_cast<FloatLitExpr*>(ue->operand.get())->value;
+      if (sz == 4) {
+        float f = (float)d;
+        uint32_t raw;
+        memcpy(&raw, &f, sizeof(raw));
+        for (int i = 0; i < 4; i++) { bytes.push_back(static_cast<uint8_t>(raw & 0xFF)); raw >>= 8; }
+      } else {
+        uint64_t raw;
+        memcpy(&raw, &d, sizeof(raw));
+        for (int i = 0; i < 8; i++) { bytes.push_back(static_cast<uint8_t>(raw & 0xFF)); raw >>= 8; }
+      }
+      return;
     }
     if (known) {
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < sz; i++) {
         bytes.push_back(static_cast<uint8_t>(val & 0xFF));
         val >>= 8;
       }
     } else {
-      for (int i = 0; i < 8; i++) bytes.push_back(0);
+      for (int i = 0; i < sz; i++) bytes.push_back(0);
     }
   } else if (el->kind == ExprKind::CharLit) {
     uint8_t v = static_cast<uint8_t>(static_cast<CharLitExpr*>(el)->value);
     bytes.push_back(v);
-    for (int i = 1; i < 8; i++) bytes.push_back(0);
+    for (int i = 1; i < sz; i++) bytes.push_back(0);
+  } else if (el->kind == ExprKind::Member) {
+    auto me = static_cast<MemberExpr*>(el);
+    long long val = (me->isEnumConst || me->isArrayLength) ? me->enumValue : 0;
+    for (int i = 0; i < sz; i++) {
+      bytes.push_back(static_cast<uint8_t>(val & 0xFF));
+      val >>= 8;
+    }
   } else {
-    for (int i = 0; i < 8; i++) bytes.push_back(0);
+    for (int i = 0; i < sz; i++) bytes.push_back(0);
   }
 }
 
@@ -8137,6 +8668,16 @@ bool Irgen::isStructType(const Type& t) const {
   return it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct;
 }
 
+int Irgen::structSize(const Type& t) const {
+  if (t.kind != Type::Kind::Class) return 0;
+  std::string canon = canonClassName(t.name);
+  auto it = sem_.classes().find(canon);
+  if (it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct) {
+    return (int)it->second.size;
+  }
+  return 0;
+}
+
 // A2 (interface como tipo): Class cujo decl é interface
 bool Irgen::isInterfaceType(const Type& t) const {
   if (t.kind != Type::Kind::Class) return false;
@@ -8309,18 +8850,41 @@ void Irgen::emitStructFieldsInitIr(const std::string& raw, const std::string& ty
 
   static int gepTmp = 1000;
   for (const Fld& f : fields) {
-    if (!isStructType(*f.type)) continue;
-    auto fit = sem_.classes().find(f.type->name);
-    long long fsize = (fit != sem_.classes().end()) ? fit->second.size : 8;
-    if (fsize <= 0) fsize = 8;
-    std::string child = newTemp();
-    out_ << "  " << child << " = call noalias ptr @hphl_shared_alloc(i64 "
-         << fsize << ")\n";
-    std::string gep = "%gsf" + std::to_string(gepTmp++);
-    out_ << "  " << gep << " = getelementptr inbounds [" << ci.size << " x i8], ptr "
-         << raw << ", i64 0, i64 " << f.off << "\n";
-    out_ << "  store ptr " << child << ", ptr " << gep << ", align 8\n";
-    emitStructFieldsInitIr(child, f.type->name, depth + 1);
+    if (isStructType(*f.type)) {
+      auto fit = sem_.classes().find(f.type->name);
+      long long fsize = (fit != sem_.classes().end()) ? fit->second.size : 8;
+      if (fsize <= 0) fsize = 8;
+      std::string child = newTemp();
+      out_ << "  " << child << " = call noalias ptr @hphl_shared_alloc(i64 "
+           << fsize << ")\n";
+      std::string gep = "%gsf" + std::to_string(gepTmp++);
+      out_ << "  " << gep << " = getelementptr inbounds [" << ci.size << " x i8], ptr "
+           << raw << ", i64 0, i64 " << f.off << "\n";
+      out_ << "  store ptr " << child << ", ptr " << gep << ", align 8\n";
+      emitStructFieldsInitIr(child, f.type->name, depth + 1);
+    } else if (f.type->kind == Type::Kind::List) {
+      long long elemSz = f.type->elem ? listElemSize(*f.type->elem) : 8;
+      long long scan = f.type->elem ? (listScan(*f.type->elem) ? 1 : 0) : 1;
+      std::string child = newTemp();
+      out_ << "  " << child << " = call noalias ptr @hphl_list_new_elem(i64 "
+           << elemSz << ", i64 " << scan << ")\n";
+      std::string gep = "%glf" + std::to_string(gepTmp++);
+      out_ << "  " << gep << " = getelementptr inbounds [" << ci.size << " x i8], ptr "
+           << raw << ", i64 0, i64 " << f.off << "\n";
+      out_ << "  store ptr " << child << ", ptr " << gep << ", align 8\n";
+    } else if (f.type->kind == Type::Kind::Map) {
+      int tag = 0;
+      if (f.type->elem && f.type->elem->kind == Type::Kind::String) tag = 1;
+      else if (f.type->elem && f.type->elem->kind == Type::Kind::Bool) tag = 2;
+      else if (f.type->elem && f.type->elem->kind == Type::Kind::Char) tag = 3;
+      std::string child = newTemp();
+      out_ << "  " << child << " = call noalias ptr @hphl_map_new(i64 "
+           << tag << ")\n";
+      std::string gep = "%gmf" + std::to_string(gepTmp++);
+      out_ << "  " << gep << " = getelementptr inbounds [" << ci.size << " x i8], ptr "
+           << raw << ", i64 0, i64 " << f.off << "\n";
+      out_ << "  store ptr " << child << ", ptr " << gep << ", align 8\n";
+    }
   }
 }
 
