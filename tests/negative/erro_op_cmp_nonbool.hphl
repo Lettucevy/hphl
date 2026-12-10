@@ -1,0 +1,12 @@
+// LANG-V2-001: operador de comparação retornando tipo não-bool deve falhar
+struct S {
+  public int x;
+  public operator ==(S b) -> int {
+    return this.x - b.x;
+  }
+}
+
+void Main() {
+  S s;
+  print(s.x);
+}

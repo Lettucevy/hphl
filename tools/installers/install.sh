@@ -15,7 +15,7 @@ RED='\033[0;31m'
 NC='\033[0m' # No Color
 
 echo -e "${CYAN}==========================================================${NC}"
-echo -e "${CYAN}  Instalando HP-HL SDK v1.0.0 (Linux / macOS)${NC}"
+echo -e "${CYAN}  Instalando HP-HL SDK v1.8.0-dev (Linux / macOS)${NC}"
 echo -e "${CYAN}==========================================================${NC}"
 echo "Diretório do SDK: $SCRIPT_DIR"
 

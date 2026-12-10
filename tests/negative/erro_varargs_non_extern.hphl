@@ -1,0 +1,6 @@
+// Função variádica (...) só é permitida em declarações 'extern'
+void MyPrintf(string fmt, ...) {
+}
+
+void Main() {
+}

@@ -18,6 +18,7 @@
 # class, control flow). Float targets need the Phase-2 float codegen fix.
 
 param(
+    [string]$DriverExe = "",
     [switch]$Verbose,
     [switch]$Help
 )
@@ -42,6 +43,18 @@ Compares stdout of selfhost-built programs vs hphlc-built programs.
 function Fail($msg) {
     Write-Host "ERROR: $msg" -ForegroundColor Red
     exit 1
+}
+
+function Write-TargetFile($path, $val) {
+    for ($try = 0; $try -lt 20; $try++) {
+        try {
+            [IO.File]::WriteAllText($path, $val)
+            return
+        } catch {
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    [IO.File]::WriteAllText($path, $val)
 }
 
 if (-not (Test-Path $CompilerExe)) {
@@ -92,21 +105,25 @@ if ($rebuildRt) {
 $ShSrc = Join-Path $SelfhostDir "main.hphl"
 $ShOut = New-Item -ItemType Directory -Force -Path (Join-Path $SelfhostDir "_out") | Out-Null
 $ShOut = Join-Path $SelfhostDir "_out"
-$ShExe = Join-Path $ShOut "e2e_main.exe"
-$rebuildSh = $true
-if (Test-Path $ShExe) {
-    $exeTime = (Get-Item $ShExe).LastWriteTime
-    $rebuildSh = $false
-    foreach ($dep in @(Get-ChildItem -Path $SelfhostDir -Filter "*.hphl" -Recurse)) {
-        if ($dep.LastWriteTime -gt $exeTime) { $rebuildSh = $true; break }
+$ShExe = if ($DriverExe -ne "") { $DriverExe } else { Join-Path $ShOut "e2e_main.exe" }
+if ($DriverExe -eq "") {
+    $rebuildSh = $true
+    if (Test-Path $ShExe) {
+        $exeTime = (Get-Item $ShExe).LastWriteTime
+        $rebuildSh = $false
+        foreach ($dep in @(Get-ChildItem -Path $SelfhostDir -Filter "*.hphl" -Recurse)) {
+            if ($dep.LastWriteTime -gt $exeTime) { $rebuildSh = $true; break }
+        }
     }
-}
-if ($rebuildSh) {
-    Write-Host "[e2e] building selfhost driver..." -ForegroundColor Gray
-    & $CompilerExe $ShSrc -o $ShExe 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Fail "failed to compile selfhost driver $ShSrc"
+    if ($rebuildSh) {
+        Write-Host "[e2e] building selfhost driver..." -ForegroundColor Gray
+        & $CompilerExe $ShSrc -o $ShExe 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Fail "failed to compile selfhost driver $ShSrc"
+        }
     }
+} elseif (-not (Test-Path $ShExe)) {
+    Fail "custom driver not found at $ShExe"
 }
 
 # --- corpus (targets the selfhost codegen supports today) ---
@@ -137,7 +154,29 @@ $Corpus = @(
     "tests/positive/poly.hphl",
     "tests/positive/switch_enum_names.hphl",
     "tests/positive/cast_enum_surface.hphl",
-    "tests/positive/enum_const_values.hphl"
+    "tests/positive/enum_const_values.hphl",
+    "tests/positive/internal_enum.hphl",
+    "tests/positive/lang_codegen_attrs.hphl",
+    "tests/positive/lang_const_comptime.hphl",
+    "tests/positive/lang_enum_methods.hphl",
+    "tests/positive/lang_set_and_typed_map.hphl",
+    "tests/positive/lang_struct_operators.hphl",
+    "tests/positive/edge_controlflow_and_narrow.hphl",
+    "tests/positive/edge_defer_try_indirect.hphl",
+    "tests/positive/edge_match_maranget.hphl"
+)
+
+$NegCorpus = @(
+    "tests/negative/erro_visibility.hphl",
+    "tests/negative/erro_enum_internal_visibility.hphl",
+    "tests/negative/erro_enum_private.hphl",
+    "tests/negative/erro_list_invariance.hphl",
+    "tests/negative/erro_set_invariance.hphl",
+    "tests/negative/erro_match_some_partial.hphl",
+    "tests/negative/erro_const_div_zero.hphl",
+    "tests/negative/erro_break_outside_loop.hphl",
+    "tests/negative/erro_continue_outside_loop.hphl",
+    "tests/negative/erro_op_on_class.hphl"
 )
 
 $E2EOut = New-Item -ItemType Directory -Force -Path (Join-Path $RootDir "tests\_out\selfhost_e2e")
@@ -178,7 +217,7 @@ try {
         $prevCwd = Get-Location
         Set-Location $RootDir
         try {
-            Set-Content -Path $TargetFile -Value ($rel -replace '\\','/') -NoNewline -Encoding ascii
+            Write-TargetFile $TargetFile ($rel -replace '\\','/')
             $shLog = (& $ShExe 2>&1 | Out-String)
             $shExit = $LASTEXITCODE
         } finally {
@@ -223,10 +262,43 @@ try {
             $fail++; $failures += $rel
         }
     }
+
+    Write-Host ""
+    Write-Host "Selfhost Negative Parity (SH-001 / Phase 4)" -ForegroundColor Cyan
+    Write-Host "-------------------------------------------" -ForegroundColor Cyan
+    foreach ($rel in $NegCorpus) {
+        $src = Join-Path $RootDir $rel
+        if (-not (Test-Path $src)) {
+            Write-Host "[FAIL] $rel (negative corpus file missing)" -ForegroundColor Red
+            $fail++; $failures += $rel
+            continue
+        }
+        $genAsm = Join-Path $RootDir "selfhost_demo.s"
+        Remove-Item $genAsm -ErrorAction SilentlyContinue
+        $prevCwd = Get-Location
+        Set-Location $RootDir
+        try {
+            Write-TargetFile $TargetFile ($rel -replace '\\','/')
+            $shLog = (& $ShExe 2>&1 | Out-String)
+            $shExit = $LASTEXITCODE
+        } finally {
+            Set-Location $prevCwd
+        }
+        if ($shExit -ne 0) {
+            Write-Host "[PASS] $rel (rejected, exit=$shExit)" -ForegroundColor Green
+            $pass++
+        } else {
+            Write-Host "[FAIL] $rel (unexpectedly accepted by selfhost)" -ForegroundColor Red
+            if ($Verbose) { Write-Host $shLog -ForegroundColor Gray }
+            $fail++; $failures += $rel
+        }
+    }
 } finally {
-    # restore default target + cleanup root scratch assembly
-    Set-Content -Path $TargetFile -Value $DefaultTarget -NoNewline -Encoding ascii
+    # restore default target + cleanup root scratch files
+    Write-TargetFile $TargetFile $DefaultTarget
     Remove-Item (Join-Path $RootDir "selfhost_demo.s") -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $RootDir "crash.log") -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $RootDir "crash.dmp") -ErrorAction SilentlyContinue
 }
 
 Write-Host ""

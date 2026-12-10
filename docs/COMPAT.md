@@ -1,8 +1,11 @@
 # HP-HL Compatibility Policy
 
+> [!WARNING]
+> **Status note (`2026-12-09` — `1.8.0-dev` Pre-Release):** HP-HL `1.8.0-dev` is an **experimental pre-release — NOT ready for production**. For the active language v2 compatibility policy and migration rules, see [`../COMPAT.md`](../COMPAT.md), [`v2-status.md`](v2-status.md), and [`releases/RELEASE_NOTES_v1.8.0-dev.md`](releases/RELEASE_NOTES_v1.8.0-dev.md).
+
 This document describes the stability guarantees and breaking-change policy for the HP-HL language, compiler (`hphlc`), and runtime (`hphl-runtime`).
 
-HP-HL follows [Semantic Versioning 2.0.0](https://semver.org/) starting with the **v1.0.0** release. Versions before v1.0.0 (e.g. v0.93.x) are **pre-1.0** and follow a more permissive policy described below.
+HP-HL follows [Semantic Versioning 2.0.0](https://semver.org/) starting with the **v1.0.0** release. Versions before v1.0.0 were **pre-1.0**; the current development pre-release is **`1.8.0-dev` (v2 in progress — not for production)**.
 
 ---
 
@@ -16,14 +19,14 @@ Each release uses the form `vMAJOR.MINOR.PATCH`:
 
 Each component has its own version:
 
-| Component     | Current    | Where it lives                          |
-| ------------- | ---------- | --------------------------------------- |
-| `hphlc`       | v0.93.x    | `compiler/src/main.cpp` (`HPHL_VERSION`)|
-| `hphl-runtime`| v0.93.x    | `runtime/VERSION`                       |
-| ABI           | `100`      | `compiler/src/runtime/runtime.h`       |
-| Language spec | v0.93      | `docs/specs/HpHl.pdf`                   |
+| Component     | Current     | Where it lives                          |
+| ------------- | ----------- | --------------------------------------- |
+| `hphlc`       | `1.8.0-dev` | `compiler/src/version.h` (`HPHL_VERSION`)|
+| ABI           | `200`       | `compiler/src/runtime/runtime.h` / `runtime/VERSION` |
+| Language spec | `1.8.0-dev` | `docs/reference/language.md`            |
+| Policy (v2)   | `1.8.0-dev` | [`../COMPAT.md`](../COMPAT.md)          |
 
-The compiler and runtime share a version number until v1.0.0. After v1.0, they MAY diverge in PATCH (e.g. compiler v1.2.3 + runtime v1.2.5).
+The compiler and runtime share a release cycle through pre-release/v1. After v1.0, they MAY diverge in PATCH (e.g. compiler v1.2.3 + runtime v1.2.5).
 
 ---
 

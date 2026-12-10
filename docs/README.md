@@ -1,47 +1,35 @@
-# HP-HL Official Documentation
+# HP-HL Public Documentation (`1.8.0-dev` Pre-Release)
 
-This directory contains the canonical documentation for the HP-HL programming language, compiler toolchain, and runtime ecosystem.
+> [!WARNING]
+> **EXPERIMENTAL PRE-RELEASE (`1.8.0-dev`) — NOT READY FOR PRODUCTION USE.**
+> HP-HL is under active development toward `2.0.0`. Syntax, standard library APIs, CLI flags, and Runtime ABI `200` may change without notice between pre-release drops.
 
-## Directory Structure
+This directory contains the **official bilingual technical manual** for the HP-HL programming language, structured after an aviation flight manual (Operating Limitations → Architecture/Toolchain → Specifications → Procedures → Guides).
 
-| Section | Path | Contents |
-| :--- | :--- | :--- |
-| **Overview** | [index.md](index.md) | High-level language introduction and features. |
-| **Installation** | [installation.md](installation.md) | Official SDK download, installers (.exe, .msi, .zip), and setup instructions. |
-| **Tutorial** | [tutorial/30min.md](tutorial/30min.md) | 30-minute introductory hands-on walkthrough. |
-| **Performance** | [performance_guide.md](performance_guide.md) | Deep dive into `struct` vs `class`, memory layouts, and benchmarks vs C++. |
-| **Game Engines** | [vulkan_game_engines.md](vulkan_game_engines.md) | Vulkan graphics engine development with FFI v2 and zero-overhead structs. |
-| **WebAssembly** | [webassembly.md](webassembly.md) | Direct WebAssembly compilation, canvas integration, and web applications. |
-| **Language Reference** | [reference/language.md](reference/language.md) | Canonical language grammar, type system, and keyword specification. |
-| **Diagnostics** | [reference/diagnostics.md](reference/diagnostics.md) | Error code reference, compiler diagnostics, and i18n localization. |
-| **FFI Reference** | [reference/ffi.md](reference/ffi.md) | Foreign Function Interface v2, pointer semantics, and C ABI compatibility. |
-| **Memory Model** | [reference/memory.md](reference/memory.md) | Stack allocation, policies, and Immix mark-sweep Garbage Collector. |
-| **Standard Library** | [stdlib/index.md](stdlib/index.md) | Modules for I/O, string manipulation, math, and system primitives. |
-| **Cookbook** | [cookbook/index.md](cookbook/index.md) | Common programming idioms, recipes, and architectural patterns. |
+## Entry Points
 
-## Project Structure: Samples vs Examples
+- **English Manual:** [index.md](index.md) · [Full Table of Contents](SUMMARY.md)
+- **Manual em Português (PT-BR):** [pt/index.md](pt/index.md)
+- **Pre-Release Notes (`1.8.0-dev`):** [EN](releases/RELEASE_NOTES_v1.8.0-dev.md) · [PT-BR](pt/release_notes_1_8_0_dev.md)
 
-The codebase maintains a clear separation between raw code and complete applications:
+## Core Reference Manuals
 
-- **`samples/` (Mini-Projects & Showcases):**
-  - `samples/ai_race/`: 2D Neuroevolution Racing Simulator at 60 FPS in Google Skia with `.hpnn` neural model persistence.
-  - `samples/llm_chat/`: Multi-turn Conversational AI Chatbot with dialogue context memory, causal self-attention, and typewriter streaming.
-  - `samples/cv_detector/`: Computer Vision Feature Extractor processing real images (BMP/PPM/PNG), 2D spatial convolution, Gaussian blur, Sobel edge detection, and Max Pooling.
-  - `samples/llm_generator/`: Auto-regressive Mini-Transformer Text Generator with causal Self-Attention, RMSNorm, and temperature sampling.
-- **`examples/` (Raw Code & Reference Implementations):**
-  - Syntactical snippets and isolated demonstrations for memory policies (`arena`, `pool`, `shared`), concurrency (`parallel`, `channel`), stdlib, and core language features.
+| Manual | English | Português | Scope |
+| :--- | :--- | :--- | :--- |
+| **Operating Limitations & Envelope** | [index.md](index.md) | [pt/index.md](pt/index.md) | Stability matrix, production warnings, subsystem readiness |
+| **Architecture & Selfhost** | [reference/architecture.md](reference/architecture.md) | [pt/reference_architecture.md](pt/reference_architecture.md) | Pipeline, HIR/MIR, backend parity, 3-stage bootstrap |
+| **CLI Reference (`hphlc`)** | [reference/cli.md](reference/cli.md) | [pt/reference_cli.md](pt/reference_cli.md) | All flags, `--release`, `--lto`, cross-targets, exit codes |
+| **Native ABI & Layout** | [reference/abi.md](reference/abi.md) | [pt/reference_abi.md](pt/reference_abi.md) | ABI `200`, 8B GC header, C-layout structs, `sret`, varargs |
+| **Language Reference** | [reference/language.md](reference/language.md) | [pt/reference_language.md](pt/reference_language.md) | Grammar, types, enums v2, `match`, generics, `comptime` |
+| **Memory & GC Reference** | [reference/memory.md](reference/memory.md) | [pt/reference_memory.md](pt/reference_memory.md) | Generational GC, policies, escape analysis, `@nogc` |
+| **FFI & C Interop** | [reference/ffi.md](reference/ffi.md) | [pt/reference_ffi.md](pt/reference_ffi.md) | `extern "lib"`, bindgen, `callback_bind`, unsafe memory |
+| **Diagnostics & Crash Recovery** | [reference/diagnostics.md](reference/diagnostics.md) · [CRASH_CONTAINMENT.md](CRASH_CONTAINMENT.md) | [pt/reference_diagnostics.md](pt/reference_diagnostics.md) | Error codes, `crash.log`, fault triage |
 
-## Building and Testing
+## Repository Examples & Mini-Projects
 
-For developers building the compiler or contributing to the toolchain:
-
-```powershell
-# Build compiler (Windows PowerShell)
-powershell -File tools/build.ps1
-
-# Run full test suite
-powershell -File tools/test.ps1 -Suite all
-
-# Package official SDK and installers (.exe, .msi, .zip)
-powershell -File tools/package_sdk.ps1
-```
+- **`examples/`** — Focused language snippets (`core`, `cookbook`, `parallel`, `gc`, `modules`, `crypto`, `security`, `showcase`).
+- **`examples/samples/`** — Complete interactive mini-projects:
+  - `examples/samples/ai_race/`: 2D Neuroevolution Racing Simulator at 60 FPS in Skia with `.hpnn` model persistence.
+  - `examples/samples/llm_chat/`: Multi-turn Conversational AI Chatbot with context memory and streaming.
+  - `examples/samples/cv_detector/`: Computer Vision Feature Extractor (BMP/PPM/PNG, 2D convolution, Gaussian blur, Sobel, Max Pooling).
+  - `examples/samples/llm_generator/`: Auto-regressive Mini-Transformer Text Generator with causal self-attention and RMSNorm.

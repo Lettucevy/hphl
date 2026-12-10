@@ -43,7 +43,7 @@ The following are reserved words and cannot be used as identifiers:
 
 ```
 module  import  using  package
-class   struct  interface   enum   actor
+class   struct  union   interface   enum   actor
 public  private protected   static  inline
 heap    shared   arena   pool   threadlocal   atomic
 const   readonly   volatile   lock
@@ -51,16 +51,16 @@ async   await   spawn   parallel   foreach   batch
 new     this     base     super
 if      else    while    do     for    break    continue    return
 match   case    default
-try     catch   finally   throw   panic   assert
+try     catch   throw   panic   assert  defer
 derive  where   specialize  reflect
 true    false   null   void
-int     float   bool   char   string   byte
-u8 u16 u32 u64   i8 i16 i32 i64
-list    map     set     tuple   option
+int     float   double   bool   char   string
+list    map     tuple   option
 task    channel mutex   semaphore   event   barrier
 ```
 
-> **Note:** `uint` is not a reserved keyword in HP-HL. Use explicit unsigned width types `u8`, `u16`, `u32`, `u64`.
+> [!NOTE]
+> **Type Widths & Collections (`1.8.0-dev`):** `uint` (`uint<N>`), `int<N>`, `float<N>`, `char<N>`, `bool<N>` support explicit bit widths (`<N>` is always in bits). Built-in contextual scalar aliases (`i8`–`i64`, `u8`–`u64`, `f32`, `f64`, `byte`, `usize`, `isize`, and target-aware `c_*` types) are fully supported (see [`abi.md`](abi.md)). Native SwissTable `set<T>` and typed `map<K, V>` are implemented; `try`/`finally` is intentionally omitted in favor of deterministic `defer` cleanup.
 
 > **Note:** `pool` and `base` are contextual: they work as ordinary
 > identifiers (variables, params, fields, functions) everywhere except their
@@ -72,10 +72,9 @@ See each keyword's section for details.
 ### Literals
 
 ```hp-hl
-42            // int (32-bit default)
-42u           // u32 unsigned literal
-3.14          // float (64-bit default)
-3.14f         // float (32-bit)
+42            // int (32-bit semantic type; 8-byte slot in un-annotated structs/arrays today)
+42u           // unsigned integer literal
+3.14          // double (64-bit floating-point literal; float f/d suffixes are not implemented)
 true          // bool
 false         // bool
 'a'           // char
@@ -92,21 +91,40 @@ false         // bool
 
 ### Primitive types
 
-| Type     | Default Size | Description                          |
-| -------- | ------------ | ------------------------------------ |
-| `bool`   | 1 bit (1B)   | `true` or `false` (`bool<1>`, `bool<8>`) |
-| `char`   | 1 byte       | UTF-8 code unit (`char<8>`, `char<16>`, `char<32>`) |
-| `byte`   | 1 byte       | unsigned 8-bit                       |
-| `i8`/`u8`   | 1 byte    | signed/unsigned 8-bit (`int<8>`)     |
-| `i16`/`u16` | 2 bytes   | signed/unsigned 16-bit (`int<16>`)   |
-| `i32`/`u32` | 4 bytes   | signed/unsigned 32-bit (`int<32>`)   |
-| `i64`/`u64` | 8 bytes   | signed/unsigned 64-bit (`int<64>`)   |
-| `int`    | 4 bytes      | default 32-bit signed int (`int<32>`)|
-| `f32`    | 4 bytes      | IEEE-754 single precision (`float<32>`) |
-| `f64`    | 8 bytes      | IEEE-754 double precision (`float<64>`) |
-| `float`  | 8 bytes      | default double precision (`float<64>`)|
-| `string` | pointer      | immutable UTF-8 string               |
-| `void`   | 0            | no value                             |
+| Type       | Current Size | Description                                      |
+| ---------- | ------------ | ------------------------------------------------ |
+| `bool`     | 1 bit (1B)   | `true` or `false` (`bool<1>`, `bool<8>`)         |
+| `char`     | 1 byte       | 8-bit unsigned character (`0..255`, `char<8>`, `char<16>`, `char<32>`) |
+| `int`      | 4 bytes      | 32-bit signed int (`int<32>`); 4B in memory in structs and C layout |
+| `int<N>`   | `ceil(N/8)`  | Parameterized signed integer (`N` in **bits**)   |
+| `uint<N>`  | `ceil(N/8)`  | Parameterized unsigned integer (`N` in **bits**) |
+| `float`    | 4 bytes      | IEEE-754 single precision (`float<32>`)          |
+| `double`   | 8 bytes      | IEEE-754 double precision (`float<64>`)          |
+| `string`   | pointer      | immutable UTF-8 string                           |
+| `ptr`      | 8 bytes      | raw unmanaged pointer (4B on `wasm32`)           |
+| `void`     | 0            | no value                                         |
+
+### Built-in Contextual Scalar Aliases
+
+The compiler supports standardized contextual scalar aliases (`LANG-004`, `LANG-007`, `LANG-012`):
+
+| Alias | Target Type | Description |
+| --- | --- | --- |
+| `i8`, `i16`, `i32`, `i64` | `int<8>`, `int<16>`, `int<32>`, `int<64>` | Signed fixed-width integers |
+| `u8`, `u16`, `u32`, `u64` | `uint<8>`, `uint<16>`, `uint<32>`, `uint<64>` | Unsigned fixed-width integers |
+| `byte` | `uint<8>` | 8-bit unsigned byte |
+| `f32`, `f64` | `float<32>`, `float<64>` | 32-bit single and 64-bit double precision floats |
+| `usize`, `isize` | `uint<64>` / `int<64>` (or 32-bit on wasm32) | Pointer-sized unsigned and signed integers |
+| `c_char`, `c_uchar` | `int<8>` / `uint<8>` | C `char` and `unsigned char` |
+| `c_short`, `c_ushort` | `int<16>` / `uint<16>` | C `short` and `unsigned short` |
+| `c_int`, `c_uint` | `int<32>` / `uint<32>` | C `int` and `unsigned int` |
+| `c_long`, `c_ulong` | `int<32>` (Win64) or `int<64>` (Linux) | Target C `long` / `unsigned long` |
+| `c_longlong`, `c_ulonglong` | `int<64>` / `uint<64>` | C `long long` and `unsigned long long` |
+| `c_size_t`, `c_ssize_t` | `usize` / `isize` | C `size_t` and `ssize_t` |
+| `c_ptrdiff_t` | `isize` | C `ptrdiff_t` |
+| `c_intptr_t`, `c_uintptr_t` | `isize` / `usize` | C integer pointer types |
+| `c_float`, `c_double` | `float<32>` / `float<64>` | C `float` and `double` |
+| `c_wchar_t` | `uint<16>` (Win64) or `int<32>` (Linux) | C wide character type |
 
 ### Bit-Parametrized Primitive Types
 
@@ -114,13 +132,12 @@ HP-HL allows specifying explicit bit widths on primitive types using angle brack
 
 - **Integers (`int<N>`)**:
   - `int<1>` (1 bit flag)
-  - `int<2>`, `int<4>`, `int<8>` (`i8`), `int<16>` (`i16`), `int<32>` (`i32` / default `int`)
-  - `int<64>` (`i64`), `int<128>`, `int<256>`, `int<512>`, `int<1024>`
+  - `int<2>`, `int<4>`, `int<8>` (`i8`), `int<16>` (`i16`), `int<32>` (`int`, `i32`), `int<64>` (`i64`), `int<128>`, `int<256>`, `int<512>`, `int<1024>`
   - Arbitrary bit widths up to 8192 are supported by the compiler frontend and LLVM IR backend.
 - **Floating-point (`float<N>`)**:
   - `float<16>`: 16-bit half precision (`half`)
-  - `float<32>`: 32-bit single precision (`f32` / `float`)
-  - `float<64>`: 64-bit double precision (`f64` / default `float`)
+  - `float<32>`: 32-bit single precision (default `float`, alias `f32`)
+  - `float<64>`: 64-bit double precision (default `double`, alias `f64`)
   - `float<128>`: 128-bit quad precision (`fp128`)
   - `float<256>`, `float<512>`, `float<1024>`
 - **Characters (`char<N>`)**:
@@ -132,7 +149,7 @@ HP-HL allows specifying explicit bit widths on primitive types using angle brack
   - `bool<8>`: 8-bit byte-sized boolean (default `bool`)
 - **Strings (`string`)**:
   - `string`: Immutable managed UTF-8 string.
-  - `string<N>`: string with fixed-length / capacity specification.
+  - `string<N>`: *(planned — not yet implemented in parser/types)*.
   - **Native Object-Oriented Methods & Properties**:
     - `s.Length` or `s.Length()`: returns string length (`int`).
     - `s.Substring(start, len)` or `s.Substring(start)`: extracts substring (`string`).
@@ -152,9 +169,10 @@ HP-HL allows specifying explicit bit widths on primitive types using angle brack
 
 | Type        | Example                  | Description                  |
 | ----------- | ------------------------ | ---------------------------- |
-| `list<T>`   | `list<int>`              | growable array                |
-| `map<K,V>`  | `map<string, int>`       | hash map                      |
-| `set<T>`    | `set<int>`               | hash set                      |
+| `list<T>`   | `list<int>`              | growable array (C-width elements: 4B int/f32, 2B i16, 1B u8/char/bool) |
+| `Span<T>`   | `Span<int>`              | non-owning contiguous view (C-stride: 4B int/f32, 2B i16, 1B u8/char/bool) |
+| `map<K,V>`  | `map<string, int>`       | hash map (SwissTable)         |
+| `set<T>`    | `set<int>`               | *(planned — not yet implemented)* |
 | `tuple<T1,T2,...>` | `(int, string)`   | heterogeneous tuple          |
 | `option<T>` | `option<int>`            | nullable, `Some(T)` or `None`|
 | `task<T>`   | `task<int>`              | async result                  |
@@ -221,7 +239,7 @@ int Soma(int a, int b) {
     return a + b;
 }
 
-async task<int> Dobrar(int x) async {  // async returns task<T>
+async int Dobrar(int x) {  // returns task<int>
     return x * 2;
 }
 
@@ -275,6 +293,37 @@ struct Ponto {
 }
 ```
 
+#### Struct Layout vs Class Layout (`LANG-010`)
+
+HP-HL distinguishes between value structs and managed classes:
+- **`struct`**: Value type stored on the stack or inlined inside other types. **All structs use C layout by default** (`isLayoutC = true`). Fields are laid out with natural C alignment and sizes (`int` and `float` are 4 bytes, `char` and `bool` are 1 byte, `double` and pointers are 8 bytes). The attribute `[layout(C)]` is optional and redundant on `struct`. If a `struct` contains managed references (`string`, `class`, `list`, etc.), the garbage collector automatically and recursively tracks those fields during mark-and-sweep.
+- **`union` (`ABI-002`)**: Value type with overlapping storage where all fields start at offset 0. Size is equal to the largest field's size aligned to the maximum field alignment. Managed GC types (`string`, `list`, `class`) are rejected inside `union`.
+- **Bitfields (`ABI-003`)**: Structs support fields declared with `: <width>` specifying exact bit lengths packed into native C storage units (1, 2, 4, or 8 bytes).
+- **Fixed Buffers (`DOC-004`)**: Structs and unions support embedded C-style fixed-size arrays declared as `fixed T name[N];`. This inlines `N * sizeof(T)` contiguous bytes directly into the struct/union without heap allocation, exactly matching native C array fields (e.g. `uint8_t buffer[64];`).
+- **`class`**: Reference type allocated on the GC managed heap. Variables of a class type hold an 8-byte pointer to the object. Fields inside un-annotated classes use uniform 8-byte slots.
+
+#### Compile-Time Reflection Operators (`sizeof`, `alignof`, `offsetof`) (`LANG-011`)
+
+HP-HL provides compile-time layout query operators that evaluate to integer constants:
+- **`sizeof(T)`**: Evaluates to the byte size of type `T` (supports primitives, enums, structs, and fixed-size arrays).
+- **`alignof(T)`**: Evaluates to the alignment requirement in bytes of type `T`.
+- **`offsetof(T, member)`**: Evaluates to the byte offset of `member` within struct `T`.
+
+```hp-hl
+struct Vertex {
+    f32 x;
+    f32 y;
+    f32 z;
+    u32 color;
+}
+
+assert(sizeof(Vertex) == 16);
+assert(alignof(Vertex) == 4);
+assert(offsetof(Vertex, color) == 12);
+assert(sizeof(int[10]) == 40);
+assert(sizeof(f32) == 4);
+```
+
 #### Access modifiers
 
 `public`, `private`, `protected`. Default for class members is `private`; default for struct members is `public`.
@@ -322,7 +371,7 @@ the derived implementation.
 
 ```hp-hl
 interface IComparable {
-    int CompareTo(other: IComparable);
+    int CompareTo(IComparable other);
 }
 
 interface IRepository<T> {
@@ -331,7 +380,7 @@ interface IRepository<T> {
 }
 ```
 
-Generic interfaces are partially supported (warning for full monomorphization in v0.93).
+Generic interfaces are monomorphized and supported via vtable dispatch (see [`architecture.md`](architecture.md#4-self-hosted-compiler-selfhost)).
 
 ### Enums
 
@@ -341,7 +390,16 @@ enum Cor {
     Verde = 1,
     Azul = 2
 }
+
+// Explicit integer base type (LANG-006, ABI-005)
+enum Status : u8 {
+    Ok = 0,
+    Warn = 1,
+    Fail = 255
+}
 ```
+
+Simple enums default to a 4-byte (`i32`) representation, or use their explicit underlying base type (`u8`, `i16`, `i32`, `i64`, `byte`, etc.). Simple enums can be used in `struct` fields and are accepted as parameters and return types in native `extern` FFI functions. Rich enums (with payloads) are managed 8-byte heap references and cannot be passed across C FFI boundaries.
 
 Values may be explicit integer **constant expressions** — literals (including
 negative ones, `Erro = -1`), unary `-`/`~`, `+ - * / %`, bitwise/shift
@@ -434,6 +492,27 @@ match (c) {
 (aliases render the first name; rich enums ignore the payload). Use `(int)e`
 for the numeric tag.
 
+#### Enum Serialization & Introspection
+
+HP-HL provides built-in methods and static operations for enum string conversion:
+
+- `e.Name()` / `e.ToString()`: returns the variant name as `string`. Works on both simple and rich enums (payload is ignored).
+- `Enum.FromString(name)`: parses a string to a simple enum variant, returning `Option<Enum>` (`Some(variant)` on match, `None` if unrecognized). Compile error on rich enums (variants with data cannot be constructed from a name alone).
+- `Enum.Names()`: returns a fixed-size array `string[N]` containing all variant names in declaration order. Works for both simple and rich enums.
+
+```hp-hl
+enum Status {
+    Pending,
+    Active,
+    Done
+}
+
+Status s = Status.Active;
+string name = s.Name();                         // "Active"
+Option<Status> parsed = Status.FromString("Done"); // Some(Status.Done)
+var names = Status.Names();                     // string[3] { "Pending", "Active", "Done" }
+```
+
 `internal enum` is visible only inside its module; `public` is the default.
 
 > **Rejected enum syntax (v2).** These used to parse and have no effect; they
@@ -447,7 +526,7 @@ for the numeric tag.
 > - **Top-level `private`/`protected`** — top-level enums are `public` or
 >   `internal`.
 >
-> **Other limits:** enums are rejected in `extern` signatures (pass an `int`);
+> **Other limits:** rich enums are rejected in `extern` signatures (simple enums are accepted at the width of their base type);
 > a rich enum cannot be a field of a `layout(C)` struct (the field would be a
 > 32-bit tag, but the value is a cell handle).
 >
@@ -580,16 +659,16 @@ string State(int s) {
 ### Exception handling
 
 ```hp-hl
+defer cleanup();   // guaranteed execution on scope exit (LIFO)
+
 try {
     risky();
 } catch (Exception e) {
     print(e.Message);
-} finally {
-    cleanup();
 }
 ```
 
-`throw` raises an exception. `panic(msg)` is for unrecoverable errors.
+`throw` raises an exception. `panic(msg)` is for unrecoverable errors. HP-HL uses `defer` for deterministic cleanup (`finally` is not implemented).
 
 ### Locking
 
@@ -599,7 +678,7 @@ lock (resource) {
 }
 ```
 
-Nested locks produce a **warning** (potential deadlock) in v0.93.
+Nested locks produce a compiler **warning** (potential deadlock).
 
 ### Parallel
 
@@ -628,7 +707,32 @@ parallel {
 | Logical    | `&&  ||  !`                              |
 | Bitwise    | `&  \|  ^  ~  <<  >>`                    |
 | Assignment | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` |
-| Misc       | `?.  ?[]  ?.  ::` (cast)                 |
+| Misc       | `?` (try operator)  `?.`  `?[]`  `::` (cast) |
+
+### Try operator (`?`)
+
+The postfix `?` operator provides early-return error propagation for `Option<T>` and `Result<T, E>`:
+
+- **On `Option<T>`**: unwraps `Some(v)` into `v`; if the value is `None`, the enclosing function returns `None` immediately. The enclosing function must return an `Option<U>`.
+- **On `Result<T, E>`**: unwraps `Ok(v)` into `v`; if the value is `Err(e)`, the enclosing function returns `Err(e)` immediately. The enclosing function must return a `Result<U, E>` where `E` is compatible.
+
+```hp-hl
+Option<int> Half(int x) {
+    if (x % 2 != 0) return None;
+    return Some(x / 2);
+}
+
+Option<int> Quarter(int x) {
+    int h = Half(x)?;  // returns None immediately if Half(x) is None
+    return Half(h);
+}
+
+Result<int, string> ParseAndValidate(string s) {
+    int val = ParseInt(s)?;  // returns Err immediately if ParseInt fails
+    if (val < 0) return Err("must be positive");
+    return Ok(val);
+}
+```
 
 ### Ternary
 
@@ -650,7 +754,7 @@ int r2 = Compute(1, 2) async;  // returns task<int>
 int v = await r2;              // blocks until done
 ```
 
-### Lambdas (v0.95)
+### Lambdas
 
 First-class anonymous functions with by-value captures:
 
@@ -821,18 +925,21 @@ module myproject.utils;
 public int Helper(int x) { return x + 1; }
 ```
 
-### Package manifest (`hphl.pkg.toml`)
+### Package & Project manifests (`hphl.pkg.toml` / `package.hpkg` / `.hpproj`)
+
+HP-HL supports `hphl.pkg.toml` (TOML manifest parsed first by the package loader), `package.hpkg`, and `.hpproj` project manifests (managed via `hphlc fetch`, `install`, `publish`, `--project`). Example `hphl.pkg.toml`:
 
 ```toml
 [package]
 name = "myproject"
 version = "0.1.0"
 entry = "src/main.hphl"
-runtime = "0.93.0"
 
 [dependencies]
-std = "0.93.0"
+std = "1.4.0-dev"
 ```
+
+See [Package Management](../PACKAGES.md) for the full specification.
 
 ---
 
@@ -928,16 +1035,20 @@ class Buffer<T, const int N> {
 
 ## Attributes
 
-HP-HL supports the following attributes:
+HP-HL parses and enforces the following attributes (`1.8.0-dev`):
 
-| Attribute              | Purpose                                    |
-| ---------------------- | ------------------------------------------ |
-| `[[deprecated("...")]]` | Mark as deprecated, warn at use site      |
-| `[[inline]]`           | Hint to inline                             |
-| `[[noreturn]]`         | Function never returns                     |
-| `[[packed]]`           | Struct without padding                     |
-| `[[no_gc]]`            | Type does not need GC tracing              |
-| `[[suppress_deprecation]]` | Suppress deprecation warnings in scope  |
+| Attribute                  | Purpose                                | Current Status (`1.8.0-dev`)                         |
+| -------------------------- | -------------------------------------- | ---------------------------------------------------- |
+| `[[deprecated("...")]]`    | Mark as deprecated, warn at use site   | Implemented                                          |
+| `[[inline]]`               | Hint to inline                         | Implemented                                          |
+| `[[likely]]` / `[[unlikely]]` | Branch prediction hint              | Implemented                                          |
+| `[[nodiscard]]`            | Warn if return value is ignored        | Implemented                                          |
+| `[[suppress_deprecation]]` | Suppress deprecation warnings in scope | Implemented for block statements `{ ... }` (not decls) |
+| `[[noreturn]]`             | Function never returns                 | Implemented                                          |
+| `[[no_gc]]` / `@nogc`      | Real-time no-GC call-graph enforcement | Implemented (`RT-002`)                               |
+| `[[packed]]`               | Struct without padding                 | Implemented (`ABI-007`: fields packed contiguously)  |
+| `[[alignas(N)]]`           | Explicit struct alignment              | Implemented (`ABI-007`: custom alignment power of 2) |
+| `[[no_gc]]`                | Function does not trigger/need GC      | Implemented (`RT-002`: prohibits managed heap allocs, string concat, spawn, non-nogc calls) |
 
 ### Deprecated example
 

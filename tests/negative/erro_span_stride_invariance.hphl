@@ -1,0 +1,5 @@
+// EDGE-003 / BUG-V2-011: Span<i64> não aceita i32[4] (stride 4B != 8B)
+void Main() {
+  i32[4] arr;
+  Span<i64> s = arr;
+}

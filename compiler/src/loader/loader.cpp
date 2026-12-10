@@ -225,10 +225,16 @@ void ImportLoader::loadRec(const std::string& path, Program& out,
   stampModule(prog->decls, modName);
 
   // dependências primeiro (imports transitivos), depois as declarações próprias
+  auto& impList = directImports_[path];
   for (auto& d : prog->decls) {
     if (d->kind == DeclKind::Import) {
       auto* imp = static_cast<ImportDecl*>(d.get());
       std::string rp = resolveImport(*imp, path);
+      if (rp.rfind("<std:", 0) != 0) {
+        if (std::find(impList.begin(), impList.end(), rp) == impList.end()) {
+          impList.push_back(rp);
+        }
+      }
       loadRec(rp, out, chain);
       if (!imp->alias.empty()) {
         auto it = fileModule_.find(canonicalPath(rp));

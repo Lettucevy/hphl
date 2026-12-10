@@ -130,9 +130,20 @@ Token Lexer::readNumber() {
     }
   }
 
+  // sufixo de ponto flutuante: 'f', 'F', 'd', 'D' (ex: 3.14f, 1.0f, 0f, 2.5d)
+  if (!atEnd() && (peek() == 'f' || peek() == 'F' || peek() == 'd' || peek() == 'D')) {
+    char next = peek(1);
+    if (!std::isalnum(static_cast<unsigned char>(next)) && next != '_') {
+      isFloat = true;
+      advance();
+    }
+  }
+
   std::string text = src_.substr(start, pos_ - start);
   std::string clean;
-  for (char c : text) if (c != '_') clean += c;
+  for (char c : text) {
+    if (c != '_' && c != 'f' && c != 'F' && c != 'd' && c != 'D') clean += c;
+  }
 
   Token t = makeToken(isFloat ? TokenType::FloatLiteral : TokenType::IntLiteral, text);
   try {

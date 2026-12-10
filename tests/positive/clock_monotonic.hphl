@@ -1,0 +1,23 @@
+// tests/positive/clock_monotonic.hphl
+// Valida o relógio monotônico de alta precisão (RT-004)
+
+void Main() {
+    int t1 = now_ns();
+    int m1 = clock_monotonic_ns();
+
+    assert(t1 > 0);
+    assert(m1 > 0);
+
+    int acc = 0;
+    for (int i = 0; i < 10000; i++) {
+        acc = acc + (i & 1);
+    }
+
+    int t2 = now_ns();
+    int m2 = clock_monotonic_ns();
+
+    assert(t2 >= t1);
+    assert(m2 >= m1);
+
+    print("clock_monotonic ok\n");
+}

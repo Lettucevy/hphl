@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -52,6 +53,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace {
@@ -64,6 +67,11 @@ struct Options {
   bool lto = false;    // Fase 2 (LTO): --lto funde runtime.bc ao módulo LLVM
   std::string backend;  // "ir" para LLVM IR textual, "llvm" para LLVM API
   int optLevel = 0;     // Milestone 4: 0 = sem otimização; 1..3 = -O1..-O3
+  int optSize = 0;      // v2 BIN-002: 0 = speed, 1 = -Os, 2 = -Oz
+  bool release = false; // v2 BIN-002: --release (llvm + -O3 + strip + gc-sections + omit crash-dump)
+  bool strip = false;   // v2 BIN-002: --strip (-s no linker)
+  bool splitDebug = false; // v2 BIN-002: --split-debug (separa .debug via objcopy)
+  std::string cpu;      // v2 BIN-003: --cpu <x86-64|x86-64-v2|x86-64-v3|native|...>
   bool keepAsm = false;
   bool noLink = false;
   bool shared = false;
@@ -76,6 +84,7 @@ struct Options {
   bool debug = false;   // Milestone 7: instrumentação do debugger (x64)
   std::string target;   // M10.5: triple de cross-compilation (--target)
   std::string project;  // M13.4: arquivo .hpproj (build system mínimo)
+  bool force = false;   // -f, --force, --rebuild: força reconstrução mesmo que output seja mais novo
   bool incremental = false; // M26 14.1: cache hash-based incremental
   int jobs = 0;            // M26 14.5: -1=auto, 0=default(auto), N>0=limite de paralelismo
   std::string targetOs;    // M26 14.5: --target-os windows|linux|macos (para conditional)
@@ -103,6 +112,11 @@ void usage() {
       << "  -o <path>                Output executable or object path (default: <file>.exe)\n"
       << "  --backend <x64|llvm|ir>  Code generation backend (default: x64; ir emits .ll only, no executable)\n"
       << "  -O0, -O1, -O2, -O3       Optimization level for LLVM backend (default: -O0)\n"
+      << "  -Os, -Oz                 Optimize for binary size (LLVM backend)\n"
+      << "  --release                Release build (LLVM -O3, dead-stripping, stripped binary)\n"
+      << "  --strip                  Strip debug/symbol tables from output binary\n"
+      << "  --split-debug            Extract debug symbols to <out>.debug and strip main binary\n"
+      << "  --cpu <arch>             Target CPU microarchitecture (default: x86-64-v2; native opt-in)\n"
       << "  --lto                    Link-time optimization: merge runtime bitcode\n"
       << "                           into the LLVM module (needs -O1+, native host only)\n"
       << "  --run                    Compile, link and execute the program immediately\n"
@@ -116,6 +130,7 @@ void usage() {
       << "  --dump-hir               Print High-Level Intermediate Representation and exit\n"
       << "  --dump-mir               Print Mid-Level Intermediate Representation and exit\n"
       << "  --project <file.hpproj>  Build project using .hpproj manifest\n"
+      << "  -f, --force, --rebuild   Force rebuild ignoring up-to-date output checks\n"
       << "  --incremental            Enable hash-based incremental compilation cache\n"
       << "  --jobs <N>               Parallel build jobs (0 = automatic)\n"
       << "  --task <name>            Compile specific task in project manifest\n"
@@ -266,6 +281,109 @@ std::string findClang(const std::string& explicitPath) {
   return "clang"; // confia no PATH
 }
 
+// v2 BIN-001/002: localizadores de ferramentas auxiliares (ar, objcopy, ld.lld)
+static std::string findToolNearGcc(const std::string& gcc, const std::string& name,
+                                   const std::string& fallback) {
+  std::string sep = hphl::pathSep();
+  std::string gdir = dirOf(gcc);
+  if (!gdir.empty() && gdir != ".") {
+    std::string p = gdir + sep + name;
+    if (fileExists(p)) return p;
+  }
+#ifdef _WIN32
+  const char* dirs[] = {
+      "C:\\msys64\\ucrt64\\bin",
+      "C:\\msys64\\mingw64\\bin",
+      "C:\\Program Files\\LLVM\\bin",
+      nullptr,
+  };
+#else
+  const char* dirs[] = {
+      "/usr/bin",
+      "/usr/local/bin",
+      "/opt/homebrew/bin",
+      nullptr,
+  };
+#endif
+  for (int i = 0; dirs[i]; i++) {
+    std::string p = std::string(dirs[i]) + sep + name;
+    if (fileExists(p)) return p;
+  }
+  return fallback;
+}
+
+std::string findAr(const std::string& gcc) {
+#ifdef _WIN32
+  return findToolNearGcc(gcc, "ar.exe", "ar");
+#else
+  return findToolNearGcc(gcc, "ar", "ar");
+#endif
+}
+
+std::string findObjcopy(const std::string& gcc) {
+#ifdef _WIN32
+  return findToolNearGcc(gcc, "objcopy.exe", "objcopy");
+#else
+  return findToolNearGcc(gcc, "objcopy", "objcopy");
+#endif
+}
+
+// Retorna caminho do ld.lld APENAS se existir no mesmo diretório do gcc (onde
+// collect2 procura com -fuse-ld=lld). Se ld.lld estiver apenas em outro prefixo
+// (ex: C:\Program Files\LLVM\bin), gcc -fuse-ld=lld falharia com "cannot find 'ld'".
+std::string findLld(const std::string& gcc) {
+  std::string sep = hphl::pathSep();
+  std::string gdir = dirOf(gcc);
+  if (gdir.empty() || gdir == ".") return "";
+#ifdef _WIN32
+  std::string p = gdir + sep + "ld.lld.exe";
+#else
+  std::string p = gdir + sep + "ld.lld";
+#endif
+  return fileExists(p) ? p : "";
+}
+
+// v2 BIN-003 (fecha BUG-V2-024): alvo CPU portável por padrão (x86-64-v2).
+// Nunca emite -march=native -mavx2 silenciosamente; `--cpu=native` é opt-in explícito.
+static std::string effectiveRuntimeCpu(const Options& opts) {
+  if (!opts.cpu.empty()) return opts.cpu;
+  return "x86-64-v2";
+}
+
+static std::string sanitizeProfileId(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    if (std::isalnum(static_cast<unsigned char>(c))) out.push_back(c);
+    else out.push_back('_');
+  }
+  return out.empty() ? "default" : out;
+}
+
+static unsigned long long currentPid() {
+#ifdef _WIN32
+  return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+  return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+static bool atomicReplaceFile(const std::string& tmpPath, const std::string& dstPath) {
+  std::error_code ec;
+  std::filesystem::rename(tmpPath, dstPath, ec);
+  if (!ec) return true;
+#ifdef _WIN32
+  if (MoveFileExA(tmpPath.c_str(), dstPath.c_str(),
+                  MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    return true;
+  }
+#endif
+  std::filesystem::remove(dstPath, ec);
+  ec.clear();
+  std::filesystem::rename(tmpPath, dstPath, ec);
+  return !ec;
+}
+
 // M10.5: linker WebAssembly para o passo --target wasm* (lld do LLVM)
 // L5 (Sprint 5): descoberta cross-platform via `where` (Windows) / `which` (Unix)
 // ou diretorios comuns do LLVM/MSYS2.
@@ -363,78 +481,292 @@ static std::string hphlSanitizeFlags() {
   return "";
 }
 
-// runtime.o pré-compilado: a parte cara do link (recompilar o runtime.c com
-// todo o <windows.h> leva ~1.5s de cada 2.4s do ciclo). O objeto é colocado ao
-// lado do runtime.c e invalidado por mtime (se runtime.c ou o gcc mudarem).
-std::string ensureRuntimeObj(const std::string& gcc, const std::string& runtime) {
+// v2 BIN-001: runtime modular em archive estática libhphl_rt.a.
+// Cada subsistema (core, gc, alloc, strings, collections, concurrency, socket,
+// img, mem, tensor, debug, vkdebug, latency) é compilado em TU próprio com
+// -ffunction-sections -fdata-sections e arquivado via `ar rcs`. Com
+// -Wl,--gc-sections no link final, apenas os módulos e funções realmente
+// chamados entram no executável final (hello.exe cai de ~520 KB para < 45 KB).
+std::string ensureRuntimeLib(const std::string& gcc, const std::string& runtime,
+                             const std::string& cpu = "x86-64-v2",
+                             int optSize = 0) {
   if (runtime.empty()) return "";
-  // Sufixo por sanitizer: runtime.o (release) vs runtime_asan.o (dev) — nunca misturar.
-  std::string suffix = hphlSanitizeFlags().empty() ? ".o" : "_asan.o";
-  std::string obj = runtime.substr(0, runtime.size() - 2) + suffix; // runtime.c → runtime.o
-  long long mObj = fileMtime(obj);
+  static std::mutex rtMu;
+  std::lock_guard<std::mutex> lk(rtMu);
+
+  std::string sep = hphl::pathSep();
   std::string runtimeDir = dirOf(runtime);
-  std::vector<std::string> runtimeDeps = {
-      runtimeDir + hphl::pathSep() + "runtime_api.h",
-      runtimeDir + hphl::pathSep() + "runtime.h",
-      runtimeDir + hphl::pathSep() + ".." + hphl::pathSep() + "version.h",
-      runtimeDir + hphl::pathSep() + "core" + hphl::pathSep() + "core.c",
-      runtimeDir + hphl::pathSep() + "strings" + hphl::pathSep() + "strings.c",
-      runtimeDir + hphl::pathSep() + "concurrency" + hphl::pathSep() + "concurrency.c",
-      runtimeDir + hphl::pathSep() + "collections" + hphl::pathSep() + "collections.c",
-      runtimeDir + hphl::pathSep() + "debug" + hphl::pathSep() + "debug.c",
-      runtimeDir + hphl::pathSep() + "debug" + hphl::pathSep() + "vkdebug.c",
-      runtimeDir + hphl::pathSep() + "alloc" + hphl::pathSep() + "alloc.c",
-      runtimeDir + hphl::pathSep() + "gc" + hphl::pathSep() + "gc.c",
-      runtimeDir + hphl::pathSep() + "img" + hphl::pathSep() + "img.c",
-      runtimeDir + hphl::pathSep() + "net" + hphl::pathSep() + "socket.c",
-      runtimeDir + hphl::pathSep() + "mem" + hphl::pathSep() + "mem.c",
-  };
-  bool runtimeChanged = mObj < 0 || fileMtime(runtime) > mObj || fileMtime(gcc) > mObj;
-  for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mObj;
-  if (runtimeChanged) {
-    std::string cmd = "\"" + gcc + "\" -O3 -march=native -mavx2" + hphlSanitizeFlags() + " -c \"" + runtime + "\" -o \"" + obj + "\"";
-    if (run(cmd) != 0) {
-      std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {obj}) << "\n";
-      return "";
+  std::string sanFlags = hphlSanitizeFlags();
+  std::string effCpu = cpu.empty() ? "x86-64-v2" : cpu;
+  std::string optFlag = (optSize > 0) ? "-Os" : "-O3";
+  std::string profile = sanitizeProfileId(effCpu) +
+                        (optSize > 0 ? "_Os" : "_O3") +
+                        (sanFlags.empty() ? "" : "_asan");
+
+  // Fallback para layout legado de arquivo único (runtime.c sem core/core.c)
+  std::string coreSrc = runtimeDir + sep + "core" + sep + "core.c";
+  if (!fileExists(coreSrc)) {
+    std::string suffix = "_" + profile + ".o";
+    std::string obj = runtime.substr(0, runtime.size() - 2) + suffix;
+    long long mObj = fileMtime(obj);
+    if (mObj < 0 || fileMtime(runtime) > mObj || fileMtime(gcc) > mObj) {
+      std::string tmpObj = obj + "." + std::to_string(currentPid()) + ".tmp.o";
+      std::string cmd = "\"" + gcc + "\" " + optFlag +
+                        " -ffunction-sections -fdata-sections -march=" + effCpu +
+                        sanFlags + " -c \"" + runtime + "\" -o \"" + tmpObj + "\"";
+      if (run(cmd) != 0) {
+        std::remove(tmpObj.c_str());
+        std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {obj}) << "\n";
+        return "";
+      }
+      atomicReplaceFile(tmpObj, obj);
     }
-    // recompilou: o objeto agora existe (cancelar o remove no final)
     return obj;
   }
-  return obj;
+
+  std::string objRoot = runtimeDir + sep + "_obj";
+  std::string profDir = objRoot + sep + profile;
+  try {
+    std::filesystem::create_directories(profDir);
+  } catch (...) {}
+
+  std::string apiH = runtimeDir + sep + "runtime_api.h";
+  std::string rtH  = runtimeDir + sep + "runtime.h";
+  std::string verH = runtimeDir + sep + ".." + sep + "version.h";
+  long long maxHeaderMtime = std::max({fileMtime(apiH), fileMtime(rtH), fileMtime(verH), fileMtime(gcc)});
+
+  struct RtUnit {
+    const char* name;
+    const char* relPath;
+  };
+  static const RtUnit kUnits[] = {
+      {"base",        "core/base.c"},
+      {"core",        "core/core.c"},
+      {"gc",          "gc/gc.c"},
+      {"alloc",       "alloc/alloc.c"},
+      {"strings",     "strings/strings.c"},
+      {"collections", "collections/collections.c"},
+      {"concurrency", "concurrency/concurrency.c"},
+      {"socket",      "net/socket.c"},
+      {"img",         "img/img.c"},
+      {"mem",         "mem/mem.c"},
+      {"tensor",      "tensor/tensor.c"},
+      {"debug",       "debug/debug.c"},
+      {"vkdebug",     "debug/vkdebug.c"},
+      {"latency",     "rt/latency.c"},
+  };
+
+  struct CompileJob {
+    std::string src;
+    std::string obj;
+  };
+  std::vector<std::string> allObjs;
+  std::vector<CompileJob> staleJobs;
+  long long maxObjMtime = -1;
+
+  for (const auto& u : kUnits) {
+    std::string rel = u.relPath;
+#ifdef _WIN32
+    std::replace(rel.begin(), rel.end(), '/', '\\');
+#endif
+    std::string src = runtimeDir + sep + rel;
+    if (!fileExists(src)) continue;
+    std::string obj = profDir + sep + "rt_" + u.name + ".o";
+    allObjs.push_back(obj);
+    long long mObj = fileMtime(obj);
+    long long mSrc = fileMtime(src);
+    if (mObj < 0 || mSrc > mObj || maxHeaderMtime > mObj) {
+      staleJobs.push_back({src, obj});
+    } else if (mObj > maxObjMtime) {
+      maxObjMtime = mObj;
+    }
+  }
+
+  std::string libPath = profDir + sep + "libhphl_rt.a";
+  bool anyRebuilt = false;
+  if (!staleJobs.empty()) {
+    unsigned long long pid = currentPid();
+    auto compileOne = [&](const CompileJob& j, size_t idx) -> int {
+      std::string tmpObj = j.obj + "." + std::to_string(pid) + "." + std::to_string(idx) + ".tmp.o";
+      // Nota PE/COFF (Windows): -fdata-sections faz o MinGW GCC gravar arrays
+      // estáticos zerados em .data$* (MBs de zeros no disco) em vez de .bss NOBITS.
+      // Em ELF/Mach-O, -fdata-sections mantém .bss.* NOBITS e é seguro.
+#ifdef _WIN32
+      const char* secFlags = " -ffunction-sections";
+#else
+      const char* secFlags = " -ffunction-sections -fdata-sections";
+#endif
+      std::string cmd = "\"" + gcc + "\" " + optFlag + secFlags + " -march=" + effCpu +
+                        sanFlags + " -I\"" + runtimeDir + "\" -include \"" + apiH +
+                        "\" -include \"" + verH + "\" -c \"" + j.src + "\" -o \"" + tmpObj + "\"";
+      int rc = run(cmd);
+      if (rc != 0) {
+        std::remove(tmpObj.c_str());
+        return rc;
+      }
+      if (!atomicReplaceFile(tmpObj, j.obj)) {
+        std::remove(tmpObj.c_str());
+        return 1;
+      }
+      return 0;
+    };
+
+    if (staleJobs.size() == 1) {
+      if (compileOne(staleJobs[0], 0) != 0) {
+        std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {staleJobs[0].obj}) << "\n";
+        return "";
+      }
+    } else {
+      std::vector<std::future<int>> futs;
+      futs.reserve(staleJobs.size());
+      for (size_t i = 0; i < staleJobs.size(); i++) {
+        futs.push_back(std::async(std::launch::async, compileOne, staleJobs[i], i));
+      }
+      for (size_t i = 0; i < futs.size(); i++) {
+        if (futs[i].get() != 0) {
+          std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {staleJobs[i].obj}) << "\n";
+          return "";
+        }
+      }
+    }
+    anyRebuilt = true;
+  }
+
+  long long mLib = fileMtime(libPath);
+  if (anyRebuilt || mLib < 0 || maxObjMtime > mLib) {
+    std::string ar = findAr(gcc);
+    std::string tmpLib = libPath + "." + std::to_string(currentPid()) + ".tmp.a";
+    std::remove(tmpLib.c_str());
+    std::string cmd = "\"" + ar + "\" rcs \"" + tmpLib + "\"";
+    for (const auto& o : allObjs) cmd += " \"" + o + "\"";
+    if (run(cmd) != 0) {
+      std::remove(tmpLib.c_str());
+      std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {libPath}) << "\n";
+      return "";
+    }
+    if (!atomicReplaceFile(tmpLib, libPath)) {
+      std::remove(tmpLib.c_str());
+      std::cerr << "hphlc: " << hphl::messages().get("cli_precompile_runtime_failed", {libPath}) << "\n";
+      return "";
+    }
+  }
+  return libPath;
 }
 
-// Fase 2 (LTO): runtime.bc — o mesmo TU do runtime compilado pelo clang com
-// -emit-llvm, cacheado ao lado do main.c e invalidado por mtime (mesmas
-// dependências do runtime.o). Usado para fundir ao módulo LLVM do usuário.
-std::string ensureRuntimeBc(const std::string& clang, const std::string& runtime) {
+static std::string runtimeArchiveLinkArgs(const std::string& rtLib, const std::string& runtimeFallback) {
+  if (!rtLib.empty()) {
+    bool isArchive = rtLib.size() >= 2 && rtLib.compare(rtLib.size() - 2, 2, ".a") == 0;
+    if (isArchive) {
+#ifdef __APPLE__
+      return " \"" + rtLib + "\"";
+#else
+      return " -Wl,--start-group \"" + rtLib + "\" -Wl,--end-group";
+#endif
+    }
+    return " \"" + rtLib + "\"";
+  }
+  if (!runtimeFallback.empty()) return " \"" + runtimeFallback + "\"";
+  return "";
+}
+
+static std::string linkerPerfAndSizeFlags(const Options& opts, const std::string& gcc) {
+  std::string f;
+#ifdef _WIN32
+  if (!opts.shared) f += " -Wl,--stack,8388608";
+#endif
+  if (!opts.shared) {
+#ifdef __APPLE__
+    f += " -Wl,-dead_strip";
+#else
+    f += " -Wl,--gc-sections";
+#endif
+  }
+  if (!opts.shared && hphlSanitizeFlags().empty()) {
+    if (!findLld(gcc).empty()) {
+      f += " -fuse-ld=lld -Wl,--threads";
+    }
+  }
+  if ((opts.strip || opts.release) && !opts.splitDebug && !opts.debug) {
+    f += " -s";
+  }
+  return f;
+}
+
+static bool applySplitDebugIfRequested(const Options& opts, const std::string& gcc,
+                                       const std::string& outPath) {
+  if (!opts.splitDebug || opts.shared) return true;
+  std::string objcopy = findObjcopy(gcc);
+  std::string dbgPath = outPath + ".debug";
+  std::string cmd1 = "\"" + objcopy + "\" --only-keep-debug \"" + outPath + "\" \"" + dbgPath + "\"";
+  if (run(cmd1) != 0) {
+    std::cerr << "hphlc: --split-debug: falha ao extrair simbolos para '" << dbgPath << "'\n";
+    return false;
+  }
+  std::string cmd2 = "\"" + objcopy + "\" --strip-all \"" + outPath + "\"";
+  if (run(cmd2) != 0) {
+    std::cerr << "hphlc: --split-debug: falha ao strip de '" << outPath << "'\n";
+    return false;
+  }
+  return true;
+}
+
+// Fase 2 (LTO) + v2 BIN-003: runtime.bc — bitcode compilado pelo clang com
+// -emit-llvm e alvo CPU portável (x86-64-v2 por padrão; native apenas com --cpu=native).
+std::string ensureRuntimeBc(const std::string& clang, const std::string& runtime,
+                            const std::string& cpu = "x86-64-v2",
+                            int optSize = 0) {
   if (runtime.empty()) return "";
-  std::string bc = runtime.substr(0, runtime.size() - 2) + ".bc"; // main.c → main.bc
-  long long mBc = fileMtime(bc);
+  static std::mutex bcMu;
+  std::lock_guard<std::mutex> lk(bcMu);
+
+  std::string sep = hphl::pathSep();
   std::string runtimeDir = dirOf(runtime);
+  std::string effCpu = cpu.empty() ? "x86-64-v2" : cpu;
+  std::string optFlag = (optSize >= 2) ? "-Oz" : (optSize == 1 ? "-Os" : "-O3");
+  std::string profile = sanitizeProfileId(effCpu) +
+                        (optSize >= 2 ? "_Oz" : (optSize == 1 ? "_Os" : "_O3"));
+  std::string profDir = runtimeDir + sep + "_obj" + sep + profile;
+  try {
+    std::filesystem::create_directories(profDir);
+  } catch (...) {}
+  std::string bc = profDir + sep + "runtime.bc";
+  long long mBc = fileMtime(bc);
   std::vector<std::string> runtimeDeps = {
-      runtimeDir + hphl::pathSep() + "runtime_api.h",
-      runtimeDir + hphl::pathSep() + "runtime.h",
-      runtimeDir + hphl::pathSep() + ".." + hphl::pathSep() + "version.h",
-      runtimeDir + hphl::pathSep() + "core" + hphl::pathSep() + "core.c",
-      runtimeDir + hphl::pathSep() + "strings" + hphl::pathSep() + "strings.c",
-      runtimeDir + hphl::pathSep() + "concurrency" + hphl::pathSep() + "concurrency.c",
-      runtimeDir + hphl::pathSep() + "collections" + hphl::pathSep() + "collections.c",
-      runtimeDir + hphl::pathSep() + "debug" + hphl::pathSep() + "debug.c",
-      runtimeDir + hphl::pathSep() + "debug" + hphl::pathSep() + "vkdebug.c",
-      runtimeDir + hphl::pathSep() + "alloc" + hphl::pathSep() + "alloc.c",
-      runtimeDir + hphl::pathSep() + "gc" + hphl::pathSep() + "gc.c",
-      runtimeDir + hphl::pathSep() + "img" + hphl::pathSep() + "img.c",
-      runtimeDir + hphl::pathSep() + "net" + hphl::pathSep() + "socket.c",
-      runtimeDir + hphl::pathSep() + "mem" + hphl::pathSep() + "mem.c",
+      runtimeDir + sep + "runtime_api.h",
+      runtimeDir + sep + "runtime.h",
+      runtimeDir + sep + ".." + sep + "version.h",
+      runtimeDir + sep + "core" + sep + "base.c",
+      runtimeDir + sep + "core" + sep + "core.c",
+      runtimeDir + sep + "strings" + sep + "strings.c",
+      runtimeDir + sep + "concurrency" + sep + "concurrency.c",
+      runtimeDir + sep + "collections" + sep + "collections.c",
+      runtimeDir + sep + "debug" + sep + "debug.c",
+      runtimeDir + sep + "debug" + sep + "vkdebug.c",
+      runtimeDir + sep + "alloc" + sep + "alloc.c",
+      runtimeDir + sep + "gc" + sep + "gc.c",
+      runtimeDir + sep + "img" + sep + "img.c",
+      runtimeDir + sep + "net" + sep + "socket.c",
+      runtimeDir + sep + "mem" + sep + "mem.c",
+      runtimeDir + sep + "tensor" + sep + "tensor.c",
+      runtimeDir + sep + "rt" + sep + "latency.c",
   };
   bool runtimeChanged = mBc < 0 || fileMtime(runtime) > mBc || fileMtime(clang) > mBc;
   for (const auto& dep : runtimeDeps) runtimeChanged = runtimeChanged || fileMtime(dep) > mBc;
   if (runtimeChanged) {
-    std::string cmd = "\"" + clang + "\" -emit-llvm -O3 -march=native -mavx2 -c \"" + runtime + "\" -o \"" + bc + "\"";
+    std::string tmpBc = bc + "." + std::to_string(currentPid()) + ".tmp.bc";
+#ifdef _WIN32
+    const char* secFlags = " -ffunction-sections";
+#else
+    const char* secFlags = " -ffunction-sections -fdata-sections";
+#endif
+    std::string cmd = "\"" + clang + "\" -emit-llvm " + optFlag + secFlags +
+                      " -march=" + effCpu + " -c \"" + runtime + "\" -o \"" + tmpBc + "\"";
     if (run(cmd) != 0) {
+      std::remove(tmpBc.c_str());
       std::cerr << "hphlc: --lto: falha ao emitir o bitcode do runtime em '" << bc << "'\n";
       return "";
     }
+    atomicReplaceFile(tmpBc, bc);
     return bc;
   }
   return bc;
@@ -465,6 +797,21 @@ bool parseArgs(int argc, char** argv, Options& opts) {
       opts.clang = argv[++i];
     } else if (a == "--lto") {
       opts.lto = true;
+    } else if (a == "--release") {
+      opts.release = true;
+    } else if (a == "--strip") {
+      opts.strip = true;
+    } else if (a == "--split-debug") {
+      opts.splitDebug = true;
+    } else if (a == "--cpu") {
+      if (i + 1 >= argc) return false;
+      opts.cpu = argv[++i];
+    } else if (a.rfind("--cpu=", 0) == 0 && a.size() > 6) {
+      opts.cpu = a.substr(6);
+    } else if (a == "-Os") {
+      opts.optSize = 1;
+    } else if (a == "-Oz") {
+      opts.optSize = 2;
     } else if (a == "--no-link") {
       opts.noLink = true;
     } else if (a == "--shared" || a == "-shared") {
@@ -495,6 +842,8 @@ bool parseArgs(int argc, char** argv, Options& opts) {
     } else if (a == "--project") {
       if (i + 1 >= argc) return false;
       opts.project = argv[++i];
+    } else if (a == "-f" || a == "--force" || a == "--rebuild") {
+      opts.force = true;
     } else if (a == "--incremental") {
       opts.incremental = true;
     } else if (a == "--jobs") {
@@ -543,6 +892,15 @@ bool parseArgs(int argc, char** argv, Options& opts) {
       if (!opts.input.empty()) return false;
       opts.input = a;
     }
+  }
+  if (opts.release) {
+    if (opts.backend.empty()) opts.backend = "llvm";
+    if (opts.optLevel == 0 && opts.optSize == 0) opts.optLevel = 3;
+    if (!opts.splitDebug && !opts.debug) opts.strip = true;
+  }
+  if (opts.optSize > 0) {
+    if (opts.backend.empty()) opts.backend = "llvm";
+    if (opts.optLevel == 0) opts.optLevel = 2;
   }
   return true;
 }
@@ -610,17 +968,34 @@ int compileSourceToObj(const std::string& src, const Options& optsIn,
   if (opts.backend == "llvm" || opts.backend == "ir") {
     hphl::Irgen irgen(sem, src, opts.debug);
     irgen.setLanguage(opts.language);
+    irgen.setSharedLib(opts.shared);
+    irgen.setRelease(opts.release);
+    irgen.setOptSize(opts.optSize);
+    irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0 && opts.optSize == 0));
     std::string irText = irgen.generate();
     std::string lerr;
     // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
     std::string runtimeBc;
-    if (opts.lto && opts.backend == "llvm" && opts.target.empty() && opts.optLevel > 0) {
-      runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime());
+    if (opts.lto && opts.backend == "llvm" && opts.target.empty() && (opts.optLevel > 0 || opts.optSize > 0)) {
+      runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime(),
+                                  effectiveRuntimeCpu(opts), opts.optSize);
       if (runtimeBc.empty()) { errOut = "--lto: bitcode do runtime indisponível"; return 1; }
     } else if (opts.lto && opts.backend == "llvm") {
       std::cerr << "hphlc: aviso: --lto ignorado (exige backend llvm nativo com -O1+)\n";
     }
-    if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr, opts.target, runtimeBc)) {
+    hphl::LlvmEmitOptions emitOpts;
+    emitOpts.optLevel = opts.optLevel;
+    emitOpts.optSize = opts.optSize;
+    emitOpts.targetTriple = opts.target;
+    emitOpts.runtimeBcPath = runtimeBc;
+    emitOpts.cpu = opts.cpu;
+    emitOpts.functionSections = !opts.shared;
+#ifdef _WIN32
+    emitOpts.dataSections = false;
+#else
+    emitOpts.dataSections = !opts.shared;
+#endif
+    if (!hphl::llvmEmitObjectFileEx(irText, objPath, emitOpts, lerr)) {
       errOut = "backend LLVM: " + lerr;
       return 1;
     }
@@ -705,6 +1080,7 @@ struct BuildTask {
   std::string objPattern;             // padrão para nomear objs (padrão: build/<task>/<base>.o)
   bool isEntry = false;               // true para a task que tem "output" no root
   std::vector<std::string> externLibs; // FFI: libs de `extern "lib"` acumuladas
+  std::vector<std::pair<std::string, std::string>> modules; // módulos carregados (nome, caminho)
 };
 
 // Faz parse do .hpproj em tasks. Se o JSON tem só {sources, output, opts}
@@ -716,13 +1092,50 @@ bool parseBuildTasks(const hphl::JsonValue& proj,
                      std::string& errOut) {
   std::string sep = hphl::pathSep();
   std::string projOpts = proj["opts"].asString("");
-  std::string outPath = proj["output"].asString("a.exe");
-  // resolve output
-  if (outPath.find(':') == std::string::npos && outPath.find('/') == std::string::npos && outPath.find('\\') == std::string::npos) {
-    outPath = projDir + sep + outPath;
-  } else if (outPath.rfind("./", 0) == 0 || outPath.rfind(".\\", 0) == 0) {
-    outPath = projDir + sep + outPath.substr(2);
+  std::string projCpu = proj["cpu"].asString("");
+  if (!projCpu.empty()) {
+    if (!projOpts.empty()) projOpts += " ";
+    projOpts += "--cpu " + projCpu;
   }
+  std::string outPath = proj["output"].asString("a.exe");
+
+  // Suporte a "includes" ou "include_dirs" no root do .hpproj
+  auto resolveInc = [&](std::string inc) -> std::string {
+    if (inc.empty()) return "";
+    if (inc.find(':') == std::string::npos && inc[0] != '/' && inc[0] != '\\') {
+      if (inc.rfind("./", 0) == 0 || inc.rfind(".\\", 0) == 0) inc = inc.substr(2);
+      inc = projDir + sep + inc;
+    }
+    std::string norm;
+    try {
+      norm = std::filesystem::path(inc).lexically_normal().string();
+    } catch (...) {
+      norm = inc;
+    }
+    while (norm.size() > 1 && (norm.back() == '\\' || norm.back() == '/')) norm.pop_back();
+    return norm;
+  };
+
+  auto rootIncs = proj["includes"];
+  if (!rootIncs.isArray()) rootIncs = proj["include_dirs"];
+  if (rootIncs.isArray()) {
+    for (size_t k = 0; k < rootIncs.size(); k++) {
+      std::string inc = resolveInc(rootIncs.at(k).asString(""));
+      if (inc.empty()) continue;
+      if (!projOpts.empty()) projOpts += " ";
+      projOpts += "-I \"" + inc + "\"";
+    }
+  }
+
+  // resolve output
+  if (outPath.find(':') == std::string::npos && (outPath.empty() || (outPath[0] != '/' && outPath[0] != '\\'))) {
+    if (outPath.rfind("./", 0) == 0 || outPath.rfind(".\\", 0) == 0) outPath = outPath.substr(2);
+    outPath = projDir + sep + outPath;
+  }
+  try {
+    std::filesystem::path parentDir = std::filesystem::path(outPath).parent_path();
+    if (!parentDir.empty()) std::filesystem::create_directories(parentDir);
+  } catch (...) {}
   auto tasksVal = proj["tasks"];
   if (tasksVal.isObject() && tasksVal.memberCount() > 0) {
     // schema novo: tasks com deps
@@ -734,6 +1147,28 @@ bool parseBuildTasks(const hphl::JsonValue& proj,
       BuildTask t;
       t.name = tname;
       t.optsStr = tv["opts"].asString("");
+      if (!projCpu.empty()) {
+        if (!t.optsStr.empty()) t.optsStr += " ";
+        t.optsStr += "--cpu " + projCpu;
+      }
+      auto taskIncs = tv["includes"];
+      if (!taskIncs.isArray()) taskIncs = tv["include_dirs"];
+      if (taskIncs.isArray()) {
+        for (size_t k = 0; k < taskIncs.size(); k++) {
+          std::string inc = resolveInc(taskIncs.at(k).asString(""));
+          if (inc.empty()) continue;
+          if (!t.optsStr.empty()) t.optsStr += " ";
+          t.optsStr += "-I \"" + inc + "\"";
+        }
+      }
+      if (rootIncs.isArray()) {
+        for (size_t k = 0; k < rootIncs.size(); k++) {
+          std::string inc = resolveInc(rootIncs.at(k).asString(""));
+          if (inc.empty()) continue;
+          if (!t.optsStr.empty()) t.optsStr += " ";
+          t.optsStr += "-I \"" + inc + "\"";
+        }
+      }
       t.when = tv["when"].asString("");
       t.isEntry = (tname == proj["entry_task"].asString(""));
       auto srcs = tv["sources"];
@@ -794,18 +1229,56 @@ bool parseBuildTasks(const hphl::JsonValue& proj,
   return true;
 }
 
-// Aplica opts string aos pOpts (parsing de "-O2 --backend llvm" etc.)
+// Aplica opts string aos pOpts (parsing de "-O2 --backend llvm", "-I <dir>" etc.)
 Options projectOptsToOptions(const Options& base, const std::string& optsStr) {
   Options p = base;
   if (optsStr.empty()) return p;
-  std::istringstream iss(optsStr);
   std::vector<std::string> toks;
-  std::string tok;
-  while (iss >> tok) toks.push_back(tok);
+  std::string cur;
+  bool inQuote = false;
+  char quoteChar = 0;
+  for (size_t k = 0; k < optsStr.size(); k++) {
+    char c = optsStr[k];
+    if (inQuote) {
+      if (c == quoteChar) {
+        inQuote = false;
+      } else {
+        cur += c;
+      }
+    } else {
+      if (c == '"' || c == '\'') {
+        inQuote = true;
+        quoteChar = c;
+      } else if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        if (!cur.empty()) {
+          toks.push_back(cur);
+          cur.clear();
+        }
+      } else {
+        cur += c;
+      }
+    }
+  }
+  if (!cur.empty()) toks.push_back(cur);
+
   for (size_t i = 0; i < toks.size(); i++) {
     std::string a = toks[i];
     if (a.rfind("-O", 0) == 0 && a.size() <= 3 && a[2] >= '0' && a[2] <= '3') {
       p.optLevel = a[2] - '0';
+    } else if (a == "-Os") {
+      p.optSize = 1;
+    } else if (a == "-Oz") {
+      p.optSize = 2;
+    } else if (a == "--release") {
+      p.release = true;
+    } else if (a == "--strip") {
+      p.strip = true;
+    } else if (a == "--split-debug") {
+      p.splitDebug = true;
+    } else if (a == "--cpu" && i + 1 < toks.size()) {
+      p.cpu = toks[++i];
+    } else if (a.rfind("--cpu=", 0) == 0 && a.size() > 6) {
+      p.cpu = a.substr(6);
     } else if (a == "--backend" && i + 1 < toks.size()) {
       p.backend = toks[++i];
     } else if (a == "--keep-asm") {
@@ -818,7 +1291,24 @@ Options projectOptsToOptions(const Options& base, const std::string& optsStr) {
       p.lto = true;
     } else if (a == "--clang" && i + 1 < toks.size()) {
       p.clang = toks[++i];
+    } else if (a == "-I" && i + 1 < toks.size()) {
+      std::string dir = toks[++i];
+      while (dir.size() > 1 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
+      p.depDirs.push_back(dir);
+    } else if (a.rfind("-I", 0) == 0 && a.size() > 2) {
+      std::string dir = a.substr(2);
+      while (dir.size() > 1 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
+      p.depDirs.push_back(dir);
     }
+  }
+  if (p.release) {
+    if (p.backend.empty()) p.backend = "llvm";
+    if (p.optLevel == 0 && p.optSize == 0) p.optLevel = 3;
+    if (!p.splitDebug && !p.debug) p.strip = true;
+  }
+  if (p.optSize > 0) {
+    if (p.backend.empty()) p.backend = "llvm";
+    if (p.optLevel == 0) p.optLevel = 2;
   }
   return p;
 }
@@ -896,6 +1386,9 @@ int compileTask(BuildTask& t, const Options& baseOpts, const std::string& objRoo
       loader.addSearchDir(dd);
     }
     try { loader.load(src, prog); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); return 1; }
+    for (const auto& m : prog.modules) {
+      t.modules.push_back(m);
+    }
     hphl::Semantic sem(&prog, src);
     try { sem.analyze(); sem.optimizeHir(); } catch (const hphl::CompileError& e) { errOut = formatCompileError(e, srcText, src); return 1; }
     for (auto& lib : sem.externLibs()) {
@@ -1014,23 +1507,30 @@ static std::string nativeLibDirFlags(
 // gera .a (archive estática) — mas M26 14.5 foca em entry.
 int linkObjects(const std::vector<std::string>& objs, const std::string& out,
                 const std::string& gcc, const std::string& runtime, std::string& errOut,
+                const Options& linkOpts = Options{},
                 const std::vector<std::string>& extraLibs = {},
                 const std::vector<std::string>& depDirs = {},
                 const std::vector<std::pair<std::string, std::string>>& modules = {}) {
   errOut.clear();
   if (objs.empty()) { errOut = hphl::messages().get("cli_no_objects_to_link"); return 1; }
-  std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + " -Wl,--stack,8388608 -o \"" + out + "\"";
+  std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() +
+                    linkerPerfAndSizeFlags(linkOpts, gcc) + " -o \"" + out + "\"";
   for (auto& o : objs) cmd += " \"" + o + "\"";
-  std::string ro = ensureRuntimeObj(gcc, runtime);
-  if (!ro.empty()) cmd += " \"" + ro + "\"";
-  else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
+  std::string rtLib = ensureRuntimeLib(gcc, runtime, effectiveRuntimeCpu(linkOpts), linkOpts.optSize);
+  cmd += runtimeArchiveLinkArgs(rtLib, runtime);
 #ifdef _WIN32
   cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
 #endif
   cmd += nativeLibDirFlags(extraLibs, depDirs, modules);
   for (auto& lib : extraLibs) cmd += " -l" + lib;
+  if (hasWin32SysLibs(extraLibs))
+    cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32 -lcomdlg32 -lwinmm -ldwmapi";
   int rc = run(cmd);
   if (rc != 0) { errOut = hphl::messages().get("cli_linker_returned_code", {std::to_string(rc)}); return rc; }
+  if (!applySplitDebugIfRequested(linkOpts, gcc, out)) {
+    errOut = "--split-debug falhou";
+    return 1;
+  }
   return 0;
 }
 
@@ -1061,11 +1561,14 @@ int runBuildProject(const Options& cliOpts) {
   if (tasks.empty()) { std::cerr << "hphlc: " << hphl::messages().get("cli_project_no_tasks") << "\n"; return 1; }
   // output
   std::string outPath = proj["output"].asString("a.exe");
-  if (outPath.find(':') == std::string::npos && outPath.find('/') == std::string::npos && outPath.find('\\') == std::string::npos) {
+  if (outPath.find(':') == std::string::npos && (outPath.empty() || (outPath[0] != '/' && outPath[0] != '\\'))) {
+    if (outPath.rfind("./", 0) == 0 || outPath.rfind(".\\", 0) == 0) outPath = outPath.substr(2);
     outPath = projDir + sep + outPath;
-  } else if (outPath.rfind("./", 0) == 0 || outPath.rfind(".\\", 0) == 0) {
-    outPath = projDir + sep + outPath.substr(2);
   }
+  try {
+    std::filesystem::path parentDir = std::filesystem::path(outPath).parent_path();
+    if (!parentDir.empty()) std::filesystem::create_directories(parentDir);
+  } catch (...) {}
   // topológica
   std::string targetTask = cliOpts.buildTask;
   if (targetTask.empty()) {
@@ -1094,11 +1597,11 @@ int runBuildProject(const Options& cliOpts) {
       if (m > maxSrc) maxSrc = m;
     }
   }
-  if (!cliOpts.buildTask.empty() && outMtime >= 0 && outMtime > maxSrc && !cliOpts.incremental) {
+  if (!cliOpts.force && !cliOpts.buildTask.empty() && outMtime >= 0 && outMtime > maxSrc && !cliOpts.incremental) {
     std::cout << "hphlc: " << hphl::messages().get("cli_task_up_to_date", {cliOpts.buildTask}) << "\n";
     return 0;
   }
-  if (cliOpts.buildTask.empty() && outMtime >= 0 && outMtime > maxSrc && !cliOpts.incremental) {
+  if (!cliOpts.force && cliOpts.buildTask.empty() && outMtime >= 0 && outMtime > maxSrc && !cliOpts.incremental) {
     std::cout << "hphlc: " << hphl::messages().get("cli_project_up_to_date", {projFile, outPath}) << "\n";
     return 0;
   }
@@ -1211,7 +1714,24 @@ int runBuildProject(const Options& cliOpts) {
         allExternLibs.push_back(lib);
     }
   }
-  int lrc = linkObjects(allObjs, outPath, gcc, runtime, linkErr, allExternLibs, cliOpts.depDirs);
+  std::vector<std::string> allDepDirs = cliOpts.depDirs;
+  std::vector<std::pair<std::string, std::string>> allModules;
+  for (const auto& n : order) {
+    BuildTask& t = tasks[idx[n]];
+    Options taskOpts = projectOptsToOptions(cliOpts, t.optsStr);
+    for (const auto& dd : taskOpts.depDirs) {
+      if (std::find(allDepDirs.begin(), allDepDirs.end(), dd) == allDepDirs.end())
+        allDepDirs.push_back(dd);
+    }
+    for (const auto& m : t.modules) {
+      allModules.push_back(m);
+    }
+  }
+  Options linkOpts = cliOpts;
+  if (idx.count(entryName)) {
+    linkOpts = projectOptsToOptions(cliOpts, tasks[idx[entryName]].optsStr);
+  }
+  int lrc = linkObjects(allObjs, outPath, gcc, runtime, linkErr, linkOpts, allExternLibs, allDepDirs, allModules);
   if (lrc != 0) {
     std::cerr << "hphlc: " << hphl::messages().get("cli_project_link_error", {entryName, outPath, linkErr}) << "\n";
     return lrc;
@@ -1436,44 +1956,11 @@ int main(int argc, char** argv) {
     asmPath = dirOf(opts.output) + sep + baseOf(outBase) + ext;
   }
 
-  /* M26 14.1: incremental cache — hash-based, stored in build/cache/ */
-  bool doIncrementalCache = opts.incremental;
+  /* M26 14.1: incremental cache — multi-file graph handled below after ImportLoader */
+  bool doIncrementalCache = false;
   std::string cacheDir;
   std::string cacheFile;
   std::string srcHash;
-  if (doIncrementalCache) {
-    cacheDir = "build" + sep + "cache";
-    srcHash = hphl::sha256Hex(src);
-    cacheFile = cacheDir + sep + baseOf(opts.input) + ".json";
-    /* create cache dir if needed */
-#ifdef _WIN32
-    CreateDirectoryA(cacheDir.c_str(), NULL);
-#else
-    mkdir(cacheDir.c_str(), 0755);
-#endif
-    /* check if cache is valid (hash matches + output exists) */
-    long long outMtime = fileMtime(outBase);
-    if (outMtime >= 0) {
-      std::string cachedHash;
-      std::ifstream cf(cacheFile, std::ios::binary);
-      if (cf) {
-        std::getline(cf, cachedHash);
-        cf.close();
-      }
-      if (!cachedHash.empty() && cachedHash == srcHash) {
-        std::cout << "hphlc: incremental: cache hit (hash " << srcHash.substr(0, 12) << "...), skipping compilation\n";
-        if (opts.run) {
-#ifdef _WIN32
-          SetConsoleOutputCP(CP_UTF8);
-#endif
-          std::cout << "hphlc: " << hphl::messages().get("cli_executing", {outBase}) << "\n";
-          int erc = run("\"" + outBase + "\"");
-          return erc;
-        }
-        return 0;
-      }
-    }
-  }
 
   try {
     auto t_start = std::chrono::steady_clock::now();
@@ -1507,6 +1994,7 @@ int main(int argc, char** argv) {
     auto t_loaded = std::chrono::steady_clock::now();
 
     hphl::Semantic semantic(&prog, opts.input);
+    semantic.setTarget(opts.target, opts.targetOs);
     semantic.analyze();
     // M4 Fase 2: folding + dead branch + DCE de locais no HIR (todos os
     // backends se beneficiam; --dump-hir mostra o HIR já otimizado)
@@ -1568,11 +2056,22 @@ int main(int argc, char** argv) {
         }
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
         irgen.setLanguage(opts.language);
-        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
+        irgen.setSharedLib(opts.shared);
+        irgen.setRelease(opts.release);
+        irgen.setOptSize(opts.optSize);
+        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0 && opts.optSize == 0));
+        auto t_ir0 = std::chrono::steady_clock::now();
         std::string irText = irgen.generate();
+        auto t_ir1 = std::chrono::steady_clock::now();
         if (!writeFile(irPath, irText)) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_cannot_write_file", {irPath}) << "\n";
           return 1;
+        }
+        if (getenv("HPHL_PROFILE")) {
+          auto ms = [](auto a, auto b) { return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+          std::cerr << "[ir profile] ImportLoader: " << ms(t_start, t_loaded) << "ms\n"
+                    << "[ir profile] Semantic:     " << ms(t_loaded, t_sem) << "ms\n"
+                    << "[ir profile] Irgen:        " << ms(t_ir0, t_ir1) << "ms\n";
         }
         std::cout << "hphlc: " << hphl::messages().get("cli_llvm_ir_generated", {irPath}) << "\n";
         return 0;
@@ -1583,13 +2082,18 @@ int main(int argc, char** argv) {
         // compilado via libLLVM (parse + verify + object file) — sem clang.
         hphl::Irgen irgen(semantic, opts.input, opts.debug);
         irgen.setLanguage(opts.language);
+        irgen.setSharedLib(opts.shared);
+        irgen.setRelease(opts.release);
+        irgen.setOptSize(opts.optSize);
         // --null-checks: acesso a campo/receptor nulo vira panic descritivo em
         // vez de ACCESS VIOLATION. Em -O0 ligamos por padrão (modo de depuração).
-        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0));
+        irgen.setNullChecks(opts.nullChecks || (opts.optLevel == 0 && opts.optSize == 0));
         // M14.3: wasm32 não suporta o modelo CONTEXT (returns_twice/naked
         // asm) — usa EH por flag de propagação com arestas de CFG estáticas
         if (opts.target.rfind("wasm", 0) == 0) irgen.setWasmEh(true);
+        auto t_ir0 = std::chrono::steady_clock::now();
         std::string irText = irgen.generate();
+        auto t_ir1 = std::chrono::steady_clock::now();
         // M10.5: cross-compilation gera object file nomeado e não linka
         if (!opts.target.empty()) {
           bool wasmTarget = opts.target.rfind("wasm32", 0) == 0 ||
@@ -1597,8 +2101,14 @@ int main(int argc, char** argv) {
           std::string objPath = dirOf(outBase) + sep + baseOf(outBase) +
                                 (wasmTarget ? ".tmp.o" : ".cross.o");
           std::string lerr;
-          if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr,
-                                        opts.target)) {
+          hphl::LlvmEmitOptions crossOpts;
+          crossOpts.optLevel = opts.optLevel;
+          crossOpts.optSize = opts.optSize;
+          crossOpts.targetTriple = opts.target;
+          crossOpts.cpu = opts.cpu;
+          crossOpts.functionSections = !wasmTarget && !opts.shared;
+          crossOpts.dataSections = !wasmTarget && !opts.shared;
+          if (!hphl::llvmEmitObjectFileEx(irText, objPath, crossOpts, lerr)) {
             std::cerr << "hphlc: backend LLVM (--target " << opts.target
                       << "): " << lerr << "\n";
             return 1;
@@ -1629,8 +2139,9 @@ int main(int argc, char** argv) {
         std::string lerr;
         // Fase 2 (LTO): funde o bitcode do runtime (apenas host nativo, -O1+).
         std::string runtimeBc;
-        if (opts.lto && opts.target.empty() && opts.optLevel > 0) {
-          runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime());
+        if (opts.lto && opts.target.empty() && (opts.optLevel > 0 || opts.optSize > 0)) {
+          runtimeBc = ensureRuntimeBc(findClang(opts.clang), findRuntime(),
+                                      effectiveRuntimeCpu(opts), opts.optSize);
           if (runtimeBc.empty()) {
             std::cerr << "hphlc: --lto: bitcode do runtime indisponível\n";
             return 1;
@@ -1638,10 +2149,24 @@ int main(int argc, char** argv) {
         } else if (opts.lto) {
           std::cerr << "hphlc: aviso: --lto ignorado (exige backend llvm nativo com -O1+)\n";
         }
-        if (!hphl::llvmEmitObjectFile(irText, objPath, opts.optLevel, lerr, opts.target, runtimeBc)) {
+        hphl::LlvmEmitOptions emitOpts;
+        emitOpts.optLevel = opts.optLevel;
+        emitOpts.optSize = opts.optSize;
+        emitOpts.targetTriple = opts.target;
+        emitOpts.runtimeBcPath = runtimeBc;
+        emitOpts.cpu = opts.cpu;
+        emitOpts.functionSections = !opts.shared;
+#ifdef _WIN32
+        emitOpts.dataSections = false;
+#else
+        emitOpts.dataSections = !opts.shared;
+#endif
+        auto t_llvm0 = std::chrono::steady_clock::now();
+        if (!hphl::llvmEmitObjectFileEx(irText, objPath, emitOpts, lerr)) {
           std::cerr << "hphlc: backend LLVM: " << lerr << "\n";
           return 1;
         }
+        auto t_llvm1 = std::chrono::steady_clock::now();
         std::cout << "hphlc: " << hphl::messages().get("cli_llvm_obj_generated", {objPath, std::to_string(opts.optLevel)}) << "\n";
 
         if (opts.noLink) return 0;
@@ -1649,12 +2174,15 @@ int main(int argc, char** argv) {
         ensureOutputFileUnlocked(outBase);
         std::string gcc = findGcc(opts.gcc);
         std::string runtime = findRuntime();
-        std::string optFlag = (opts.optLevel >= 3) ? "-O3" : ((opts.optLevel == 2) ? "-O2" : "-O1");
+        std::string optFlag = (opts.optSize > 0) ? "-Os"
+                            : (opts.optLevel >= 3) ? "-O3"
+                            : ((opts.optLevel == 2) ? "-O2" : "-O1");
         std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
-        std::string cmd = "\"" + gcc + "\" " + optFlag + sharedFlags + " -o \"" + outBase + "\" \"" + objPath + "\"";
-        std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
-        if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
-        else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
+        std::string cmd = "\"" + gcc + "\" " + optFlag + hphlSanitizeFlags() + sharedFlags +
+                          linkerPerfAndSizeFlags(opts, gcc) +
+                          " -o \"" + outBase + "\" \"" + objPath + "\"";
+        std::string rtLib = ensureRuntimeLib(gcc, runtime, effectiveRuntimeCpu(opts), opts.optSize);
+        cmd += runtimeArchiveLinkArgs(rtLib, runtime);
         cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
         cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
         for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
@@ -1664,12 +2192,26 @@ int main(int argc, char** argv) {
           cmd += " -lgdi32 -luser32 -lshell32 -lole32 -ladvapi32 -limm32";
         if (hasWin32SysLibs(semantic.externLibs()))
           cmd += " -lcomdlg32 -lwinmm -ldwmapi";
+        auto t_link0 = std::chrono::steady_clock::now();
         if (getenv("HPHL_PROFILE")) std::cerr << "[cmd] " << cmd << "\n";
-    int rc = run(cmd);
+        int rc = run(cmd);
+        auto t_link1 = std::chrono::steady_clock::now();
+        if (getenv("HPHL_PROFILE")) {
+          auto ms = [](auto a, auto b) { return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+          std::cerr << "[pipeline profile] ImportLoader: " << ms(t_start, t_loaded) << "ms\n"
+                    << "[pipeline profile] Semantic:     " << ms(t_loaded, t_sem) << "ms\n"
+                    << "[pipeline profile] Irgen:        " << ms(t_ir0, t_ir1) << "ms\n"
+                    << "[pipeline profile] LlvmEmit:     " << ms(t_llvm0, t_llvm1) << "ms\n"
+                    << "[pipeline profile] GCC link:     " << ms(t_link0, t_link1) << "ms\n";
+        }
         if (rc != 0) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
           std::remove(objPath.c_str());
           return rc;
+        }
+        if (!applySplitDebugIfRequested(opts, gcc, outBase)) {
+          std::remove(objPath.c_str());
+          return 1;
         }
         std::cout << "hphlc: " << hphl::messages().get("cli_exe_generated", {outBase}) << "\n";
 
@@ -1712,13 +2254,15 @@ int main(int argc, char** argv) {
         }
 
         for (const std::string& fpath : loadedFiles) {
+          if (fpath.rfind("<std:", 0) == 0) continue;
+          std::string norm = hphl::IncrementalCache::normalizePath(fpath);
           std::string srcText = readFile(fpath);
           std::string srcHash;
           if (incCache.needsRecompile(fpath, srcText, srcHash)) {
-            directlyModified.insert(fpath);
+            directlyModified.insert(norm);
           }
-          newSrcHashes[fpath] = srcHash;
-          newAbiHashes[fpath] = hphl::IncrementalCache::computeAbiHash(declsByFile[fpath]);
+          newSrcHashes[norm] = srcHash;
+          newAbiHashes[norm] = hphl::IncrementalCache::computeAbiHash(declsByFile[fpath]);
         }
 
         std::unordered_set<std::string> toRecompile;
@@ -1743,13 +2287,16 @@ int main(int argc, char** argv) {
 
         std::string gcc = findGcc(opts.gcc);
         std::vector<std::string> allObjs;
+        const auto& directImportsMap = opts_loader.directImports();
 
         // 1. Gera e monta os arquivos alterados
         for (const std::string& fpath : loadedFiles) {
+          if (fpath.rfind("<std:", 0) == 0) continue;
+          std::string norm = hphl::IncrementalCache::normalizePath(fpath);
           std::string objPath = incCache.getObjectPath(fpath);
           std::string objRel = objPath.substr(incCache.backendDir().size() + 1);
 
-          if (toRecompile.count(fpath) || !fileExists(objPath)) {
+          if (toRecompile.count(norm) || !fileExists(objPath)) {
             hphl::Codegen fileCg(semantic, fpath, opts.debug);
             fileCg.setLanguage(opts.language);
             fileCg.setNullChecks(wantNullChecks);
@@ -1769,7 +2316,10 @@ int main(int argc, char** argv) {
 
             long long mtime = fileMtime(fpath);
             long long sz = fileSize(fpath);
-            incCache.recordFile(fpath, mtime, sz, newSrcHashes[fpath], newAbiHashes[fpath], objRel, {});
+            std::vector<std::string> imps;
+            auto iit = directImportsMap.find(fpath);
+            if (iit != directImportsMap.end()) imps = iit->second;
+            incCache.recordFile(fpath, mtime, sz, newSrcHashes[norm], newAbiHashes[norm], objRel, imps);
           }
 
           if (fileExists(objPath)) {
@@ -1808,10 +2358,11 @@ int main(int argc, char** argv) {
         ensureOutputFileUnlocked(outBase);
         std::string runtime = findRuntime();
         std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
-        std::string linkCmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"@" + rspPath + "\"";
-        std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
-        if (!runtimeObj.empty()) linkCmd += " \"" + runtimeObj + "\"";
-        else if (!runtime.empty()) linkCmd += " \"" + runtime + "\"";
+        std::string linkCmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags +
+                              linkerPerfAndSizeFlags(opts, gcc) +
+                              " -o \"" + outBase + "\" \"@" + rspPath + "\"";
+        std::string rtLib = ensureRuntimeLib(gcc, runtime, effectiveRuntimeCpu(opts), opts.optSize);
+        linkCmd += runtimeArchiveLinkArgs(rtLib, runtime);
         linkCmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
         linkCmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
         for (auto& lib : semantic.externLibs()) linkCmd += " -l" + lib;
@@ -1824,6 +2375,9 @@ int main(int argc, char** argv) {
         if (rc != 0) {
           std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
           return rc;
+        }
+        if (!applySplitDebugIfRequested(opts, gcc, outBase)) {
+          return 1;
         }
 
         incCache.saveManifest();
@@ -1861,10 +2415,11 @@ int main(int argc, char** argv) {
     std::string runtime = findRuntime();
 
     std::string sharedFlags = opts.shared ? " -shared -Wl,--export-all-symbols" : "";
-    std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags + " -Wl,--stack,8388608 -o \"" + outBase + "\" \"" + asmPath + "\"";
-    std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
-    if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
-    else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
+    std::string cmd = "\"" + gcc + "\" -O2" + hphlSanitizeFlags() + sharedFlags +
+                      linkerPerfAndSizeFlags(opts, gcc) +
+                      " -o \"" + outBase + "\" \"" + asmPath + "\"";
+    std::string rtLib = ensureRuntimeLib(gcc, runtime, effectiveRuntimeCpu(opts), opts.optSize);
+    cmd += runtimeArchiveLinkArgs(rtLib, runtime);
     cmd += " -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz";
     cmd += nativeLibDirFlags(semantic.externLibs(), opts.depDirs, prog.modules);
     for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
@@ -1888,6 +2443,10 @@ int main(int argc, char** argv) {
       std::cerr << "hphlc: " << hphl::messages().get("cli_link_failed", {std::to_string(rc)}) << "\n";
       if (!opts.keepAsm) std::remove(asmPath.c_str());
       return rc;
+    }
+    if (!applySplitDebugIfRequested(opts, gcc, outBase)) {
+      if (!opts.keepAsm) std::remove(asmPath.c_str());
+      return 1;
     }
     std::cout << "hphlc: " << hphl::messages().get("cli_exe_generated", {outBase}) << "\n";
 

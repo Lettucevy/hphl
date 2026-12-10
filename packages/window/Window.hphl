@@ -73,6 +73,7 @@ public class Window {
   public bool shouldClose;
   public InputState input;
   public bool mouseCaptured;
+  public bool cursorVisible;
   public bool headless;
   public string lastError;
   public list<string> droppedFiles;
@@ -90,6 +91,7 @@ public class Window {
     this.height = height;
     this.shouldClose = false;
     this.mouseCaptured = false;
+    this.cursorVisible = true;
     this.headless = false;
     this.lastError = "";
     this.input = new InputState();
@@ -245,9 +247,9 @@ public class Window {
     mem_zero(this.bufCX, 8);
     mem_zero(this.bufCY, 8);
     glfwGetCursorPos(this.handle, this.bufCX, this.bufCY);
-    int cx = (int)mem_peek_f64(this.bufCX, 0);
-    int cy = (int)mem_peek_f64(this.bufCY, 0);
-    this.input.OnMouseMove(cx, cy);
+    double cx = mem_peek_f64(this.bufCX, 0);
+    double cy = mem_peek_f64(this.bufCY, 0);
+    this.input.OnMouseMoveF(cx, cy);
 
     // scroll: NÃO é zerado aqui. O callback (OnScrollRaw) accumulates em
     // input.scrollDelta durante o glfwPollEvents acima; ResetFrame() no
@@ -260,15 +262,42 @@ public class Window {
     this.input.mouseMiddle = glfwGetMouseButton(this.handle, MOUSE_MIDDLE()) != 0;
   }
 
+  public bool IsFocused() {
+    if (this.handle == null) return false;
+    return glfwGetWindowAttrib(this.handle, GLFW_FOCUSED()) != 0;
+  }
+
+  public void SetCursorVisible(bool visible) {
+    this.cursorVisible = visible;
+    if (this.handle == null || this.mouseCaptured) return;
+    if (visible) {
+      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_NORMAL());
+    } else {
+      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_HIDDEN());
+    }
+  }
+
   public void CaptureMouse(bool enable) {
     if (this.handle == null) return;
+    if (this.mouseCaptured == enable) return;
     if (enable) {
       glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_DISABLED());
+      if (glfwRawMouseMotionSupported() != 0) {
+        glfwSetInputMode(this.handle, GLFW_RAW_MOUSE_MOTION(), 1);
+      }
       this.mouseCaptured = true;
     } else {
-      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), GLFW_CURSOR_ENABLED());
+      if (glfwRawMouseMotionSupported() != 0) {
+        glfwSetInputMode(this.handle, GLFW_RAW_MOUSE_MOTION(), 0);
+      }
+      glfwSetInputMode(this.handle, GLFW_CURSOR_MODE(), this.cursorVisible ? GLFW_CURSOR_NORMAL() : GLFW_CURSOR_HIDDEN());
       this.mouseCaptured = false;
     }
+    // Re-ancora posição do cursor para evitar salto brusco de câmera no 1º frame após travar/soltar!
+    mem_zero(this.bufCX, 8);
+    mem_zero(this.bufCY, 8);
+    glfwGetCursorPos(this.handle, this.bufCX, this.bufCY);
+    this.input.ResetMouseAnchor(mem_peek_f64(this.bufCX, 0), mem_peek_f64(this.bufCY, 0));
   }
 
   public void CenterMouse() {

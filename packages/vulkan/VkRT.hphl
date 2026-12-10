@@ -121,7 +121,7 @@ public ptr VkAllocFeatures2RayQuery() {
   d.rq_sType = 1000348013;    // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
   ptr p = mem_alloc(sizeof(VkFeatures2RayQueryData));
   int<64> base = p;
-  d.feat2_pNext = base + offsetof(VkFeatures2RayQueryData, rq_sType);
+  d.feat2_pNext = (ptr)(base + offsetof(VkFeatures2RayQueryData, rq_sType));
   mem_copy(p, addr_of(d), sizeof(VkFeatures2RayQueryData));
   return p;
 }

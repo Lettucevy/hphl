@@ -59,8 +59,11 @@ type VkImage = handle;
 O runtime disponibiliza 17 built-ins de memória ultra-otimizados:
 
 - **Alocação / Desalocação:** `mem_alloc(bytes) -> ptr`, `mem_free(p: ptr)`
-- **Leitura Inteira:** `mem_peek_u8`, `mem_peek_u16`, `mem_peek_u32`, `mem_peek_u64`
+- **Leitura Inteira:** `mem_peek_u8`, `mem_peek_u16`, `mem_peek_u32`, `mem_peek_u64` (retornam larguras `uint<8>`..`uint<64>` / `int`)
 - **Escrita Inteira:** `mem_poke_u8`, `mem_poke_u16`, `mem_poke_u32`, `mem_poke_u64`
-- **Ponto Flutuante:** `mem_peek_f32`, `mem_poke_f32`, `mem_peek_f64`, `mem_poke_f64`
+- **Ponto Flutuante:** `mem_peek_f32` / `mem_poke_f32` (`float`, 32 bits, alias `f32`), `mem_peek_f64` / `mem_poke_f64` (`double`, 64 bits, alias `f64`) — suporte nativo a aliases contextuais `i8..i64`, `u8..u64`, `byte`, `usize`, `isize` e tipos `c_*`.
+
+> [!IMPORTANT]
+> **Garantias FFI & ABI C (`1.8.0-dev` — Pré-Release):** Todas as structs usam layout C por padrão (`isLayoutC = true`). Enums simples (`enum E` ou `enum E : <tipo-base>`), `union`, bitfields, `[[packed]]`/`[[alignas(N)]]`, structs POD por valor (`ABI-001`, registrador ≤ 8B / `sret` > 8B), varargs C (`...`), convenções de chamada explícitas (`[[cdecl]]`, `[[stdcall]]`, `[[fastcall]]`, `[[win64]]`, `[[sysv64]]`) e `callback_bind` são suportados e validados contra GCC (`ABI-010`). Enums ricos (com payload) e structs/unions contendo referências GC continuam estritamente rejeitados em fronteiras C. Consulte a especificação binária completa em [`reference_abi.md`](reference_abi.md) e [`../reference/ffi.md`](../reference/ffi.md).
 - **Blocos:** `mem_copy(dst, src, bytes)`, `mem_fill(dst, byteVal, bytes)`, `mem_zero(dst, bytes)`
 - **E/S Binária Bruta:** `read_bytes(path, dst, cap) -> int` (sem truncamento por caractere NUL) e `file_hash(path) -> int` (hashing FNV-1a 64 em streaming).

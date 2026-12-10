@@ -12,4 +12,4 @@ A biblioteca padrão do HP-HL oferece um conjunto abrangente de tipos, funções
 - **`std.sync`**: Primitivas de concorrência (`channel<T>`, `mutex`, `semaphore`, `barrier`, `event`).
 - **`std.json`**: Serialização e análise ultra-rápida de documentos JSON.
 
-Consulte a [Referência da API C do Runtime](runtime.md) para detalhes de baixo nível sobre cada função do runtime.
+Consulte a [Referência da API C do Runtime](stdlib_runtime.md) para detalhes de baixo nível sobre cada função do runtime.

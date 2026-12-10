@@ -1,0 +1,70 @@
+// enum_base_type.hphl — teste de enums com tipo base explícito e FFI (LANG-006, ABI-005)
+
+enum ByteEnum : u8 {
+    Zero = 0,
+    Max = 255,
+}
+
+enum ShortEnum : i16 {
+    Neg = -500,
+    Pos = 1200,
+}
+
+enum IntEnum : int {
+    Val1 = 10,
+    Val2 = 20,
+}
+
+enum LongEnum : i64 {
+    Big = 0x100000000,
+}
+
+// ABI-005: aceita enum simples em extern
+extern "msvcrt" int abs(ShortEnum n);
+extern "msvcrt" IntEnum labs(IntEnum n);
+
+struct Packet {
+    ByteEnum b;
+    ShortEnum s;
+    IntEnum i;
+}
+
+void Main() {
+    assert(sizeof(ByteEnum) == 1);
+    assert(sizeof(ShortEnum) == 2);
+    assert(sizeof(IntEnum) == 4);
+    assert(sizeof(LongEnum) == 8);
+
+    ByteEnum b = ByteEnum.Max;
+    assert((int)b == 255);
+
+    ShortEnum s = ShortEnum.Neg;
+    assert((int)s == -500);
+
+    // FFI call with enum argument
+    int res = abs(ShortEnum.Neg);
+    assert(res == 500);
+
+    // FFI call returning enum
+    IntEnum eRes = labs(IntEnum.Val1);
+    assert(eRes == IntEnum.Val1);
+
+    // Struct packing with enums
+    Packet p;
+    p.b = ByteEnum.Max;
+    p.s = ShortEnum.Pos;
+    p.i = IntEnum.Val2;
+
+    assert(p.b == ByteEnum.Max);
+    assert(p.s == ShortEnum.Pos);
+    assert(p.i == IntEnum.Val2);
+    assert((int)p.b == 255);
+    assert((int)p.s == 1200);
+
+    assert(sizeof(Packet) == 8);
+    assert(offsetof(Packet, b) == 0);
+    assert(offsetof(Packet, s) == 2);
+    assert(offsetof(Packet, i) == 4);
+
+    println("ok");
+}

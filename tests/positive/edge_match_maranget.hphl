@@ -1,0 +1,79 @@
+// edge_match_maranget.hphl — EDGE-001: Exaustividade real de Maranget
+enum Msg {
+  Ping,
+  Data(int code)
+}
+
+struct Pair {
+  int a;
+  int b;
+}
+
+int ClassifyOpt(Option<int> o) {
+  return match (o) {
+    Some(1) => 10,
+    Some(x) => x,
+    None => -1
+  };
+}
+
+int ClassifyList(list<int> xs) {
+  return match (xs) {
+    [] => 0,
+    [0, ..r] => 100,
+    [h, ..r] => h
+  };
+}
+
+int ClassifyArr(int[2] a) {
+  return match (a) {
+    [1, 2] => 99,
+    [x, y] => x + y
+  };
+}
+
+int ClassifyByte(u8 b) {
+  return match (b) {
+    0..127 => 1,
+    128..255 => 2
+  };
+}
+
+int ClassifyMsg(Msg m) {
+  return match (m) {
+    Msg.Ping => 0,
+    Msg.Data(0) => 5,
+    Msg.Data(v) => v
+  };
+}
+
+void Main() {
+  Option<int> o1 = Some(1);
+  Option<int> o2 = Some(7);
+  Option<int> o3 = None;
+  assert(ClassifyOpt(o1) == 10);
+  assert(ClassifyOpt(o2) == 7);
+  assert(ClassifyOpt(o3) == -1);
+
+  list<int> l0;
+  list<int> l1; l1.Add(0); l1.Add(5);
+  list<int> l2; l2.Add(42);
+  assert(ClassifyList(l0) == 0);
+  assert(ClassifyList(l1) == 100);
+  assert(ClassifyList(l2) == 42);
+
+  int[2] a1; a1[0] = 1; a1[1] = 2;
+  int[2] a2; a2[0] = 3; a2[1] = 4;
+  assert(ClassifyArr(a1) == 99);
+  assert(ClassifyArr(a2) == 7);
+
+  u8 b1 = 10;
+  u8 b2 = 200;
+  assert(ClassifyByte(b1) == 1);
+  assert(ClassifyByte(b2) == 2);
+
+  assert(ClassifyMsg(Msg.Ping) == 0);
+  assert(ClassifyMsg(Msg.Data(0)) == 5);
+  assert(ClassifyMsg(Msg.Data(9)) == 9);
+  print("edge_match_maranget OK\n");
+}

@@ -19,12 +19,14 @@ public class Parser {
     string[8] _pgaArgs;
     string[32] _qAlias;
     int _qAliasC;
-    string[16] _qMod;
+    string[64] _qMod;
     int _qModC;
+    string curModule;
     string[16] _qUseA;
     string[16] _qUseT;
     int _qUseC;
     string _pendDerives; // derives acumulados ate a proxima declaracao
+    bool _pendNoreturn;  // SH-002: atributo [[noreturn]] pendente para a proxima fn
     // v2: tipos declarados ate aqui (enum/class/struct/interface/actor). Usado
     // para desambiguar `(T)(expr)` (cast) de `(f)(args)` (chamada de valor).
     string[64] _declTypes;
@@ -39,8 +41,10 @@ public class Parser {
         this.feCounter = 0;
         this._qAliasC = 0;
         this._qModC = 0;
+        this.curModule = "";
         this._qUseC = 0;
         this._pendDerives = "";
+        this._pendNoreturn = false;
         this._declTypeC = 0;
         this._enumConstVal = 0;
         this._enumValOk = false;
@@ -84,7 +88,7 @@ public class Parser {
         for (int i = 0; i < this._qModC; i++) {
             if (this._qMod[i] == m) return;
         }
-        if (this._qModC < 16) {
+        if (this._qModC < 64) {
             this._qMod[this._qModC] = m;
             this._qModC = this._qModC + 1;
         }
@@ -532,6 +536,9 @@ public class Parser {
             }
             this.Advance();
             while (!this.AtEof()) {
+                if (this.cur.text == "noreturn") {
+                    this._pendNoreturn = true;
+                }
                 if (this.AtPunct("]")) {
                     this.Advance();
                     if (this.AtPunct("]")) {
@@ -723,6 +730,10 @@ public class Parser {
             aw.left = op;
             return aw;
         }
+        if ((this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) && this.cur.text == "comptime") {
+            this.Advance();
+            return this.ParseIndexPostfix(this.ParsePrimary());
+        }
         if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
             string name = this.cur.text;
             this.Advance();
@@ -742,6 +753,45 @@ public class Parser {
                 }
                 this.ExpectPunct(")");
                 return this.ParseIndexPostfix(call);
+            }
+            if (this.AtPunct("{") && this.IsDeclType(name)) {
+                int svP2 = this.lx.pos;
+                Token svC2 = this.cur;
+                bool svH2 = this.hasPush;
+                Token svPu2 = this.pushed;
+                this.Advance(); // '{'
+                bool isSLit = false;
+                if (this.AtPunct("}")) {
+                    isSLit = true;
+                } else if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
+                    this.Advance();
+                    if (this.AtPunct(":")) isSLit = true;
+                }
+                this.lx.pos = svP2;
+                this.cur = svC2;
+                this.hasPush = svH2;
+                this.pushed = svPu2;
+                if (isSLit) {
+                    this.Advance(); // '{'
+                    Node sl = new Node();
+                    sl.kind = NK.StructLit;
+                    sl.text = this.ResolveQName(name);
+                    while (!this.AtPunct("}") && !this.AtEof()) {
+                        string fnm = this.cur.text;
+                        this.Advance();
+                        this.ExpectPunct(":");
+                        Node fval = this.ParseExpr();
+                        if (sl.argNamesC < 16) {
+                            sl.argNames[sl.argNamesC] = fnm;
+                            sl.argNamesC = sl.argNamesC + 1;
+                        }
+                        callAddArg(sl, fval);
+                        if (this.AtPunct(",")) { this.Advance(); continue; }
+                        break;
+                    }
+                    this.ExpectPunct("}");
+                    return this.ParseIndexPostfix(sl);
+                }
             }
             return this.ParseIndexPostfix(mkVar(name));
         }
@@ -1056,6 +1106,13 @@ public class Parser {
             if (kw == "for") return this.ParseFor();
             if (kw == "try") return this.ParseTry();
             if (kw == "throw") return this.ParseThrow();
+            if (kw == "defer") {
+                this.Advance();
+                Stmt df = new Stmt();
+                df.kind = SK.Defer;
+                df.body = this.ParseStmt();
+                return df;
+            }
             if (kw == "match") {
                 Node m = this.ParseMatch();
                 Stmt e = new Stmt();
@@ -1374,7 +1431,11 @@ public class Parser {
         return kw == "int" || kw == "uint" || kw == "float" || kw == "double" ||
                kw == "bool" || kw == "char" || kw == "string" || kw == "var" ||
                kw == "u8" || kw == "u16" || kw == "u32" || kw == "u64" ||
-               kw == "list" || kw == "map" || kw == "Option" || kw == "option" ||
+               kw == "i8" || kw == "i16" || kw == "i32" || kw == "i64" ||
+               kw == "f32" || kw == "f64" || kw == "byte" || kw == "usize" || kw == "isize" ||
+               kw == "ptr" ||
+               starts_with(kw, "c_") ||
+               kw == "list" || kw == "map" || kw == "set" || kw == "Option" || kw == "option" ||
                kw == "Result" || kw == "result" || kw == "channel" || kw == "task" ||
                kw == "actor" || kw == "thread" || kw == "mutex" || kw == "semaphore" ||
                kw == "barrier" || kw == "event" || kw == "func";
@@ -1488,6 +1549,7 @@ public class Parser {
         s.kind = SK.If;
         s.expr = this.ParseExpr();
         this.ExpectPunct(")");
+        this.SkipAttributes();
         if (this.AtPunct("{")) {
             s.body = this.ParseBlock();
         } else {
@@ -1498,6 +1560,7 @@ public class Parser {
         }
         if (this.cur.kind == TokenKind.Keyword && this.cur.text == "else") {
             this.Advance();
+            this.SkipAttributes();
             if (this.AtPunct("{")) {
                 s.elseBody = this.ParseBlock();
             } else {
@@ -1765,6 +1828,7 @@ public class Parser {
     }
 
     Node ParseMatchArm() {
+        this.SkipAttributes();
         Node pat = this.ParseMatchPattern();
         Node guard = null;
         if (this.cur.kind == TokenKind.Keyword && this.cur.text == "when") {
@@ -2446,8 +2510,36 @@ public class Parser {
         this.Advance();
         // v2: sintaxe silenciosa nao existe — tipo base e enum generico
         // sao erros de compilacao (o hphlc tambem os rejeita).
-        if (this.AtPunct(":")) panic("parser: enum nao aceita tipo base");
+        if (this.AtPunct(":")) {
+            this.Advance();
+            d.baseType = this.cur.text;
+            this.Advance();
+        }
         if (this.AtPunct("<")) panic("parser: enum generico nao suportado");
+        if (this.cur.text == "derive") {
+            this.Advance();
+            string dv = "";
+            if (this.AtPunct("(")) {
+                this.Advance();
+                while (!this.AtPunct(")")) {
+                    if (dv != "") dv = dv + ",";
+                    dv = dv + this.cur.text;
+                    this.Advance();
+                    if (this.AtPunct(",")) this.Advance();
+                }
+                this.ExpectPunct(")");
+            } else {
+                for (;;) {
+                    if (dv != "") dv = dv + ",";
+                    dv = dv + this.cur.text;
+                    this.Advance();
+                    if (this.AtPunct(",")) { this.Advance(); continue; }
+                    break;
+                }
+            }
+            if (d.derives == "") d.derives = dv;
+            else d.derives = d.derives + "," + dv;
+        }
         this.ExpectPunct("{");
         string names = "";
         while (!this.AtPunct("}")) {
@@ -2497,8 +2589,64 @@ public class Parser {
             if (this.AtPunct(",")) { this.Advance(); continue; }
             break;
         }
+        Decl emHead = new Decl();
+        Decl emTail = emHead;
+        if (this.AtPunct(";")) {
+            this.Advance();
+            while (!this.AtPunct("}") && !this.AtEof()) {
+                this.SkipAttributes();
+                bool memStatic = false;
+                bool memAsync = false;
+                string memVis = "";
+                while (this.cur.text == "public" || this.cur.text == "private" ||
+                       this.cur.text == "protected" || this.cur.text == "internal" ||
+                       this.cur.text == "static" || this.cur.text == "inline" ||
+                       this.cur.text == "const" || this.cur.text == "async") {
+                    if (this.cur.text == "static") memStatic = true;
+                    if (this.cur.text == "async") memAsync = true;
+                    if (this.cur.text == "public" || this.cur.text == "private" ||
+                        this.cur.text == "protected" || this.cur.text == "internal") memVis = this.cur.text;
+                    this.Advance();
+                }
+                if (this.AtPunct("}")) break;
+                string rty = this.cur.text;
+                this.Advance();
+                int rgenC = this.parseGenericArgs();
+                if (rgenC > 0) {
+                    string gcsv = "";
+                    for (int gi = 0; gi < rgenC; gi++) {
+                        if (gi > 0) gcsv = gcsv + ", ";
+                        gcsv = gcsv + this._pgaArgs[gi];
+                    }
+                    rty = rty + "<" + gcsv + ">";
+                }
+                string mname = this.cur.text;
+                this.Advance();
+                this.ExpectPunct("(");
+                Decl md = new Decl();
+                md.kind = PK.Fn;
+                md.retType = rty;
+                md.owner = d.name;
+                md.name = mname;
+                md.isStatic = memStatic;
+                md.isAsync = memAsync;
+                md.isInternal = (memVis == "internal");
+                if (memStatic) {
+                    md.params = this.ParseParamList();
+                } else {
+                    Pm tp = mkParam(d.name, "this");
+                    tp.next = this.ParseParamList();
+                    md.params = tp;
+                }
+                this.SkipContracts();
+                md.body = this.ParseBlock();
+                emTail.next = md;
+                emTail = md;
+            }
+        }
         this.ExpectPunct("}");
         d.owner = names;
+        d.next = emHead.next;
         return d;
     }
 
@@ -2634,7 +2782,9 @@ public class Parser {
         Decl mtail = mhead;
         while (!this.AtPunct("}")) {
             if (this.AtEof()) panic("parser: } da classe ausente");
+            this.SkipAttributes();
             bool memAsync = false;
+            string memVis = "";
             while (this.cur.text == "public" || this.cur.text == "private" ||
                    this.cur.text == "protected" || this.cur.text == "internal" ||
                    this.cur.text == "static" || this.cur.text == "readonly" ||
@@ -2643,6 +2793,8 @@ public class Parser {
                    this.cur.text == "virtual" || this.cur.text == "abstract" || this.cur.text == "atomic" ||
                    this.cur.text == "threadlocal") {
                 if (this.cur.text == "async") memAsync = true;
+                if (this.cur.text == "public" || this.cur.text == "private" ||
+                    this.cur.text == "protected" || this.cur.text == "internal") memVis = this.cur.text;
                 this.Advance();
             }
             if (this.AtPunct("[")) {
@@ -2661,6 +2813,67 @@ public class Parser {
             if (this.cur.text == "enum") {
                 panic("parser: enum aninhado nao suportado; declare no nivel do modulo");
             }
+            if (this.cur.text == "operator") {
+                if (!isStruct) {
+                    panic("parser: sobrecarga de operador permitida apenas em struct");
+                }
+                this.Advance();
+                string opTag = "";
+                if (this.AtPunct("[")) {
+                    this.Advance();
+                    this.ExpectPunct("]");
+                    if (this.AtPunct("=")) {
+                        this.Advance();
+                        opTag = "op_idx_set";
+                    } else {
+                        opTag = "op_idx";
+                    }
+                } else {
+                    string osym = this.cur.text;
+                    this.Advance();
+                    if (osym == "+") opTag = "op_add";
+                    else if (osym == "-") opTag = "op_sub";
+                    else if (osym == "*") opTag = "op_mul";
+                    else if (osym == "/") opTag = "op_div";
+                    else if (osym == "%") opTag = "op_mod";
+                    else if (osym == "==") opTag = "op_eq";
+                    else if (osym == "!=") opTag = "op_neq";
+                    else if (osym == "<") opTag = "op_lt";
+                    else if (osym == "<=") opTag = "op_le";
+                    else if (osym == ">") opTag = "op_gt";
+                    else if (osym == ">=") opTag = "op_ge";
+                    else panic("parser: operador nao suportado '" + osym + "'");
+                }
+                this.ExpectPunct("(");
+                Pm opPms = this.ParseParamList();
+                if (opTag == "op_sub" && opPms == null) opTag = "op_neg";
+                if (opPms != null) opTag = opTag + "__" + opPms.type;
+                this.ExpectPunct("->");
+                string opRet = this.cur.text;
+                this.Advance();
+                int opRgc = this.parseGenericArgs();
+                if (opRgc > 0) {
+                    string gcsv = "";
+                    for (int gi = 0; gi < opRgc; gi++) {
+                        if (gi > 0) gcsv = gcsv + ", ";
+                        gcsv = gcsv + this._pgaArgs[gi];
+                    }
+                    opRet = opRet + "<" + gcsv + ">";
+                }
+                Decl od = new Decl();
+                od.kind = PK.Fn;
+                od.retType = opRet;
+                od.owner = cname;
+                od.name = opTag;
+                od.isInternal = (memVis == "internal");
+                Pm otp = mkParam(cname, "this");
+                otp.next = opPms;
+                od.params = otp;
+                od.body = this.ParseBlock();
+                mtail.next = od;
+                mtail = od;
+                continue;
+            }
             if (this.cur.kind == TokenKind.Ident && this.cur.text == cname) {
                 // construtor OU campo do tipo da propria classe
                 this.Advance();
@@ -2678,6 +2891,7 @@ public class Parser {
                 cd.owner = cname;
                 cd.name = cname;
                 cd.isAsync = memAsync;
+                cd.isInternal = (memVis == "internal");
                 Pm thisP = mkParam(cname, "this");
                 this.ExpectPunct("(");
                 thisP.next = this.ParseParamList();
@@ -2690,7 +2904,19 @@ public class Parser {
             if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
                 Token tyTok2 = this.cur;
                 this.Advance();
-                this.parseGenericArgs();
+                int fGenC = this.parseGenericArgs();
+                string fullFldTy = tyTok2.text;
+                if (fGenC > 0 && (tyTok2.text == "list" || tyTok2.text == "map" || tyTok2.text == "set" ||
+                                  tyTok2.text == "Option" || tyTok2.text == "option" ||
+                                  tyTok2.text == "Result" || tyTok2.text == "result" ||
+                                  tyTok2.text == "channel" || tyTok2.text == "task" || tyTok2.text == "func")) {
+                    string fgcsv = "";
+                    for (int fgi = 0; fgi < fGenC; fgi++) {
+                        if (fgi > 0) fgcsv = fgcsv + ", ";
+                        fgcsv = fgcsv + this._pgaArgs[fgi];
+                    }
+                    fullFldTy = tyTok2.text + "<" + fgcsv + ">";
+                }
                 if (this.AtPunct("[")) {
                     this.Advance();
                     int szF2 = 0;
@@ -2729,6 +2955,7 @@ public class Parser {
                     md.owner = cname;
                     md.name = mname;
                     md.isAsync = memAsync;
+                    md.isInternal = (memVis == "internal");
                     Pm tp = mkParam(cname, "this");
                     tp.next = this.ParseParamList();
                     md.params = tp;
@@ -2779,7 +3006,7 @@ public class Parser {
                     continue;
                 }
                 this.ExpectPunct(";");
-                Pm nf = mkParam(tyTok2.text, mname);
+                Pm nf = mkParam(fullFldTy, mname);
                 if (lastF == null) cls.params = nf; else lastF.next = nf;
                 lastF = nf;
                 continue;
@@ -2831,7 +3058,8 @@ public class Parser {
             this.ExpectPunct(">");
             gstr = gstr + ">";
             if (ty == "func") ty = ty + gstr;
-            else if (ty == "Option" || ty == "option" || ty == "Result" || ty == "result") ty = ty + gstr;
+            else if (ty == "Option" || ty == "option" || ty == "Result" || ty == "result" ||
+                     ty == "list" || ty == "map" || ty == "set" || ty == "channel" || ty == "task") ty = ty + gstr;
         }
         // array global ou funcao retornando array: `int[N] nome ...`
         if (this.AtPunct("[")) {
@@ -2982,8 +3210,17 @@ if (this.cur.text == "module") {
                 if (!(this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword)) {
                     panic("parser: esperado nome do módulo");
                 }
-                this.QAddMod(this.cur.text);
+                string mname = this.cur.text;
                 this.Advance();
+                while (this.AtPunct(".")) {
+                    this.Advance();
+                    if (this.cur.kind == TokenKind.Ident || this.cur.kind == TokenKind.Keyword) {
+                        mname = mname + "." + this.cur.text;
+                        this.Advance();
+                    }
+                }
+                this.curModule = mname;
+                if (!starts_with(mname, "__mod_")) this.QAddMod(mname);
                 if (this.cur.text == "depends") {
                     this.Advance();
                     if (this.cur.text == "on") this.Advance();
@@ -3030,6 +3267,7 @@ if (this.cur.text == "module") {
             bool modAsync = false;
             bool modAtomic = false;
             bool modTls = false;
+            string modVis = "";
             while (!this.hasPush && !this.AtEof() &&
                    (this.cur.text == "public" || this.cur.text == "private" ||
                     this.cur.text == "protected" || this.cur.text == "internal" ||
@@ -3041,6 +3279,8 @@ if (this.cur.text == "module") {
                 if (this.cur.text == "async") modAsync = true;
                 if (this.cur.text == "atomic") modAtomic = true;
                 if (this.cur.text == "threadlocal") modTls = true;
+                if (this.cur.text == "public" || this.cur.text == "private" ||
+                    this.cur.text == "protected" || this.cur.text == "internal") modVis = this.cur.text;
                 this.Advance();
             }
             if (this.cur.text == "using" || this.cur.text == "use") {
@@ -3074,6 +3314,26 @@ if (this.cur.text == "module") {
                     this.Advance();
                 }
                 this.ExpectPunct(";");
+                continue;
+            }
+            if (this.cur.text == "static_assert") {
+                this.Advance();
+                this.ExpectPunct("(");
+                Node condE = this.ParseExpr();
+                if (this.AtPunct(",")) {
+                    this.Advance();
+                    this.ParseExpr();
+                }
+                this.ExpectPunct(")");
+                this.ExpectPunct(";");
+                Decl sa = new Decl();
+                sa.kind = PK.StaticAssert;
+                sa.name = "static_assert";
+                sa.init = condE;
+                sa.ownerModule = this.curModule;
+                sa.next = null;
+                tail.next = sa;
+                tail = sa;
                 continue;
             }
             if (this.cur.text == "reflect") {
@@ -3148,6 +3408,8 @@ if (this.cur.text == "module") {
                     g4.kind = PK.GVar;
                     g4.retType = rty4;
                     g4.name = mn4;
+                    g4.ownerModule = this.curModule;
+                    g4.isInternal = (modVis == "internal");
                     if (this.AtPunct("=")) {
                         this.Advance();
                         g4.init = this.ParseExpr();
@@ -3175,6 +3437,10 @@ if (this.cur.text == "module") {
                 fd4.kind = PK.Fn;
                 fd4.retType = rty4;
                 fd4.name = mn4;
+                fd4.ownerModule = this.curModule;
+                fd4.isInternal = (modVis == "internal");
+                fd4.isNoreturn = this._pendNoreturn;
+                this._pendNoreturn = false;
                 fd4.genArgsC = fnGenC4;
                 fd4.params = this.ParseParamList();
                 this.ParseWhereClause(fd4);
@@ -3210,12 +3476,26 @@ if (this.cur.text == "module") {
                       this.cur.text + "' ctx=" + sub_str(this.lx.src, this.lx.pos - 60, 90));
             }
             if (isEnum) {
+                if (modVis == "private" || modVis == "protected") {
+                    panic("parser: enum de nivel superior aceita apenas 'public' ou 'internal'");
+                }
                 Decl ed = this.ParseEnum();
-                ed.derives = this._pendDerives;
+                if (this._pendDerives != "") {
+                    if (ed.derives == "") ed.derives = this._pendDerives;
+                    else ed.derives = ed.derives + "," + this._pendDerives;
+                }
                 this._pendDerives = "";
-                ed.next = null;
-                tail.next = ed;
-                tail = ed;
+        this._pendNoreturn = false;
+                ed.ownerModule = this.curModule;
+                ed.isInternal = (modVis == "internal");
+                while (ed != null) {
+                    Decl nxE = ed.next;
+                    ed.ownerModule = this.curModule;
+                    ed.next = null;
+                    tail.next = ed;
+                    tail = ed;
+                    ed = nxE;
+                }
                 continue;
             }
             if (!isTuple && !(this.cur.kind == TokenKind.Keyword &&
@@ -3226,8 +3506,11 @@ if (this.cur.text == "module") {
             if (isCls) {
                 Decl ch = this.ParseClass();
                 this._pendDerives = "";
+        this._pendNoreturn = false;
                 while (ch != null) {
                     Decl nx = ch.next;
+                    ch.ownerModule = this.curModule;
+                    if (ch.kind != PK.Fn && modVis == "internal") ch.isInternal = true;
                     ch.next = null;
                     tail.next = ch;
                     tail = ch;
@@ -3236,7 +3519,11 @@ if (this.cur.text == "module") {
                 continue;
             }
             Decl d = this.ParseDecl();
+            if (d.kind == PK.Fn) d.isNoreturn = this._pendNoreturn;
             this._pendDerives = "";
+            this._pendNoreturn = false;
+            d.ownerModule = this.curModule;
+            d.isInternal = (modVis == "internal");
             if (modAsync && d.kind == PK.Fn) d.isAsync = true;
             if (modAtomic && (d.kind == PK.GVar || d.kind == PK.Fn)) d.isAtomic = true;
             if (modTls && d.kind == PK.GVar) d.isTls = true;

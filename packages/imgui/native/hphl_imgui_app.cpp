@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 #include <timeapi.h>
 #include <d3d11.h>
 #include <vulkan/vulkan.h>
@@ -119,19 +121,28 @@ static void SetupFontsAndStyle() {
 
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 3.0f;
-    style.ChildRounding = 3.0f;
-    style.FrameRounding = 3.0f;
-    style.PopupRounding = 3.0f;
-    style.ScrollbarRounding = 4.0f;
-    style.GrabRounding = 3.0f;
-    style.TabRounding = 3.0f;
+    style.WindowRounding = 5.0f;
+    style.ChildRounding = 5.0f;
+    style.FrameRounding = 5.0f;
+    style.PopupRounding = 6.0f;
+    style.ScrollbarRounding = 6.0f;
+    style.GrabRounding = 4.0f;
+    style.TabRounding = 5.0f;
     style.ItemSpacing = ImVec2(8.0f, 6.0f);
     style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
-    style.FramePadding = ImVec2(7.0f, 4.0f);
+    style.FramePadding = ImVec2(8.0f, 5.0f);
     style.WindowBorderSize = 1.0f;
-    style.FrameBorderSize = 0.0f;
+    style.FrameBorderSize = 1.0f;
     style.PopupBorderSize = 1.0f;
+
+    // Color Wheel + Alpha Bar como padrão global para todo ColorEdit / ColorPicker!
+    ImGui::SetColorEditOptions(
+        ImGuiColorEditFlags_PickerHueWheel |
+        ImGuiColorEditFlags_AlphaBar |
+        ImGuiColorEditFlags_AlphaPreviewHalf |
+        ImGuiColorEditFlags_DisplayRGB |
+        ImGuiColorEditFlags_DisplayHex
+    );
 
     Hphl_ImGui_SetTheme(0);
 }
@@ -767,7 +778,42 @@ __declspec(dllexport) bool Hphl_ImGui_InitDX11(void* hwnd) {
     return true;
 }
 
+static void ApplyWindowIconAndDarkTitlebar(HWND hwnd) {
+    if (!hwnd) return;
+    // 1. Dark titlebar (Windows 10 1903+ / Windows 11) + matte black caption
+    BOOL useDark = TRUE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &useDark, sizeof(useDark));
+    DwmSetWindowAttribute(hwnd, 19 /* legacy pre-20H1 */, &useDark, sizeof(useDark));
+    COLORREF captionCol = RGB(10, 10, 10);
+    DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &captionCol, sizeof(captionCol));
+
+    // 2. Aplica o ícone embutido no .exe (RT_GROUP_ICON id 1) na janela GUI,
+    //    barra de tarefas e Alt+Tab (tanto 32x32 quanto 16x16).
+    HINSTANCE hInst = GetModuleHandleA(NULL);
+    HICON hBig = (HICON)LoadImageA(hInst, MAKEINTRESOURCEA(1), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    HICON hSmall = (HICON)LoadImageA(hInst, MAKEINTRESOURCEA(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    if (!hBig || !hSmall) {
+        char exePath[MAX_PATH] = {0};
+        if (GetModuleFileNameA(NULL, exePath, MAX_PATH) > 0) {
+            HICON exBig = NULL, exSmall = NULL;
+            if (ExtractIconExA(exePath, 0, &exBig, &exSmall, 1) > 0) {
+                if (!hBig) hBig = exBig;
+                if (!hSmall) hSmall = exSmall;
+            }
+        }
+    }
+    if (hBig) {
+        SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hBig);
+        SetClassLongPtrA(hwnd, GCLP_HICON, (LONG_PTR)hBig);
+    }
+    if (hSmall) {
+        SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hSmall);
+        SetClassLongPtrA(hwnd, GCLP_HICONSM, (LONG_PTR)hSmall);
+    }
+}
+
 __declspec(dllexport) bool Hphl_ImGui_Init(void* hwnd) {
+    ApplyWindowIconAndDarkTitlebar((HWND)hwnd);
     // Tenta Vulkan primeiro (Cross-platform); se falhar, faz fallback transparente para DX11
     if (Hphl_ImGui_InitVulkan(hwnd)) {
         return true;
@@ -891,34 +937,71 @@ __declspec(dllexport) void Hphl_ImGui_Present(int vsync) {
     }
 }
 
+static int g_CurrentThemeId = 0;
+
 __declspec(dllexport) void Hphl_ImGui_SetTheme(int themeId) {
+    g_CurrentThemeId = themeId;
     if (ImGui::GetCurrentContext() == NULL) return;
     ImGuiStyle& style = ImGui::GetStyle();
     ImVec4* colors = style.Colors;
     if (themeId == 0) {
-        // OLED Pure Black
+        // Monochrome Noir (Preto & Branco) + Highlight Verde do Ícone (#2ACA17 / #2FFF11)
         ImGui::StyleColorsDark();
-        colors[ImGuiCol_WindowBg]             = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-        colors[ImGuiCol_ChildBg]              = ImVec4(0.02f, 0.02f, 0.03f, 1.00f);
-        colors[ImGuiCol_PopupBg]              = ImVec4(0.05f, 0.05f, 0.06f, 0.98f);
-        colors[ImGuiCol_Border]               = ImVec4(0.18f, 0.18f, 0.22f, 0.90f);
-        colors[ImGuiCol_FrameBg]              = ImVec4(0.07f, 0.07f, 0.09f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.15f, 0.18f, 0.24f, 1.00f);
-        colors[ImGuiCol_TitleBg]              = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
-        colors[ImGuiCol_TitleBgActive]        = ImVec4(0.06f, 0.07f, 0.09f, 1.00f);
-        colors[ImGuiCol_MenuBarBg]            = ImVec4(0.03f, 0.03f, 0.04f, 1.00f);
-        colors[ImGuiCol_Button]               = ImVec4(0.09f, 0.10f, 0.13f, 1.00f);
-        colors[ImGuiCol_ButtonHovered]        = ImVec4(0.14f, 0.18f, 0.25f, 1.00f);
-        colors[ImGuiCol_ButtonActive]         = ImVec4(0.00f, 0.45f, 0.85f, 1.00f);
-        colors[ImGuiCol_Header]               = ImVec4(0.08f, 0.10f, 0.14f, 1.00f);
-        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.14f, 0.18f, 0.25f, 1.00f);
-        colors[ImGuiCol_HeaderActive]         = ImVec4(0.00f, 0.40f, 0.75f, 1.00f);
-        colors[ImGuiCol_Tab]                  = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
-        colors[ImGuiCol_TabHovered]           = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
-        colors[ImGuiCol_TabActive]            = ImVec4(0.08f, 0.10f, 0.14f, 1.00f);
-        colors[ImGuiCol_TabUnfocused]         = ImVec4(0.02f, 0.02f, 0.03f, 1.00f);
-        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.05f, 0.06f, 0.08f, 1.00f);
+        colors[ImGuiCol_Text]                 = ImVec4(0.96f, 0.96f, 0.96f, 1.00f);
+        colors[ImGuiCol_TextDisabled]         = ImVec4(0.54f, 0.54f, 0.54f, 1.00f);
+        colors[ImGuiCol_WindowBg]             = ImVec4(0.035f, 0.035f, 0.035f, 1.00f);
+        colors[ImGuiCol_ChildBg]              = ImVec4(0.045f, 0.045f, 0.045f, 1.00f);
+        colors[ImGuiCol_PopupBg]              = ImVec4(0.062f, 0.062f, 0.062f, 0.98f);
+        colors[ImGuiCol_Border]               = ImVec4(0.18f, 0.18f, 0.18f, 0.92f);
+        colors[ImGuiCol_BorderShadow]         = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        colors[ImGuiCol_FrameBg]              = ImVec4(0.080f, 0.080f, 0.080f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.135f, 0.135f, 0.135f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.120f, 0.220f, 0.105f, 1.00f);
+        colors[ImGuiCol_TitleBg]              = ImVec4(0.038f, 0.038f, 0.038f, 1.00f);
+        colors[ImGuiCol_TitleBgActive]        = ImVec4(0.072f, 0.072f, 0.072f, 1.00f);
+        colors[ImGuiCol_TitleBgCollapsed]     = ImVec4(0.032f, 0.032f, 0.032f, 0.85f);
+        colors[ImGuiCol_MenuBarBg]            = ImVec4(0.040f, 0.040f, 0.040f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.038f, 0.038f, 0.038f, 0.92f);
+        colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.18f, 0.18f, 0.18f, 0.92f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.28f, 0.28f, 0.28f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.165f, 0.792f, 0.090f, 1.00f);
+        colors[ImGuiCol_CheckMark]            = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_SliderGrab]           = ImVec4(0.165f, 0.792f, 0.090f, 0.95f);
+        colors[ImGuiCol_SliderGrabActive]     = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_Button]               = ImVec4(0.095f, 0.095f, 0.095f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]        = ImVec4(0.165f, 0.165f, 0.165f, 1.00f);
+        colors[ImGuiCol_ButtonActive]         = ImVec4(0.130f, 0.520f, 0.075f, 1.00f);
+        colors[ImGuiCol_Header]               = ImVec4(0.115f, 0.115f, 0.115f, 0.95f);
+        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.130f, 0.260f, 0.105f, 0.90f);
+        colors[ImGuiCol_HeaderActive]         = ImVec4(0.165f, 0.792f, 0.090f, 0.85f);
+        colors[ImGuiCol_Separator]            = ImVec4(0.17f, 0.17f, 0.17f, 0.85f);
+        colors[ImGuiCol_SeparatorHovered]     = ImVec4(0.165f, 0.792f, 0.090f, 0.85f);
+        colors[ImGuiCol_SeparatorActive]      = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_ResizeGrip]           = ImVec4(0.22f, 0.22f, 0.22f, 0.60f);
+        colors[ImGuiCol_ResizeGripHovered]    = ImVec4(0.165f, 0.792f, 0.090f, 0.85f);
+        colors[ImGuiCol_ResizeGripActive]     = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_Tab]                  = ImVec4(0.052f, 0.052f, 0.052f, 1.00f);
+        colors[ImGuiCol_TabHovered]           = ImVec4(0.140f, 0.240f, 0.115f, 1.00f);
+        colors[ImGuiCol_TabActive]            = ImVec4(0.125f, 0.125f, 0.125f, 1.00f);
+        colors[ImGuiCol_TabUnfocused]         = ImVec4(0.038f, 0.038f, 0.038f, 1.00f);
+        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.082f, 0.082f, 0.082f, 1.00f);
+        colors[ImGuiCol_TabSelectedOverline]  = ImVec4(0.165f, 0.792f, 0.090f, 1.00f);
+        colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0.165f, 0.792f, 0.090f, 0.45f);
+        colors[ImGuiCol_DockingPreview]       = ImVec4(0.165f, 0.792f, 0.090f, 0.55f);
+        colors[ImGuiCol_DockingEmptyBg]       = ImVec4(0.020f, 0.020f, 0.020f, 1.00f);
+        colors[ImGuiCol_PlotLines]            = ImVec4(0.165f, 0.792f, 0.090f, 1.00f);
+        colors[ImGuiCol_PlotLinesHovered]     = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_PlotHistogram]        = ImVec4(0.165f, 0.792f, 0.090f, 1.00f);
+        colors[ImGuiCol_PlotHistogramHovered] = ImVec4(0.184f, 1.000f, 0.067f, 1.00f);
+        colors[ImGuiCol_TableHeaderBg]        = ImVec4(0.085f, 0.085f, 0.085f, 1.00f);
+        colors[ImGuiCol_TableBorderStrong]    = ImVec4(0.20f, 0.20f, 0.20f, 1.00f);
+        colors[ImGuiCol_TableBorderLight]     = ImVec4(0.13f, 0.13f, 0.13f, 1.00f);
+        colors[ImGuiCol_TableRowBg]           = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        colors[ImGuiCol_TableRowBgAlt]        = ImVec4(1.00f, 1.00f, 1.00f, 0.03f);
+        colors[ImGuiCol_TextSelectedBg]       = ImVec4(0.165f, 0.792f, 0.090f, 0.35f);
+        colors[ImGuiCol_DragDropTarget]       = ImVec4(0.184f, 1.000f, 0.067f, 0.90f);
+        colors[ImGuiCol_NavHighlight]         = ImVec4(0.165f, 0.792f, 0.090f, 0.95f);
+        colors[ImGuiCol_NavWindowingHighlight]= ImVec4(0.165f, 0.792f, 0.090f, 0.70f);
     } else if (themeId == 1) {
         // Dark Modern
         ImGui::StyleColorsDark();
@@ -947,6 +1030,46 @@ __declspec(dllexport) void Hphl_ImGui_SetTheme(int themeId) {
         ImGui::StyleColorsLight();
     } else if (themeId == 3) {
         ImGui::StyleColorsClassic();
+    } else if (themeId == 4) {
+        // Prokion Studio Slate — Profissional, contrastes sutis e acentos refinados
+        ImGui::StyleColorsDark();
+        colors[ImGuiCol_Text]                 = ImVec4(0.92f, 0.93f, 0.96f, 1.00f);
+        colors[ImGuiCol_TextDisabled]         = ImVec4(0.52f, 0.56f, 0.64f, 1.00f);
+        colors[ImGuiCol_WindowBg]             = ImVec4(0.082f, 0.090f, 0.106f, 1.00f);
+        colors[ImGuiCol_ChildBg]              = ImVec4(0.068f, 0.075f, 0.090f, 1.00f);
+        colors[ImGuiCol_PopupBg]              = ImVec4(0.098f, 0.108f, 0.128f, 0.98f);
+        colors[ImGuiCol_Border]               = ImVec4(0.20f, 0.225f, 0.275f, 0.80f);
+        colors[ImGuiCol_BorderShadow]         = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        colors[ImGuiCol_FrameBg]              = ImVec4(0.125f, 0.138f, 0.165f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.170f, 0.190f, 0.230f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.205f, 0.235f, 0.290f, 1.00f);
+        colors[ImGuiCol_TitleBg]              = ImVec4(0.064f, 0.070f, 0.084f, 1.00f);
+        colors[ImGuiCol_TitleBgActive]        = ImVec4(0.095f, 0.108f, 0.132f, 1.00f);
+        colors[ImGuiCol_TitleBgCollapsed]     = ImVec4(0.060f, 0.065f, 0.078f, 0.85f);
+        colors[ImGuiCol_MenuBarBg]            = ImVec4(0.062f, 0.068f, 0.082f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.060f, 0.066f, 0.078f, 0.90f);
+        colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.22f, 0.25f, 0.30f, 0.90f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.30f, 0.34f, 0.42f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.24f, 0.62f, 0.88f, 1.00f);
+        colors[ImGuiCol_CheckMark]            = ImVec4(0.30f, 0.78f, 1.00f, 1.00f);
+        colors[ImGuiCol_SliderGrab]           = ImVec4(0.28f, 0.72f, 0.96f, 0.95f);
+        colors[ImGuiCol_SliderGrabActive]     = ImVec4(0.40f, 0.84f, 1.00f, 1.00f);
+        colors[ImGuiCol_Button]               = ImVec4(0.145f, 0.162f, 0.195f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]        = ImVec4(0.200f, 0.228f, 0.280f, 1.00f);
+        colors[ImGuiCol_ButtonActive]         = ImVec4(0.180f, 0.500f, 0.780f, 1.00f);
+        colors[ImGuiCol_Header]               = ImVec4(0.140f, 0.160f, 0.198f, 0.95f);
+        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.195f, 0.230f, 0.290f, 1.00f);
+        colors[ImGuiCol_HeaderActive]         = ImVec4(0.180f, 0.460f, 0.740f, 1.00f);
+        colors[ImGuiCol_Separator]            = ImVec4(0.20f, 0.225f, 0.275f, 0.75f);
+        colors[ImGuiCol_SeparatorHovered]     = ImVec4(0.28f, 0.68f, 0.95f, 0.85f);
+        colors[ImGuiCol_SeparatorActive]      = ImVec4(0.32f, 0.78f, 1.00f, 1.00f);
+        colors[ImGuiCol_Tab]                  = ImVec4(0.088f, 0.098f, 0.118f, 1.00f);
+        colors[ImGuiCol_TabHovered]           = ImVec4(0.180f, 0.210f, 0.265f, 1.00f);
+        colors[ImGuiCol_TabActive]            = ImVec4(0.145f, 0.175f, 0.225f, 1.00f);
+        colors[ImGuiCol_TabUnfocused]         = ImVec4(0.072f, 0.080f, 0.096f, 1.00f);
+        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.112f, 0.128f, 0.158f, 1.00f);
+        colors[ImGuiCol_DockingPreview]       = ImVec4(0.25f, 0.70f, 0.98f, 0.60f);
+        colors[ImGuiCol_DockingEmptyBg]       = ImVec4(0.055f, 0.060f, 0.072f, 1.00f);
     }
 }
 
@@ -1306,42 +1429,42 @@ __declspec(dllexport) void Hphl_igEndStatusBar() {
 }
 
 // ==== InputText & Modal Helpers ====
-static char g_InputTextBuffers[64][1024];
-static bool g_BoolStates[64];
+static char g_InputTextBuffers[128][1024];
+static bool g_BoolStates[128];
 
 __declspec(dllexport) bool Hphl_igInputText(const char* label, int buf_id, int flags) {
-    if (buf_id < 0 || buf_id >= 64) return false;
+    if (buf_id < 0 || buf_id >= 128) return false;
     return ImGui::InputText(label, g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
 }
 
 __declspec(dllexport) bool Hphl_igInputTextWithHint(const char* label, const char* hint, int buf_id, int flags) {
-    if (buf_id < 0 || buf_id >= 64) return false;
+    if (buf_id < 0 || buf_id >= 128) return false;
     return ImGui::InputTextWithHint(label, hint ? hint : "", g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]), flags);
 }
 
 __declspec(dllexport) const char* Hphl_igGetInputText(int buf_id) {
-    if (buf_id < 0 || buf_id >= 64) return "";
+    if (buf_id < 0 || buf_id >= 128) return "";
     return g_InputTextBuffers[buf_id];
 }
 
 __declspec(dllexport) void Hphl_igSetInputText(int buf_id, const char* text) {
-    if (buf_id < 0 || buf_id >= 64) return;
+    if (buf_id < 0 || buf_id >= 128) return;
     strncpy(g_InputTextBuffers[buf_id], text ? text : "", sizeof(g_InputTextBuffers[buf_id]) - 1);
     g_InputTextBuffers[buf_id][sizeof(g_InputTextBuffers[buf_id]) - 1] = '\0';
 }
 
 __declspec(dllexport) bool Hphl_igCheckboxSlot(const char* label, int slot) {
-    if (slot < 0 || slot >= 64) return false;
+    if (slot < 0 || slot >= 128) return false;
     return ImGui::Checkbox(label, &g_BoolStates[slot]);
 }
 
 __declspec(dllexport) bool Hphl_igGetBoolSlot(int slot) {
-    if (slot < 0 || slot >= 64) return false;
+    if (slot < 0 || slot >= 128) return false;
     return g_BoolStates[slot];
 }
 
 __declspec(dllexport) void Hphl_igSetBoolSlot(int slot, bool val) {
-    if (slot < 0 || slot >= 64) return;
+    if (slot < 0 || slot >= 128) return;
     g_BoolStates[slot] = val;
 }
 
@@ -1354,7 +1477,7 @@ __declspec(dllexport) bool Hphl_igBeginPopupModal(const char* name, int flags) {
 }
 
 __declspec(dllexport) bool Hphl_igBeginPopupModalClosable(const char* name, int slot, int flags) {
-    if (slot < 0 || slot >= 64) return ImGui::BeginPopupModal(name, NULL, flags);
+    if (slot < 0 || slot >= 128) return ImGui::BeginPopupModal(name, NULL, flags);
     return ImGui::BeginPopupModal(name, &g_BoolStates[slot], flags);
 }
 
@@ -2134,6 +2257,444 @@ __declspec(dllexport) void Hphl_igPushClipRect(double minX, double minY, double 
 __declspec(dllexport) void Hphl_igPopClipRect() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (dl) dl->PopClipRect();
+}
+
+// ============================================================================
+// UX STUDIO WIDGETS & INPUT CAPTURE / CURSOR LOCK HELPERS
+// ============================================================================
+
+__declspec(dllexport) bool Hphl_igWantCaptureKeyboard() {
+    return ImGui::GetCurrentContext() ? ImGui::GetIO().WantCaptureKeyboard : false;
+}
+
+__declspec(dllexport) bool Hphl_igWantCaptureMouse() {
+    return ImGui::GetCurrentContext() ? ImGui::GetIO().WantCaptureMouse : false;
+}
+
+__declspec(dllexport) bool Hphl_igWantTextInput() {
+    return ImGui::GetCurrentContext() ? ImGui::GetIO().WantTextInput : false;
+}
+
+__declspec(dllexport) bool Hphl_igIsAnyItemActive() {
+    return ImGui::GetCurrentContext() ? ImGui::IsAnyItemActive() : false;
+}
+
+__declspec(dllexport) bool Hphl_igIsAnyItemFocused() {
+    return ImGui::GetCurrentContext() ? ImGui::IsAnyItemFocused() : false;
+}
+
+__declspec(dllexport) void Hphl_igSetMouseDisabled(bool disabled) {
+    if (!ImGui::GetCurrentContext()) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (disabled) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+    } else {
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    }
+}
+
+__declspec(dllexport) void Hphl_igSetItemTooltip(const char* text) {
+    if (text && text[0] && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(320.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+// --- Color Wheel Pickers (double* rgba = 4 doubles / 32 bytes; rgb = 3 doubles / 24 bytes) ---
+
+__declspec(dllexport) bool Hphl_igColorEdit4Wheel(const char* label, double* rgba) {
+    if (!rgba) return false;
+    float c[4] = { (float)rgba[0], (float)rgba[1], (float)rgba[2], (float)rgba[3] };
+    ImGuiColorEditFlags fl = ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_AlphaBar |
+                             ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_DisplayRGB |
+                             ImGuiColorEditFlags_DisplayHex;
+    if (!ImGui::ColorEdit4(label, c, fl)) return false;
+    rgba[0] = c[0]; rgba[1] = c[1]; rgba[2] = c[2]; rgba[3] = c[3];
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_igColorEdit3Wheel(const char* label, double* rgb) {
+    if (!rgb) return false;
+    float c[3] = { (float)rgb[0], (float)rgb[1], (float)rgb[2] };
+    ImGuiColorEditFlags fl = ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_DisplayRGB |
+                             ImGuiColorEditFlags_DisplayHex;
+    if (!ImGui::ColorEdit3(label, c, fl)) return false;
+    rgb[0] = c[0]; rgb[1] = c[1]; rgb[2] = c[2];
+    return true;
+}
+
+__declspec(dllexport) bool Hphl_igColorPicker4Wheel(const char* label, double* rgba) {
+    if (!rgba) return false;
+    float c[4] = { (float)rgba[0], (float)rgba[1], (float)rgba[2], (float)rgba[3] };
+    ImGuiColorEditFlags fl = ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_AlphaBar |
+                             ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_DisplayRGB |
+                             ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoSidePreview;
+    if (!ImGui::ColorPicker4(label, c, fl, nullptr)) return false;
+    rgba[0] = c[0]; rgba[1] = c[1]; rgba[2] = c[2]; rgba[3] = c[3];
+    return true;
+}
+
+// --- Modern Animated Pill Toggle Switch (retorna o novo valor bool, sem precisar de slot!) ---
+
+__declspec(dllexport) bool Hphl_igToggleSwitch(const char* label, bool value) {
+    bool v = value;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float h = ImGui::GetFrameHeight() * 0.78f;
+    if (h < 18.0f) h = 18.0f;
+    float w = h * 1.85f;
+    float r = h * 0.5f;
+    float padY = (ImGui::GetFrameHeight() - h) * 0.5f;
+    ImVec2 trackMin(p.x, p.y + padY);
+    ImVec2 trackMax(p.x + w, p.y + padY + h);
+
+    // Separa texto visível da parte "##id"
+    const char* idHash = label ? strstr(label, "##") : nullptr;
+    size_t visLen = label ? (idHash ? (size_t)(idHash - label) : strlen(label)) : 0;
+    ImVec2 txtSize = (visLen > 0) ? ImGui::CalcTextSize(label, label + visLen) : ImVec2(0, 0);
+    float totalW = w + (visLen > 0 ? (8.0f + txtSize.x) : 0.0f);
+
+    if (ImGui::InvisibleButton(label ? label : "##toggle", ImVec2(totalW, ImGui::GetFrameHeight()))) {
+        v = !v;
+    }
+    bool hovered = ImGui::IsItemHovered();
+
+    ImU32 bgCol;
+    ImU32 borderCol;
+    ImU32 knobCol;
+    if (g_CurrentThemeId == 0) {
+        if (v) {
+            bgCol = hovered ? IM_COL32(47, 255, 17, 255) : IM_COL32(42, 202, 23, 255);
+            borderCol = IM_COL32(95, 255, 70, 235);
+            knobCol = IM_COL32(12, 12, 12, 255);
+        } else {
+            bgCol = hovered ? IM_COL32(58, 58, 58, 255) : IM_COL32(36, 36, 36, 255);
+            borderCol = IM_COL32(84, 84, 84, 210);
+            knobCol = IM_COL32(180, 180, 180, 255);
+        }
+    } else {
+        if (v) {
+            bgCol = hovered ? IM_COL32(62, 184, 245, 255) : IM_COL32(44, 158, 224, 255);
+            borderCol = IM_COL32(110, 212, 255, 220);
+        } else {
+            bgCol = hovered ? IM_COL32(58, 64, 78, 255) : IM_COL32(40, 45, 56, 255);
+            borderCol = IM_COL32(82, 90, 108, 200);
+        }
+        knobCol = IM_COL32(244, 247, 252, 255);
+    }
+
+    dl->AddRectFilled(trackMin, trackMax, bgCol, r);
+    dl->AddRect(trackMin, trackMax, borderCol, r, 0, 1.0f);
+
+    float knobX = v ? (trackMax.x - r) : (trackMin.x + r);
+    float knobY = trackMin.y + r;
+    dl->AddCircleFilled(ImVec2(knobX, knobY), r - 2.5f, knobCol, 16);
+
+    if (visLen > 0) {
+        ImU32 txtCol = v ? IM_COL32(244, 244, 244, 255) : IM_COL32(168, 168, 168, 255);
+        float ty = p.y + (ImGui::GetFrameHeight() - txtSize.y) * 0.5f;
+        dl->AddText(ImVec2(p.x + w + 8.0f, ty), txtCol, label, label + visLen);
+    }
+    return v;
+}
+
+// --- Modern Pill Toggle Button (com barra indicadora e tint de estado ativo) ---
+
+__declspec(dllexport) bool Hphl_igToggleButton(const char* label, bool active, double w, double h, double ar, double ag, double ab) {
+    bool mono = (g_CurrentThemeId == 0);
+    ImVec4 base = active
+        ? (mono ? ImVec4(0.18f, 0.18f, 0.18f, 1.0f) : ImVec4((float)(ar * 0.28 + 0.06), (float)(ag * 0.28 + 0.06), (float)(ab * 0.28 + 0.08), 1.0f))
+        : (mono ? ImVec4(0.085f, 0.085f, 0.085f, 1.0f) : ImVec4(0.115f, 0.128f, 0.155f, 1.0f));
+    ImVec4 hov = active
+        ? (mono ? ImVec4(0.24f, 0.24f, 0.24f, 1.0f) : ImVec4((float)(ar * 0.36 + 0.08), (float)(ag * 0.36 + 0.08), (float)(ab * 0.36 + 0.10), 1.0f))
+        : (mono ? ImVec4(0.145f, 0.145f, 0.145f, 1.0f) : ImVec4(0.170f, 0.190f, 0.232f, 1.0f));
+    ImVec4 act = mono
+        ? ImVec4(0.28f, 0.28f, 0.28f, 1.0f)
+        : ImVec4((float)(ar * 0.48 + 0.08), (float)(ag * 0.48 + 0.08), (float)(ab * 0.48 + 0.10), 1.0f);
+    ImVec4 bdr = active
+        ? ImVec4((float)ar, (float)ag, (float)ab, 0.92f)
+        : (mono ? ImVec4(0.22f, 0.22f, 0.22f, 0.78f) : ImVec4(0.22f, 0.25f, 0.31f, 0.70f));
+    ImVec4 txt = active
+        ? ImVec4(0.98f, 0.98f, 0.98f, 1.0f)
+        : ImVec4(0.72f, 0.72f, 0.74f, 1.0f);
+
+    ImGui::PushStyleColor(ImGuiCol_Button, base);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, act);
+    ImGui::PushStyleColor(ImGuiCol_Border, bdr);
+    ImGui::PushStyleColor(ImGuiCol_Text, txt);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 1.4f : 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+    bool clicked = ImGui::Button(label ? label : "##tb", ImVec2((float)w, (float)h));
+    if (active) {
+        ImVec2 rMin = ImGui::GetItemRectMin();
+        ImVec2 rMax = ImGui::GetItemRectMax();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (dl) {
+            dl->AddRectFilled(ImVec2(rMin.x + 4.0f, rMax.y - 2.5f), ImVec2(rMax.x - 4.0f, rMax.y - 0.5f),
+                              ToImCol(ar, ag, ab, 1.0), 1.5f);
+        }
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(5);
+    return clicked;
+}
+
+// --- Accent CTA Button (Play, Stop, Save, Delete) ---
+
+__declspec(dllexport) bool Hphl_igAccentButton(const char* label, double w, double h, double r, double g, double b) {
+    double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    bool lightBg = (luma > 0.62);
+    ImVec4 base = lightBg
+        ? ImVec4((float)(r * 0.94), (float)(g * 0.94), (float)(b * 0.94), 1.0f)
+        : ImVec4((float)(r * 0.72), (float)(g * 0.72), (float)(b * 0.72), 1.0f);
+    ImVec4 hov = lightBg
+        ? ImVec4((float)(r > 1.0 ? 1.0 : r), (float)(g > 1.0 ? 1.0 : g), (float)(b > 1.0 ? 1.0 : b), 1.0f)
+        : ImVec4((float)(r * 0.88), (float)(g * 0.88), (float)(b * 0.88), 1.0f);
+    ImVec4 act = lightBg
+        ? ImVec4((float)(r * 0.82), (float)(g * 0.82), (float)(b * 0.82), 1.0f)
+        : ImVec4((float)r, (float)g, (float)b, 1.0f);
+    ImVec4 bdr((float)(r * 1.05 > 1.0 ? 1.0 : r * 1.05), (float)(g * 1.05 > 1.0 ? 1.0 : g * 1.05), (float)(b * 1.05 > 1.0 ? 1.0 : b * 1.05), 0.95f);
+    ImVec4 txt = lightBg ? ImVec4(0.05f, 0.05f, 0.05f, 1.0f) : ImVec4(0.98f, 0.99f, 1.0f, 1.0f);
+
+    ImGui::PushStyleColor(ImGuiCol_Button, base);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, act);
+    ImGui::PushStyleColor(ImGuiCol_Border, bdr);
+    ImGui::PushStyleColor(ImGuiCol_Text, txt);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    bool clicked = ImGui::Button(label ? label : "##ab", ImVec2((float)w, (float)h));
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(5);
+    return clicked;
+}
+
+// --- Segmented Controls (2 ou 3 opções conectadas estilo Studio) ---
+
+__declspec(dllexport) int Hphl_igSegmented2(const char* id, int activeIdx, const char* l0, const char* l1) {
+    int out = activeIdx;
+    double ar = (g_CurrentThemeId == 0) ? 0.165 : 0.28;
+    double ag = (g_CurrentThemeId == 0) ? 0.792 : 0.75;
+    double ab = (g_CurrentThemeId == 0) ? 0.090 : 0.98;
+    ImGui::PushID(id ? id : "##seg2");
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 4.0f));
+    if (Hphl_igToggleButton(l0 ? l0 : "A", activeIdx == 0, 0.0, 0.0, ar, ag, ab)) out = 0;
+    ImGui::SameLine();
+    if (Hphl_igToggleButton(l1 ? l1 : "B", activeIdx == 1, 0.0, 0.0, ar, ag, ab)) out = 1;
+    ImGui::PopStyleVar(1);
+    ImGui::PopID();
+    return out;
+}
+
+__declspec(dllexport) int Hphl_igSegmented3(const char* id, int activeIdx, const char* l0, const char* l1, const char* l2) {
+    int out = activeIdx;
+    double ar = (g_CurrentThemeId == 0) ? 0.165 : 0.28;
+    double ag = (g_CurrentThemeId == 0) ? 0.792 : 0.75;
+    double ab = (g_CurrentThemeId == 0) ? 0.090 : 0.98;
+    ImGui::PushID(id ? id : "##seg3");
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 4.0f));
+    if (Hphl_igToggleButton(l0 ? l0 : "A", activeIdx == 0, 0.0, 0.0, ar, ag, ab)) out = 0;
+    ImGui::SameLine();
+    if (Hphl_igToggleButton(l1 ? l1 : "B", activeIdx == 1, 0.0, 0.0, ar, ag, ab)) out = 1;
+    ImGui::SameLine();
+    if (Hphl_igToggleButton(l2 ? l2 : "C", activeIdx == 2, 0.0, 0.0, ar, ag, ab)) out = 2;
+    ImGui::PopStyleVar(1);
+    ImGui::PopID();
+    return out;
+}
+
+// --- Color-Coded Axis Vector Drags (X=Vermelho, Y=Verde, Z=Azul com clique para reset!) ---
+
+__declspec(dllexport) bool Hphl_igDragVec3Colored(const char* label, double* xyz, double resetVal, double speed) {
+    if (!xyz) return false;
+    bool changed = false;
+    ImGui::PushID(label ? label : "##vec3");
+    if (label && label[0] && label[0] != '#') {
+        const char* h = strstr(label, "##");
+        if (h) ImGui::TextUnformatted(label, h);
+        else ImGui::TextUnformatted(label);
+    }
+    float avail = ImGui::GetContentRegionAvail().x;
+    float btnW = 20.0f;
+    float spacing = 4.0f;
+    float dragW = (avail - btnW * 3.0f - spacing * 5.0f) / 3.0f;
+    if (dragW < 36.0f) dragW = 36.0f;
+    float lh = ImGui::GetFrameHeight();
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 4.0f));
+
+    // X (Red)
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.18f, 0.20f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.84f, 0.26f, 0.28f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.92f, 0.30f, 0.32f, 1.0f));
+    if (ImGui::Button("X##rx", ImVec2(btnW, lh))) { xyz[0] = resetVal; changed = true; }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dragW);
+    float fx = (float)xyz[0];
+    if (ImGui::DragFloat("##x", &fx, (float)speed, 0.0f, 0.0f, "%.2f")) { xyz[0] = fx; changed = true; }
+
+    // Y (Green)
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.24f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.72f, 0.32f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.30f, 0.82f, 0.38f, 1.0f));
+    if (ImGui::Button("Y##ry", ImVec2(btnW, lh))) { xyz[1] = resetVal; changed = true; }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dragW);
+    float fy = (float)xyz[1];
+    if (ImGui::DragFloat("##y", &fy, (float)speed, 0.0f, 0.0f, "%.2f")) { xyz[1] = fy; changed = true; }
+
+    // Z (Blue)
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.38f, 0.72f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.50f, 0.88f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.32f, 0.58f, 0.96f, 1.0f));
+    if (ImGui::Button("Z##rz", ImVec2(btnW, lh))) { xyz[2] = resetVal; changed = true; }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dragW);
+    float fz = (float)xyz[2];
+    if (ImGui::DragFloat("##z", &fz, (float)speed, 0.0f, 0.0f, "%.2f")) { xyz[2] = fz; changed = true; }
+
+    ImGui::PopStyleVar(1);
+    ImGui::PopID();
+    return changed;
+}
+
+__declspec(dllexport) bool Hphl_igDragVec2Colored(const char* label, double* xy, double resetVal, double speed, const char* tag0, const char* tag1) {
+    if (!xy) return false;
+    bool changed = false;
+    ImGui::PushID(label ? label : "##vec2");
+    if (label && label[0] && label[0] != '#') {
+        const char* h = strstr(label, "##");
+        if (h) ImGui::TextUnformatted(label, h);
+        else ImGui::TextUnformatted(label);
+    }
+    float avail = ImGui::GetContentRegionAvail().x;
+    float btnW = 22.0f;
+    float spacing = 4.0f;
+    float dragW = (avail - btnW * 2.0f - spacing * 3.0f) * 0.5f;
+    if (dragW < 42.0f) dragW = 42.0f;
+    float lh = ImGui::GetFrameHeight();
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 4.0f));
+
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.18f, 0.20f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.84f, 0.26f, 0.28f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.92f, 0.30f, 0.32f, 1.0f));
+    if (ImGui::Button(tag0 ? tag0 : "X", ImVec2(btnW, lh))) { xy[0] = resetVal; changed = true; }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dragW);
+    float fx = (float)xy[0];
+    if (ImGui::DragFloat("##v0", &fx, (float)speed, 0.0f, 0.0f, "%.1f")) { xy[0] = fx; changed = true; }
+
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.24f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.72f, 0.32f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.30f, 0.82f, 0.38f, 1.0f));
+    if (ImGui::Button(tag1 ? tag1 : "Y", ImVec2(btnW, lh))) { xy[1] = resetVal; changed = true; }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dragW);
+    float fy = (float)xy[1];
+    if (ImGui::DragFloat("##v1", &fy, (float)speed, 0.0f, 0.0f, "%.1f")) { xy[1] = fy; changed = true; }
+
+    ImGui::PopStyleVar(1);
+    ImGui::PopID();
+    return changed;
+}
+
+// --- Section Header, Status Badge, Search Box & Scaled DrawList Text ---
+
+__declspec(dllexport) void Hphl_igSectionHeader(const char* title, double r, double g, double b) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    if (w < 60.0f) w = 60.0f;
+    float h = 24.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) {
+        ImU32 barBg = (g_CurrentThemeId == 0) ? IM_COL32(22, 22, 22, 235) : IM_COL32(28, 32, 42, 220);
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), barBg, 4.0f);
+        dl->AddRectFilled(p, ImVec2(p.x + 3.5f, p.y + h), ToImCol(r, g, b, 1.0), 2.0f);
+        if (title) {
+            dl->AddText(ImVec2(p.x + 10.0f, p.y + 4.0f), ToImCol(r * 0.45 + 0.55, g * 0.45 + 0.55, b * 0.45 + 0.55, 1.0), title);
+        }
+    }
+    ImGui::Dummy(ImVec2(w, h + 2.0f));
+}
+
+__declspec(dllexport) void Hphl_igBadge(const char* text, double r, double g, double b) {
+    if (!text) return;
+    ImVec2 ts = ImGui::CalcTextSize(text);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float pw = ts.x + 14.0f;
+    float ph = ts.y + 6.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (dl) {
+        dl->AddRectFilled(p, ImVec2(p.x + pw, p.y + ph), ToImCol(r * 0.26, g * 0.26, b * 0.26, 0.92), ph * 0.5f);
+        dl->AddRect(p, ImVec2(p.x + pw, p.y + ph), ToImCol(r, g, b, 0.85), ph * 0.5f, 0, 1.0f);
+        dl->AddText(ImVec2(p.x + 7.0f, p.y + 3.0f), ToImCol(r * 0.3 + 0.7, g * 0.3 + 0.7, b * 0.3 + 0.7, 1.0), text);
+    }
+    ImGui::Dummy(ImVec2(pw, ph));
+}
+
+__declspec(dllexport) bool Hphl_igSearchBox(const char* id, const char* hint, int buf_id, double width) {
+    if (buf_id < 0 || buf_id >= 128) return false;
+    bool changed = false;
+    bool hasText = g_InputTextBuffers[buf_id][0] != '\0';
+    float clearW = hasText ? 24.0f : 0.0f;
+    float w = (width > 10.0) ? (float)width : ImGui::GetContentRegionAvail().x;
+    float inputW = w - (hasText ? (clearW + 4.0f) : 0.0f);
+    if (inputW < 40.0f) inputW = 40.0f;
+
+    ImGui::PushID(id ? id : "##search");
+    ImGui::SetNextItemWidth(inputW);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
+    if (ImGui::InputTextWithHint("##in", hint ? hint : "Search...", g_InputTextBuffers[buf_id], sizeof(g_InputTextBuffers[buf_id]))) {
+        changed = true;
+    }
+    ImGui::PopStyleVar(1);
+    if (hasText) {
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::Button("X##clr", ImVec2(clearW, 0.0f))) {
+            g_InputTextBuffers[buf_id][0] = '\0';
+            changed = true;
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+__declspec(dllexport) void Hphl_igDrawList_AddTextScaled(double x, double y, double fontSizePx, double r, double g, double b, double a, const char* text) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (!dl || !text) return;
+    ImFont* font = ImGui::GetFont();
+    float fsz = (float)fontSizePx;
+    if (fsz < 6.0f) fsz = 6.0f;
+    if (fsz > 96.0f) fsz = 96.0f;
+    dl->AddText(font, fsz, ImVec2((float)x, (float)y), ToImCol(r, g, b, a), text);
+}
+
+__declspec(dllexport) double Hphl_igCalcTextSizeScaledX(const char* text, double fontSizePx) {
+    if (!text || !text[0]) return 0.0;
+    ImFont* font = ImGui::GetFont();
+    float fsz = (float)fontSizePx;
+    if (fsz < 6.0f) fsz = 6.0f;
+    if (fsz > 96.0f) fsz = 96.0f;
+    if (font) {
+        return (double)font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, text).x;
+    }
+    return (double)ImGui::CalcTextSize(text).x * (fsz / 16.0);
 }
 
 #ifdef __cplusplus

@@ -11,20 +11,14 @@ public class StatusBarView {
   public void Render(IdeViewModel vm, Window win) {
     bool sbOpen = ImGuiBeginStatusBar();
     if (sbOpen) {
-      // Indicador de status com cor dinâmica (prefixos nos 3 idiomas,
-      // pois statusMessage já vem traduzida do ViewModel)
+      // Indicador de status monocromático (destaque semântico apenas para erro)
       bool isErr = starts_with(vm.statusMessage, "Build falhou") || starts_with(vm.statusMessage, "Erro") || starts_with(vm.statusMessage, "[Erro]");
       isErr = isErr || starts_with(vm.statusMessage, "Build failed") || starts_with(vm.statusMessage, "Error") || starts_with(vm.statusMessage, "[Error]");
       isErr = isErr || starts_with(vm.statusMessage, "Falló la compilación") || starts_with(vm.statusMessage, "[Error]");
-      bool isOk = starts_with(vm.statusMessage, "Build concluído") || starts_with(vm.statusMessage, "Pronto") || starts_with(vm.statusMessage, "[Sucesso]");
-      isOk = isOk || starts_with(vm.statusMessage, "Build succeeded") || starts_with(vm.statusMessage, "Ready") || starts_with(vm.statusMessage, "[Success]");
-      isOk = isOk || starts_with(vm.statusMessage, "¡Compilación exitosa") || starts_with(vm.statusMessage, "Listo") || starts_with(vm.statusMessage, "[Éxito]");
       if (isErr) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " " + vm.statusMessage);
-      } else if (isOk) {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.iconCheck + " " + vm.statusMessage);
+        ImGuiTextColored(0.95, 0.35, 0.35, 1.0, vm.iconError + " " + vm.statusMessage);
       } else {
-        ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.iconCheck + " " + vm.statusMessage);
+        ImGuiTextColored(0.94, 0.94, 0.94, 1.0, vm.iconCheck + " " + vm.statusMessage);
       }
 
       ImGuiSameLine();
@@ -42,50 +36,63 @@ public class StatusBarView {
         if (ImGuiIsItemClicked()) {
           vm.OpenGoToLineModal();
         }
-        ImGuiSetTooltip(vm.i18n.T("tip_goto_status"));
+        ImGuiSetItemTooltip(vm.i18n.T("tip_goto_status"));
 
         // Indicador de Régua Visual (Limites de 80 e 120 Colunas)
         ImGuiSameLine();
         if (curCol > 120) {
-          ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "[Col: " + toString(curCol) + "/120!]");
-          ImGuiSetTooltip(vm.i18n.T("tip_col_over120"));
+          ImGuiTextColored(0.95, 0.35, 0.35, 1.0, "[Col " + toString(curCol) + "/120!]");
+          ImGuiSetItemTooltip(vm.i18n.T("tip_col_over120"));
         } else if (curCol > 80) {
-          ImGuiTextColored(1.0, 0.8, 0.25, 1.0, "[Col: " + toString(curCol) + "/80-120]");
-          ImGuiSetTooltip(vm.i18n.T("tip_col_over80"));
+          ImGuiTextColored(0.85, 0.85, 0.85, 1.0, "[Col " + toString(curCol) + "/80+]");
+          ImGuiSetItemTooltip(vm.i18n.T("tip_col_over80"));
         } else {
-          ImGuiTextDisabled("[Col: " + toString(curCol) + "/80]");
-          ImGuiSetTooltip(vm.i18n.T("tip_col_ok"));
+          ImGuiTextDisabled("[Col " + toString(curCol) + "/80]");
+          ImGuiSetItemTooltip(vm.i18n.T("tip_col_ok"));
         }
       } else {
-        ImGuiText(vm.iconFile + " " + vm.i18n.T("lbl_no_active_file"));
+        ImGuiTextDisabled(vm.iconFile + " " + vm.i18n.T("lbl_no_active_file"));
       }
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Diagnósticos responsivos
+      // Diagnósticos clicáveis -> abre aba Problemas
       ImGuiSameLine();
       if (vm.diagnostics.Length > 0) {
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_count"));
+        ImGuiTextColored(0.95, 0.35, 0.35, 1.0, vm.iconError + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_count"));
       } else {
-        ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.iconCheck + " " + vm.i18n.T("lbl_zero_problems"));
+        ImGuiTextColored(0.82, 0.82, 0.82, 1.0, vm.iconCheck + " " + vm.i18n.T("lbl_zero_problems"));
       }
+      if (ImGuiIsItemClicked()) {
+        vm.SelectBottomTab(1);
+      }
+      ImGuiSetItemTooltip("Clique para abrir o painel de Problemas");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Controle de Versão / Git Branch
+      // Controle de Versão / Git Branch clicável -> abre aba Git
       ImGuiSameLine();
-      ImGuiPushTextColor(0.95, 0.65, 0.35, 1.0);
-      ImGuiText(vm.iconGit + " " + vm.git.branch);
-      ImGuiPopTextColor();
+      ImGuiTextColored(0.90, 0.90, 0.90, 1.0, vm.iconGit + " " + vm.git.branch);
+      if (ImGuiIsItemClicked()) {
+        vm.SelectBottomTab(3);
+      }
+      ImGuiSetItemTooltip("Clique para abrir o painel de Controle de Versão (Git)");
 
       ImGuiSameLine();
       ImGuiTextDisabled("|");
 
-      // Backend e Engine Gráfica
+      // Backend, Otimização e API Gráfica real
       ImGuiSameLine();
-      ImGuiText(vm.iconCpu + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  HP-HL v1.4.0-dev  |  Vulkan 1.3  |  " + vm.preferences.language);
+      string gpuBackend = ImGuiGetBackendName();
+      string gpuShort = starts_with(gpuBackend, "Vulkan") ? "Vulkan 1.3" : "DirectX 11";
+      ImGuiTextDisabled(vm.iconCpu + " " + vm.project.backend + " (-O" + toString(vm.project.optimization) + ")  |  HP-HL IDE pre-release v0.2  |  " + gpuShort + "  |  " + vm.preferences.language);
+      if (ImGuiIsItemClicked()) {
+        vm.project.backend = (vm.project.backend == "llvm") ? "x64" : "llvm";
+        vm.statusMessage = vm.i18n.T("st_backend_a") + vm.project.backend;
+      }
+      ImGuiSetItemTooltip("Clique para alternar entre backend LLVM AOT e x64 Nativo");
     }
     ImGuiEndStatusBar();
   }

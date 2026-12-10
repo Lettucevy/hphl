@@ -1,0 +1,99 @@
+// stress_gc_generational.hphl — GC-001/002/003/004/006 generational & MT STW stress
+class Box {
+    public int val;
+    public Box child;
+    public string name;
+
+    public Box(int v, string n) {
+        this.val = v;
+        this.name = n;
+        this.child = null;
+    }
+
+    public void Attach(Box b) {
+        child = b; // isThisField write barrier
+    }
+}
+
+void RunGenerationalChecks() {
+    // 1. Cria heap OLD grande (list + map + objetos)
+    list<Box> oldList = new list<Box>();
+    map<string, Box> oldMap;
+    for (int i = 0; i < 4000; i++) {
+        Box b = new Box(i, "old");
+        oldList.Add(b);
+        if (i < 500) {
+            oldMap.Put("k" + toString(i), b);
+        }
+    }
+
+    // Promove para OLD
+    gc_minor();
+    gc_minor();
+    gc_minor();
+
+    // 2. Grava referencias YOUNG dentro de objetos OLD (member, thisField, list[i], map)
+    //    e dispara varios Minor GCs (testa retencao no remembered set enquanto young nao promove!)
+    for (int round = 0; round < 5; round++) {
+        for (int i = 0; i < 500; i++) {
+            Box y1 = new Box(100000 + round * 1000 + i, "y_member");
+            Box y2 = new Box(200000 + round * 1000 + i, "y_this");
+            Box y3 = new Box(300000 + round * 1000 + i, "y_list");
+            Box y4 = new Box(400000 + round * 1000 + i, "y_map");
+
+            oldList[i].child = y1;
+            oldList[i + 500].Attach(y2);
+            oldList[i + 1000] = y3;
+            oldMap.Put("k" + toString(i), y4);
+        }
+
+        // Gera lixo young para forcar varredura e reciclagem de TLAB
+        for (int g = 0; g < 3000; g++) {
+            Box tmp = new Box(g, "trash");
+            tmp.child = null;
+        }
+        gc_minor(); // Minor GC #1 (y1..y4 ficam com age=1, ainda YOUNG!)
+        gc_minor(); // Minor GC #2 (y1..y4 precisam sobreviver via remembered set mantido!)
+
+        // Valida integridade de todas as 4 rotas de write barrier
+        for (int i = 0; i < 500; i++) {
+            assert(oldList[i].child.val == 100000 + round * 1000 + i);
+            assert(oldList[i + 500].child.val == 200000 + round * 1000 + i);
+            assert(oldList[i + 1000].val == 300000 + round * 1000 + i);
+            Box mv = oldMap.Get("k" + toString(i));
+            assert(mv.val == 400000 + round * 1000 + i);
+        }
+    }
+}
+
+void MtMutator(int tid) {
+    list<Box> local = new list<Box>();
+    for (int i = 0; i < 1500; i++) {
+        Box b = new Box(tid * 10000 + i, "mt");
+        b.Attach(new Box(i + 1, "sub"));
+        if ((i & 3) == 0) {
+            local.Add(b);
+        }
+        if ((i & 255) == 255) {
+            gc_minor(); // dispara STW concorrente entre threads!
+        }
+    }
+    int sum = 0;
+    for (int i = 0; i < local.Length; i++) {
+        assert(local[i].child != null);
+        sum = sum + local[i].child.val;
+    }
+    assert(sum > 0);
+}
+
+void Main() {
+    RunGenerationalChecks();
+    parallel {
+        { MtMutator(1); }
+        { MtMutator(2); }
+        { MtMutator(3); }
+        { MtMutator(4); }
+    }
+    gc_collect();
+    print("stress_gc_generational OK\n");
+}

@@ -13,7 +13,10 @@ public class MenuView {
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_new_project"), "Ctrl+Shift+N")) {
           vm.showNewProjectWizard = true;
         }
-        if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+O")) {
+        if (ImGuiMenuItemShortcut("Abrir Arquivo...", "Ctrl+O")) {
+          vm.BrowseAndOpenFile();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+Shift+O")) {
           vm.BrowseAndOpenFolder();
         }
         if (ImGuiBeginMenu(vm.i18n.T("menu_open_recent"))) {
@@ -119,11 +122,11 @@ public class MenuView {
         }
         ImGuiSeparator();
         if (ImGuiMenuItem(vm.i18n.T("act_run_tests"))) {
-          vm.bottomTab = 4;
+          vm.SelectBottomTab(4);
           vm.RunAllTests();
         }
         if (ImGuiMenuItem(vm.i18n.T("act_profiler"))) {
-          vm.bottomTab = 5;
+          vm.SelectBottomTab(5);
         }
         ImGuiSeparator();
         if (ImGuiMenuItemShortcut(vm.i18n.T("act_disasm"), "Ctrl+D")) {
@@ -189,12 +192,12 @@ public class MenuView {
           vm.statusMessage = vm.i18n.T("st_layout_reset");
         }
         ImGuiSeparator();
-        if (ImGuiMenuItem(vm.i18n.T("pnl_terminal"))) vm.bottomTab = 0;
-        if (ImGuiMenuItem(vm.i18n.T("pnl_problems"))) vm.bottomTab = 1;
-        if (ImGuiMenuItem(vm.i18n.T("pnl_debugger"))) vm.bottomTab = 2;
-        if (ImGuiMenuItem(vm.i18n.T("pnl_git"))) vm.bottomTab = 3;
-        if (ImGuiMenuItem(vm.i18n.T("pnl_tests"))) vm.bottomTab = 4;
-        if (ImGuiMenuItem(vm.i18n.T("pnl_profiler"))) vm.bottomTab = 5;
+        if (ImGuiMenuItem(vm.i18n.T("pnl_terminal"))) vm.SelectBottomTab(0);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_problems"))) vm.SelectBottomTab(1);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_debugger"))) vm.SelectBottomTab(2);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_git"))) vm.SelectBottomTab(3);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_tests"))) vm.SelectBottomTab(4);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_profiler"))) vm.SelectBottomTab(5);
         ImGuiEndMenu();
       }
 

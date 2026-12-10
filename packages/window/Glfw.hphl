@@ -39,6 +39,9 @@ public int GLFW_CURSOR_NORMAL() { return 0x00034001; }
 public int GLFW_CURSOR_HIDDEN() { return 0x00034002; }
 public int GLFW_CURSOR_DISABLED() { return 0x00034003; }
 public int GLFW_CURSOR_ENABLED() { return 0x00034001; }
+public int GLFW_RAW_MOUSE_MOTION() { return 0x00033005; }
+
+extern "glfw3" int glfwRawMouseMotionSupported();
 
 extern "glfw3" void glfwWindowHint(int hint, int value);
 extern "glfw3" void glfwDefaultWindowHints();

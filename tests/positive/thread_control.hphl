@@ -1,0 +1,30 @@
+// tests/positive/thread_control.hphl
+// Valida controle de afinidade, prioridade de thread e sleep_us (RT-003)
+
+void Main() {
+    int tid = thread_id();
+    assert(tid != 0);
+
+    int aff = thread_get_affinity();
+    assert(aff > 0);
+
+    int okAff = thread_set_affinity(1);
+    assert(okAff == 1);
+
+    int okPrio = thread_set_priority(1);
+    assert(okPrio == 1);
+    assert(thread_get_priority() == 1);
+
+    int okPrioNorm = thread_set_priority(0);
+    assert(okPrioNorm == 1);
+    assert(thread_get_priority() == 0);
+
+    thread_set_affinity(aff);
+
+    int t0 = now_ns();
+    sleep_us(500);
+    int dt = now_ns() - t0;
+    assert(dt >= 400000);
+
+    print("thread_control ok\n");
+}

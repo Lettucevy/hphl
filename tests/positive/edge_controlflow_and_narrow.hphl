@@ -1,0 +1,88 @@
+// EDGE-004 & EDGE-005: widening seguro, range de literais, null-narrowing composto,
+// retorno em todos os caminhos e atribuição definida.
+
+class Box {
+  public int val;
+  public Box(int v) { this.val = v; }
+}
+
+int EarlyReturnNarrow(Box a) {
+  if (a == null) {
+    return -1;
+  }
+  return a.val;
+}
+
+int CompoundAndNarrow(Box a, Box b) {
+  if (a != null && a.val > 0 && b != null && b.val > 0) {
+    return a.val + b.val;
+  }
+  return 0;
+}
+
+int CompoundOrReturn(Box a) {
+  if (a == null || a.val <= 0) {
+    return 0;
+  }
+  return a.val * 2;
+}
+
+int AllPathsSwitch(int k) {
+  switch (k) {
+    case 1: return 10;
+    case 2: return 20;
+    default: return 30;
+  }
+}
+
+int DefiniteAssignBothBranches(bool c) {
+  int res;
+  if (c) {
+    res = 42;
+  } else {
+    res = 99;
+  }
+  return res;
+}
+
+void Main() {
+  // EDGE-004: widening seguro e ranges de literais
+  i8 s8 = -128;
+  i16 s16 = s8;
+  i32 s32 = s16;
+  i64 s64 = s32;
+  assert(s64 == -128);
+
+  u8 b8 = 255;
+  u16 b16 = b8;
+  u32 b32 = b16;
+  u64 b64 = b32;
+  assert(b64 == 255);
+
+  i32 fromU8 = b8;
+  i64 fromU32 = b32;
+  assert(fromU8 == 255);
+  assert(fromU32 == 255);
+
+  ptr p0 = 0;
+  ptr p1 = (ptr)1234;
+  assert(p0 == null);
+  assert(p1 == (ptr)1234);
+
+  // EDGE-005: null narrowing + control flow
+  Box x = null;
+  Box y = new Box(7);
+  Box z = new Box(5);
+  assert(EarlyReturnNarrow(x) == -1);
+  assert(EarlyReturnNarrow(y) == 7);
+  assert(CompoundAndNarrow(y, z) == 12);
+  assert(CompoundAndNarrow(x, z) == 0);
+  assert(CompoundOrReturn(x) == 0);
+  assert(CompoundOrReturn(y) == 14);
+  assert(AllPathsSwitch(1) == 10);
+  assert(AllPathsSwitch(9) == 30);
+  assert(DefiniteAssignBothBranches(true) == 42);
+  assert(DefiniteAssignBothBranches(false) == 99);
+
+  println("edge_controlflow_and_narrow OK");
+}

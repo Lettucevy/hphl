@@ -106,7 +106,7 @@ inline const char* mathPolicyName(MathPolicy p) {
 }
 
 struct Type {
-  enum class Kind { Void, Int, UInt, Float, Bool, Char, String, Ptr, Handle, Class, Enum, Array, List, Span, Map, Tuple, LitValue, Module, Option, Result, Task, Channel, Mutex, Semaphore, Event, Barrier, TypeVar, Func, Tensor, Unknown };
+  enum class Kind { Void, Int, UInt, Float, Bool, Char, String, Ptr, Handle, Class, Enum, Array, List, Span, Map, Set, Tuple, LitValue, Module, Option, Result, Task, Channel, Mutex, Semaphore, Event, Barrier, TypeVar, Func, Tensor, Unknown };
   Kind kind = Kind::Unknown;
   int bits = 64;             // Int/UInt/Float: 8, 16, 32, 64
   std::string name;          // Class/Enum: nome resolvido
@@ -120,6 +120,10 @@ struct Type {
   std::vector<Type> genericArgs; // Class genérica: argumentos de `Nome<T1, T2>`
   OverflowPolicy policy = OverflowPolicy::Default; // comportamento do overflow
   int vectorLanes = 1;                             // 1 = Escalar, 2/4/8/16/32/64 = Vetor SIMD
+  // v2 EDGE-004 (BUG-V2-012): valor constante de literais inteiros não-tipados
+  // (bits == 0) para validar faixa no alvo e restringir coerção a ptr apenas a 0.
+  bool hasConstIntVal = false;
+  long long constIntVal = 0;
   MathPolicy mathPolicy = MathPolicy::Default;     // Fast (FMA, rsqrt), Strict (IEEE)
   bool isFixed = false;                            // Buffer fixed em struct: fixed T name[N]
   bool isSoa = false;                              // Layout SoA (Structure-of-Arrays) transparente
@@ -192,6 +196,11 @@ struct Type {
       if (!elem2 || !o.elem2) return false;
       return *elem == *o.elem && *elem2 == *o.elem2;
     }
+    if (kind == Kind::Set) {
+      if (!elem && !o.elem) return true;
+      if (!elem || !o.elem) return false;
+      return *elem == *o.elem;
+    }
     if (kind == Kind::Tuple) {
       if (tupleElems.size() != o.tupleElems.size()) return false;
       for (size_t i = 0; i < tupleElems.size(); i++)
@@ -229,11 +238,9 @@ struct Type {
       return true;
     }
     if (kind == Kind::Result) {
-      if (!elem && !o.elem) return false;
-      if (!elem || !o.elem) return false;
-      if (!elem2 && !o.elem2) return true;
-      if (!elem2 || !o.elem2) return false;
-      return *elem == *o.elem && *elem2 == *o.elem2;
+      bool okEq = (!elem && !o.elem) || (elem && o.elem && *elem == *o.elem);
+      bool errEq = (!elem2 && !o.elem2) || (elem2 && o.elem2 && *elem2 == *o.elem2);
+      return okEq && errEq;
     }
     return true;
   }
@@ -287,6 +294,12 @@ struct Type {
     t.kind = Kind::Map;
     t.elem = std::make_shared<Type>(key);
     t.elem2 = std::make_shared<Type>(val);
+    return t;
+  }
+  static Type makeSet(const Type& elem) {
+    Type t;
+    t.kind = Kind::Set;
+    t.elem = std::make_shared<Type>(elem);
     return t;
   }
   static Type makeTuple(const std::vector<Type>& elems) {
@@ -377,6 +390,8 @@ struct Type {
   }
 };
 
+inline int typeSize(const Type& t);
+
 // tamanho em bytes de um tipo no layout C (para structs [layout(C)])
 inline int typeSizeC(const Type& t) {
   if (t.isVector()) return t.totalBytes();
@@ -409,9 +424,17 @@ inline int typeSizeC(const Type& t) {
       }
       return 16;
     case Type::Kind::Enum:
+      if (t.elem) return typeSizeC(*t.elem);
+      if (t.bits > 0 && t.bits < 64) {
+        if (t.bits <= 8) return 1;
+        if (t.bits <= 16) return 2;
+        if (t.bits <= 32) return 4;
+      }
       return 4; // enum C padrão é 4 bytes
     case Type::Kind::Array:
       return (t.elem ? typeSizeC(*t.elem) : 8) * t.arraySize;
+    case Type::Kind::Tuple:
+      return typeSize(t);
     default:
       return 8;
   }
@@ -454,6 +477,12 @@ inline int typeAlignC(const Type& t) {
     case Type::Kind::Option:
       return t.elem ? typeAlignC(*t.elem) : 8;
     case Type::Kind::Enum:
+      if (t.elem) return typeAlignC(*t.elem);
+      if (t.bits > 0 && t.bits < 64) {
+        if (t.bits <= 8) return 1;
+        if (t.bits <= 16) return 2;
+        if (t.bits <= 32) return 4;
+      }
       return 4;
     case Type::Kind::Array:
       return t.elem ? typeAlignC(*t.elem) : 8;
@@ -468,8 +497,21 @@ inline int typeSize(const Type& t) {
   if (t.isVector()) return t.totalBytes();
   if (t.kind == Type::Kind::Tensor) return (t.elem ? typeSize(*t.elem) : 8) * t.tensorElementCount();
   if (t.kind == Type::Kind::Span) return 16;
+  if (t.kind == Type::Kind::Option) {
+    if (t.elem && (t.elem->kind == Type::Kind::String || t.elem->kind == Type::Kind::List ||
+                   t.elem->kind == Type::Kind::Map || t.elem->kind == Type::Kind::Func ||
+                   t.elem->kind == Type::Kind::Handle || t.elem->kind == Type::Kind::Ptr ||
+                   t.elem->kind == Type::Kind::Channel || t.elem->kind == Type::Kind::Task ||
+                   t.elem->kind == Type::Kind::Mutex || t.elem->kind == Type::Kind::Semaphore ||
+                   t.elem->kind == Type::Kind::Event || t.elem->kind == Type::Kind::Barrier ||
+                   t.elem->kind == Type::Kind::Bool))
+      return 8;
+    int inner = t.elem ? typeSize(*t.elem) : 8;
+    return 8 + (inner > 8 ? inner : 8);
+  }
+  if (t.kind == Type::Kind::Result) return 16;
   if (t.kind == Type::Kind::Array) {
-    int elemSz = t.isFixed ? typeSizeC(*t.elem) : typeSize(*t.elem);
+    int elemSz = t.elem ? typeSizeC(*t.elem) : 8;
     return elemSz * t.arraySize;
   }
   if (t.kind == Type::Kind::Tuple) {
@@ -483,12 +525,98 @@ inline int typeSize(const Type& t) {
   return 8;
 }
 
+inline int memSize(const Type& t) {
+  return typeSizeC(t);
+}
+
+// Stride de elemento em list<T> (ADR-0004):
+// Escalares: memSize(T) -> 1, 2, 4, 8
+// Handles e Boxed Struct: 8
+inline int listElemSize(const Type& elem) {
+  if (elem.isVector()) return elem.totalBytes();
+  switch (elem.kind) {
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+      return 1;
+    case Type::Kind::Int:
+    case Type::Kind::UInt: {
+      if (elem.bits <= 8) return 1;
+      if (elem.bits <= 16) return 2;
+      if (elem.bits <= 32) return 4;
+      if (elem.bits <= 64) return 8;
+      return (elem.bits + 7) / 8;
+    }
+    case Type::Kind::Float: {
+      if (elem.bits <= 32) return 4;
+      return 8;
+    }
+    case Type::Kind::Enum: {
+      if (elem.bits >= 64) return 8; // enum rico é handle de 8 bytes
+      if (elem.elem) return listElemSize(*elem.elem);
+      if (elem.bits > 0 && elem.bits < 64) {
+        if (elem.bits <= 8) return 1;
+        if (elem.bits <= 16) return 2;
+        if (elem.bits <= 32) return 4;
+      }
+      return 4; // enum C padrão é 4 bytes
+    }
+    default:
+      return 8;
+  }
+}
+
+// Flag determinística de GC scan para list<T> (ADR-0004 §5):
+// false para escalares numéricos/enums (sem ponteiros GC no buffer)
+// true para handles e boxed struct
+inline bool listScan(const Type& elem) {
+  if (elem.isVector()) return false;
+  switch (elem.kind) {
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+    case Type::Kind::Int:
+    case Type::Kind::UInt:
+    case Type::Kind::Float:
+      return false;
+    case Type::Kind::Enum:
+      return elem.bits >= 64; // enum rico é handle de 8B no GC
+    default:
+      return true;
+  }
+}
+
 inline int spanElementStride(const Type& elem) {
   if (elem.isVector()) return elem.totalBytes();
-  if (elem.kind == Type::Kind::Char || elem.kind == Type::Kind::Bool) return 1;
-  if ((elem.kind == Type::Kind::Int || elem.kind == Type::Kind::UInt) && elem.bits == 8) return 1;
-  if ((elem.kind == Type::Kind::Int || elem.kind == Type::Kind::UInt) && elem.bits == 16) return 2;
-  return typeSize(elem);
+  switch (elem.kind) {
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+      return 1;
+    case Type::Kind::Int:
+    case Type::Kind::UInt: {
+      if (elem.bits <= 8) return 1;
+      if (elem.bits <= 16) return 2;
+      if (elem.bits <= 32) return 4;
+      if (elem.bits <= 64) return 8;
+      return (elem.bits + 7) / 8;
+    }
+    case Type::Kind::Float: {
+      if (elem.bits <= 32) return 4;
+      return 8;
+    }
+    case Type::Kind::Enum: {
+      if (elem.bits >= 64) return 8; // enum rico é handle de 8 bytes
+      if (elem.elem) return spanElementStride(*elem.elem);
+      if (elem.bits > 0 && elem.bits < 64) {
+        if (elem.bits <= 8) return 1;
+        if (elem.bits <= 16) return 2;
+        if (elem.bits <= 32) return 4;
+      }
+      return 4;
+    }
+    case Type::Kind::Span:
+      return 16;
+    default:
+      return typeSize(elem);
+  }
 }
 
 } // namespace hphl

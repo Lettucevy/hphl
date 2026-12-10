@@ -1,0 +1,84 @@
+// v2 LANG-V2-001: Sobrecarga de operadores em struct (+, -, *, /, unary-, ==, !=, <, [], []=, +=, *=)
+struct Vec3 {
+  public double x;
+  public double y;
+  public double z;
+
+  [[inline]] public operator +(Vec3 b) -> Vec3 {
+    return Vec3 { x: this.x + b.x, y: this.y + b.y, z: this.z + b.z };
+  }
+  [[inline]] public operator -(Vec3 b) -> Vec3 {
+    return Vec3 { x: this.x - b.x, y: this.y - b.y, z: this.z - b.z };
+  }
+  [[inline]] public operator *(Vec3 b) -> Vec3 {
+    return Vec3 { x: this.x * b.x, y: this.y * b.y, z: this.z * b.z };
+  }
+  [[inline]] public operator *(double s) -> Vec3 {
+    return Vec3 { x: this.x * s, y: this.y * s, z: this.z * s };
+  }
+  [[inline]] public operator /(double s) -> Vec3 {
+    return Vec3 { x: this.x / s, y: this.y / s, z: this.z / s };
+  }
+  [[inline]] public operator -() -> Vec3 {
+    return Vec3 { x: -this.x, y: -this.y, z: -this.z };
+  }
+  [[inline]] public operator ==(Vec3 b) -> bool {
+    return this.x == b.x && this.y == b.y && this.z == b.z;
+  }
+  [[inline]] public operator <(Vec3 b) -> bool {
+    double la = this.x * this.x + this.y * this.y + this.z * this.z;
+    double lb = b.x * b.x + b.y * b.y + b.z * b.z;
+    return la < lb;
+  }
+  [[inline]] public operator [](int i) -> double {
+    if (i == 0) return this.x;
+    if (i == 1) return this.y;
+    return this.z;
+  }
+  [[inline]] public operator []=(int i, double v) -> void {
+    if (i == 0) this.x = v;
+    else if (i == 1) this.y = v;
+    else this.z = v;
+  }
+}
+
+void Main() {
+  Vec3 a = Vec3 { x: 1.0, y: 2.0, z: 3.0 };
+  Vec3 b = Vec3 { x: 4.0, y: 5.0, z: 6.0 };
+
+  Vec3 sum = a + b;
+  assert(sum.x == 5.0 && sum.y == 7.0 && sum.z == 9.0);
+
+  Vec3 diff = b - a;
+  assert(diff.x == 3.0 && diff.y == 3.0 && diff.z == 3.0);
+
+  Vec3 scaled = a * 2.0;
+  assert(scaled.x == 2.0 && scaled.y == 4.0 && scaled.z == 6.0);
+
+  Vec3 hadamard = a * b;
+  assert(hadamard.x == 4.0 && hadamard.y == 10.0 && hadamard.z == 18.0);
+
+  Vec3 halved = scaled / 2.0;
+  assert(halved == a);
+  assert(halved != b);
+
+  Vec3 neg = -a;
+  assert(neg.x == -1.0 && neg.y == -2.0 && neg.z == -3.0);
+  assert(a < b);
+
+  // Compound operators
+  Vec3 acc = Vec3 { x: 1.0, y: 1.0, z: 1.0 };
+  acc += a;
+  assert(acc.x == 2.0 && acc.y == 3.0 && acc.z == 4.0);
+  acc *= 3.0;
+  assert(acc.x == 6.0 && acc.y == 9.0 && acc.z == 12.0);
+  acc -= b;
+  assert(acc.x == 2.0 && acc.y == 4.0 && acc.z == 6.0);
+
+  // Indexer get & set
+  assert(acc[0] == 2.0 && acc[1] == 4.0 && acc[2] == 6.0);
+  acc[1] = 99.0;
+  assert(acc.y == 99.0 && acc[1] == 99.0);
+
+  println("lang_struct_operators OK");
+}

@@ -37,7 +37,7 @@ x = 42
 - Todo arquivo inicia com a declaração `module <nome>;`.
 - Todo programa tem exatamente uma função `void Main()` (o ponto de entrada).
 - `print(...)` escreve na saída padrão. Múltiplas chamadas podem ser encadeadas.
-- O HP-HL é **estaticamente tipado** — `int` é um inteiro nativo de 64 bits.
+- O HP-HL é **estaticamente tipado** — `int` é um inteiro com sinal de 32 bits (`int<32>`).
 
 ---
 

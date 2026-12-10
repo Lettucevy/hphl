@@ -1,0 +1,98 @@
+// gc_step_us_latency_budget.hphl — Regressao BUG-V2-043:
+// Garante que gc_step_us(350) mantem latencia estritamente limitada mesmo com
+// geracao old populosa + nursery cheia de lixo jovem + frees OS (>32KB),
+// e nao reinicia ciclos Major GC ociosos quando a geracao old nao cresceu.
+class LatNode {
+    public int id;
+    public LatNode next;
+
+    public LatNode(int id) {
+        this.id = id;
+        this.next = null;
+    }
+}
+
+void Main() {
+    list<LatNode> survivors = new list<LatNode>();
+    list<LatNode> deadOld = new list<LatNode>();
+
+    for (int i = 0; i < 20000; i++) {
+        LatNode n = new LatNode(i);
+        if (i < 15000) {
+            survivors.Add(n);
+        } else {
+            deadOld.Add(n);
+        }
+    }
+
+    // Aloca lista grande (>32KB) na old e depois solta para acionar OS free (gc_any_os_freed=1)
+    list<int> bigBuf = new list<int>();
+    for (int i = 0; i < 16384; i++) {
+        bigBuf.Add(i);
+    }
+
+    // Promove tudo para OLD
+    gc_minor();
+    gc_minor();
+    gc_minor();
+
+    // Solta lixo OLD + buffer >32KB e roda 1 Major para ativar gc_any_os_freed=1
+    deadOld = new list<LatNode>();
+    bigBuf = new list<int>();
+    gc_collect();
+
+    // Gera 1000 promocoes novas + descarte para legitimamente disparar 1 ciclo incremental
+    list<LatNode> batch2 = new list<LatNode>();
+    for (int i = 0; i < 1000; i++) {
+        batch2.Add(new LatNode(50000 + i));
+    }
+    gc_minor();
+    gc_minor();
+    gc_minor();
+    batch2 = new list<LatNode>();
+
+    // Enche a geracao YOUNG com 200.000 objetos mortos (cenario que explodia GC_INC_REMARK)
+    for (int i = 0; i < 200000; i++) {
+        LatNode tmp = new LatNode(i);
+        if (tmp.id < 0) print("never");
+    }
+
+    // Avanca o Major GC incremental em fatias de 350us mutando arestas old->young
+    int steps = 0;
+    bool done = false;
+    int<64> maxStepNs = 0;
+    while (!done && steps < 600) {
+        LatNode fresh = new LatNode(80000 + steps);
+        survivors[steps % 15000].next = fresh;
+        int<64> t0 = clock_ns();
+        done = gc_step_us(350);
+        int<64> dt = clock_ns() - t0;
+        if (dt > maxStepNs) maxStepNs = dt;
+        steps = steps + 1;
+    }
+    assert(done);
+    // Antes de BUG-V2-043: GC_INC_REMARK estourava 100..276ms num unico gc_step_us(350)!
+    // Limite folgado de 40ms p/ CI paralelo pesado (em idle real roda em < 3ms).
+    assert(maxStepNs < 40000000);
+
+    // Fase ociosa: sem novas promocoes para OLD, gc_step_us(350) deve retornar true imediatamente
+    int<64> idleT0 = clock_ns();
+    for (int k = 0; k < 60; k++) {
+        bool idleDone = gc_step_us(350);
+        assert(idleDone);
+    }
+    int<64> idleDt = clock_ns() - idleT0;
+    assert(idleDt < 20000000);
+
+    // Verifica integridade completa dos 15.000 sobreviventes e das referencias jovens gravadas
+    int<64> sum = 0;
+    for (int i = 0; i < survivors.Length; i++) {
+        assert(survivors[i].id == i);
+        sum = sum + (int<64>)survivors[i].id;
+        if (survivors[i].next != null) {
+            assert(survivors[i].next.id >= 80000);
+        }
+    }
+    assert(sum == 112492500);
+    print("gc_step_us_latency_budget OK\n");
+}

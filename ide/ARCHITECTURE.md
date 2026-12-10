@@ -1,4 +1,4 @@
-# Arquitetura da HP-HL IDE v1
+# Arquitetura da HP-HL IDE pre-release v0.2
 
 ## 1. Visão Geral
 

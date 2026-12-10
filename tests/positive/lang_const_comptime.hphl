@@ -1,0 +1,91 @@
+// lang_const_comptime.hphl — v2 LANG-V2-003: const / comptime básico
+// Verifica: constantes tipadas em .rodata (escalar, float, string, array, struct),
+// funções const com loops/match/indexing/u64, static_assert e paridade runtime == CTFE.
+
+struct Vec3 {
+    float x;
+    float y;
+    float z;
+}
+
+const int MAX_ENTITIES = 65536;
+const float PI2 = 6.2831853f;
+const string PREFIX = "HP";
+const string GREETING = PREFIX + "-HL";
+const int[4] PRIMES = { 2, 3, 5, 7 };
+const Vec3 UP = Vec3 { x: 0.0f, y: 1.0f, z: 0.0f };
+
+const u64 Fnv1a(string s) {
+    u64 h = (u64)0 - (u64)3750763034362895579; // 0xcbf29ce484222325
+    u64 prime = 1099511628211;
+    for (int i = 0; i < s.Length; i++) {
+        h = (h ^ (u64)s[i]) * prime;
+    }
+    return h;
+}
+
+const int SumPrimes() {
+    int acc = 0;
+    int i = 0;
+    while (i < 10) {
+        if (i >= PRIMES.Length) {
+            break;
+        }
+        acc += PRIMES[i];
+        i++;
+    }
+    return acc;
+}
+
+const int Classify(int x) {
+    return match (x) {
+        0 => 10,
+        1..3 => x * 10,
+        _ => 99,
+    };
+}
+
+const u64 HASH_PLAYER = Fnv1a("player");
+const u64 HASH_ENEMY = Fnv1a("enemy");
+const int SUM_P = SumPrimes();
+const int CLS_2 = Classify(2);
+const int CLS_9 = Classify(9);
+
+static_assert(MAX_ENTITIES == 65536, "MAX_ENTITIES");
+static_assert(SUM_P == 17, "SUM_P");
+static_assert(CLS_2 == 20, "CLS_2");
+static_assert(CLS_9 == 99, "CLS_9");
+static_assert(HASH_PLAYER == Fnv1a("player"), "FNV deterministic");
+static_assert(HASH_PLAYER != HASH_ENEMY, "FNV distinct");
+static_assert(GREETING == "HP-HL", "const string concat");
+
+string RuntimeName(bool flag) {
+    if (flag) return "player";
+    return "enemy";
+}
+
+void Main() {
+    assert(MAX_ENTITIES == 65536);
+    assert(PI2 > 6.28f && PI2 < 6.29f);
+    assert(GREETING == "HP-HL");
+    assert(PRIMES[0] == 2 && PRIMES[1] == 3 && PRIMES[2] == 5 && PRIMES[3] == 7);
+    assert(UP.x == 0.0f && UP.y == 1.0f && UP.z == 0.0f);
+    assert(SUM_P == 17);
+    assert(CLS_2 == 20 && CLS_9 == 99);
+
+    // Paridade exata entre CTFE e execução em runtime com string dinâmica
+    string dynPlayer = RuntimeName(true);
+    string dynEnemy = RuntimeName(false);
+    assert(Fnv1a(dynPlayer) == HASH_PLAYER);
+    assert(Fnv1a(dynEnemy) == HASH_ENEMY);
+    assert(HASH_PLAYER != 0);
+
+    // Expressão comptime local
+    u64 h2 = comptime Fnv1a("player");
+    assert(h2 == HASH_PLAYER);
+
+    const int localFold = Classify(3);
+    assert(localFold == 30);
+
+    print("lang_const_comptime OK\n");
+}

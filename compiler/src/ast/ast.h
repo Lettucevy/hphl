@@ -71,7 +71,9 @@ struct TypeParam {
 
 struct ClassDecl : Decl {
   bool isStruct = false;
+  bool isUnion = false;   // ABI-002: union — campos sobrepostos no offset 0
   bool isLayoutC = false; // [layout(C)] — layout de memória C nativo
+  bool isPacked = false;  // ABI-007: [[packed]] — struct sem padding entre campos
   bool isSoa = false;     // [soa] — estrutura Structure-of-Arrays
   int customAlign = 0;   // alinhamento customizado (ex: [layout(C, align=16)])
   bool isInterface = false;
@@ -130,6 +132,7 @@ struct IfStmt : Stmt {
   std::unique_ptr<Expr> cond;
   std::unique_ptr<Stmt> thenBranch;
   std::unique_ptr<Stmt> elseBranch;
+  int branchHint = 0; // v2 LANG-V2-004: +1 = [[likely]], -1 = [[unlikely]]
   IfStmt() : Stmt(StmtKind::If) {}
 };
 
@@ -378,6 +381,7 @@ struct LambdaExpr : Expr {
 
 struct FloatLitExpr : Expr {
   double value = 0.0;
+  int explicitBits = 0; // 0 = unspecified, 32 = 'f', 64 = 'd'
   FloatLitExpr() : Expr(ExprKind::FloatLit) {}
 };
 
@@ -416,12 +420,16 @@ struct MemberExpr : Expr {
   std::unique_ptr<Expr> object;
   std::string member;
   int fieldOffset = -1;        // resolvido (campos)
+  int bitOffset = 0;           // ABI-003: offset em bits no storage unit
+  int bitWidth = 0;            // ABI-003: largura em bits (0 = campo normal)
+  int bitUnitSize = 0;         // ABI-003: tamanho do storage unit (1, 2, 4, 8 bytes)
   long long enumValue = 0;     // resolvido (enum consts)
   bool isEnumConst = false;
   bool isArrayLength = false;  // arr.Length (tamanho constante em enumValue)
   bool isListLength = false;   // list.Length (tamanho em runtime)
   bool isStringLength = false; // str.Length (tamanho em runtime)
   bool isMapLength = false;    // map.Length (tamanho em runtime)
+  bool isSetLength = false;    // v2 LANG-V2-005: set.Length (tamanho em runtime)
   bool isGlobalRef = false;    // Mod.global — variável global de outro módulo
   VarDecl* resolvedGlobal = nullptr; // resolvido (isGlobalRef)
   bool isModuleTypeRef = false; // Mod.Classe/Mod.Enum como valor intermediário
@@ -468,6 +476,7 @@ struct IndexExpr : Expr {
   std::unique_ptr<Expr> index;  // inteiro ou início do range
   bool isRange = false;         // true se for `buffer[start..end]`
   std::unique_ptr<Expr> rangeEnd; // fim do range (nullptr se omitido)
+  FunctionDecl* opGetMethod = nullptr; // v2 LANG-V2-001: operator [] em struct
   IndexExpr() : Expr(ExprKind::Index) {}
 };
 
@@ -533,13 +542,21 @@ struct CallExpr : Expr {
   bool isMapContains = false; // map.Contains(k)
   bool isMapRemove = false; // map.Remove(k)
   bool isMapClear = false;  // map.Clear()
+  bool isSetAdd = false;      // v2 LANG-V2-005: set.Add(x)
+  bool isSetContains = false; // v2 LANG-V2-005: set.Contains(x)
+  bool isSetRemove = false;   // v2 LANG-V2-005: set.Remove(x)
+  bool isSetClear = false;    // v2 LANG-V2-005: set.Clear()
   bool isBaseCall = false; // M10: `base.Metodo()` — resolve na base (estático)
   bool isWait = false;    // t.Wait() — espera a task e devolve o payload
   bool isTaskCancel = false; // t.Cancel() — sinal cooperativo de cancelamento
   bool isActorCall = false;  // chamada externa a método de actor: lock no this
-  // v0.46: chamada a função `compiletime` com args constantes — dobrada
+  // v0.46 / v2 LANG-V2-003: chamada a função `compiletime`/`const` com args constantes — dobrada
   bool folded = false;
   long long foldValue = 0;
+  bool foldIsFloat = false;
+  double foldFloat = 0.0;
+  bool foldIsStr = false;
+  std::string foldStr;
   bool isChannelSend = false;    // ch.Send(x) — envia valor ao channel (runtime)
   bool isChannelReceive = false; // ch.Receive() — bloqueia até haver valor
   bool isResultIsOk = false;     // res.is_ok()
@@ -585,6 +602,7 @@ struct CallExpr : Expr {
   // (ex.: ponteiro de extensão Vulkan vindo de vkGetDeviceProcAddr). Sem
   // assinatura: args passam pelo ABI C e o tipo de retorno vem do contexto.
   bool isRawFnCall = false;
+  bool isEnumMethodCall = false; // v2 LANG-V2-002: chamada de método de instância em enum
   CallExpr() : Expr(ExprKind::Call) {}
 };
 
@@ -602,6 +620,8 @@ struct BinaryExpr : Expr {
   FunctionDecl* derivedEq = nullptr;  // ==/!= fieldwise via derive Equatable (v0.25.0)
   FunctionDecl* derivedCmp = nullptr; // </<=/>/>= fieldwise via derive Comparable
   bool strEqBin = false;              // M14.4: ==/!= entre strings via hphl_str_eq (conteúdo)
+  FunctionDecl* opMethod = nullptr;   // v2 LANG-V2-001: sobrecarga de operador em struct
+  bool opNegateResult = false;        // v2 LANG-V2-001: != sintetizado de !(a == b)
   BinaryExpr() : Expr(ExprKind::Binary) {}
 };
 
@@ -610,6 +630,7 @@ enum class UnOp { Neg, Not, BitNot, PreInc, PreDec, PostInc, PostDec };
 struct UnaryExpr : Expr {
   UnOp op;
   std::unique_ptr<Expr> operand;
+  FunctionDecl* opMethod = nullptr;   // v2 LANG-V2-001: operador unário '-' em struct
   UnaryExpr() : Expr(ExprKind::Unary) {}
 };
 
@@ -619,6 +640,8 @@ struct AssignExpr : Expr {
   AssignOp op;
   std::unique_ptr<Expr> target;  // IdentExpr ou MemberExpr
   std::unique_ptr<Expr> value;
+  FunctionDecl* opSetMethod = nullptr;      // v2 LANG-V2-001: operator []= em struct
+  FunctionDecl* opCompoundMethod = nullptr; // v2 LANG-V2-001: +=/-=/*=//=/%= em struct
   AssignExpr() : Expr(ExprKind::Assign) {}
 };
 
@@ -644,10 +667,13 @@ struct NewExpr : Expr {
   bool resolved = false;             // checkNew já executado (var x = new ...)
   bool isChannel = false;       // `new channel<T>(cap)` — builtin do runtime
   bool isList = false;          // `new list<T>(...)` — builtin do runtime
+  bool isMap = false;           // `new map<K,V>()` — builtin do runtime
+  bool isSet = false;           // `new set<T>()` — builtin do runtime
   bool isArrayNew = false;      // `new int[N]` — aloca array na heap
   long long arraySize = 0;      // tamanho literal do array (isArrayNew)
   std::unique_ptr<Expr> arraySizeExpr; // tamanho runtime (isArrayNew)
   long long channelCapacity = 16; // capacidade da fila (default sem arg)
+  bool isStructLit = false;     // v2 LANG-V2-001/003: `Vec3 { x: 1, y: 2 }` literal de struct
   NewExpr() : Expr(ExprKind::New) {}
 };
 
@@ -697,6 +723,7 @@ struct MatchArm {
   std::string subjectBind;
   Type subjectBindType;
   std::unique_ptr<Expr> guard;           // `when <expr>` (opcional)
+  int branchHint = 0;                    // v2 LANG-V2-004: +1 = [[likely]], -1 = [[unlikely]]
   std::vector<std::unique_ptr<Stmt>> body; // match-instrução: bloco
   std::unique_ptr<Expr> yield;           // match-expr: `=> expr`
   Type yieldType;                        // tipo comum dos yields (match-expr)
@@ -753,22 +780,46 @@ struct VarDecl : Decl {
   bool atomic = false;         // acesso atômico (apenas inteiros)
   MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   bool isVolatile = false;   // acesso volátil (previne otimizações)
+  int bitWidth = 0;            // ABI-003: largura em bits (0 = campo normal)
   std::unique_ptr<Expr> init;
   long long primitiveInit = -1; // primitivas (v0.24.0): `semaphore s(3)` — -1 = sem arg
   VarDecl() : Decl(DeclKind::GlobalVar) {}
+};
+
+enum class CallingConv {
+  Default,
+  Cdecl,
+  Stdcall,
+  Fastcall,
+  Win64,
+  SysV64
 };
 
 struct FunctionDecl : Decl {
   Access access = Access::Public;
   bool isStatic = false;
   bool isInline = false;
+  bool isAlwaysInline = false; // v2 LANG-V2-004: [[always_inline]]
+  bool isNoInline = false;     // v2 LANG-V2-004: [[noinline]]
+  bool isCold = false;         // v2 LANG-V2-004: [[cold]]
+  bool isHot = false;          // v2 LANG-V2-004: [[hot]]
+  bool isNoReturn = false;     // v2 LANG-V2-004: [[noreturn]]
+  bool isNoDiscard = false;    // v2 LANG-V2-004: [[nodiscard]]
+  std::string noDiscardReason; // v2 LANG-V2-004: [[nodiscard("msg")]]
+  bool isOperator = false;     // v2 LANG-V2-001: operator em struct
+  std::string opOverloadTag;   // v2 LANG-V2-001: sufixo único de mangling por overload
+  bool isEnumMethod = false;   // v2 LANG-V2-002: método declarado dentro de enum
+  std::string ownerEnum;       // v2 LANG-V2-002: nome canônico do enum dono
   bool isConstructor = false;
   bool isMethod = false;
   bool isAbstract = false;
+  CallingConv callConv = CallingConv::Default; // ABI-008: convenção de chamada explícita
+  bool isVarargs = false;                      // ABI-004: função extern variádica (...)
   bool isTask = false;             // função sintética de `spawn`/`parallel`
   bool isLambda = false;           // v0.95: função sintética de lambda `(p) => ...`
   bool isAsync = false;            // `async T F(...)`: roda numa thread; a
                                    // chamada devolve task<T>; `return` = payload
+  bool isNoGc = false;             // RT-002: [[no_gc]] / @nogc — proíbe alocação gerenciada e chamadas com GC
   std::string taskPayloadTypeName; // payload de task<T>: nome do label ("" se void)
   std::vector<std::pair<std::string, Type>> taskCaptures; // capturas por valor
   std::string ownerClass;      // se método
@@ -814,6 +865,10 @@ struct EnumDecl : Decl {
   bool anyPayload = false;           // enum com pelo menos uma variante com dados
   std::vector<std::string> derives;  // derive Equatable / derive Comparable
   int payloadBytes = 0;              // bytes do maior payload (alinhado a 8)
+  bool hasExplicitBase = false;      // LANG-006: enum E : T
+  Type baseType;                     // tipo base inteiro (default i32)
+  FunctionDecl* equFn = nullptr;     // M33/v2: ==/!= estrutural via derive Equatable
+  std::vector<std::unique_ptr<FunctionDecl>> methods; // v2 LANG-V2-002: métodos em enum
   EnumDecl() : Decl(DeclKind::Enum) {}
 };
 

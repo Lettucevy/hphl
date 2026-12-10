@@ -24,14 +24,55 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-static int wsa_init = 0;
+#ifdef _WIN32
+typedef SOCKET hphl_sock_t;
+#define HPHL_BAD_SOCK INVALID_SOCKET
+#else
+typedef int hphl_sock_t;
+#define HPHL_BAD_SOCK (-1)
+#endif
+
+static volatile int wsa_init = 0;
+#ifdef _WIN32
+static volatile unsigned char wsa_boot_lock = 0;
+#endif
 static void ensure_wsa(void) {
 #ifdef _WIN32
-    if (!wsa_init) {
-        WSADATA d; WSAStartup(MAKEWORD(2,2), &d);
-        wsa_init = 1;
+    if (__atomic_load_n(&wsa_init, __ATOMIC_ACQUIRE)) return;
+    while (__sync_lock_test_and_set(&wsa_boot_lock, 1)) {
+        while (wsa_boot_lock) {}
     }
+    if (!wsa_init) {
+        WSADATA d;
+        WSAStartup(MAKEWORD(2, 2), &d);
+        __atomic_store_n(&wsa_init, 1, __ATOMIC_RELEASE);
+    }
+    __sync_lock_release(&wsa_boot_lock);
 #endif
+}
+
+/* v2 RT-V2-006 (BUG-V2-023): resolução DNS thread-safe via getaddrinfo (substitui gethostbyname) */
+static int hphl_resolve_ipv4(const char* host, struct in_addr* out) {
+    if (!host || !host[0] || !out) return 0;
+    if (inet_pton(AF_INET, host, out) == 1) return 1;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    struct addrinfo* res = NULL;
+    hphl_gc_enter_native();
+    int rc = getaddrinfo(host, NULL, &hints, &res);
+    hphl_gc_leave_native();
+    if (rc != 0 || !res) return 0;
+    int ok = 0;
+    for (struct addrinfo* p = res; p; p = p->ai_next) {
+        if (p->ai_family == AF_INET && p->ai_addr) {
+            *out = ((struct sockaddr_in*)p->ai_addr)->sin_addr;
+            ok = 1;
+            break;
+        }
+    }
+    freeaddrinfo(res);
+    return ok;
 }
 
 int64_t hphl_socket(int64_t af, int64_t type, int64_t proto) {
@@ -54,16 +95,14 @@ int64_t hphl_connect(int64_t s, const char* host, int64_t port) {
     if (!host) return -1;
     ensure_wsa();
     struct sockaddr_in addr;
-    memset(&addr,0,sizeof(addr));
+    memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((int)port);
-    // try inet_pton first, then gethostbyname
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
-        struct hostent* he = gethostbyname(host);
-        if (!he) return -1;
-        memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
-    }
-    return connect((int)s, (struct sockaddr*)&addr, sizeof(addr)) == 0 ? 0 : -1;
+    addr.sin_port = htons((uint16_t)port);
+    if (!hphl_resolve_ipv4(host, &addr.sin_addr)) return -1;
+    hphl_gc_enter_native();
+    int rc = connect((hphl_sock_t)s, (struct sockaddr*)&addr, sizeof(addr));
+    hphl_gc_leave_native();
+    return rc == 0 ? 0 : -1;
 }
 /* M_RV1 NET: bind em 0.0.0.0:porta com SO_REUSEADDR (sem ele, restart
  * rápido do servidor falha com "address in use"). Devolve 0 ok / -1 erro. */
@@ -75,7 +114,7 @@ int64_t hphl_bind(int64_t s, int64_t port) {
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons((int)port);
+    addr.sin_port = htons((uint16_t)port);
 #ifdef _WIN32
     {
         BOOL re = 1;
@@ -93,29 +132,36 @@ int64_t hphl_bind(int64_t s, int64_t port) {
     return 0;
 }
 int64_t hphl_listen(int64_t s, int64_t backlog) {
-    return listen((int)s, (int)backlog) == 0 ? 0 : -1;
+    return listen((hphl_sock_t)s, (int)backlog) == 0 ? 0 : -1;
 }
 int64_t hphl_accept(int64_t s) {
-    int c = accept((int)s, NULL, NULL);
-    return c < 0 ? -1 : c;
+    hphl_gc_enter_native();
+    hphl_sock_t c = accept((hphl_sock_t)s, NULL, NULL);
+    hphl_gc_leave_native();
+    return c == HPHL_BAD_SOCK ? -1 : (int64_t)c;
 }
 int64_t hphl_send(int64_t s, const char* buf) {
     if (!buf) return -1;
+    hphl_gc_enter_native();
 #ifdef _WIN32
-    return send((SOCKET)s, buf, (int)strlen(buf), 0);
+    int64_t r = (int64_t)send((SOCKET)s, buf, (int)strlen(buf), 0);
 #else
-    return send((int)s, buf, strlen(buf), 0);
+    int64_t r = (int64_t)send((int)s, buf, strlen(buf), 0);
 #endif
+    hphl_gc_leave_native();
+    return r;
 }
 char* hphl_recv(int64_t s, int64_t len) {
     if (len <= 0) len = 4096;
     char* out = (char*)hphl_str_alloc((size_t)len + 1);
     if (!out) return NULL;
+    hphl_gc_enter_native();
 #ifdef _WIN32
     int n = recv((SOCKET)s, out, (int)len, 0);
 #else
     ssize_t n = recv((int)s, out, (size_t)len, 0);
 #endif
+    hphl_gc_leave_native();
     if (n < 0) n = 0;
     out[n] = 0;
     return out;
@@ -162,12 +208,8 @@ int64_t hphl_tcp_connect_timeout(int64_t s, const char* host, int64_t port,
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((int)port);
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
-        struct hostent* he = gethostbyname(host);
-        if (!he || !he->h_addr_list || !he->h_addr_list[0]) return -1;
-        memcpy(&addr.sin_addr, he->h_addr_list[0], (size_t)he->h_length);
-    }
+    addr.sin_port = htons((uint16_t)port);
+    if (!hphl_resolve_ipv4(host, &addr.sin_addr)) return -1;
 
 #ifdef _WIN32
     u_long nb = 1;
@@ -281,12 +323,8 @@ int64_t hphl_udp_sendto(int64_t s, const char* ip, int64_t port, const char* dat
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((int)port);
-    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
-        struct hostent* he = gethostbyname(ip);
-        if (!he) return -1;
-        memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
-    }
+    addr.sin_port = htons((uint16_t)port);
+    if (!hphl_resolve_ipv4(ip, &addr.sin_addr)) return -1;
     size_t n = strlen(data);
 #ifdef _WIN32
     int r = sendto((SOCKET)s, data, (int)n, 0, (struct sockaddr*)&addr, sizeof(addr));
@@ -377,12 +415,8 @@ int64_t hphl_udp_send_bytes(int64_t s, const char* ip, int64_t port,
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((int)port);
-    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
-        struct hostent* he = gethostbyname(ip);
-        if (!he) return -1;
-        memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
-    }
+    addr.sin_port = htons((uint16_t)port);
+    if (!hphl_resolve_ipv4(ip, &addr.sin_addr)) return -1;
 #ifdef _WIN32
     int r = sendto((SOCKET)s, data, (int)len, 0, (struct sockaddr*)&addr, sizeof(addr));
 #else
@@ -588,13 +622,11 @@ int64_t hphl_local_ipv4(char* out_ip, int64_t cap) {
 #endif
     if (ok) return 0;
 
-    /* Fallback sem rota: hostname -> primeiro IPv4 que não seja loopback. */
+    /* Fallback sem rota: hostname -> primeiro IPv4 via getaddrinfo (thread-safe). */
     char host[256];
     if (gethostname(host, sizeof(host)) != 0) return -1;
-    struct hostent* he = gethostbyname(host);
-    if (!he || !he->h_addr_list || !he->h_addr_list[0]) return -1;
     struct in_addr ia;
-    memcpy(&ia, he->h_addr_list[0], sizeof(ia));
+    if (!hphl_resolve_ipv4(host, &ia)) return -1;
     char ipstr[64];
     inet_ntop(AF_INET, &ia, ipstr, sizeof(ipstr));
     size_t c = (size_t)cap - 1;
@@ -777,22 +809,27 @@ static DWORD WINAPI hphl_iocp_worker(LPVOID param) {
     return 0;
 }
 
+static volatile unsigned char hphl_iocp_boot_lock = 0;
+
 static void hphl_net_iocp_ensure(void) {
+    if (__atomic_load_n(&hphl_iocp, __ATOMIC_ACQUIRE) != NULL) return;
+    while (__sync_lock_test_and_set(&hphl_iocp_boot_lock, 1)) {
+        while (hphl_iocp_boot_lock) {}
+    }
     if (!hphl_iocp_cs_init) {
         InitializeCriticalSection(&hphl_iocp_cs);
         hphl_iocp_cs_init = 1;
     }
-    if (hphl_iocp) return;
-    EnterCriticalSection(&hphl_iocp_cs);
     if (!hphl_iocp) {
         ensure_wsa();
-        hphl_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
-        if (hphl_iocp) {
+        HANDLE port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
+        if (port) {
             hphl_iocp_running = 1;
+            __atomic_store_n(&hphl_iocp, port, __ATOMIC_RELEASE);
             hphl_iocp_thread = CreateThread(NULL, 0, hphl_iocp_worker, NULL, 0, NULL);
         }
     }
-    LeaveCriticalSection(&hphl_iocp_cs);
+    __sync_lock_release(&hphl_iocp_boot_lock);
 }
 
 int64_t hphl_net_attach_iocp(int64_t s) {
@@ -942,7 +979,13 @@ void* hphl_net_accept_async(int64_t s) {
     }
     arg->s = s;
     arg->task = task;
-    CreateThread(NULL, 0, hphl_fallback_accept_proc, arg, 0, NULL);
+    HANDLE ht = CreateThread(NULL, 0, hphl_fallback_accept_proc, arg, 0, NULL);
+    if (ht) {
+        CloseHandle(ht);
+    } else {
+        free(arg);
+        hphl_task_complete_async(task, -1);
+    }
     return task;
 }
 
@@ -972,17 +1015,8 @@ void* hphl_net_connect_async(int64_t s, const char* host, int64_t port) {
         struct sockaddr_in remoteAddr;
         memset(&remoteAddr, 0, sizeof(remoteAddr));
         remoteAddr.sin_family = AF_INET;
-        remoteAddr.sin_port = htons((int)port);
-        int valid = 0;
-        if (inet_pton(AF_INET, host, &remoteAddr.sin_addr) == 1) {
-            valid = 1;
-        } else {
-            struct hostent* he = gethostbyname(host);
-            if (he && he->h_addr_list && he->h_addr_list[0]) {
-                memcpy(&remoteAddr.sin_addr, he->h_addr_list[0], (size_t)he->h_length);
-                valid = 1;
-            }
-        }
+        remoteAddr.sin_port = htons((uint16_t)port);
+        int valid = hphl_resolve_ipv4(host, &remoteAddr.sin_addr);
 
         if (valid) {
             HphlOverlappedIo* io = (HphlOverlappedIo*)calloc(1, sizeof(HphlOverlappedIo));
@@ -1017,7 +1051,13 @@ void* hphl_net_connect_async(int64_t s, const char* host, int64_t port) {
     strncpy(arg->host, host, sizeof(arg->host) - 1);
     arg->host[sizeof(arg->host) - 1] = 0;
     arg->port = port;
-    CreateThread(NULL, 0, hphl_fallback_connect_proc, arg, 0, NULL);
+    HANDLE ht = CreateThread(NULL, 0, hphl_fallback_connect_proc, arg, 0, NULL);
+    if (ht) {
+        CloseHandle(ht);
+    } else {
+        free(arg);
+        hphl_task_complete_async(task, -1);
+    }
     return task;
 }
 
@@ -1082,12 +1122,11 @@ void* hphl_net_udp_send_async(int64_t s, const char* ip, int64_t port, const voi
     struct sockaddr_in remote;
     memset(&remote, 0, sizeof(remote));
     remote.sin_family = AF_INET;
-    remote.sin_port = htons((int)port);
-    if (inet_pton(AF_INET, ip, &remote.sin_addr) != 1) {
-        struct hostent* he = gethostbyname(ip);
-        if (he && he->h_addr_list && he->h_addr_list[0]) {
-            memcpy(&remote.sin_addr, he->h_addr_list[0], (size_t)he->h_length);
-        }
+    remote.sin_port = htons((uint16_t)port);
+    if (!hphl_resolve_ipv4(ip, &remote.sin_addr)) {
+        free(io);
+        hphl_task_complete_async(task, -1);
+        return task;
     }
 
     DWORD bytesSent = 0;
@@ -1221,6 +1260,27 @@ int64_t hphl_net_attach_iocp(int64_t s) {
     return 0;
 }
 
+static int hphl_epoll_arm(int fd, uint32_t events, HphlPosixIo* io) {
+    struct epoll_event ev;
+    ev.events = events | EPOLLONESHOT;
+    ev.data.ptr = io;
+    if (epoll_ctl(hphl_epoll_fd, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
+    if (errno == EEXIST && epoll_ctl(hphl_epoll_fd, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
+    return -1;
+}
+
+static void hphl_posix_io_abort(HphlPosixIo* io) {
+    pthread_mutex_lock(&hphl_event_mutex);
+    HphlPosixIo** pp = &hphl_pending_ios;
+    while (*pp) {
+        if (*pp == io) { *pp = io->next; break; }
+        pp = &(*pp)->next;
+    }
+    pthread_mutex_unlock(&hphl_event_mutex);
+    hphl_task_complete_async(io->task, -1);
+    free(io);
+}
+
 void* hphl_net_recv_async(int64_t s, void* buf, int64_t len) {
     if (s < 0 || !buf || len <= 0) return NULL;
     hphl_posix_event_ensure();
@@ -1240,10 +1300,9 @@ void* hphl_net_recv_async(int64_t s, void* buf, int64_t len) {
     hphl_pending_ios = io;
     pthread_mutex_unlock(&hphl_event_mutex);
 
-    struct epoll_event ev;
-    ev.events = EPOLLIN | EPOLLONESHOT;
-    ev.data.ptr = io;
-    epoll_ctl(hphl_epoll_fd, EPOLL_CTL_ADD, (int)s, &ev);
+    if (hphl_epoll_arm((int)s, EPOLLIN, io) != 0) {
+        hphl_posix_io_abort(io);
+    }
     return task;
 }
 
@@ -1267,10 +1326,9 @@ void* hphl_net_send_async(int64_t s, const void* data, int64_t len) {
     hphl_pending_ios = io;
     pthread_mutex_unlock(&hphl_event_mutex);
 
-    struct epoll_event ev;
-    ev.events = EPOLLOUT | EPOLLONESHOT;
-    ev.data.ptr = io;
-    epoll_ctl(hphl_epoll_fd, EPOLL_CTL_ADD, (int)s, &ev);
+    if (hphl_epoll_arm((int)s, EPOLLOUT, io) != 0) {
+        hphl_posix_io_abort(io);
+    }
     return task;
 }
 
@@ -1291,10 +1349,9 @@ void* hphl_net_accept_async(int64_t s) {
     hphl_pending_ios = io;
     pthread_mutex_unlock(&hphl_event_mutex);
 
-    struct epoll_event ev;
-    ev.events = EPOLLIN | EPOLLONESHOT;
-    ev.data.ptr = io;
-    epoll_ctl(hphl_epoll_fd, EPOLL_CTL_ADD, (int)s, &ev);
+    if (hphl_epoll_arm((int)s, EPOLLIN, io) != 0) {
+        hphl_posix_io_abort(io);
+    }
     return task;
 }
 
@@ -1328,10 +1385,9 @@ void* hphl_net_udp_recv_async(int64_t s, void* buf, int64_t maxlen, void* fromIp
     hphl_pending_ios = io;
     pthread_mutex_unlock(&hphl_event_mutex);
 
-    struct epoll_event ev;
-    ev.events = EPOLLIN | EPOLLONESHOT;
-    ev.data.ptr = io;
-    epoll_ctl(hphl_epoll_fd, EPOLL_CTL_ADD, (int)s, &ev);
+    if (hphl_epoll_arm((int)s, EPOLLIN, io) != 0) {
+        hphl_posix_io_abort(io);
+    }
     return task;
 }
 

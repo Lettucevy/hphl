@@ -1,0 +1,30 @@
+// tests/positive/packed_struct.hphl
+// Valida o atributo [[packed]] em structs (layout C sem padding)
+
+[[packed]]
+struct PackedHeader {
+    u8 magic;
+    int id;
+    u8 flags;
+}
+
+void Main() {
+    // Em layout normal: 1 + (3 pad) + 4 + 1 + (3 tail pad) = 12 bytes
+    // Em layout [[packed]]: 1 + 4 + 1 = 6 bytes!
+    assert(sizeof(PackedHeader) == 6);
+    assert(alignof(PackedHeader) == 1);
+    assert(offsetof(PackedHeader, magic) == 0);
+    assert(offsetof(PackedHeader, id) == 1);
+    assert(offsetof(PackedHeader, flags) == 5);
+
+    PackedHeader hdr;
+    hdr.magic = (u8)0xAA;
+    hdr.id = 12345678;
+    hdr.flags = (u8)0x55;
+
+    assert((int)hdr.magic == 0xAA);
+    assert(hdr.id == 12345678);
+    assert((int)hdr.flags == 0x55);
+
+    print("packed_struct ok\n");
+}

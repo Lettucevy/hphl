@@ -1,0 +1,10 @@
+// EDGE-001 / BUG-V2-009: [1, 2] não cobre [3, 4] — match não exaustivo
+int F(int[2] a) {
+  return match (a) {
+    [1, 2] => 1
+  };
+}
+void Main() {
+  int[2] a;
+  print(F(a));
+}

@@ -273,8 +273,10 @@ public class PackageManagerModal {
       ImGuiSetInputText(21, "");
     }
 
-    // Janela ampla no estilo Visual Studio NuGet Package Manager
-    ImGuiSetNextWindowSize(980.0, 620.0);
+    // Só aplica tamanho quando o popup está ativo (evita vazar para outras janelas)
+    if (ImGuiGetBoolSlot(6)) {
+      Hphl_igSetNextWindowSize(980.0, 620.0, 4);
+    }
 
     if (ImGuiBeginPopupModalClosable(modalId, 6)) {
       bool closePkg = false;
@@ -287,30 +289,31 @@ public class PackageManagerModal {
       // ======================================================================
       int installedCount = vm.project.packages.Length;
 
-      if (ImGuiSmallButton(" 🌐 Navegar / Procurar (Browse) ##Mode0")) this.browserMode = 0;
+      if (ImGuiToggleButton(vm.iconSearch + " Navegar (Browse)##Mode0", this.browserMode == 0, 0.0, 24.0, 0.165, 0.792, 0.090)) this.browserMode = 0;
       ImGuiSameLine();
-      if (ImGuiSmallButton(" 📦 Instalados no Projeto (" + toString(installedCount) + ") ##Mode1")) this.browserMode = 1;
+      if (ImGuiToggleButton(vm.iconPackage + " Instalados (" + toString(installedCount) + ")##Mode1", this.browserMode == 1, 0.0, 24.0, 0.165, 0.792, 0.090)) this.browserMode = 1;
       ImGuiSameLine();
-      if (ImGuiSmallButton(" 🔄 Atualizações (Updates) ##Mode2")) this.browserMode = 2;
+      if (ImGuiToggleButton(vm.iconRefresh + " Atualizações##Mode2", this.browserMode == 2, 0.0, 24.0, 0.165, 0.792, 0.090)) this.browserMode = 2;
 
       ImGuiSameLine();
-      if (ImGuiSmallButton("📂 Pasta SDK (C:\\HPHL\\packages)##OpenGlobalSdkPkgs")) {
-        if (!dir_exists("C:\\HPHL\\packages")) {
-          mkdir("C:\\HPHL\\packages");
+      if (ImGuiSmallButton(vm.iconFolder + " Pasta SDK##OpenGlobalSdkPkgs")) {
+        string sdkPkgs = vm.GetResolvedPackagesDir();
+        if (dir_exists(sdkPkgs)) {
+          SystemRun("explorer.exe \"" + Path.Normalize(sdkPkgs) + "\"");
+        } else {
+          vm.statusMessage = "Pasta de pacotes não encontrada: " + sdkPkgs;
         }
-        vm.RevealFile("C:\\HPHL\\packages");
       }
-      ImGuiSetTooltip("Abre a pasta global de pacotes do SDK (C:\\HPHL\\packages). Arraste pacotes de terceiros/comunidade para lá!");
+      ImGuiSetItemTooltip("Abre a pasta de pacotes do SDK no Windows Explorer (" + vm.GetResolvedPackagesDir() + ").");
 
-      ImGuiSameLine();
-      ImGuiSetCursorPosX(780.0);
       if (str_len(vm.project.rootPath) > 0) {
-        if (ImGuiSmallButton("⚡ Sincronizar DLLs##TopSync")) {
+        ImGuiSameLine();
+        if (ImGuiSmallButton(vm.iconRefresh + " Sincronizar DLLs##TopSync")) {
           vm.CopyProjectDllsNow();
         }
-        ImGuiSameLine();
       }
-      if (ImGuiSmallButton(" Fechar ##TopClose")) {
+      ImGuiSameLine();
+      if (ImGuiSmallButton(vm.iconClose + " Fechar##TopClose")) {
         closePkg = true;
       }
 
@@ -330,24 +333,29 @@ public class PackageManagerModal {
       // ----------------------------------------------------------------------
       bool leftChild = ImGuiBeginChild("##PkgMasterList", leftW, availH, true);
       if (leftChild) {
-        // Campo de Pesquisa em tempo real
-        ImGuiInputTextWithHint("##PkgBrowserSearch", "Pesquisar pacotes...", 21);
+        // Campo de Pesquisa em tempo real (SearchBox com botão limpar)
+        ImGuiSearchBox("##PkgBrowserSearch", "Pesquisar pacotes...", 21, 0.0);
         string query = down_case(ImGuiGetInputText(21));
         ImGuiDummy(0.0, 4.0);
 
         // Barra de Categorias
-        if (ImGuiSmallButton("Todos##Cat0")) this.activeCategory = 0;
+        if (ImGuiToggleButton("Todos##Cat0", this.activeCategory == 0, 0.0, 22.0, 0.165, 0.792, 0.090)) this.activeCategory = 0;
         ImGuiSameLine();
-        if (ImGuiSmallButton("Gráficos##Cat1")) this.activeCategory = 1;
+        if (ImGuiToggleButton("Gráficos##Cat1", this.activeCategory == 1, 0.0, 22.0, 0.165, 0.792, 0.090)) this.activeCategory = 1;
         ImGuiSameLine();
-        if (ImGuiSmallButton("IA##Cat2")) this.activeCategory = 2;
+        if (ImGuiToggleButton("IA##Cat2", this.activeCategory == 2, 0.0, 22.0, 0.165, 0.792, 0.090)) this.activeCategory = 2;
         ImGuiSameLine();
-        if (ImGuiSmallButton("Rede/BD##Cat3")) this.activeCategory = 3;
+        if (ImGuiToggleButton("Rede/BD##Cat3", this.activeCategory == 3, 0.0, 22.0, 0.165, 0.792, 0.090)) this.activeCategory = 3;
         ImGuiSameLine();
-        if (ImGuiSmallButton("Sistema##Cat4")) this.activeCategory = 4;
+        if (ImGuiToggleButton("Sistema##Cat4", this.activeCategory == 4, 0.0, 22.0, 0.165, 0.792, 0.090)) this.activeCategory = 4;
         ImGuiSeparator();
 
         int renderedCount = 0;
+        if (this.browserMode == 2) {
+          ImGuiSpacing();
+          ImGuiTextColored(0.165, 0.792, 0.090, 1.0, vm.iconCheck + " Todos os pacotes locais do SDK estão atualizados.");
+          ImGuiTextDisabled("Pasta SDK: " + vm.GetResolvedPackagesDir());
+        } else {
         for (int i = 0; i < this.pkgNames.Length; i++) {
           string pName = this.pkgNames[i];
           string pVer = this.pkgVersions[i];
@@ -373,17 +381,17 @@ public class PackageManagerModal {
 
           bool isSelected = (this.selectedPkgIdx == i);
 
-          string itemLabel = (isInstalled ? " [✓] " : " [ ] ") + pName + " (" + pVer + ")##SelectPkg_" + toString(i);
+          string itemLabel = (isInstalled ? (" " + vm.iconCheck + " ") : "   ") + pName + " (" + pVer + ")##SelectPkg_" + toString(i);
 
-          if (isSelected) ImGuiPushTextColor(0.40, 0.90, 1.0, 1.0);
-          else if (isInstalled) ImGuiPushTextColor(0.35, 0.95, 0.45, 1.0);
+          if (isSelected) ImGuiPushTextColor(0.184, 1.000, 0.067, 1.0);
+          else if (isInstalled) ImGuiPushTextColor(0.165, 0.792, 0.090, 1.0);
 
           if (ImGuiSelectable(itemLabel, isSelected)) {
             this.selectedPkgIdx = i;
           }
           if (isSelected || isInstalled) ImGuiPopTextColor();
 
-          ImGuiTextDisabled("    " + pCat + " | " + sub_str(pDesc, 0, 42) + "...");
+          ImGuiTextDisabled("    " + pCat + "  |  " + pVer);
           ImGuiSeparator();
 
           renderedCount = renderedCount + 1;
@@ -392,6 +400,7 @@ public class PackageManagerModal {
         if (renderedCount == 0) {
           ImGuiSpacing();
           ImGuiTextDisabled("Nenhum pacote encontrado com estes critérios.");
+        }
         }
       }
       ImGuiEndChild();
@@ -416,27 +425,26 @@ public class PackageManagerModal {
         bool isInstalled = vm.IsPackageInstalled(curName);
 
         // Cabeçalho Principal do Pacote
-        ImGuiPushTextColor(0.35, 0.95, 1.0, 1.0);
-        ImGuiText("📦 " + curName + "  " + curVer);
-        ImGuiPopTextColor();
-
+        ImGuiTextColored(0.98, 0.98, 0.98, 1.0, vm.iconPackage + "  " + curName);
         ImGuiSameLine();
-        ImGuiTextColored(0.95, 0.80, 0.35, 1.0, "[" + curCat + "]");
+        ImGuiBadge(curVer, 0.165, 0.792, 0.090);
+        ImGuiSameLine();
+        ImGuiBadge(curCat, 0.72, 0.72, 0.72);
 
         ImGuiTextDisabled("Autor: " + curAuthor + "  |  Licença: " + curLicense);
-        ImGuiTextDisabled("Localização no disco: packages\\" + curName);
+        ImGuiTextDisabled("Localização: " + Path.Join(vm.GetResolvedPackagesDir(), curName));
         ImGuiSeparator();
 
         // Barra de Ações (Instalar / Desinstalar / Abrir Código / Abrir Pasta)
         if (isInstalled) {
-          ImGuiTextColored(0.35, 0.95, 0.45, 1.0, "[✓ INSTALADO NO PROJETO ATIVO]");
+          ImGuiBadge("INSTALADO", 0.165, 0.792, 0.090);
           ImGuiSameLine();
-          if (ImGuiButton("✕ Desinstalar do Projeto##DetUninst", 180.0, 26.0)) {
+          if (ImGuiButton(vm.iconClose + " Desinstalar##DetUninst", 140.0, 26.0)) {
             vm.UninstallPackage(curName);
           }
         } else {
           if (str_len(vm.project.rootPath) > 0) {
-            if (ImGuiButton("⬇ Instalar no Projeto Ativo##DetInst", 210.0, 26.0)) {
+            if (ImGuiAccentButton(vm.iconPackage + " Instalar no Projeto##DetInst", 190.0, 26.0, 0.165, 0.792, 0.090)) {
               vm.InstallPackage(curName);
             }
           } else {
@@ -445,69 +453,70 @@ public class PackageManagerModal {
         }
 
         ImGuiSameLine();
-        if (ImGuiButton("📄 Abrir Código-Fonte##OpenSrcBtn", 150.0, 26.0)) {
+        if (ImGuiButton(vm.iconFileCode + " Abrir Código##OpenSrcBtn", 130.0, 26.0)) {
           vm.OpenPackageSource(curName);
+          closePkg = true;
         }
-        ImGuiSetTooltip("Abre o arquivo lib.hphl do pacote diretamente nas abas do editor");
+        ImGuiSetItemTooltip("Abre o código-fonte do pacote diretamente nas abas do editor");
 
         ImGuiSameLine();
-        if (ImGuiButton("📂 Pasta##OpenFolderBtn", 90.0, 26.0)) {
+        if (ImGuiButton(vm.iconFolder + " Pasta##OpenFolderBtn", 90.0, 26.0)) {
           vm.RevealPackageFolder(curName);
         }
-        ImGuiSetTooltip("Abre o diretório do pacote no Windows Explorer");
+        ImGuiSetItemTooltip("Abre o diretório do pacote no Windows Explorer");
 
         ImGuiSeparator();
 
         // Abas de Detalhes Internas
-        if (ImGuiSmallButton(" 📖 Visão Geral ##DTab0")) this.detailTab = 0;
+        if (ImGuiToggleButton("Visão Geral##DTab0", this.detailTab == 0, 0.0, 22.0, 0.165, 0.792, 0.090)) this.detailTab = 0;
         ImGuiSameLine();
-        if (ImGuiSmallButton(" ⚡ Exemplo Prático de Código ##DTab1")) this.detailTab = 1;
+        if (ImGuiToggleButton("Exemplo de Código##DTab1", this.detailTab == 1, 0.0, 22.0, 0.165, 0.792, 0.090)) this.detailTab = 1;
         ImGuiSameLine();
-        if (ImGuiSmallButton(" 🧩 Módulos & APIs Exportadas ##DTab2")) this.detailTab = 2;
+        if (ImGuiToggleButton("Módulos & APIs##DTab2", this.detailTab == 2, 0.0, 22.0, 0.165, 0.792, 0.090)) this.detailTab = 2;
         ImGuiSameLine();
-        if (ImGuiSmallButton(" 📦 Arquivos & DLLs Nativas ##DTab3")) this.detailTab = 3;
+        if (ImGuiToggleButton("Arquivos & DLLs##DTab3", this.detailTab == 3, 0.0, 22.0, 0.165, 0.792, 0.090)) this.detailTab = 3;
 
         ImGuiSeparator();
 
         // Conteúdo da Aba Selecionada
         if (this.detailTab == 0) {
-          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Descrição Completa do Módulo:");
+          ImGuiSectionHeader("Descrição Completa do Módulo", 0.165, 0.792, 0.090);
           ImGuiText(curDesc);
 
           ImGuiDummy(0.0, 8.0);
-          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Compatibilidade e Requisitos de Compilação:");
-          ImGuiText("  • Compilador HP-HL: Versão 1.4.0-dev ou superior");
-          ImGuiText("  • Backends Suportados: LLVM AOT (-O2/-O3) e x64 JIT Nativo");
-          ImGuiText("  • Suporte a Sistema: Windows 64-bit (Win32, DirectX 11, Vulkan 1.3)");
+          ImGuiSectionHeader("Compatibilidade e Requisitos", 0.78, 0.78, 0.78);
+          ImGuiText("  - Backends Suportados: LLVM AOT (-O2/-O3) e x64 Nativo");
+          ImGuiText("  - Sistema: Windows 64-bit (Win32, DirectX 11, Vulkan 1.3)");
 
           ImGuiDummy(0.0, 8.0);
-          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Instrução de Importação no Código:");
-          ImGuiText("    " + curImport);
+          ImGuiSectionHeader("Instrução de Importação", 0.78, 0.78, 0.78);
+          ImGuiTextColored(0.165, 0.792, 0.090, 1.0, "    " + curImport);
         } else if (this.detailTab == 1) {
-          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Exemplo Prático de Integração em HP-HL:");
-          if (ImGuiButton("📋 Inserir Exemplo no Arquivo Ativo##InsertSnippetBtn", 260.0, 24.0)) {
+          ImGuiSectionHeader("Exemplo Prático de Integração em HP-HL", 0.165, 0.792, 0.090);
+          if (ImGuiAccentButton(vm.iconFileCode + " Inserir Exemplo no Arquivo Ativo##InsertSnippetBtn", 260.0, 26.0, 0.165, 0.792, 0.090)) {
             vm.InsertTextInActiveTab("\r\n" + curExample + "\r\n");
+            closePkg = true;
           }
-          ImGuiSetTooltip("Insere o código de exemplo na posição atual do cursor no editor");
+          ImGuiSetItemTooltip("Insere o código de exemplo na posição atual do cursor no editor");
 
           ImGuiSpacing();
           bool codeChild = ImGuiBeginChild("SnippetCodeArea", 0.0, 200.0, true);
           if (codeChild) {
-            ImGuiTextColored(0.35, 0.95, 0.55, 1.0, curExample);
+            ImGuiTextColored(0.65, 0.90, 0.62, 1.0, curExample);
           }
           ImGuiEndChild();
         } else if (this.detailTab == 2) {
-          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Importação do Módulo:");
-          ImGuiText("    " + curImport);
-          ImGuiSeparator();
-          ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "● Classes, Estruturas e Funções Exportadas:");
+          ImGuiSectionHeader("Importação do Módulo", 0.165, 0.792, 0.090);
+          ImGuiTextColored(0.165, 0.792, 0.090, 1.0, "    " + curImport);
+          ImGuiSpacing();
+          ImGuiSectionHeader("Classes, Estruturas e Funções Exportadas", 0.78, 0.78, 0.78);
           ImGuiText(curExports);
         } else if (this.detailTab == 3) {
-          ImGuiTextColored(0.95, 0.85, 0.35, 1.0, "● Binários e Bibliotecas Dinâmicas Vinculadas:");
-          ImGuiText("  • " + curDlls);
+          ImGuiSectionHeader("Binários e Bibliotecas Dinâmicas Vinculadas", 0.165, 0.792, 0.090);
+          ImGuiText("  - " + curDlls);
           ImGuiDummy(0.0, 8.0);
           if (str_len(vm.project.rootPath) > 0) {
-            if (ImGuiButton("⚡ Copiar e Sincronizar DLLs para Pasta de Saída do Projeto", 380.0, 26.0)) {
+            if (ImGuiAccentButton(vm.iconRefresh + " Copiar e Sincronizar DLLs para Pasta de Saída", 360.0, 28.0, 0.165, 0.792, 0.090)) {
               vm.CopyProjectDllsNow();
             }
           }

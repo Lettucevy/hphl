@@ -1,6 +1,10 @@
-# Download & Instalação do SDK HP-HL
+# Manual de Compilação & Instalação do HP-HL (`1.8.0-dev` Pre-Release)
 
-Esta página orienta na instalação do **HP-HL Software Development Kit (SDK)** versão **v1.0.0**.
+> [!WARNING]
+> **PRÉ-LANÇAMENTO EXPERIMENTAL (`1.8.0-dev`) — NÃO PRONTO PARA PRODUÇÃO.**
+> Instaladores binários pré-compilados **não** acompanham a versão `1.8.0-dev`. Compile o `hphlc` a partir do código-fonte para testar a `1.8.0-dev` (`ABI 200`). A tabela de pacotes `v1.0.0` abaixo refere-se apenas ao lançamento histórico `v1.0.0` (`ABI 100`).
+
+Esta página orienta na compilação a partir do código-fonte e na instalação do **HP-HL Software Development Kit (SDK)**.
 
 ---
 
@@ -152,4 +156,4 @@ hphlc hello.hphl -o hello.exe --backend llvm -O3
 ./hello.exe
 ```
 
-Seu ambiente HP-HL está pronto. Continue para o guia [HP-HL em 30 Minutos](tutorial/30min.md) para explorar a linguagem a fundo.
+Seu ambiente HP-HL está pronto. Continue para o guia [HP-HL em 30 Minutos](tutorial_30min.md) para explorar a linguagem a fundo.

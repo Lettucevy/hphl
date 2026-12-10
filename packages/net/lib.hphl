@@ -23,8 +23,8 @@ public int<64> LoopbackEcho(int<64> bytes) {
     b.Close();
     return -1;
   }
-  Addr target = Addr.Loopback(pb);
-  Addr reply = Addr.Loopback(pa);
+  Addr target = Addr.Loopback((int)pb);
+  Addr reply = Addr.Loopback((int)pa);
   ptr tx = mem_alloc(bytes);
   ptr rx = mem_alloc(bytes);
   int<64> i = 0;

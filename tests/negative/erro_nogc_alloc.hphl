@@ -1,0 +1,16 @@
+// tests/negative/erro_nogc_alloc.hphl
+// Deve falhar: função [[no_gc]] não pode alocar no heap gerenciado
+
+class Point {
+    int x;
+    int y;
+}
+
+[[no_gc]]
+void doAlloc() {
+    Point p = new Point();
+}
+
+void Main() {
+    doAlloc();
+}

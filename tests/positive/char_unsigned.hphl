@@ -1,0 +1,27 @@
+// char_unsigned.hphl - char e sempre unsigned (0..255)
+struct ByteHolder {
+  char c;
+}
+
+void Main() {
+  char c = (char)255;
+  int n = (int)c;
+  assert(n == 255);
+
+  ByteHolder bh = new ByteHolder();
+  bh.c = (char)255;
+  assert((int)bh.c == 255);
+
+  char[2] arr;
+  arr[0] = (char)255;
+  assert((int)arr[0] == 255);
+
+  list<char> lst = new list<char>();
+  lst.Add((char)255);
+  assert((int)lst[0] == 255);
+
+  Span<char> sp = arr.Slice(0, 1);
+  assert((int)sp[0] == 255);
+
+  print("ok\n");
+}

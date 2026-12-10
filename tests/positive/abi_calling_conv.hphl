@@ -1,0 +1,26 @@
+// tests/positive/abi_calling_conv.hphl
+// Valida atributos de convenções explícitas de chamada (ABI-008)
+
+[[cdecl]] extern "msvcrt" int abs(int n);
+[[stdcall]] extern "msvcrt" double sqrt(double x);
+[[win64]] extern "msvcrt" int atoi(string s);
+
+extern "msvcrt" {
+    [[fastcall]] int labs(int n);
+}
+
+void Main() {
+    int a = abs(-123);
+    assert(a == 123);
+
+    double s = sqrt(25.0);
+    assert(s == 5.0);
+
+    int val = atoi("456");
+    assert(val == 456);
+
+    int l = labs(-789);
+    assert(l == 789);
+
+    print("abi_calling_conv ok\n");
+}

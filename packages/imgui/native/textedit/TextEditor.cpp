@@ -1102,7 +1102,7 @@ void TextEditor::Render()
 
 			auto lineNoWidth = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, -1.0f, buf, nullptr, nullptr).x;
 			ImU32 lineNumCol = (mState.mCursorPosition.mLine == lineNo)
-				? IM_COL32(110, 200, 255, 255)
+				? IM_COL32(42, 202, 23, 255)
 				: mPalette[(int)PaletteIndex::LineNumber];
 			drawList->AddText(ImVec2(lineStartScreenPos.x + mTextStart - lineNoWidth - 2.0f, lineStartScreenPos.y), lineNumCol, buf);
 
@@ -1356,7 +1356,7 @@ void TextEditor::Render(const char* aTitle, const ImVec2& aSize, bool aBorder)
 		int curCol = mState.mCursorPosition.mColumn + 1;
 		char header[128];
 		snprintf(header, sizeof(header), "%s  Linha %d, Coluna %d", Hphl_RiIcon("file"), curLine, curCol);
-		ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "%s", header);
+		ImGui::TextColored(ImVec4(0.165f, 0.792f, 0.090f, 1.0f), "%s", header);
 		ImGui::Separator();
 
 		char undoLbl[64]; snprintf(undoLbl, sizeof(undoLbl), "%s  Desfazer\tCtrl+Z", Hphl_RiIcon("refresh"));
@@ -2708,27 +2708,27 @@ void TextEditor::Redo(int aSteps)
 const TextEditor::Palette & TextEditor::GetDarkPalette()
 {
 	const static Palette p = { {
-			0xffdcdcdc,	// Default (Crisp off-white)
-			0xffd69c56,	// Keyword (#569CD6 VS Code Sky Blue)
-			0xffa8ceb5,	// Number (#B5CEA8 Soft Sage Green)
-			0xff7891ce,	// String (#CE9178 Warm Terracotta)
-			0xff90b5d7,	// Char literal (#D7B590 Warm Gold)
-			0xffc8c8c8,	// Punctuation
-			0xffc086c5,	// Preprocessor (#C586C0 Magenta)
-			0xfff8e2b8,	// Identifier (#B8E2F8 Ice Blue)
-			0xffb0c94e,	// Known identifier (#4EC9B0 Emerald Teal — Types, Classes & Builtins)
-			0xffaadcdc,	// Preproc identifier (#DCDCAA Soft Gold — v2 Modifiers & Policies: wrap, saturate, fast, etc.)
-			0xff55996a,	// Comment (single line) (#6A9955 Readable Green)
-			0xff55996a,	// Comment (multi line)
-			0xff15110e,	// Background (#0E1115 Deep Modern Slate)
-			0xffffb450,	// Cursor (Bright Azure/Gold)
-			0x68885226,	// Selection (#265288 Translucent Selection Blue)
+			0xfff0f0f0,	// Default (Crisp off-white)
+			0xff17ca2a,	// Keyword (#2ACA17 Icon Green)
+			0xff11ff2f,	// Number (#2FFF11 Peak Icon Green)
+			0xffa0e6a8,	// String (#A8E6A0 Soft Mint Green)
+			0xff88dc90,	// Char literal (#90DC88 Soft Green)
+			0xffa8a8a8,	// Punctuation (Neutral Silver)
+			0xff32b840,	// Preprocessor (#40B832 Deep Icon Green)
+			0xffe6e6e6,	// Identifier (Monochrome White-Silver)
+			0xff4ae65c,	// Known identifier (#5CE64A Bright Icon Green — Types, Classes & Builtins)
+			0xff6ee87b,	// Preproc identifier (#7BE86E Soft Emerald — v2 Modifiers & Policies)
+			0xff6e6e6e,	// Comment (single line) (Neutral Muted Gray)
+			0xff6e6e6e,	// Comment (multi line)
+			0xff0a0a0a,	// Background (#0A0A0A Pure Matte Black — zero blue)
+			0xff11ff2f,	// Cursor (#2FFF11 Peak Icon Green)
+			0x4817ca2a,	// Selection (#2ACA17 Translucent Icon Green)
 			0x382820e0,	// ErrorMarker (Subtle Crimson Line Tint)
 			0x552038e0,	// Breakpoint
-			0xff857268,	// Line number (#687285 Muted Cool Slate)
-			0x1cffffff,	// Current line fill
-			0x0effffff,	// Current line fill (inactive)
-			0x2affffff,	// Current line edge
+			0xff5a5a5a,	// Line number (#5A5A5A Neutral Gray)
+			0x14ffffff,	// Current line fill
+			0x0affffff,	// Current line fill (inactive)
+			0x4517ca2a,	// Current line edge (#2ACA17 Icon Green)
 		} };
 	return p;
 }

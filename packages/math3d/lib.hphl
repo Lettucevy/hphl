@@ -8,6 +8,7 @@ import math3d.Quat;
 import math3d.Ray;
 import math3d.AABB;
 import math3d.Color;
+import math3d.Transform3D;
 
 public double DegToRad(double deg) {
   return deg * 0.017453292519943295;

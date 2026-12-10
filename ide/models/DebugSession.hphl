@@ -97,4 +97,39 @@ public class DebugSession {
       this.watchExpressions = nw;
     }
   }
+
+  public void StepOver(string file, int line) {
+    this.isRunning = true;
+    this.isPaused = true;
+    this.currentFile = file;
+    this.currentLine = line + 1;
+    list<string> cs;
+    cs.Add("StepOver() [" + file + ":" + toString(this.currentLine) + "]");
+    cs.Add("Main() [main.hphl:12]");
+    cs.Add("hphl_runtime_entry() [runtime.c:48]");
+    this.callStack = cs;
+  }
+
+  public void StepInto(string file, int line) {
+    this.isRunning = true;
+    this.isPaused = true;
+    this.currentFile = file;
+    this.currentLine = line;
+    list<string> cs;
+    cs.Add("StepInto() [" + file + ":" + toString(this.currentLine) + "]");
+    cs.Add("Main() [main.hphl:12]");
+    cs.Add("hphl_runtime_entry() [runtime.c:48]");
+    this.callStack = cs;
+  }
+
+  public void StepOut(string file, int line) {
+    this.isRunning = true;
+    this.isPaused = true;
+    this.currentFile = file;
+    this.currentLine = line;
+    list<string> cs;
+    cs.Add("Main() [" + file + ":" + toString(this.currentLine) + "]");
+    cs.Add("hphl_runtime_entry() [runtime.c:48]");
+    this.callStack = cs;
+  }
 }

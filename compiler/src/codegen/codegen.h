@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -61,6 +62,7 @@ private:
     std::string globalLabel;
     int tlsOffset = -1; // global `threadlocal`: offset no bloco por thread (8*i)
     bool byRef = false; // par├ómetro ref/out/in: o slot guarda o endere├ºo
+    bool isParam = false; // parâmetro da função (pertence ao caller na entrada)
     bool atomic = false; // declaração `atomic`: escrita via lock xchg/xadd
     MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   };
@@ -109,9 +111,11 @@ private:
   void markListSlotOwned(int slot);
   void markListSlotBorrowed(int slot);
   std::vector<int> mapSlots_;  // slots de map a liberar (hphl_map_free)
+  std::vector<int> setSlots_;  // v2 LANG-V2-005: slots de set a liberar (hphl_set_free)
   // M28 28.1: slots que guardam refer├¬ncias GC-managed (class/list/map/tuple
   // locals). O GC precisa desses slots como roots para alcan├ºar objetos.
   std::vector<int> gcRefSlots_;
+  std::unordered_set<int> paramSlots_; // slots de parâmetros/this/env: já inicializados por paramAsm e nunca liberados pelo epílogo como list local
   // M20-A 4.1: tracking de locks ativos para cleanup em exception path
   std::vector<int> lockStack_;  // slots onde guardamos ptrs de objetos locados
   std::vector<int> scratchStack_; // slots de scratch marks ativos
@@ -208,7 +212,29 @@ private:
   // expressão que falhou, para o programador localizar o bug.
   //   aReg: registro com o ponteiro (ex.: "%rdx")
   //   aWhat: descrição curta (ex.: "campo" / "this.metodo")
-  void emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine = -1);
+  void emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine = -1, int aSlot = -1);
+  int hirObjSlot(HirExpr* obj);
+  void resetBasicBlockNonNull() { nonNullSlots_ = fnNonNullSlots_; }
+  std::unordered_set<int> filterImmutableNonNull(const std::unordered_set<int>& s) const {
+    std::unordered_set<int> out = fnNonNullSlots_;
+    for (int slot : s) {
+      if (reassignedSlots_.count(slot) == 0) out.insert(slot);
+    }
+    return out;
+  }
+  std::unordered_set<int> nonNullSlots_;
+  std::unordered_set<int> fnNonNullSlots_;
+  std::unordered_set<std::string> reassignedVars_;
+  std::unordered_set<int> reassignedSlots_;
+  int thisSlot_ = -1;
+  int branchDepth_ = 0;
+  int xmmScratchDepth_ = 0;
+  bool inHirFn_ = false;
+  std::ostringstream coldText_;
+  std::unordered_map<std::string, std::string> coldNullLabels_;
+  std::unordered_set<std::string> gcAwareFns_;
+  bool canGc_ = true;
+  void analyzeGcAwareFunctions();
 
   // Republica a linha corrente no global de erro. Necessário antes de
   // operações cujo operando é avaliado DEPOIS do store do statement: sem
@@ -235,13 +261,15 @@ private:
   // %rax é scratch seguro aqui (volátil na ABI, sem valor vivo no prólogo).
   void emitStackProbe(int frame) {
     if (frame < 4096) return;
-    emitText("# stack probe (Fase 1.3, read-only): toca cada pagina do frame");
-    for (int off = 0; off < frame; off += 4096)
+    emitText("# stack probe (BUG-V2-031 fix, top-down read-only): toca cada pagina de rbp para rsp");
+    for (int off = frame - 4096; off > 0; off -= 4096)
       emitText("movq " + std::to_string(off) + "(%rsp), %rax");
+    emitText("movq 0(%rsp), %rax");
   }
   void emitData(const std::string& line) { emit(data_, line); }
   void emitRodata(const std::string& line) { emit(rodata_, line); }
   void emitBss(const std::string& line) { emit(bss_, line); }
+  void emitPatternLoad(const std::string& addrExpr, const Type& t);
 
   bool isFloatType(const Type& t) const {
     return t.kind == Type::Kind::Float && !t.isVector();
@@ -268,7 +296,7 @@ private:
   // arrayType ├⌐ o tipo do array sendo gravado ΓÇö o sub-array na recurs├úo)
   void storeArrayLit(const Local& l, const Type& arrayType, ArrayLitExpr* al, long long off);
   // coleta valores constantes de um literal para a se├º├úo .data (globais)
-  void collectArrayValues(Expr* el, std::vector<std::string>& vals);
+  void collectArrayValues(Expr* el, const Type& elemType, std::vector<std::string>& vals);
 
   // fun├º├úo: label de uma vari├ível local/global
   Local* findLocal(const std::string& name);
@@ -468,6 +496,13 @@ private:
   bool typeMayHoldRef(const Type& t, int depth = 0) const;
   // M32: o inicializador do global e constante de link-time? (ja vai no .data)
   bool isConstGlobalInit(const Expr* e) const;
+  long long collElemSize(const Type& t) const;
+  long long collMapFlags(const Type& kt, const Type& vt) const;
+  long long collSetFlags(const Type& et) const;
+  void emitPackCollReg(const Type& t);
+  void emitUnpackCollReg(const Type& t);
+  void emitMapNewTyped(const Type& mapTy);
+  void emitSetNewTyped(const Type& setTy);
   // M32: emite o bloco de um struct global, com campos struct aninhados ja
   // apontando para seus proprios blocos (recursivo, custo zero em runtime).
   void emitStructBlock(const std::string& blkLbl, const std::string& typeName,
@@ -475,7 +510,7 @@ private:
   // M32: materializa campos struct de um objeto recem-alocado (objeto em %rax)
   void emitStructFieldsInit(const std::string& typeName, int depth);
   // M32: write barrier de store em campo (pula para struct, que nao tem vptr)
-  void emitHirWriteBarrier(int objSlot, const Type& objType);
+  void emitHirWriteBarrier(int objSlot, int fieldSlot, const Type& objType);
   std::string internString(const std::string& value);
   std::string internByteString(const std::string& value);
 
@@ -517,6 +552,8 @@ private:
   bool isAArch64Target() const { return false; } // true quando --target aarch64*
   std::string emitAArch64() { return "// AArch64 native: via LLVM backend (cross)\n"; }
   void genStructCopy(const Type& t); // c├│pia por valor: rax = ponteiro ΓåÆ novo bloco
+  void genStructReturnCopy(const Type& t); // retorno por valor: ring buffer para POD, GC para ref
+  void genStructStackCopy(const Type& t); // c├│pia por valor na stack frame corrente
   bool isFreshAllocExpr(const Expr* e) const;
 };
 

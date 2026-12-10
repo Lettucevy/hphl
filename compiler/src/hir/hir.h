@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include "ast/ast.h"
 #include "types/types.h"
 #include <vector>
@@ -33,7 +34,8 @@ enum class HirStmtKind {
 };
 
 enum class HirCallKind {
-  Normal, Print, ClockNs, ListAdd, ListPop, ListNew, MapPut, MapGet, MapContains, MapRemove, MapClear, MapLen, Wait, TaskCancel, ActorCall,
+  Normal, Print, ClockNs, ListAdd, ListPop, ListNew, MapPut, MapGet, MapContains, MapRemove, MapClear, MapLen,
+  SetAdd, SetContains, SetRemove, SetClear, SetLen, SetKeyAt, Wait, TaskCancel, ActorCall,
   ChannelSend, ChannelReceive, PrimOp, Async, ModuleCall,
   EnumCtor, FromInt, Serialize, StrEq, StrCmp, ToStr, AddrOf, AddrOfFunc, Runtime, ArenaReset, Sqrt,
   ResultIsOk, ResultIsErr, ResultUnwrap, ResultUnwrapErr, ResultUnwrapOr,
@@ -100,6 +102,9 @@ struct HirMember : HirExpr {
   std::unique_ptr<HirExpr> object;
   std::string member;
   int fieldOffset = -1;        // campo (resolvido)
+  int bitOffset = 0;           // ABI-003: offset em bits no storage unit
+  int bitWidth = 0;            // ABI-003: largura em bits (0 = campo normal)
+  int bitUnitSize = 0;         // ABI-003: tamanho do storage unit (1, 2, 4, 8 bytes)
   bool isEnumConst = false;    // Enum.C (valor em enumValue)
   long long enumValue = 0;
   bool isArrayLength = false;  // arr.Length (arraySize constante)
@@ -107,6 +112,7 @@ struct HirMember : HirExpr {
   bool isListLength = false;   // list.Length (runtime)
   bool isStringLength = false; // str.Length (runtime)
   bool isMapLength = false;    // map.Length (runtime)
+  bool isSetLength = false;    // v2 LANG-V2-005: set.Length (runtime)
   bool isGlobalRef = false;    // Mod.global (resolvedGlobal)
   VarDecl* resolvedGlobal = nullptr;
   bool isModuleTypeRef = false; // Mod.Classe/Mod.Enum como valor (0)
@@ -181,6 +187,7 @@ struct HirCall : HirExpr {
   bool isOptionIsNone = false;
   bool isOptionUnwrap = false;
   bool isOptionUnwrapOr = false;
+  bool isDevirtualized = false;         // v2 CG-005: dispatch virtual resolvido estaticamente
   std::unique_ptr<HirExpr> funcValue; // Indirect (v0.95): valor `func` chamado
   HirCall() : HirExpr(HirExprKind::Call) {}
 };
@@ -220,10 +227,13 @@ struct HirNew : HirExpr {
   std::vector<std::unique_ptr<HirExpr>> args;
   bool isChannel = false;
   bool isList = false;
+  bool isMap = false;
+  bool isSet = false;
   bool isArrayNew = false;
   long long arraySize = 0;
   long long channelCapacity = 16;
   bool hasNamedArgs = false;  // args nomeados (spec §12)
+  bool stackPromotable = false; // v2 MEM-008: Escape Analysis promove alocacao nao-escapante para stack
   HirNew() : HirExpr(HirExprKind::New) {}
 };
 
@@ -313,6 +323,8 @@ struct HirVarDecl : HirStmt {
   MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   long long primitiveInit = 0;  // semaphore/barrier: contador inicial
   bool opaqueSlot = false;      // temp: slot guarda o valor, sem alocar/registrar
+  bool stackPromotable = false; // v2 MEM-008: array local fixo nao-escapante promovido para stack
+  bool isVolatile = false;      // v2 EDGE-006: load/store volatile (ex: flags armados atravessando setjmp/try)
   HirVarDecl() : HirStmt(HirStmtKind::VarDecl) {}
 };
 
@@ -330,6 +342,7 @@ struct HirIf : HirStmt {
   std::unique_ptr<HirExpr> cond;
   std::unique_ptr<HirBlock> thenBranch;
   std::unique_ptr<HirStmt> elseBranch;  // HirBlock ou outro HirIf (else-if chain)
+  int branchHint = 0;                   // v2 LANG-V2-004: +1 likely, -1 unlikely
   HirIf() : HirStmt(HirStmtKind::If) {}
 };
 
@@ -430,6 +443,11 @@ struct HirFunction {
   std::string moduleName;
   std::string filePath;
   std::unique_ptr<HirBlock> body;  // corpo desaçucarado (M3)
+  // v2 CG-003 / CG-007: atributos deduzidos interproceduralmente no HIR
+  uint64_t paramReadOnlyMask = 0;   // bit i = 1 => param i (0=this) nunca escrito
+  uint64_t paramNoCaptureMask = 0;  // bit i = 1 => param i (0=this) nunca escapa/capturado
+  bool deducedNoUnwind = false;     // nunca executa throw nem chama lancadora
+  bool deducedNoGc = false;         // nunca aloca no heap GC nem chama alocadora
 };
 
 struct HirProgram {

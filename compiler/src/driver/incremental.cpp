@@ -35,9 +35,17 @@ std::string getSelfExecutablePath() {
 }
 
 std::string IncrementalCache::normalizePath(const std::string& p) {
-  std::string out = p;
+  std::string out;
+  try {
+    out = fs::path(p).lexically_normal().string();
+  } catch (...) {
+    out = p;
+  }
   for (char& c : out) {
     if (c == '\\') c = '/';
+#ifdef _WIN32
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+#endif
   }
   // Remove "./" no início se houver
   if (out.rfind("./", 0) == 0) {

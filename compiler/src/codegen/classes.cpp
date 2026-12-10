@@ -20,6 +20,7 @@ bool Codegen::isGcPointer(const Type& t) {
     case Type::Kind::Array:
     case Type::Kind::List:
     case Type::Kind::Map:
+    case Type::Kind::Set:
     case Type::Kind::Tuple:
     case Type::Kind::Channel:
     case Type::Kind::Task:
@@ -159,6 +160,8 @@ std::string Codegen::dbgTypeName(const Type& t) {
       return t.elem ? "list:" + dbgTypeName(*t.elem) : std::string("list");
     case Type::Kind::Map:
       return t.elem && t.elem2 ? "map:" + dbgTypeName(*t.elem) + ":" + dbgTypeName(*t.elem2) : std::string("map");
+    case Type::Kind::Set:
+      return t.elem ? "set:" + dbgTypeName(*t.elem) : std::string("set");
     case Type::Kind::Class: return "class:" + t.name;
     case Type::Kind::Enum: return "enum:" + t.name;
     case Type::Kind::Array: {
@@ -231,16 +234,36 @@ void Codegen::emitErrLineNow() {
     emitText("movq $" + std::to_string(lastTrapLine_) + ", .Lhphl_err_line(%rip)");
 }
 
-void Codegen::emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine) {  // Sem verificação: geraria um branch por acesso a campo, com custo alto no
+int Codegen::hirObjSlot(HirExpr* obj) {
+  if (!obj) return -1;
+  if (obj->kind == HirExprKind::This) {
+    Local* th = findLocal("this");
+    return th ? th->slot : -1;
+  }
+  if (obj->kind == HirExprKind::Var) {
+    auto* vo = static_cast<HirVar*>(obj);
+    if (vo->isProperty || vo->isConst) return -1;
+    Local* vl = findLocal(vo->name);
+    if (vl && !vl->isGlobal && vl->tlsOffset < 0 && !vl->byRef &&
+        !isPointerPolicy(vl->policy)) {
+      return vl->slot;
+    }
+  }
+  return -1;
+}
+
+void Codegen::emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine, int aSlot) {  // Sem verificação: geraria um branch por acesso a campo, com custo alto no
   // caminho quente. Use -O0 ou --null-checks para ligar explicitamente.
   if (!nullChecks_) return;
+  if (aSlot >= 0 && nonNullSlots_.count(aSlot) > 0) return;
+  if (aSlot >= 0) {
+    nonNullSlots_.insert(aSlot);
+    if (branchDepth_ == 0 && (aSlot == thisSlot_ || reassignedSlots_.count(aSlot) == 0)) {
+      fnNonNullSlots_.insert(aSlot);
+    }
+  }
 
   const int line = (aLine > 0) ? aLine : lastTrapLine_;
-
-  // teste q = (aReg == 0)
-  std::string ok = newLabel("null_ok");
-  emitText("testq " + aReg + ", " + aReg);
-  emitText("jne " + ok);
 
   // Monta: "NullReferenceError: <expr> em <arquivo>:<linha>"
   char buf[512];
@@ -255,6 +278,29 @@ void Codegen::emitNullCheck(const std::string& aReg, const std::string& aWhat, i
     snprintf(buf, sizeof buf, "NullReferenceError: %s (%s)", clean.c_str(),
              filename_.c_str());
   std::string msg = internString(buf);
+
+  if (inHirFn_) {
+    std::string failL;
+    auto it = coldNullLabels_.find(msg);
+    if (it != coldNullLabels_.end()) {
+      failL = it->second;
+    } else {
+      failL = newLabel("null_fail");
+      coldNullLabels_[msg] = failL;
+      emit(coldText_, failL + ":");
+      emit(coldText_, "leaq " + msg + "(%rip), %rcx");
+      emit(coldText_, "subq $32, %rsp");
+      emit(coldText_, "call hphl_panic");
+    }
+    emitText("testq " + aReg + ", " + aReg);
+    emitText("je " + failL);
+    return;
+  }
+
+  // teste q = (aReg == 0)
+  std::string ok = newLabel("null_ok");
+  emitText("testq " + aReg + ", " + aReg);
+  emitText("jne " + ok);
   emitText("leaq " + msg + "(%rip), %rcx");
   emitRuntimeCall("hphl_panic");
 
@@ -417,6 +463,7 @@ std::string Codegen::generate() {
     splitLinesFast(text_.str(), lines);
     optimizeAsmInPlace(lines);
     peepholeX64InPlace(lines);
+    peepholeX64InPlace(lines);
     foldSetccJumpInPlace(lines);
     std::string s_joined = joinLinesFast(lines);
     std::string out = ".section .text\n" + s_joined;
@@ -443,9 +490,21 @@ std::string Codegen::generate() {
       if (!ci.hasVptr || ci.isTemplate || ci.decl->isInterface) continue;
       data_ << ".globl .Lvt_" << canon << "\n";
       data_ << ".Lvt_" << canon << ":\n";
-      for (int s = 0; s < (int)sem_.vslots().size(); s++) {
-        FunctionDecl* impl = sem_.findOverrideIn(canon, s);
-        data_ << "  .quad " << (impl ? fnLabel(impl) : std::string("0")) << "\n";
+      auto vt = sem_.buildVtable(canon);
+      int zeroRun = 0;
+      for (FunctionDecl* impl : vt) {
+        if (impl) {
+          if (zeroRun > 0) {
+            data_ << "  .zero " << (8 * zeroRun) << "\n";
+            zeroRun = 0;
+          }
+          data_ << "  .quad " << fnLabel(impl) << "\n";
+        } else {
+          zeroRun++;
+        }
+      }
+      if (zeroRun > 0) {
+        data_ << "  .zero " << (8 * zeroRun) << "\n";
       }
     }
     for (auto& [canon, ci] : sem_.classes()) {
@@ -501,9 +560,21 @@ std::string Codegen::generate() {
     if (!ci.hasVptr || ci.isTemplate || ci.decl->isInterface) continue;
     data_ << ".globl .Lvt_" << canon << "\n";
     data_ << ".Lvt_" << canon << ":\n";
-    for (int s = 0; s < (int)sem_.vslots().size(); s++) {
-      FunctionDecl* impl = sem_.findOverrideIn(canon, s);
-      data_ << "  .quad " << (impl ? fnLabel(impl) : std::string("0")) << "\n";
+    auto vt = sem_.buildVtable(canon);
+    int zeroRun = 0;
+    for (FunctionDecl* impl : vt) {
+      if (impl) {
+        if (zeroRun > 0) {
+          data_ << "  .zero " << (8 * zeroRun) << "\n";
+          zeroRun = 0;
+        }
+        data_ << "  .quad " << fnLabel(impl) << "\n";
+      } else {
+        zeroRun++;
+      }
+    }
+    if (zeroRun > 0) {
+      data_ << "  .zero " << (8 * zeroRun) << "\n";
     }
   }
   // M21.1 1.2: descritores de classe para GC scan preciso (bitmap)
@@ -540,6 +611,7 @@ std::string Codegen::generate() {
   optimizeAsmInPlace(lines);
   auto t_opt = std::chrono::steady_clock::now();
   peepholeX64InPlace(lines);
+  peepholeX64InPlace(lines);
   auto t_peep = std::chrono::steady_clock::now();
   foldSetccJumpInPlace(lines);
   auto t_fold = std::chrono::steady_clock::now();
@@ -566,7 +638,7 @@ std::string Codegen::generate() {
   }
   // COMPAT-2 (Sprint 4): string de erro de mismatch de ABI
   out += "\n.section .rdata\n";
-  out += ".Lstr_abi_mismatch: .asciz \"HP-HL runtime ABI mismatch (compilado com 100, esperado pelo runtime)\\n\"\n";
+  out += ".Lstr_abi_mismatch: .asciz \"HP-HL runtime ABI mismatch (compilado com 200, esperado pelo runtime)\\n\"\n";
   return out;
 }
 

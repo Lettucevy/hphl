@@ -1,17 +1,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
-/* M27: command-line arguments (set by main.cpp before running HP-HL program) */
-char** hphl_argv = NULL;
-int hphl_argc = 0;
-void hphl_init_args(int argc, char** argv) {
-  hphl_argc = argc;
-  hphl_argv = argv;
-  hphl_install_crash_handler();
-}
-
-/* COMPAT-2 (Sprint 4): versão estável de ABI do runtime.
- * Bump major (100 → 200, etc.) para mudanças incompatíveis. */
-int hphl_runtime_abi_version(void) { return HPHL_RUNTIME_ABI_VERSION; }
+/* M27/BIN-001: hphl_argv, hphl_argc, hphl_init_args, hphl_runtime_abi_version,
+ * hooks modulares, print/math/clock/panic/assert/exc agora vivem em core/base.c. */
 
 /* M20-B 7.1: scheduler cooperativo (stackless) para async/await.
  * Cada async task vira uma continuation (setjmp_buf + stack próprio).
@@ -116,6 +106,7 @@ void hphl_async_yield(void) {
  * Definida no bloco do depurador (no fim do arquivo); com --debug ativo
  * pausa o programa com motivo `excp` em vez de abortar; sem --debug
  * retorna imediatamente e o chamador executa o abort normal. */
+/* BIN-001: hooks opcionais de subsistemas definidos em core/base.c */
 void hphl_dbg_exc_report(int cod, const char* msg);
 
 /*
@@ -208,6 +199,9 @@ char* hphl_read_file(const char* path) {
     size_t rd = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     buf[rd] = 0;
+    if (rd == (size_t)sz && !memchr(buf, '\0', rd)) {
+        HPHL_HDR_WORD(buf) |= HPHL_HDR_EXACT_STR_BIT;
+    }
     return buf;
 }
 int64_t hphl_write_file(const char* path, const char* content) {
@@ -448,7 +442,18 @@ int64_t hphl_random_int(int64_t lo, int64_t hi) {
     return lo + (int64_t)(r * (double)(hi - lo + 1));
 }
 int64_t hphl_sleep_ms(int64_t ms) {
+    if (hphl_gc_native_enter_hook) hphl_gc_native_enter_hook();
+#ifdef _WIN32
     Sleep((DWORD)ms);
+#else
+    if (ms > 0) {
+        struct timespec req;
+        req.tv_sec = ms / 1000;
+        req.tv_nsec = (ms % 1000) * 1000000L;
+        nanosleep(&req, NULL);
+    }
+#endif
+    if (hphl_gc_native_leave_hook) hphl_gc_native_leave_hook();
     return 0;
 }
 
@@ -535,6 +540,31 @@ int64_t hphl_now_us(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)(ts.tv_sec * 1000000LL + ts.tv_nsec / 1000);
 #endif
+}
+
+/* RT-004: Relógio monotônico de alta precisão (nanossegundos) */
+int64_t hphl_now_ns(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER freq_ns;
+    static int init_ns = 0;
+    if (!init_ns) {
+        QueryPerformanceFrequency(&freq_ns);
+        init_ns = 1;
+    }
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    uint64_t s = (uint64_t)counter.QuadPart / (uint64_t)freq_ns.QuadPart;
+    uint64_t r = (uint64_t)counter.QuadPart % (uint64_t)freq_ns.QuadPart;
+    return (int64_t)(s * 1000000000ULL + (r * 1000000000ULL) / (uint64_t)freq_ns.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#endif
+}
+
+int64_t hphl_clock_monotonic_ns(void) {
+    return hphl_now_ns();
 }
 
 int64_t hphl_cpu_count(void) {
@@ -780,54 +810,7 @@ char* hphl_str_replace(const char* s, const char* from, const char* to) {
     return out;
 }
 
-double hphl_sin(double v) { return sin(v); }
-double hphl_cos(double v) { return cos(v); }
-double hphl_tan(double v) { return tan(v); }
-double hphl_tanh(double v) { return tanh(v); }
-double hphl_asin(double v) { return asin(v); }
-double hphl_acos(double v) { return acos(v); }
-double hphl_atan(double v) { return atan(v); }
-double hphl_atan2(double y, double x) { return atan2(y, x); }
-double hphl_log(double v) { return log(v); }
-double hphl_log2(double v) { return log2(v); }
-double hphl_exp(double v) { return exp(v); }
-double hphl_exp2(double v) { return exp2(v); }
-double hphl_trunc(double v) { return trunc(v); }
-double hphl_abs_f64(double v) { return v < 0 ? -v : v; }
-int64_t hphl_abs_i64(int64_t v) { return v < 0 ? -v : v; }
-double hphl_pow(double b, double e) { return pow(b, e); }
-int64_t hphl_clock_ns(void) {
-  static volatile LONG freq_once = 0;
-  static double ns_per_tick = 0.0;
-  if (freq_once == 0) {
-    if (InterlockedCompareExchange(&freq_once, 1, 0) == 0) {
-      LARGE_INTEGER f;
-      QueryPerformanceFrequency(&f);
-      ns_per_tick = 1e9 / (double)f.QuadPart;
-      _ReadWriteBarrier();
-    } else {
-      while (ns_per_tick == 0.0) SwitchToThread();
-    }
-  }
-  LARGE_INTEGER t;
-  QueryPerformanceCounter(&t);
-  return (int64_t)((double)t.QuadPart * ns_per_tick);
-}
-
-int64_t hphl_str_eq(const char* a, const char* b) {
-  if (a == b) return 1;
-  if (!a) a = "";
-  if (!b) b = "";
-  return strcmp(a, b) == 0 ? 1 : 0;
-}
-
-int64_t hphl_str_cmp(const char* a, const char* b) {
-  if (a == b) return 0;
-  if (!a) a = "";
-  if (!b) b = "";
-  int r = strcmp(a, b);
-  return r < 0 ? -1 : (r > 0 ? 1 : 0);
-}
+/* math/clock/str_eq/str_cmp movidos para core/base.c (v2 BIN-001) */
 
 /* =========================================================================
  * HP-HL Crash Reporting & Diagnostics Engine v2.2
@@ -852,8 +835,6 @@ typedef struct HphlFnSymbol {
 static uint64_t hphl_fn_count = 0;
 static const HphlFnSymbol* hphl_fn_entries = NULL;
 static const char* hphl_registered_lang = "pt";
-static const char* g_err_file_ptr = NULL;
-static int* g_err_line_ptr = NULL;
 
 void hphl_register_fn_symbols(uint64_t count, const void* entries, const char* lang) {
   hphl_fn_count = count;
@@ -948,9 +929,11 @@ static void hphl_format_frame_line(int idx, const HphlStackFrame* f, char* out, 
 }
 
 static void hphl_get_task_desc(HphlLang lang, char* out, size_t out_sz) {
-  unsigned long long tid = hphl_current_task_id();
-  const void* tfn = hphl_current_task_fn();
-  int pending = hphl_pending_task_count();
+  int workers = 0;
+  unsigned long long tid = 0;
+  const void* tfn = NULL;
+  int pending = 0;
+  if (hphl_telemetry_task_hook) hphl_telemetry_task_hook(&workers, &tid, &tfn, &pending);
   if (tid > 0) {
     const char* fn_sym = NULL;
     uintptr_t fn_off = 0;
@@ -1794,10 +1777,14 @@ static void hphl_emit_windows_crash_report(
     }
   }
 
-  long long gc_colls = hphl_gc_stats_collections();
-  long long gc_freed = hphl_gc_stats_freed();
-  int in_scratch = hphl_in_scratch();
-  long long workers = (long long)hphl_active_worker_pool_size();
+  long long gc_colls = 0, gc_freed = 0;
+  if (hphl_telemetry_gc_hook) hphl_telemetry_gc_hook(&gc_colls, &gc_freed);
+  int in_scratch = hphl_telemetry_scratch_hook ? hphl_telemetry_scratch_hook() : 0;
+  int workers_i = 0, pending_i = 0;
+  unsigned long long tid_u = 0;
+  const void* tfn_p = NULL;
+  if (hphl_telemetry_task_hook) hphl_telemetry_task_hook(&workers_i, &tid_u, &tfn_p, &pending_i);
+  long long workers = (long long)workers_i;
 
   char absDmpPath[MAX_PATH];
   int hasMinidump = hphl_write_minidump(ep, absDmpPath, sizeof(absDmpPath));
@@ -1954,7 +1941,7 @@ static void hphl_emit_windows_crash_report(
     "| %-9s: %s\n",
     lbl_location, loc_full,
     lbl_thread, thread_str);
-  if (hphl_current_task_id() > 0 || hphl_pending_task_count() > 0) {
+  if (tid_u > 0 || pending_i > 0) {
     fprintf(stderr, "| %-9s: %s\n", lbl_task, task_str);
   }
   if (frameCount > 0) {
@@ -2108,10 +2095,14 @@ static void hphl_emit_posix_crash_report(const char* cls, const char* custom_msg
     snprintf(loc_full, sizeof(loc_full), "0x%llx", rip);
   }
 
-  long long gc_colls = hphl_gc_stats_collections();
-  long long gc_freed = hphl_gc_stats_freed();
-  int in_scratch = hphl_in_scratch();
-  long long workers = (long long)hphl_active_worker_pool_size();
+  long long gc_colls = 0, gc_freed = 0;
+  if (hphl_telemetry_gc_hook) hphl_telemetry_gc_hook(&gc_colls, &gc_freed);
+  int in_scratch = hphl_telemetry_scratch_hook ? hphl_telemetry_scratch_hook() : 0;
+  int workers_i = 0, pending_i = 0;
+  unsigned long long tid_u = 0;
+  const void* tfn_p = NULL;
+  if (hphl_telemetry_task_hook) hphl_telemetry_task_hook(&workers_i, &tid_u, &tfn_p, &pending_i);
+  long long workers = (long long)workers_i;
 
   FILE* flog = fopen("crash.log", "w");
   if (flog) {
@@ -2161,7 +2152,7 @@ static void hphl_emit_posix_crash_report(const char* cls, const char* custom_msg
     "| Location : %s\n"
     "| Thread   : %s\n",
     loc_full, thread_str);
-  if (hphl_current_task_id() > 0 || hphl_pending_task_count() > 0) {
+  if (tid_u > 0 || pending_i > 0) {
     fprintf(stderr, "| Task     : %s\n", task_str);
   }
   if (frameCount > 0) {
@@ -2256,6 +2247,7 @@ void hphl_reserve_handler_stack(void) {
 void hphl_install_crash_handler(void) {
   static volatile LONG installed = 0;
   if (InterlockedCompareExchange(&installed, 1, 0) != 0) return;
+  hphl_software_crash_hook = hphl_report_software_crash;
 #ifdef _WIN32
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   hphl_reserve_handler_stack();
@@ -2275,317 +2267,21 @@ void hphl_install_crash_handler(void) {
 #endif
 }
 
-/* M14.4: handler instalado sempre (não só no boot do pool de spawn) —
- * diagnóstico de access violation em qualquer programa gerado.
- * stdout unbuffered: prints sobrevivem a abort/crash para depuração. */
-__attribute__((constructor)) void hphl_crash_handler_init(void) {
+/* M14.4 + v2 BIN-002: chamado via hphl_err_register() no entry point em builds
+ * dev/debug/padrão. Em --release, hphl_err_register não é chamado, permitindo
+ * que --gc-sections elimine todo o motor de crash-dump/DbgHelp (~40 KB). */
+void hphl_crash_handler_init(void) {
   hphl_install_crash_handler();
   /* stdout unbuffered so sob HPHL_UNBUFFERED=1 (debug: prints sobrevivem a abort) */
   if (getenv("HPHL_UNBUFFERED")) setvbuf(stdout, NULL, _IONBF, 0);
 }
 
-static void hphl_print_core(const char* fmt, long long v) {
-  printf(fmt, v);
-}
-
-void hphl_print_int(long long v) {
-  hphl_print_core("%lld", v);
-  fflush(stdout);
-}
-
-void hphl_print_uint(unsigned long long v) {
-  printf("%llu", v);
-  fflush(stdout);
-}
-
-void hphl_print_float(double v) {
-  printf("%g", v);
-  fflush(stdout);
-}
-
-void hphl_print_bool(int b) {
-  printf(b ? "true" : "false");
-  fflush(stdout);
-}
-
-void hphl_print_char(int c) {
-  printf("%c", (char)c);
-  fflush(stdout);
-}
-
-void hphl_print_string(const char* s) {
-  if (!s) s = "(null)";
-  printf("%s", s);
-  fflush(stdout);
-}
-
-
-/* bounds check de indexaÃ§Ã£o de arrays (Milestone 2) */
-void hphl_bounds_check(long long index, long long size) {
-  if (index < 0 || index >= size) {
-    const void* caller_pc = __builtin_return_address(0);
-    char m[256];
-    snprintf(m, sizeof m, "Indice %lld fora dos limites do array (tamanho %lld)%s",
-             index, size, hphl_err_where());
-    fprintf(stderr, "hphl: %s\n", m);
-    hphl_dbg_exc_report(1, m);
-    hphl_report_software_crash("BOUNDS_ERROR", m, caller_pc);
-    exit(1);
-  }
-}
-
-/* overflow policies (Milestone 2): 'checked' — resultado fora da faixa da
-   largura do tipo (em bits) Ã© erro de runtime */
-void hphl_overflow_check(long long v, long long min, long long max) {
-  if (v < min || v > max) {
-    const void* caller_pc = __builtin_return_address(0);
-    char m[256];
-    snprintf(m, sizeof m,
-             "overflow em operaÃ§Ã£o inteira (valor %lld fora de [%lld, %lld])",
-             v, min, max);
-    fprintf(stderr, "hphl: %s\n", m);
-    hphl_dbg_exc_report(3, m);
-    hphl_report_software_crash("OVERFLOW_ERROR", m, caller_pc);
-    exit(1);
-  }
-}
-
-/* float overflow checked: verifica se resultado Ã© inf ou NaN */
-void hphl_float_overflow_check(double* v) {
-  if (isinf(*v) || isnan(*v)) {
-    const void* caller_pc = __builtin_return_address(0);
-    char m[256];
-    snprintf(m, sizeof m, "overflow em operaÃ§Ã£o float (valor %s)",
-             isinf(*v) ? (copysign(1.0, *v) > 0 ? "+inf" : "-inf") : "NaN");
-    fprintf(stderr, "hphl: %s\n", m);
-    hphl_dbg_exc_report(4, m);
-    hphl_report_software_crash("OVERFLOW_ERROR", m, caller_pc);
-    exit(1);
-  }
-}
-
-/* divisÃ£o por zero sob polÃ­tica 'checked' */
-void hphl_divide_by_zero(void) {
-  const void* caller_pc = __builtin_return_address(0);
-  char m[256];
-  snprintf(m, sizeof m, "panic: DivisaoPorZero: divisor e zero%s", hphl_err_where());
-  fprintf(stderr, "hphl: %s\n", m);
-  hphl_dbg_exc_report(5, "DivisaoPorZero: divisor e zero");
-  hphl_report_software_crash("DIVIDE_BY_ZERO", m, caller_pc);
-  exit(1);
-}
-
-/* match terminou sem nenhum braÃ§o (inalcanÃ§Ã¡vel se exaustivo; acontece se
-   todas as guardas 'when' de um sujeito sem '_' falharem) */
-void hphl_match_fail(void) {
-  const void* caller_pc = __builtin_return_address(0);
-  const char* m = "match nÃ£o correspondeu a nenhum braÃ§o";
-  fprintf(stderr, "hphl: %s\n", m);
-  hphl_dbg_exc_report(6, m);
-  hphl_report_software_crash("MATCH_FAILED", m, caller_pc);
-  exit(1);
-}
-
-/* ==== Localizacao de erro ====
- * O modulo gerado mantem um global de linha corrente e registra o ponteiro
- * uma vez (hphl_err_register). Cada statement faz so um store de i32 nesse
- * global -- sem call no caminho quente -- e o runtime anexa "arquivo:linha"
- * as mensagens de bounds check, null check e panic. E o que transforma
- * "Indice 5 fora dos limites" em "... (src\\main.hphl:42)". */
-
-/* Chamado UMA vez pelo modulo gerado, apontando para os globais que ele
- * mantem. Assim o store por statement e so um mov de 4 bytes. */
+/* Chamado UMA vez pelo modulo gerado em builds não-release, apontando para os
+ * globais que ele mantem e instalando o motor de crash-dump. */
 void hphl_err_register(const char* file, int* lineSlot) {
   g_err_file_ptr = file;
   g_err_line_ptr = lineSlot;
-}
-
-void hphl_err_set_location(const char* file, int line) {
-  (void)file;
-  if (g_err_line_ptr) *g_err_line_ptr = line;
-}
-
-void hphl_err_clear_location(void) {
-  if (g_err_line_ptr) *g_err_line_ptr = 0;
-}
-
-const char* hphl_err_where(void) {
-  static __thread char buf[600];
-  buf[0] = '\0';
-  if (!g_err_file_ptr || !g_err_line_ptr) return buf;
-  int line = *g_err_line_ptr;
-  if (!g_err_file_ptr[0] || line <= 0) return buf;
-  snprintf(buf, sizeof buf, " (%s:%d)", g_err_file_ptr, line);
-  return buf;
-}
-
-/* panic("...") — falha crítica do programa */
-void hphl_panic(const char* msg) {
-  const void* caller_pc = __builtin_return_address(0);
-  char m[512];
-  /* Se a mensagem já traz arquivo:linha (NullReferenceError), não duplica. */
-  const char* paren = msg ? strrchr(msg, '(') : NULL;
-  int hasLoc = (paren != NULL && strchr(paren, ':') != NULL);
-  if (hasLoc) {
-    snprintf(m, sizeof m, "panic: %s", msg ? msg : "(sem mensagem)");
-  } else {
-    snprintf(m, sizeof m, "panic: %s%s", msg ? msg : "(sem mensagem)", hphl_err_where());
-  }
-  fprintf(stderr, "hphl: %s\n", m);
-  hphl_dbg_exc_report(7, m);
-  const char* cls = "PANIC";
-  if (msg && strncmp(msg, "NullReferenceError", 18) == 0) {
-    cls = "NULL_DEREF";
-  } else if (msg && strncmp(msg, "DivisaoPorZero", 14) == 0) {
-    cls = "DIVIDE_BY_ZERO";
-  } else if (msg && strncmp(msg, "IndexOutOfBounds", 16) == 0) {
-    cls = "BOUNDS_ERROR";
-  } else if (msg && strncmp(msg, "throw sem 'catch'", 17) == 0) {
-    cls = "UNHANDLED_THROW";
-  }
-  hphl_report_software_crash(cls, m, caller_pc);
-  exit(1);
-}
-
-/* assert(cond) — invariante de desenvolvimento; falha fatal.
- * Fase 2: anexa arquivo:linha publicados pelo codegen. */
-void hphl_assert(long long cond, const char* msg) {
-  if (!cond) {
-    const void* caller_pc = __builtin_return_address(0);
-    char m[512];
-    snprintf(m, sizeof m, "assert falhou: %s%s", msg ? msg : "(sem mensagem)", hphl_err_where());
-    fprintf(stderr, "hphl: %s\n", m);
-    hphl_dbg_exc_report(8, m);
-    hphl_report_software_crash("ASSERT_FAILED", m, caller_pc);
-    exit(1);
-  }
-}
-
-/* ---------------------------------------------------------------------------
- * Exceções do backend LLVM IR / multi-backend (C9): try/throw com cadeia de
- * handlers por thread. Registro [rip][rsp][rbp][prev][payload].
- * Em x86_64, hphl_exc_begin / hphl_exc_restore usam assembly naked específico
- * da ABI (Windows x64 passa em %rcx; System V AMD64 passa em %rdi).
- * Em outras arquiteturas (AArch64, WASM), utiliza jmp_buf inline (setjmp/longjmp).
- * ------------------------------------------------------------------------ */
-typedef struct HphlExc {
-  uint64_t rip;            /* 0x00: continuação do hphl_exc_begin no caller */
-  uint64_t rsp;            /* 0x08: RSP do caller no momento do call */
-  uint64_t rbp;            /* 0x10: RBP do caller (frame pointer) */
-  struct HphlExc* prev;    /* 0x18: handler externo (cadeia TLS) */
-  void* payload;           /* 0x20: valor do throw corrente */
-  jmp_buf jb;              /* fallback setjmp/longjmp para arch não-x86 */
-} HphlExc;
-
-_Thread_local static HphlExc* hphl_exc_current = NULL;
-
-void* hphl_exc_new(void) {
-  HphlExc* e = (HphlExc*)calloc(1, sizeof(HphlExc));
-  if (!e) {
-    fprintf(stderr, "hphl: out of memory em hphl_exc_new\n");
-    exit(1);
-  }
-  return e;
-}
-
-void hphl_exc_free(void* p) { free(p); }
-
-void hphl_exc_push(void* p) {
-  HphlExc* e = (HphlExc*)p;
-  e->prev = hphl_exc_current;
-  hphl_exc_current = e;
-}
-
-void hphl_exc_end(void* p) {
-  HphlExc* e = (HphlExc*)p;
-  if (hphl_exc_current == e) hphl_exc_current = e->prev;
-}
-
-void* hphl_exc_payload(void* p) { return ((HphlExc*)p)->payload; }
-
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
-__attribute__((naked)) int hphl_exc_begin(void* rec) {
-  __asm__ volatile(
-    "movq %rcx, %r11\n\t"
-    "movq %rbp, 16(%r11)\n\t"
-    "leaq 8(%rsp), %rax\n\t"
-    "movq %rax, 8(%r11)\n\t"
-    "movq (%rsp), %rax\n\t"
-    "movq %rax, 0(%r11)\n\t"
-    "xorl %eax, %eax\n\t"
-    "retq"
-  );
-}
-__attribute__((naked)) void hphl_exc_restore(void* rec) {
-  __asm__ volatile(
-    "movq %rcx, %r11\n\t"
-    "movq 16(%r11), %rbp\n\t"
-    "movq 8(%r11), %rsp\n\t"
-    "movq 0(%r11), %r11\n\t"
-    "movq $1, %rax\n\t"
-    "jmpq *%r11"
-  );
-}
-#elif (defined(__x86_64__) || defined(__amd64__))
-__attribute__((naked)) int hphl_exc_begin(void* rec) {
-  __asm__ volatile(
-    "movq %rdi, %r11\n\t"
-    "movq %rbp, 16(%r11)\n\t"
-    "leaq 8(%rsp), %rax\n\t"
-    "movq %rax, 8(%r11)\n\t"
-    "movq (%rsp), %rax\n\t"
-    "movq %rax, 0(%r11)\n\t"
-    "xorl %eax, %eax\n\t"
-    "retq"
-  );
-}
-__attribute__((naked)) void hphl_exc_restore(void* rec) {
-  __asm__ volatile(
-    "movq %rdi, %r11\n\t"
-    "movq 16(%r11), %rbp\n\t"
-    "movq 8(%r11), %rsp\n\t"
-    "movq 0(%r11), %r11\n\t"
-    "movq $1, %rax\n\t"
-    "jmpq *%r11"
-  );
-}
-#else
-int hphl_exc_begin(void* rec) {
-  HphlExc* e = (HphlExc*)rec;
-  return setjmp(e->jb);
-}
-void hphl_exc_restore(void* rec) {
-  HphlExc* e = (HphlExc*)rec;
-  longjmp(e->jb, 1);
-}
-#endif
-
-void hphl_throw(void* payload) {
-  HphlExc* e = hphl_exc_current;
-  if (!e) {
-    const void* caller_pc = __builtin_return_address(0);
-    char m[256];
-    snprintf(m, sizeof m, "throw sem 'catch' ativo%s", hphl_err_where());
-    fprintf(stderr, "hphl: throw sem 'catch' ativo\n");
-    hphl_dbg_exc_report(9, m);
-    hphl_report_software_crash("UNHANDLED_THROW", m, caller_pc);
-    exit(1);
-  }
-  e->payload = payload;
-  hphl_exc_current = e->prev;
-  hphl_exc_restore(e);
-  fprintf(stderr, "hphl: hphl_exc_restore retornou (não deveria)\n");
-  exit(1);
-}
-
-void* hphl_box_i64(long long v) {
-  void* p = malloc(8);
-  if (!p) {
-    fprintf(stderr, "hphl: out of memory em hphl_box_i64\n");
-    exit(1);
-  }
-  *(long long*)p = v;
-  return p;
+  hphl_crash_handler_init();
 }
 
 long long hphl_unbox_i64(void* p) { return *(long long*)p; }
@@ -2776,6 +2472,49 @@ void* hphl_struct_copy_pod(const void* src, size_t n) {
   return hphl_shared_alloc_pod_copy(src, n);
 }
 
+/* Ring buffer thread-local para retorno por valor de structs POD pequenos (<= 256 bytes).
+ * Evita alocação de heap/GC a cada retorno de Vec3/Quat/EntityId; o caller copia o
+ * resultado para sua própria stack frame (genStructStackCopy) ou container heap. */
+static HPHL_THREAD_LOCAL unsigned char __attribute__((aligned(16))) hphl_pod_ring[256][256];
+static HPHL_THREAD_LOCAL unsigned int hphl_pod_ring_idx = 0;
+
+void* hphl_pod_return_copy(const void* src, size_t n) {
+  if (!src) return NULL;
+  if (n > 256) return hphl_shared_alloc_pod_copy(src, n);
+  unsigned int slot = (hphl_pod_ring_idx++) & 255u;
+  void* dst = (void*)hphl_pod_ring[slot];
+  if (n == 24) {
+    const unsigned long long* s = (const unsigned long long*)src;
+    unsigned long long* d = (unsigned long long*)dst;
+    d[0] = s[0];
+    d[1] = s[1];
+    d[2] = s[2];
+    return dst;
+  }
+  if (n == 16) {
+    const unsigned long long* s = (const unsigned long long*)src;
+    unsigned long long* d = (unsigned long long*)dst;
+    d[0] = s[0];
+    d[1] = s[1];
+    return dst;
+  }
+  if (n == 8) {
+    *(unsigned long long*)dst = *(const unsigned long long*)src;
+    return dst;
+  }
+  if (n == 32) {
+    const unsigned long long* s = (const unsigned long long*)src;
+    unsigned long long* d = (unsigned long long*)dst;
+    d[0] = s[0];
+    d[1] = s[1];
+    d[2] = s[2];
+    d[3] = s[3];
+    return dst;
+  }
+  if (n > 0) memcpy(dst, src, n);
+  return dst;
+}
+
 void* hphl_struct_save(void) {
   return (void*)g_struct_slab_cur;
 }
@@ -2814,4 +2553,72 @@ void* hphl_tls_block(void) {
   }
   return b;
 }
+
+int32_t hphl_test_point_sum(HphlTestPoint8 p) {
+  return p.x + p.y;
+}
+
+HphlTestPoint8 hphl_test_point_add(HphlTestPoint8 p1, HphlTestPoint8 p2) {
+  HphlTestPoint8 r;
+  r.x = p1.x + p2.x;
+  r.y = p1.y + p2.y;
+  return r;
+}
+
+int32_t hphl_test_rect_area(HphlTestRect16 r) {
+  return (r.c - r.a) * (r.d - r.b);
+}
+
+/* ===========================================================================
+ * ABI-006: Native callback trampolines with bound userdata / context
+ * =========================================================================== */
+typedef struct {
+  void* target;
+  void* userdata;
+} HphlCallbackThunk;
+
+#define HPHL_MAX_CALLBACK_THUNKS 32
+static HphlCallbackThunk hphl_cb_thunks[HPHL_MAX_CALLBACK_THUNKS];
+static int hphl_cb_alloc_idx = 0;
+
+#define HPHL_CB_IMPL(N) \
+static int64_t hphl_cb_dispatch_##N(int64_t a1, int64_t a2, int64_t a3, int64_t a4) { \
+  typedef int64_t (*CbFn)(void* userdata, int64_t a1, int64_t a2, int64_t a3, int64_t a4); \
+  return ((CbFn)hphl_cb_thunks[N].target)(hphl_cb_thunks[N].userdata, a1, a2, a3, a4); \
+}
+
+HPHL_CB_IMPL(0) HPHL_CB_IMPL(1) HPHL_CB_IMPL(2) HPHL_CB_IMPL(3)
+HPHL_CB_IMPL(4) HPHL_CB_IMPL(5) HPHL_CB_IMPL(6) HPHL_CB_IMPL(7)
+HPHL_CB_IMPL(8) HPHL_CB_IMPL(9) HPHL_CB_IMPL(10) HPHL_CB_IMPL(11)
+HPHL_CB_IMPL(12) HPHL_CB_IMPL(13) HPHL_CB_IMPL(14) HPHL_CB_IMPL(15)
+HPHL_CB_IMPL(16) HPHL_CB_IMPL(17) HPHL_CB_IMPL(18) HPHL_CB_IMPL(19)
+HPHL_CB_IMPL(20) HPHL_CB_IMPL(21) HPHL_CB_IMPL(22) HPHL_CB_IMPL(23)
+HPHL_CB_IMPL(24) HPHL_CB_IMPL(25) HPHL_CB_IMPL(26) HPHL_CB_IMPL(27)
+HPHL_CB_IMPL(28) HPHL_CB_IMPL(29) HPHL_CB_IMPL(30) HPHL_CB_IMPL(31)
+
+static void* const hphl_cb_dispatch_table[32] = {
+  (void*)&hphl_cb_dispatch_0, (void*)&hphl_cb_dispatch_1, (void*)&hphl_cb_dispatch_2, (void*)&hphl_cb_dispatch_3,
+  (void*)&hphl_cb_dispatch_4, (void*)&hphl_cb_dispatch_5, (void*)&hphl_cb_dispatch_6, (void*)&hphl_cb_dispatch_7,
+  (void*)&hphl_cb_dispatch_8, (void*)&hphl_cb_dispatch_9, (void*)&hphl_cb_dispatch_10, (void*)&hphl_cb_dispatch_11,
+  (void*)&hphl_cb_dispatch_12, (void*)&hphl_cb_dispatch_13, (void*)&hphl_cb_dispatch_14, (void*)&hphl_cb_dispatch_15,
+  (void*)&hphl_cb_dispatch_16, (void*)&hphl_cb_dispatch_17, (void*)&hphl_cb_dispatch_18, (void*)&hphl_cb_dispatch_19,
+  (void*)&hphl_cb_dispatch_20, (void*)&hphl_cb_dispatch_21, (void*)&hphl_cb_dispatch_22, (void*)&hphl_cb_dispatch_23,
+  (void*)&hphl_cb_dispatch_24, (void*)&hphl_cb_dispatch_25, (void*)&hphl_cb_dispatch_26, (void*)&hphl_cb_dispatch_27,
+  (void*)&hphl_cb_dispatch_28, (void*)&hphl_cb_dispatch_29, (void*)&hphl_cb_dispatch_30, (void*)&hphl_cb_dispatch_31
+};
+
+void* hphl_callback_bind(void* target, void* userdata) {
+  if (!target) return NULL;
+  int idx = (hphl_cb_alloc_idx++) % HPHL_MAX_CALLBACK_THUNKS;
+  hphl_cb_thunks[idx].target = target;
+  hphl_cb_thunks[idx].userdata = userdata;
+  return hphl_cb_dispatch_table[idx];
+}
+
+int64_t hphl_test_invoke_cb2(void* fn, int64_t a1, int64_t a2) {
+  if (!fn) return -1;
+  typedef int64_t (*Cb2)(int64_t, int64_t);
+  return ((Cb2)fn)(a1, a2);
+}
+
 

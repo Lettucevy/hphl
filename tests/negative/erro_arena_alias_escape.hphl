@@ -1,0 +1,14 @@
+// erro_arena_alias_escape.hphl — MEM-009 (BUG-V2-013): alias de objeto 'arena' nao pode escapar
+class Item {
+    public int id;
+}
+
+Item leakViaAlias() {
+    arena Item a = new Item();
+    Item alias = a;
+    return alias;
+}
+
+void Main() {
+    Item x = leakViaAlias();
+}

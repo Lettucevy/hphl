@@ -121,6 +121,7 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"random_int", {SBType::Int, SBType::Int}, SBType::Int,
        "hphl_random_int"},
       {"sleep_ms", {SBType::Int}, SBType::Int, "hphl_sleep_ms"},
+      {"sleep_us", {SBType::Int}, SBType::Int, "hphl_sleep_us"},
       {"env_var", {SBType::Str}, SBType::Str, "hphl_env_var"},
       {"exit_prog", {SBType::Int}, SBType::Int, "hphl_exit_prog"},
       // M27 system & OS / Path:
@@ -137,10 +138,12 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"path_ext", {SBType::Str}, SBType::Str, "hphl_path_ext"},
       {"path_is_abs", {SBType::Str}, SBType::Bool, "hphl_path_is_abs"},
       {"exe_icon", {}, SBType::Ptr, "hphl_exe_icon"},
-      // M27 datetime:
+      // M27 datetime & RT-004:
       {"now", {}, SBType::Int, "hphl_now"},
       {"now_ms", {}, SBType::Int, "hphl_now_ms"},
       {"now_us", {}, SBType::Int, "hphl_now_us"},
+      {"now_ns", {}, SBType::Int, "hphl_now_ns"},
+      {"clock_monotonic_ns", {}, SBType::Int, "hphl_clock_monotonic_ns"},
       {"formatDate", {SBType::Int, SBType::Str}, SBType::Str, "hphl_format_date"},
       {"parseDate", {SBType::Str, SBType::Str}, SBType::Int, "hphl_parse_date"},
       // REDE FOI REMOVIDA DA LINGUAGEM.
@@ -157,11 +160,22 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       //
       // ---- M20 1.4 ----
       {"gc_pressure", {}, SBType::Int, "hphl_gc_pressure"},
+      {"gc_collect", {}, SBType::Void, "hphl_gc_collect"},
+      {"gc_minor", {}, SBType::Int, "hphl_gc_minor"},
+      {"gc_disable", {}, SBType::Void, "hphl_gc_disable"},
+      {"gc_enable", {}, SBType::Void, "hphl_gc_enable"},
+      {"gc_step_us", {SBType::Int}, SBType::Bool, "hphl_gc_step_us"},
+      // ABI-006: Callbacks com userdata / trampolines
+      {"callback_bind", {SBType::Ptr, SBType::Ptr}, SBType::Ptr, "hphl_callback_bind"},
+      {"test_invoke_cb2", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Int, "hphl_test_invoke_cb2"},
+      // SSO inspection
+      {"str_is_sso", {SBType::Str}, SBType::Bool, "hphl_is_sso"},
       // ---- M31: estatísticas do GC (leitura; sem alocação) ----
       {"gc_collections", {}, SBType::Int, "hphl_gc_stats_collections"},
       {"gc_freed", {}, SBType::Int, "hphl_gc_stats_freed"},
       {"gc_max_pause_ns", {}, SBType::Int, "hphl_gc_stats_max_pause"},
       {"gc_last_freed", {}, SBType::Int, "hphl_gc_stats_last_freed"},
+      {"gc_stats_snapshot", {SBType::Ptr}, SBType::Void, "hphl_gc_stats_snapshot"},
       // ---- M_RV1 F11: mutex, condvar, atomic ----
       // mutex/condvar/atomic_int_ptr: handle opaco de 8 bytes (tipo Ptr).
       // O codegen deve passar o ENDEREÇO do slot (Ptr), não o valor.
@@ -187,6 +201,25 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"atomic_cas_val", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Int, "hphl_atomic_cas_i64"},
       {"atomic_cas_bool", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Bool, "hphl_atomic_cas_bool"},
       {"atomic_cas", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Bool, "hphl_atomic_cas_bool"},
+      // ---- RT-003: Thread control & afinidade ----
+      {"thread_id", {}, SBType::Int, "hphl_thread_id"},
+      {"thread_set_affinity", {SBType::Int}, SBType::Int, "hphl_thread_set_affinity"},
+      {"thread_get_affinity", {}, SBType::Int, "hphl_thread_get_affinity"},
+      {"thread_set_priority", {SBType::Int}, SBType::Int, "hphl_thread_set_priority"},
+      {"thread_get_priority", {}, SBType::Int, "hphl_thread_get_priority"},
+      // ---- RT-006: Latency profiler & deadline tracking ----
+      {"latency_start", {}, SBType::Int, "hphl_latency_start"},
+      {"latency_record", {SBType::Str, SBType::Int}, SBType::Int, "hphl_latency_record"},
+      {"latency_set_deadline", {SBType::Str, SBType::Int}, SBType::Void, "hphl_latency_set_deadline"},
+      {"latency_count", {SBType::Str}, SBType::Int, "hphl_latency_count"},
+      {"latency_min_ns", {SBType::Str}, SBType::Int, "hphl_latency_min_ns"},
+      {"latency_max_ns", {SBType::Str}, SBType::Int, "hphl_latency_max_ns"},
+      {"latency_avg_ns", {SBType::Str}, SBType::Int, "hphl_latency_avg_ns"},
+      {"latency_deadlines_exceeded", {SBType::Str}, SBType::Int, "hphl_latency_deadlines_exceeded"},
+      {"latency_p50_ns", {SBType::Str}, SBType::Int, "hphl_latency_p50_ns"},
+      {"latency_p90_ns", {SBType::Str}, SBType::Int, "hphl_latency_p90_ns"},
+      {"latency_p99_ns", {SBType::Str}, SBType::Int, "hphl_latency_p99_ns"},
+      {"latency_reset", {SBType::Str}, SBType::Void, "hphl_latency_reset"},
       // ---- Fase 6.4: Primitivas de Scratchpad ----
       {"scratch_mark", {}, SBType::Ptr, "hphl_scratch_mark"},
       {"scratch_reset", {SBType::Ptr}, SBType::Void, "hphl_scratch_reset"},
@@ -229,6 +262,16 @@ const std::vector<StdBuiltin>& stdBuiltinTable() {
       {"mem_copy_off", {SBType::Ptr, SBType::Int, SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_copy_off"},
       {"mem_fill", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_fill"},
       {"mem_zero", {SBType::Ptr, SBType::Int}, SBType::Void, "hphl_mem_zero"},
+      // ---- RT-005: Acessos volatile e barreiras MMIO ----
+      {"mem_poke_volatile_u8", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_volatile_u8"},
+      {"mem_peek_volatile_u8", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_volatile_u8"},
+      {"mem_poke_volatile_u16", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_volatile_u16"},
+      {"mem_peek_volatile_u16", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_volatile_u16"},
+      {"mem_poke_volatile_u32", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_volatile_u32"},
+      {"mem_peek_volatile_u32", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_volatile_u32"},
+      {"mem_poke_volatile_u64", {SBType::Ptr, SBType::Int, SBType::Int}, SBType::Void, "hphl_mem_poke_volatile_u64"},
+      {"mem_peek_volatile_u64", {SBType::Ptr, SBType::Int}, SBType::Int, "hphl_mem_peek_volatile_u64"},
+      {"mem_barrier", {}, SBType::Void, "hphl_mem_barrier"},
       // ---- Tensor & AI Core Builtins (AVX2 Accelerated) ----
       {"cpu_count", {}, SBType::Int, "hphl_cpu_count"},
       {"tensor_add", {SBType::Ptr, SBType::Ptr, SBType::Ptr, SBType::Int}, SBType::Void, "hphl_tensor_add_f64"},

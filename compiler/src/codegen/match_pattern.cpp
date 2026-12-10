@@ -21,7 +21,8 @@ void Codegen::genEnumCtor(const std::string& enumCanon, int entryIndex,
     tag = en.entries[entryIndex].value;
   long long bytes = 8 + 8 * (long long)args.size();
   int h = nextSlot_++; // slot temporÃ¡rio com o handle da cÃ©lula
-  genCallCalloc(bytes);
+  emitText("movq $" + std::to_string(bytes) + ", %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
   emitText("movq %rax, " + slotRef(h));
   emitText("movq $" + std::to_string(tag) + ", %rax");
   emitText("movq " + slotRef(h) + ", %rcx");
@@ -43,7 +44,8 @@ void Codegen::genFromInt(const std::string& enumCanon, Expr* arg) {
   genExpr(arg);
   int vSlot = nextSlot_++;
   emitText("movq %rax, " + slotRef(vSlot));
-  genCallCalloc(16);
+  emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
   int hSlot = nextSlot_++;
   emitText("movq %rax, " + slotRef(hSlot));
   std::string someL = newLabel("fromint_some");
@@ -116,6 +118,27 @@ void Codegen::genMatch(MatchExpr* m) {
   emitText(endL + ":");
 }
 
+void Codegen::emitPatternLoad(const std::string& addrExpr, const Type& t) {
+  if (t.kind == Type::Kind::Bool || t.kind == Type::Kind::Char || (t.isInteger() && t.bits <= 8)) {
+    if (t.kind == Type::Kind::UInt || t.kind == Type::Kind::Char || t.kind == Type::Kind::Bool)
+      emitText("movzbl " + addrExpr + ", %eax");
+    else
+      emitText("movsbl " + addrExpr + ", %eax");
+  } else if (t.isInteger() && t.bits <= 16) {
+    if (t.kind == Type::Kind::UInt)
+      emitText("movzwl " + addrExpr + ", %eax");
+    else
+      emitText("movswl " + addrExpr + ", %eax");
+  } else if ((t.isInteger() && t.bits <= 32) || (t.kind == Type::Kind::Enum && !sem_.isRichEnum(t.name))) {
+    if (t.kind == Type::Kind::UInt)
+      emitText("movl " + addrExpr + ", %eax");
+    else
+      emitText("movslq " + addrExpr + ", %rax");
+  } else {
+    emitText("movq " + addrExpr + ", %rax");
+  }
+}
+
 void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExpr,
                            const std::string& nextL) {
   switch (p->kind) {
@@ -124,7 +147,7 @@ void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExp
     case Pattern::K::Const:
       // sujeito escalar: [addr] jÃ¡ Ã© o valor; sujeito cÃ©lula (enum rico/
       // Option/Result): [addr] Ã© o ponteiro da cÃ©lula â€” compara a tag
-      emitText("movq " + addrExpr + ", %rax");
+      emitPatternLoad(addrExpr, t);
       if ((t.kind == Type::Kind::Enum && sem_.isRichEnum(t.name)) ||
           t.isOption() || t.isResult())
         emitText("movq (%rax), %rax");
@@ -143,7 +166,7 @@ void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExp
       return;
     }
     case Pattern::K::Range:
-      emitText("movq " + addrExpr + ", %rax");
+      emitPatternLoad(addrExpr, t);
       emitText("cmpq $" + std::to_string(p->rangeLo) + ", %rax");
       emitText("jl " + nextL);
       emitText("cmpq $" + std::to_string(p->rangeHi) + ", %rax");
@@ -156,7 +179,7 @@ void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExp
                                                          : StoragePolicy::Stack;
       l.slot = nextSlot_++;
       scopes_.back()[p->bindName] = l;
-      emitText("movq " + addrExpr + ", %rax");
+      emitPatternLoad(addrExpr, t);
       emitText("movq %rax, " + slotRef(l.slot));
       return;
     }
@@ -236,7 +259,7 @@ void Codegen::genPatternAt(Pattern* p, const Type& t, const std::string& addrExp
         emitText("cmpq $" + std::to_string(need) + ", %rax");
         emitText("jne " + nextL);
       }
-      int stride = typeSize(*t.elem);
+      int stride = sem_.listElemSizeOf(*t.elem);
       emitText("movq " + slotRef(listSlot) + ", %rcx");
       emitRuntimeCall("hphl_list_data");
       int baseSlot = nextSlot_++;

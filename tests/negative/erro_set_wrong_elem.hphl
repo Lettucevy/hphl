@@ -1,0 +1,11 @@
+// erro_set_wrong_elem.hphl — v2 LANG-V2-005: struct com referência GC não pode ser chave de set
+
+struct NonPod {
+    string name;
+    int id;
+}
+
+void Main() {
+    set<NonPod> bad;
+    print(bad.Length);
+}

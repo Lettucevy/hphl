@@ -1,10 +1,10 @@
-# ==============================================================================
+﻿# ==============================================================================
 # HP-HL Web Installer (Windows PowerShell)
 # Usage: irm https://hphl.dev/install.ps1 | iex
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 
-$Version = "1.0.0"
+$Version = "1.8.0-dev"
 $Repo = "Lettucevy/hphl"
 $InstallDir = Join-Path $env:USERPROFILE ".hphl"
 $ZipName = "hphl-sdk-v$Version-windows-x64.zip"

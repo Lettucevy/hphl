@@ -29,8 +29,7 @@ public class GoToLineModal {
         totalLines = vm.tabs[vm.activeTab].GetTotalLines();
       }
 
-      ImGuiText(vm.i18n.T("lbl_goto_line_a") + toString(totalLines) + vm.i18n.T("lbl_goto_line_b"));
-      ImGuiSeparator();
+      ImGuiSectionHeader(vm.i18n.T("lbl_goto_line_a") + toString(totalLines) + vm.i18n.T("lbl_goto_line_b"), 0.94, 0.94, 0.94);
 
       if (vm.goToLineFocusNeeded) {
         ImGuiSetKeyboardFocusHere();
@@ -44,7 +43,7 @@ public class GoToLineModal {
       ImGuiSpacing();
       ImGuiSeparator();
 
-      if (ImGuiButton(vm.i18n.T("btn_go"), 120.0, 26.0) || enterPressed) {
+      if (ImGuiAccentButton(vm.i18n.T("btn_go"), 120.0, 26.0, 0.94, 0.94, 0.94) || enterPressed) {
         string txt = ImGuiGetInputText(12);
         int target = parse_int(txt);
         if (target < 1) target = 1;

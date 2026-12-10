@@ -39,11 +39,29 @@ public struct Mat4 {
     );
   }
 
+  public static Mat4 Translation(double x, double y, double z) {
+    return new Mat4(
+      1.0, 0.0, 0.0, x,
+      0.0, 1.0, 0.0, y,
+      0.0, 0.0, 1.0, z,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
   public static Mat4 Scaling(Vec3 v) {
     return new Mat4(
       v.x, 0.0, 0.0, 0.0,
       0.0, v.y, 0.0, 0.0,
       0.0, 0.0, v.z, 0.0,
+      0.0, 0.0, 0.0, 1.0
+    );
+  }
+
+  public static Mat4 Scaling(double x, double y, double z) {
+    return new Mat4(
+      x,   0.0, 0.0, 0.0,
+      0.0, y,   0.0, 0.0,
+      0.0, 0.0, z,   0.0,
       0.0, 0.0, 0.0, 1.0
     );
   }

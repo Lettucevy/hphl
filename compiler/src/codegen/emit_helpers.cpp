@@ -114,6 +114,12 @@ std::string Codegen::fnLabel(FunctionDecl* fn) {
     // Box()/Box(int) deixam de colidir)
     label = "_hphl_" + fn->ownerClass + "_" + fn->name + "_" +
             std::to_string(fn->params.size());
+    if (fn->isOperator && !fn->opOverloadTag.empty()) {
+      label += "_" + fn->opOverloadTag;
+    }
+  } else if (fn->isEnumMethod) {
+    label = "_hphl_enum_" + fn->ownerEnum + "_" + fn->name + "_" +
+            std::to_string(fn->params.size());
   } else {
     label = "_hphl_" + fn->name + "_" + std::to_string(fn->params.size());
   }
@@ -150,10 +156,37 @@ void Codegen::emitExternRetNormalize(const Type& rt) {
       else emitText("movl %eax, %eax");
       return;
     }
+    case Type::Kind::Enum: {
+      int bits = rt.bits > 0 ? rt.bits : 32;
+      if (bits >= 64) return;
+      bool isUnsigned = rt.elem && rt.elem->kind == Type::Kind::UInt;
+      if (isUnsigned) {
+        if (bits <= 8) emitText("movzbq %al, %rax");
+        else if (bits <= 16) emitText("movzwq %ax, %rax");
+        else emitText("movl %eax, %eax");
+      } else {
+        if (bits <= 8) emitText("movsbq %al, %rax");
+        else if (bits <= 16) emitText("movswq %ax, %rax");
+        else emitText("movslq %eax, %rax");
+      }
+      return;
+    }
     case Type::Kind::Bool:
     case Type::Kind::Char:
       emitText("movzbl %al, %eax");
       return;
+    case Type::Kind::Class: {
+      if (isStructType(rt)) {
+        int sz = classSize(rt.name);
+        if (sz == 1 || sz == 2 || sz == 4 || sz == 8) {
+          emitText("movq %rax, 0(%rsp)");
+          emitText("leaq 0(%rsp), %rcx");
+          emitText("movq $" + std::to_string(sz) + ", %rdx");
+          emitRuntimeCall("hphl_shared_alloc_pod_copy");
+        }
+      }
+      return;
+    }
     default:
       return; // 64 bits (int<64>/ptr/float em xmm0/void): nada a fazer
   }
@@ -237,6 +270,41 @@ void Codegen::genStructCopy(const Type& t) {
   emitRuntimeCall(holdsRef ? "hphl_struct_copy" : "hphl_struct_copy_pod");
 }
 
+// retorno por valor de struct: usa ring buffer TLS sem alocação GC para structs POD
+void Codegen::genStructReturnCopy(const Type& t) {
+  emitText("movq %rax, %rcx");
+  emitText("movq $" + std::to_string(classSize(t.name)) + ", %rdx");
+  bool holdsRef = typeMayHoldRef(t);
+  emitRuntimeCall(holdsRef ? "hphl_struct_copy" : "hphl_pod_return_copy");
+}
+
+// cópia de struct na stack frame corrente (sem alocação de heap/GC)
+void Codegen::genStructStackCopy(const Type& t) {
+  if (typeMayHoldRef(t)) {
+    genStructCopy(t);
+    return;
+  }
+  long long structBytes = classSize(t.name);
+  int structSlots = (int)((structBytes + 7) / 8);
+  if (structSlots < 1) structSlots = 1;
+  int structBase = nextSlot_ + structSlots - 1;
+  nextSlot_ += structSlots;
+  for (int q = 0; q + 1 < structSlots; q += 2) {
+    int off = q * 8;
+    std::string src = (off == 0) ? "(%rax)" : (std::to_string(off) + "(%rax)");
+    emitText("movups " + src + ", %xmm0");
+    emitText("movups %xmm0, " + slotRefMem(structBase - q));
+  }
+  if (structSlots % 2 == 1) {
+    int q = structSlots - 1;
+    int off = q * 8;
+    std::string src = (off == 0) ? "(%rax)" : (std::to_string(off) + "(%rax)");
+    emitText("movq " + src + ", %rcx");
+    emitText("movq %rcx, " + slotRefMem(structBase - q));
+  }
+  emitText("leaq " + slotRefMem(structBase) + ", %rax");
+}
+
 // expressÃµes que jÃ¡ produzem um bloco fresco (nÃ£o aliam com o destino)
 bool Codegen::isFreshAllocExpr(const Expr* e) const {
   if (!e) return false;
@@ -252,8 +320,10 @@ bool Codegen::tryAllocReg(int slot, const Type& t, StoragePolicy p, bool byRef) 
   if (byRef) return false;
   if (p != StoragePolicy::Stack && p != StoragePolicy::Auto) return false;
   if (isFloatType(t)) return false;
-  if (t.kind == Type::Kind::String || t.kind == Type::Kind::List ||
-      t.kind == Type::Kind::Map || t.kind == Type::Kind::Class) return false;
+  if (typeMayHoldRef(t) || t.kind == Type::Kind::Task ||
+      t.kind == Type::Kind::Span || t.kind == Type::Kind::Tuple ||
+      t.kind == Type::Kind::Func || t.kind == Type::Kind::Option ||
+      t.kind == Type::Kind::Result) return false;
   if (nextCalleeIdx_ >= calleeSaved_.size()) return false;
   regForSlot_[slot] = calleeSaved_[nextCalleeIdx_++];
   return true;
@@ -293,11 +363,12 @@ bool Codegen::hirClobbersXmm1(HirExpr* e) const {
 
 bool Codegen::hirHasCall(HirExpr* e) const {
   if (!e) return false;
-  if (e->kind == HirExprKind::Call) return true;
   // recursivo para filhos
   switch (e->kind) {
     case HirExprKind::Binary: {
       auto* b = static_cast<HirBinary*>(e);
+      if (b->strEqBin || b->derivedEq || b->derivedCmp) return true;
+      if (b->op == BinOp::Add && b->lhs->type.kind == Type::Kind::String) return true;
       return hirHasCall(b->lhs.get()) || hirHasCall(b->rhs.get());
     }
     case HirExprKind::Unary: {
@@ -310,10 +381,21 @@ bool Codegen::hirHasCall(HirExpr* e) const {
     }
     case HirExprKind::Member: {
       auto* m = static_cast<HirMember*>(e);
+      if (m->isStringLength || m->isMapLength || m->isSetLength || m->isTaskCancelled ||
+          (m->isProperty && m->propGet) || m->isEnumCtor) {
+        return true;
+      }
       return hirHasCall(m->object.get());
     }
     case HirExprKind::Index: {
       auto* ix = static_cast<HirIndex*>(e);
+      // v2 BUG-V2-036: String[i] chama hphl_str_char_index (clobbera %r10);
+      // Span[i] e SoA[i] escrevem diretamente em %r10.
+      if (ix->isSoaElement ||
+          (ix->object && (ix->object->type.kind == Type::Kind::String ||
+                          ix->object->type.kind == Type::Kind::Span))) {
+        return true;
+      }
       return hirHasCall(ix->object.get()) || hirHasCall(ix->index.get());
     }
     case HirExprKind::Cast: {
@@ -357,6 +439,25 @@ bool Codegen::hirHasCall(HirExpr* e) const {
     case HirExprKind::Call: {
       auto* c = static_cast<HirCall*>(e);
       for (auto &arg : c->args) if (hirHasCall(arg.get())) return true;
+      if (c->kind == HirCallKind::Runtime) {
+        if ((c->runtimeName == "hphl_list_len" || c->runtimeName == "hphl_list_data") &&
+            c->args.size() == 1) {
+          return false;
+        }
+        if (c->runtimeName != "hphl_mem_peek_str" &&
+            (c->runtimeName.rfind("hphl_mem_peek_", 0) == 0 ||
+             c->runtimeName.rfind("hphl_mem_vpeek_", 0) == 0 ||
+             c->runtimeName.rfind("hphl_mem_poke_", 0) == 0 ||
+             c->runtimeName.rfind("hphl_mem_vpoke_", 0) == 0)) {
+          return false;
+        }
+      }
+      if (c->kind == HirCallKind::Sqrt || c->kind == HirCallKind::AddrOf ||
+          c->kind == HirCallKind::AddrOfFunc ||
+          c->kind == HirCallKind::ResultIsOk || c->kind == HirCallKind::ResultIsErr ||
+          c->kind == HirCallKind::OptionIsSome || c->kind == HirCallKind::OptionIsNone) {
+        return false;
+      }
       return true;
     }
     case HirExprKind::Await:
@@ -444,13 +545,32 @@ void Codegen::hirMarkAddrTakenExpr(HirExpr* e) {
     }
     case HirExprKind::Unary: {
       auto* u = static_cast<HirUnary*>(e);
+      if ((u->op == UnOp::PreInc || u->op == UnOp::PostInc ||
+           u->op == UnOp::PreDec || u->op == UnOp::PostDec) &&
+          u->operand && u->operand->kind == HirExprKind::Var) {
+        reassignedVars_.insert(static_cast<HirVar*>(u->operand.get())->name);
+      }
       hirMarkAddrTakenExpr(u->operand.get());
       break;
     }
     case HirExprKind::Assign: {
       auto* a = static_cast<HirAssign*>(e);
+      if (a->target && a->target->kind == HirExprKind::Var) {
+        reassignedVars_.insert(static_cast<HirVar*>(a->target.get())->name);
+      }
       hirMarkAddrTakenExpr(a->target.get());
       hirMarkAddrTakenExpr(a->value.get());
+      break;
+    }
+    case HirExprKind::New: {
+      auto* n = static_cast<HirNew*>(e);
+      for (size_t i = 0; i < n->args.size(); i++) {
+        if (n->ctor && i < n->ctor->params.size() && n->ctor->params[i]->isByRef() &&
+            n->args[i] && n->args[i]->kind == HirExprKind::Var) {
+          reassignedVars_.insert(static_cast<HirVar*>(n->args[i].get())->name);
+        }
+        hirMarkAddrTakenExpr(n->args[i].get());
+      }
       break;
     }
     case HirExprKind::Binary: {
@@ -472,11 +592,22 @@ void Codegen::hirMarkAddrTakenExpr(HirExpr* e) {
     }
     case HirExprKind::Call: {
       auto* c = static_cast<HirCall*>(e);
+      if (c->kind == HirCallKind::AddrOf && !c->args.empty() &&
+          c->args[0]->kind == HirExprKind::Var) {
+        reassignedVars_.insert(static_cast<HirVar*>(c->args[0].get())->name);
+      }
       if (c->resolved) {
+        if (c->resolved == curFn_ && curFn_) {
+          for (auto& p : curFn_->params) reassignedVars_.insert(p->name);
+        }
+        size_t start = (c->resolved->isMethod && !c->resolved->isStatic) ? 1 : 0;
         for (size_t i = 0; i < c->args.size(); i++) {
-          bool byRef = i < c->resolved->params.size() && c->resolved->params[i]->isByRef();
-          if (byRef) hirMarkAddrTakenExpr(c->args[i].get());
-          else hirMarkAddrTakenExpr(c->args[i].get());
+          bool byRef = (i >= start) && ((i - start) < c->resolved->params.size()) &&
+                       c->resolved->params[i - start]->isByRef();
+          if (byRef && c->args[i]->kind == HirExprKind::Var) {
+            reassignedVars_.insert(static_cast<HirVar*>(c->args[i].get())->name);
+          }
+          hirMarkAddrTakenExpr(c->args[i].get());
         }
       } else {
         for (auto& a : c->args) hirMarkAddrTakenExpr(a.get());

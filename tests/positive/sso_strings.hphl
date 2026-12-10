@@ -1,0 +1,59 @@
+// sso_strings.hphl — Valida Small String Optimization (SSO) para strings <= 23 bytes
+
+void Main() {
+    print("=== SSO: Small String Optimization ===\n");
+
+    // Strings curtas geradas dinamicamente
+    string s1 = toString(12345);
+    print("s1: ");
+    print(s1);
+    print(", is_sso: ");
+    print(str_is_sso(s1) ? "true" : "false");
+    print("\n");
+    assert(str_is_sso(s1));
+
+    string s2 = toString(3.14159);
+    print("s2: ");
+    print(s2);
+    print(", is_sso: ");
+    print(str_is_sso(s2) ? "true" : "false");
+    print("\n");
+    assert(str_is_sso(s2));
+
+    string s3 = toString(true);
+    print("s3: ");
+    print(s3);
+    print(", is_sso: ");
+    print(str_is_sso(s3) ? "true" : "false");
+    print("\n");
+    assert(str_is_sso(s3));
+
+    // String longa (> 23 caracteres)
+    string longStr = "0123456789ABCDEF0123456789ABCDEF_EXTRA_LONG";
+    print("longStr len: ");
+    print(str_len(longStr));
+    print(", is_sso: ");
+    print(str_is_sso(longStr) ? "true" : "false");
+    print("\n");
+    assert(!str_is_sso(longStr));
+
+    // Substring curta extraída de string longa deve ser SSO
+    string subShort = sub_str(longStr, 0, 10);
+    print("subShort: ");
+    print(subShort);
+    print(", is_sso: ");
+    print(str_is_sso(subShort) ? "true" : "false");
+    print("\n");
+    assert(str_is_sso(subShort));
+
+    // Substring longa extraída de string longa não deve ser SSO
+    string subLong = sub_str(longStr, 0, 30);
+    print("subLong len: ");
+    print(str_len(subLong));
+    print(", is_sso: ");
+    print(str_is_sso(subLong) ? "true" : "false");
+    print("\n");
+    assert(!str_is_sso(subLong));
+
+    print("OK: sso_strings\n");
+}

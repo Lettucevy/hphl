@@ -1,0 +1,55 @@
+// edge_defer_try_indirect.hphl — EDGE-006: defer em throw indireto dentro de try,
+// loops aninhados e propagação `?` em Result sem dupla execução.
+int gLog = 0;
+
+void Push(int d) {
+  gLog = gLog * 10 + d;
+}
+
+void Boom() {
+  defer Push(1);
+  throw 77;
+}
+
+Result<int, int> TryRes(bool fail) {
+  defer Push(9);
+  Result<int, int> r = fail ? Err(404) : Ok(5);
+  int v = r?;
+  return Ok(v + 1);
+}
+
+void Main() {
+  // 1. throw indireto dentro de try com defer armado antes e depois da chamada
+  int caught = 0;
+  try {
+    defer Push(2);
+    Boom();
+    defer Push(3); // nunca armado!
+  } catch (int e) {
+    caught = e;
+    Push(4);
+  }
+  assert(caught == 77);
+  // Boom roda defer(1) -> sai pro try catch -> try roda defer armado(2) -> catch roda Push(4)
+  assert(gLog == 124);
+
+  // 2. caminho normal dentro de try com defer (não deve rodar no catch nem duas vezes)
+  gLog = 0;
+  try {
+    defer Push(5);
+    Push(6);
+  } catch (int e) {
+    Push(8);
+  }
+  assert(gLog == 65);
+
+  // 3. `?` em Result<int, int>
+  gLog = 0;
+  Result<int, int> r1 = TryRes(true);
+  Result<int, int> r2 = TryRes(false);
+  assert(r1.IsErr());
+  assert(r2.IsOk());
+  assert(gLog == 99);
+
+  print("edge_defer_try_indirect OK\n");
+}

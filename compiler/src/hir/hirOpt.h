@@ -19,6 +19,7 @@ namespace hphl {
 //      inicializador não tem efeito colateral (não mexe em listas,
 //      primitivas de sincronização, atômicos etc.).
 // ---------------------------------------------------------------------------
-void hirOptimize(HirProgram& hir);
+class Semantic;
+void hirOptimize(HirProgram& hir, const Semantic* sem = nullptr);
 
 } // namespace hphl

@@ -3,7 +3,7 @@
 > **Auto-generated** from `compiler/src/stdlib/stdbuiltins.cpp` by `tools/gen_stdlib_doc.py`.
 > Do not edit by hand; re-run the script after changing the table.
 
-Total: **137** builtins across **7** categories.
+Total: **192** builtins across **6** categories.
 
 ## Table of Contents
 
@@ -13,7 +13,6 @@ Total: **137** builtins across **7** categories.
 - [File IO](#file-io)
 - [System](#system)
 - [Time](#time)
-- [Socket](#socket)
 
 ### Math
 
@@ -41,6 +40,7 @@ Total: **137** builtins across **7** categories.
 | `sin` | `sin(float)` | `float` | [`hphl_sin`](runtime.md#hphl_sin) |
 | `cos` | `cos(float)` | `float` | [`hphl_cos`](runtime.md#hphl_cos) |
 | `tan` | `tan(float)` | `float` | [`hphl_tan`](runtime.md#hphl_tan) |
+| `tanh` | `tanh(float)` | `float` | [`hphl_tanh`](runtime.md#hphl_tanh) |
 | `log` | `log(float)` | `float` | [`hphl_log`](runtime.md#hphl_log) |
 | `exp` | `exp(float)` | `float` | [`hphl_exp`](runtime.md#hphl_exp) |
 | `trunc` | `trunc(float)` | `float` | [`hphl_trunc`](runtime.md#hphl_trunc) |
@@ -50,6 +50,7 @@ Total: **137** builtins across **7** categories.
 | `atan2` | `atan2(float, float)` | `float` | [`hphl_atan2`](runtime.md#hphl_atan2) |
 | `log2` | `log2(float)` | `float` | [`hphl_log2`](runtime.md#hphl_log2) |
 | `exp2` | `exp2(float)` | `float` | [`hphl_exp2`](runtime.md#hphl_exp2) |
+| `str_assign` | `str_assign(ptr, ptr)` | `void` | [`hphl_str_assign`](runtime.md#hphl_str_assign) |
 | `ord` | `ord(Str, int)` | `int` | [`hphl_str_ord_at`](runtime.md#hphl_str_ord_at) |
 | `chr` | `chr(int)` | `Str` | [`hphl_str_chr`](runtime.md#hphl_str_chr) |
 | `up_case` | `up_case(Str)` | `Str` | [`hphl_str_up`](runtime.md#hphl_str_up) |
@@ -70,6 +71,7 @@ Total: **137** builtins across **7** categories.
 | `gas_str` | `gas_str(Str)` | `Str` | [`hphl_gas_str`](runtime.md#hphl_gas_str) |
 | `readline` | `readline()` | `Str` | [`hphl_read_line`](runtime.md#hphl_read_line) |
 | `file_exists` | `file_exists(Str)` | `bool` | [`hphl_file_exists`](runtime.md#hphl_file_exists) |
+| `dir_exists` | `dir_exists(Str)` | `bool` | [`hphl_dir_exists`](runtime.md#hphl_dir_exists) |
 | `remove_file` | `remove_file(Str)` | `bool` | [`hphl_remove_file`](runtime.md#hphl_remove_file) |
 | `list_dir` | `list_dir(Str)` | `list` | [`hphl_list_dir`](runtime.md#hphl_list_dir) |
 | `read_lines` | `read_lines(Str)` | `list` | [`hphl_read_lines`](runtime.md#hphl_read_lines) |
@@ -80,6 +82,7 @@ Total: **137** builtins across **7** categories.
 | `json_set` | `json_set(Str, Str, Str)` | `Str` | [`hphl_json_set`](runtime.md#hphl_json_set) |
 | `random` | `random()` | `float` | [`hphl_random`](runtime.md#hphl_random) |
 | `sleep_ms` | `sleep_ms(int)` | `int` | [`hphl_sleep_ms`](runtime.md#hphl_sleep_ms) |
+| `sleep_us` | `sleep_us(int)` | `int` | [`hphl_sleep_us`](runtime.md#hphl_sleep_us) |
 | `env_var` | `env_var(Str)` | `Str` | [`hphl_env_var`](runtime.md#hphl_env_var) |
 | `exit_prog` | `exit_prog(int)` | `int` | [`hphl_exit_prog`](runtime.md#hphl_exit_prog) |
 | `set_env` | `set_env(Str, Str)` | `int` | [`hphl_set_env`](runtime.md#hphl_set_env) |
@@ -96,16 +99,13 @@ Total: **137** builtins across **7** categories.
 | `exe_icon` | `exe_icon()` | `ptr` | [`hphl_exe_icon`](runtime.md#hphl_exe_icon) |
 | `now_ms` | `now_ms()` | `int` | [`hphl_now_ms`](runtime.md#hphl_now_ms) |
 | `now_us` | `now_us()` | `int` | [`hphl_now_us`](runtime.md#hphl_now_us) |
+| `now_ns` | `now_ns()` | `int` | [`hphl_now_ns`](runtime.md#hphl_now_ns) |
+| `clock_monotonic_ns` | `clock_monotonic_ns()` | `int` | [`hphl_clock_monotonic_ns`](runtime.md#hphl_clock_monotonic_ns) |
 | `formatDate` | `formatDate(int, Str)` | `Str` | [`hphl_format_date`](runtime.md#hphl_format_date) |
 | `parseDate` | `parseDate(Str, Str)` | `int` | [`hphl_parse_date`](runtime.md#hphl_parse_date) |
-| `bind` | `bind(int, int)` | `int` | [`hphl_bind`](runtime.md#hphl_bind) |
-| `connect` | `connect(int, Str, int)` | `int` | [`hphl_connect`](runtime.md#hphl_connect) |
-| `listen` | `listen(int, int)` | `int` | [`hphl_listen`](runtime.md#hphl_listen) |
-| `accept` | `accept(int)` | `int` | [`hphl_accept`](runtime.md#hphl_accept) |
-| `send` | `send(int, Str)` | `int` | [`hphl_send`](runtime.md#hphl_send) |
-| `recv` | `recv(int, int)` | `Str` | [`hphl_recv`](runtime.md#hphl_recv) |
-| `close_socket` | `close_socket(int)` | `int` | [`hphl_close_socket`](runtime.md#hphl_close_socket) |
-| `gc_pressure` | `gc_pressure()` | `int` | [`hphl_gc_pressure`](runtime.md#hphl_gc_pressure) |
+| `gc_collect` | `gc_collect()` | `void` | [`hphl_gc_collect`](runtime.md#hphl_gc_collect) |
+| `gc_disable` | `gc_disable()` | `void` | [`hphl_gc_disable`](runtime.md#hphl_gc_disable) |
+| `gc_enable` | `gc_enable()` | `void` | [`hphl_gc_enable`](runtime.md#hphl_gc_enable) |
 | `gc_collections` | `gc_collections()` | `int` | [`hphl_gc_stats_collections`](runtime.md#hphl_gc_stats_collections) |
 | `gc_freed` | `gc_freed()` | `int` | [`hphl_gc_stats_freed`](runtime.md#hphl_gc_stats_freed) |
 | `gc_max_pause_ns` | `gc_max_pause_ns()` | `int` | [`hphl_gc_stats_max_pause`](runtime.md#hphl_gc_stats_max_pause) |
@@ -120,17 +120,45 @@ Total: **137** builtins across **7** categories.
 | `condvar_broadcast` | `condvar_broadcast(ptr)` | `void` | [`hphl_condvar_broadcast`](runtime.md#hphl_condvar_broadcast) |
 | `condvar_destroy` | `condvar_destroy(ptr)` | `void` | [`hphl_condvar_destroy`](runtime.md#hphl_condvar_destroy) |
 | `atomic_load_i64` | `atomic_load_i64(ptr)` | `int` | [`hphl_atomic_load_i64`](runtime.md#hphl_atomic_load_i64) |
+| `atomic_load` | `atomic_load(ptr)` | `int` | [`hphl_atomic_load_i64`](runtime.md#hphl_atomic_load_i64) |
 | `atomic_store_i64` | `atomic_store_i64(ptr, int)` | `void` | [`hphl_atomic_store_i64`](runtime.md#hphl_atomic_store_i64) |
+| `atomic_store` | `atomic_store(ptr, int)` | `void` | [`hphl_atomic_store_i64`](runtime.md#hphl_atomic_store_i64) |
 | `atomic_add_i64` | `atomic_add_i64(ptr, int)` | `int` | [`hphl_atomic_add_i64`](runtime.md#hphl_atomic_add_i64) |
+| `atomic_add` | `atomic_add(ptr, int)` | `int` | [`hphl_atomic_add_i64`](runtime.md#hphl_atomic_add_i64) |
 | `atomic_sub_i64` | `atomic_sub_i64(ptr, int)` | `int` | [`hphl_atomic_sub_i64`](runtime.md#hphl_atomic_sub_i64) |
+| `atomic_sub` | `atomic_sub(ptr, int)` | `int` | [`hphl_atomic_sub_i64`](runtime.md#hphl_atomic_sub_i64) |
 | `atomic_cas_i64` | `atomic_cas_i64(ptr, int, int)` | `int` | [`hphl_atomic_cas_i64`](runtime.md#hphl_atomic_cas_i64) |
+| `atomic_cas_val` | `atomic_cas_val(ptr, int, int)` | `int` | [`hphl_atomic_cas_i64`](runtime.md#hphl_atomic_cas_i64) |
+| `atomic_cas_bool` | `atomic_cas_bool(ptr, int, int)` | `bool` | [`hphl_atomic_cas_bool`](runtime.md#hphl_atomic_cas_bool) |
+| `atomic_cas` | `atomic_cas(ptr, int, int)` | `bool` | [`hphl_atomic_cas_bool`](runtime.md#hphl_atomic_cas_bool) |
+| `thread_id` | `thread_id()` | `int` | [`hphl_thread_id`](runtime.md#hphl_thread_id) |
+| `thread_set_affinity` | `thread_set_affinity(int)` | `int` | [`hphl_thread_set_affinity`](runtime.md#hphl_thread_set_affinity) |
+| `thread_get_affinity` | `thread_get_affinity()` | `int` | [`hphl_thread_get_affinity`](runtime.md#hphl_thread_get_affinity) |
+| `thread_set_priority` | `thread_set_priority(int)` | `int` | [`hphl_thread_set_priority`](runtime.md#hphl_thread_set_priority) |
+| `thread_get_priority` | `thread_get_priority()` | `int` | [`hphl_thread_get_priority`](runtime.md#hphl_thread_get_priority) |
+| `latency_record` | `latency_record(Str, int)` | `int` | [`hphl_latency_record`](runtime.md#hphl_latency_record) |
+| `latency_set_deadline` | `latency_set_deadline(Str, int)` | `void` | [`hphl_latency_set_deadline`](runtime.md#hphl_latency_set_deadline) |
+| `latency_count` | `latency_count(Str)` | `int` | [`hphl_latency_count`](runtime.md#hphl_latency_count) |
+| `latency_min_ns` | `latency_min_ns(Str)` | `int` | [`hphl_latency_min_ns`](runtime.md#hphl_latency_min_ns) |
+| `latency_max_ns` | `latency_max_ns(Str)` | `int` | [`hphl_latency_max_ns`](runtime.md#hphl_latency_max_ns) |
+| `latency_avg_ns` | `latency_avg_ns(Str)` | `int` | [`hphl_latency_avg_ns`](runtime.md#hphl_latency_avg_ns) |
+| `latency_deadlines_exceeded` | `latency_deadlines_exceeded(Str)` | `int` | [`hphl_latency_deadlines_exceeded`](runtime.md#hphl_latency_deadlines_exceeded) |
+| `latency_p50_ns` | `latency_p50_ns(Str)` | `int` | [`hphl_latency_p50_ns`](runtime.md#hphl_latency_p50_ns) |
+| `latency_p90_ns` | `latency_p90_ns(Str)` | `int` | [`hphl_latency_p90_ns`](runtime.md#hphl_latency_p90_ns) |
+| `latency_p99_ns` | `latency_p99_ns(Str)` | `int` | [`hphl_latency_p99_ns`](runtime.md#hphl_latency_p99_ns) |
+| `latency_reset` | `latency_reset(Str)` | `void` | [`hphl_latency_reset`](runtime.md#hphl_latency_reset) |
+| `scratch_mark` | `scratch_mark()` | `ptr` | [`hphl_scratch_mark`](runtime.md#hphl_scratch_mark) |
+| `scratch_reset` | `scratch_reset(ptr)` | `void` | [`hphl_scratch_reset`](runtime.md#hphl_scratch_reset) |
 | `img_grayscale` | `img_grayscale(list)` | `ListInt` | [`hphl_img_grayscale`](runtime.md#hphl_img_grayscale) |
 | `img_flip_h` | `img_flip_h(list, int, int)` | `ListInt` | [`hphl_img_flip_h`](runtime.md#hphl_img_flip_h) |
 | `img_resize` | `img_resize(list, int, int, int, int)` | `ListInt` | [`hphl_img_resize`](runtime.md#hphl_img_resize) |
 | `img_blur` | `img_blur(list, int, int, int)` | `ListInt` | [`hphl_img_blur`](runtime.md#hphl_img_blur) |
 | `img_ppm_save` | `img_ppm_save(Str, list, int, int)` | `bool` | [`hphl_img_ppm_save`](runtime.md#hphl_img_ppm_save) |
 | `img_ppm_load` | `img_ppm_load(Str)` | `ListInt` | [`hphl_img_ppm_load`](runtime.md#hphl_img_ppm_load) |
+| `img_load` | `img_load(Str)` | `ListInt` | [`hphl_img_ppm_load`](runtime.md#hphl_img_ppm_load) |
 | `img_png_save` | `img_png_save(Str, list, int, int)` | `bool` | [`hphl_img_png_save`](runtime.md#hphl_img_png_save) |
+| `vk_debug_attach` | `vk_debug_attach(ptr)` | `bool` | [`hphl_vkdebug_attach`](runtime.md#hphl_vkdebug_attach) |
+| `vk_debug_detach` | `vk_debug_detach(ptr)` | `void` | [`hphl_vkdebug_detach`](runtime.md#hphl_vkdebug_detach) |
 | `mem_alloc` | `mem_alloc(int)` | `ptr` | [`hphl_mem_alloc`](runtime.md#hphl_mem_alloc) |
 | `mem_free` | `mem_free(ptr)` | `void` | [`hphl_mem_free`](runtime.md#hphl_mem_free) |
 | `mem_poke_i32` | `mem_poke_i32(ptr, int, int)` | `void` | [`hphl_mem_poke_i32`](runtime.md#hphl_mem_poke_i32) |
@@ -140,7 +168,10 @@ Total: **137** builtins across **7** categories.
 | `mem_poke_i64` | `mem_poke_i64(ptr, int, int)` | `void` | [`hphl_mem_poke_i64`](runtime.md#hphl_mem_poke_i64) |
 | `mem_peek_i64` | `mem_peek_i64(ptr, int)` | `int` | [`hphl_mem_peek_i64`](runtime.md#hphl_mem_peek_i64) |
 | `mem_poke_ptr` | `mem_poke_ptr(ptr, int, ptr)` | `void` | [`hphl_mem_poke_ptr`](runtime.md#hphl_mem_poke_ptr) |
+| `mem_peek_u8` | `mem_peek_u8(ptr, int)` | `int` | [`hphl_mem_peek_u8`](runtime.md#hphl_mem_peek_u8) |
+| `mem_poke_u8` | `mem_poke_u8(ptr, int, int)` | `void` | [`hphl_mem_poke_u8`](runtime.md#hphl_mem_poke_u8) |
 | `mem_peek_ptr` | `mem_peek_ptr(ptr, int)` | `ptr` | [`hphl_mem_peek_ptr`](runtime.md#hphl_mem_peek_ptr) |
+| `mem_peek_str` | `mem_peek_str(ptr, int)` | `Str` | [`hphl_mem_peek_str`](runtime.md#hphl_mem_peek_str) |
 | `mem_poke_f32` | `mem_poke_f32(ptr, int, float)` | `void` | [`hphl_mem_poke_f32`](runtime.md#hphl_mem_poke_f32) |
 | `mem_peek_f32` | `mem_peek_f32(ptr, int)` | `float` | [`hphl_mem_peek_f32`](runtime.md#hphl_mem_peek_f32) |
 | `mem_poke_f64` | `mem_poke_f64(ptr, int, float)` | `void` | [`hphl_mem_poke_f64`](runtime.md#hphl_mem_poke_f64) |
@@ -149,6 +180,27 @@ Total: **137** builtins across **7** categories.
 | `mem_copy_off` | `mem_copy_off(ptr, int, ptr, int, int)` | `void` | [`hphl_mem_copy_off`](runtime.md#hphl_mem_copy_off) |
 | `mem_fill` | `mem_fill(ptr, int, int)` | `void` | [`hphl_mem_fill`](runtime.md#hphl_mem_fill) |
 | `mem_zero` | `mem_zero(ptr, int)` | `void` | [`hphl_mem_zero`](runtime.md#hphl_mem_zero) |
+| `mem_peek_volatile_u8` | `mem_peek_volatile_u8(ptr, int)` | `int` | [`hphl_mem_peek_volatile_u8`](runtime.md#hphl_mem_peek_volatile_u8) |
+| `mem_poke_volatile_u16` | `mem_poke_volatile_u16(ptr, int, int)` | `void` | [`hphl_mem_poke_volatile_u16`](runtime.md#hphl_mem_poke_volatile_u16) |
+| `mem_peek_volatile_u16` | `mem_peek_volatile_u16(ptr, int)` | `int` | [`hphl_mem_peek_volatile_u16`](runtime.md#hphl_mem_peek_volatile_u16) |
+| `mem_poke_volatile_u32` | `mem_poke_volatile_u32(ptr, int, int)` | `void` | [`hphl_mem_poke_volatile_u32`](runtime.md#hphl_mem_poke_volatile_u32) |
+| `mem_peek_volatile_u32` | `mem_peek_volatile_u32(ptr, int)` | `int` | [`hphl_mem_peek_volatile_u32`](runtime.md#hphl_mem_peek_volatile_u32) |
+| `mem_poke_volatile_u64` | `mem_poke_volatile_u64(ptr, int, int)` | `void` | [`hphl_mem_poke_volatile_u64`](runtime.md#hphl_mem_poke_volatile_u64) |
+| `mem_peek_volatile_u64` | `mem_peek_volatile_u64(ptr, int)` | `int` | [`hphl_mem_peek_volatile_u64`](runtime.md#hphl_mem_peek_volatile_u64) |
+| `mem_barrier` | `mem_barrier()` | `void` | [`hphl_mem_barrier`](runtime.md#hphl_mem_barrier) |
+| `cpu_count` | `cpu_count()` | `int` | [`hphl_cpu_count`](runtime.md#hphl_cpu_count) |
+| `tensor_add` | `tensor_add(ptr, ptr, ptr, int)` | `void` | [`hphl_tensor_add_f64`](runtime.md#hphl_tensor_add_f64) |
+| `tensor_sub` | `tensor_sub(ptr, ptr, ptr, int)` | `void` | [`hphl_tensor_sub_f64`](runtime.md#hphl_tensor_sub_f64) |
+| `tensor_mul` | `tensor_mul(ptr, ptr, ptr, int)` | `void` | [`hphl_tensor_mul_f64`](runtime.md#hphl_tensor_mul_f64) |
+| `tensor_scale` | `tensor_scale(ptr, float, ptr, int)` | `void` | [`hphl_tensor_scale_f64`](runtime.md#hphl_tensor_scale_f64) |
+| `tensor_add_bias` | `tensor_add_bias(ptr, ptr, ptr, int, int)` | `void` | [`hphl_tensor_add_bias_f64`](runtime.md#hphl_tensor_add_bias_f64) |
+| `tensor_transpose` | `tensor_transpose(ptr, ptr, int, int)` | `void` | [`hphl_tensor_transpose_f64`](runtime.md#hphl_tensor_transpose_f64) |
+| `tensor_softmax` | `tensor_softmax(ptr, ptr, int, int)` | `void` | [`hphl_tensor_softmax_f64`](runtime.md#hphl_tensor_softmax_f64) |
+| `tensor_rmsnorm` | `tensor_rmsnorm(ptr, ptr, ptr, int, int, float)` | `void` | [`hphl_tensor_rmsnorm_f64`](runtime.md#hphl_tensor_rmsnorm_f64) |
+| `tensor_layernorm` | `tensor_layernorm(ptr, ptr, ptr, ptr, int, int, float)` | `void` | [`hphl_tensor_layernorm_f64`](runtime.md#hphl_tensor_layernorm_f64) |
+| `tensor_gelu` | `tensor_gelu(ptr, ptr, int)` | `void` | [`hphl_tensor_gelu_f64`](runtime.md#hphl_tensor_gelu_f64) |
+| `tensor_conv2d` | `tensor_conv2d(ptr, ptr, ptr, int, int, int, int)` | `void` | [`hphl_tensor_conv2d_f64`](runtime.md#hphl_tensor_conv2d_f64) |
+| `tensor_maxpool2d` | `tensor_maxpool2d(ptr, ptr, int, int, int)` | `void` | [`hphl_tensor_maxpool2d_f64`](runtime.md#hphl_tensor_maxpool2d_f64) |
 
 ### String
 
@@ -157,6 +209,7 @@ Total: **137** builtins across **7** categories.
 | `str_len` | `str_len(Str)` | `int` | [`hphl_str_len`](runtime.md#hphl_str_len) |
 | `ord` | `ord(Str)` | `int` | [`hphl_str_ord`](runtime.md#hphl_str_ord) |
 | `split` | `split(Str, Str)` | `list` | [`hphl_split`](runtime.md#hphl_split) |
+| `file_hash` | `file_hash(Str)` | `Int64` | [`hphl_file_hash`](runtime.md#hphl_file_hash) |
 | `json_parse` | `json_parse(Str)` | `Str` | [`hphl_json_parse`](runtime.md#hphl_json_parse) |
 
 ### File IO
@@ -165,9 +218,11 @@ Total: **137** builtins across **7** categories.
 |------|-----------|---------|---------|
 | `read_line` | `read_line()` | `Str` | [`hphl_read_line`](runtime.md#hphl_read_line) |
 | `read_file` | `read_file(Str)` | `Str` | [`hphl_read_file`](runtime.md#hphl_read_file) |
-| `file_hash` | `file_hash(Str)` | `int` | [`hphl_file_hash`](runtime.md#hphl_file_hash) |
-| `read_bytes` | `read_bytes(Str, ptr, int)` | `int` | [`hphl_read_bytes`](runtime.md#hphl_read_bytes) |
 | `mkdir` | `mkdir(Str)` | `bool` | [`hphl_mkdir`](runtime.md#hphl_mkdir) |
+| `gc_pressure` | `gc_pressure()` | `int` | [`hphl_gc_pressure`](runtime.md#hphl_gc_pressure) |
+| `latency_start` | `latency_start()` | `int` | [`hphl_latency_start`](runtime.md#hphl_latency_start) |
+| `vk_debug_enable` | `vk_debug_enable()` | `bool` | [`hphl_vkdebug_enable`](runtime.md#hphl_vkdebug_enable) |
+| `mem_poke_volatile_u8` | `mem_poke_volatile_u8(ptr, int, int)` | `void` | [`hphl_mem_poke_volatile_u8`](runtime.md#hphl_mem_poke_volatile_u8) |
 
 ### System
 
@@ -180,10 +235,4 @@ Total: **137** builtins across **7** categories.
 | Name | Signature | Returns | Runtime |
 |------|-----------|---------|---------|
 | `now` | `now()` | `int` | [`hphl_now`](runtime.md#hphl_now) |
-
-### Socket
-
-| Name | Signature | Returns | Runtime |
-|------|-----------|---------|---------|
-| `socket` | `socket(int, int, int)` | `int` | [`hphl_socket`](runtime.md#hphl_socket) |
 

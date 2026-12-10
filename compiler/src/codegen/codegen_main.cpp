@@ -28,7 +28,9 @@ void Codegen::genFunction(FunctionDecl* fn) {
   listSlots_.clear();
   escapedListSlots_.clear();
   mapSlots_.clear();
+  setSlots_.clear();
   gcRefSlots_.clear();
+  paramSlots_.clear();
   retSlot_ = -1;
   arenaHandleSlot_ = -1;
   scratchStack_.clear();
@@ -73,7 +75,9 @@ void Codegen::genFunction(FunctionDecl* fn) {
     Local l;
     l.type = Type::makeClass(fn->ownerClass);
     l.slot = nextSlot_++;
+    l.isParam = true;
     thisSlot = l.slot;
+    paramSlots_.insert(thisSlot);
     scopes_.back()["this"] = l;
     // A3: async método → this vem do env (slot 0, antes dos parâmetros)
     if (fn->isAsync) {
@@ -94,8 +98,10 @@ void Codegen::genFunction(FunctionDecl* fn) {
   taskResSlot_ = -1;
   if (fn->isTask || fn->isAsync) {
     taskEnvSlot_ = nextSlot_++;
+    paramSlots_.insert(taskEnvSlot_);
     emitText("movq %rcx, " + slotRef(taskEnvSlot_));
     taskResSlot_ = nextSlot_++;
+    paramSlots_.insert(taskResSlot_);
     emitText("movq %rdx, " + slotRef(taskResSlot_));
   }
   for (size_t i = 0; i < fn->params.size(); i++) {
@@ -104,8 +110,17 @@ void Codegen::genFunction(FunctionDecl* fn) {
     // A9 (async array): param array = ponteiro da base (ver genFunctionHir)
     if (l.type.kind == Type::Kind::Array) l.policy = StoragePolicy::Heap;
     l.slot = nextSlot_++;
+    l.isParam = true;
+    paramSlots_.insert(l.slot);
     bool isStructIn = fn->params[i]->byIn && isStructType(fn->params[i]->type);
     l.byRef = fn->params[i]->isByRef() && !isStructIn;
+    if (!l.byRef &&
+        ((l.type.kind == Type::Kind::Class && !isStructType(l.type)) ||
+         l.type.kind == Type::Kind::List || l.type.kind == Type::Kind::Map ||
+         l.type.kind == Type::Kind::Set || l.type.kind == Type::Kind::String ||
+         l.type.kind == Type::Kind::Tuple)) {
+      gcRefSlots_.push_back(l.slot);
+    }
     if (!l.byRef) tryAllocReg(l.slot, l.type, StoragePolicy::Stack, false); // C1: regalloc ON
     scopes_.back()[fn->params[i]->name] = l;
     if (fn->isAsync) {
@@ -190,12 +205,12 @@ void Codegen::genFunction(FunctionDecl* fn) {
   // ---- 2) prÃ³logo com frame final ----
   int frame = ((nextSlot_ * 8) + 8 + 15) & ~15;  // reduce +32 -> +8
   // M14.4: alinhamento â€” nÂº Ã­mpar de pushes deixa rspâ‰¡8 (mod 16) nas calls
+  std::vector<std::string> pushed;
   {
-    std::vector<std::string> seen;
     for (auto &kv : regForSlot_)
-      if (std::find(seen.begin(), seen.end(), kv.second) == seen.end())
-        seen.push_back(kv.second);
-    if (seen.size() % 2 == 1) frame += 8;
+      if (std::find(pushed.begin(), pushed.end(), kv.second) == pushed.end())
+        pushed.push_back(kv.second);
+    if (pushed.size() % 2 == 1) frame += 8;
   }
   emitText("\n# ===== funÃ§Ã£o " + fn->name + " =====");
   emitText(".globl " + label);
@@ -205,6 +220,8 @@ void Codegen::genFunction(FunctionDecl* fn) {
   emitText("movq %rsp, %rbp");
   if (frame > 0) emitText("subq $" + std::to_string(frame) + ", %rsp");
   emitStackProbe(frame);
+  // BUG-V2-042: salva callee-saved ANTES das calls de prólogo para manter RSP alinhado a 16B (paridade com expr_hir.cpp)
+  for (auto &r : pushed) emitText("pushq " + r);
   /* M27: init runtime args for args() builtin */
   if (entry) {
     // O CRT entrega argc/argv em rcx/rdx (ABI Windows x64) para main().
@@ -222,7 +239,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
   if (entry) {
     std::string okLbl = newLabel("abi_ok");
     emitRuntimeCall("hphl_runtime_abi_version");
-    emitText("cmpq $100, %rax");
+    emitText("cmpq $200, %rax");
     emitText("je " + okLbl);
     emitText("leaq .Lstr_abi_mismatch(%rip), %rcx");
     emitText("subq $32, %rsp");
@@ -252,15 +269,17 @@ void Codegen::genFunction(FunctionDecl* fn) {
       if (g->type.kind == Type::Kind::Array) continue;
       std::string lbl = ".Lg_" + g->name;
       if (g->type.kind == Type::Kind::List) {
-        emitRuntimeCall("hphl_list_new");
+        long long es = g->type.elem ? sem_.listElemSizeOf(*g->type.elem) : 8;
+        long long sc = g->type.elem ? (sem_.listScanOf(*g->type.elem) ? 1 : 0) : 1;
+        emitText("movq $" + std::to_string(es) + ", %rcx");
+        emitText("movq $" + std::to_string(sc) + ", %rdx");
+        emitRuntimeCall("hphl_list_new_elem");
         emitText("movq %rax, " + lbl + "(%rip)");
-      } else if (g->type.kind == Type::Kind::Map) {
-        int tag = 0;
-        if (g->type.elem && g->type.elem->kind == Type::Kind::String) tag = 1;
-        else if (g->type.elem && g->type.elem->kind == Type::Kind::Bool) tag = 2;
-        else if (g->type.elem && g->type.elem->kind == Type::Kind::Char) tag = 3;
-        emitText("movq $" + std::to_string(tag) + ", %rcx");
-        emitRuntimeCall("hphl_map_new");
+      } else if (g->type.kind == Type::Kind::Map && !g->init) {
+        emitMapNewTyped(g->type);
+        emitText("movq %rax, " + lbl + "(%rip)");
+      } else if (g->type.kind == Type::Kind::Set && !g->init) {
+        emitSetNewTyped(g->type);
         emitText("movq %rax, " + lbl + "(%rip)");
       }
     }
@@ -280,17 +299,27 @@ void Codegen::genFunction(FunctionDecl* fn) {
     }
     if (!slots.empty()) {
       std::string offLbl = ".LgcOffs_" + label;
-      // Root registration is a call emitted before the buffered body stores
-      // incoming parameters. Preserve every Win64 argument register first.
-      emitText("subq $64, %rsp");
-      emitText("movq %rcx, 0(%rsp)");
-      emitText("movq %rdx, 8(%rsp)");
-      emitText("movq %r8, 16(%rsp)");
-      emitText("movq %r9, 24(%rsp)");
-      emitText("movsd %xmm0, 32(%rsp)");
-      emitText("movsd %xmm1, 40(%rsp)");
-      emitText("movsd %xmm2, 48(%rsp)");
-      emitText("movsd %xmm3, 56(%rsp)");
+      // v2 CG-006: preserva apenas os registradores de argumento realmente usados
+      int totalArgs = (int)fn->params.size() + ((fn->isMethod && !fn->isStatic) ? 1 : 0);
+      int gprSave = std::min(4, totalArgs);
+      bool hasFloatArg = false;
+      for (size_t pi = 0; pi < fn->params.size() && (int)pi + ((fn->isMethod && !fn->isStatic) ? 1 : 0) < 4; pi++) {
+        if (fn->params[pi] && fn->params[pi]->type.kind == Type::Kind::Float) { hasFloatArg = true; break; }
+      }
+      int xmmSave = hasFloatArg ? std::min(4, totalArgs) : 0;
+      int saveBytes = ((gprSave + xmmSave) * 8 + 15) & ~15;
+      if (saveBytes > 0) {
+        emitText("subq $" + std::to_string(saveBytes) + ", %rsp");
+        if (gprSave > 0) emitText("movq %rcx, 0(%rsp)");
+        if (gprSave > 1) emitText("movq %rdx, 8(%rsp)");
+        if (gprSave > 2) emitText("movq %r8, 16(%rsp)");
+        if (gprSave > 3) emitText("movq %r9, 24(%rsp)");
+        int xOff = gprSave * 8;
+        if (xmmSave > 0) emitText("movsd %xmm0, " + std::to_string(xOff) + "(%rsp)");
+        if (xmmSave > 1) emitText("movsd %xmm1, " + std::to_string(xOff + 8) + "(%rsp)");
+        if (xmmSave > 2) emitText("movsd %xmm2, " + std::to_string(xOff + 16) + "(%rsp)");
+        if (xmmSave > 3) emitText("movsd %xmm3, " + std::to_string(xOff + 24) + "(%rsp)");
+      }
       emitData(offLbl + ":");
       for (int s : slots) {
         std::string r = slotRef(s);
@@ -301,15 +330,18 @@ void Codegen::genFunction(FunctionDecl* fn) {
       emitText("movq %rbp, %rdx");
       emitText("movq $" + std::to_string(slots.size()) + ", %r8");
       emitRuntimeCall("hphl_gc_register_slots");
-      emitText("movsd 32(%rsp), %xmm0");
-      emitText("movsd 40(%rsp), %xmm1");
-      emitText("movsd 48(%rsp), %xmm2");
-      emitText("movsd 56(%rsp), %xmm3");
-      emitText("movq 0(%rsp), %rcx");
-      emitText("movq 8(%rsp), %rdx");
-      emitText("movq 16(%rsp), %r8");
-      emitText("movq 24(%rsp), %r9");
-      emitText("addq $64, %rsp");
+      if (saveBytes > 0) {
+        int xOff = gprSave * 8;
+        if (xmmSave > 0) emitText("movsd " + std::to_string(xOff) + "(%rsp), %xmm0");
+        if (xmmSave > 1) emitText("movsd " + std::to_string(xOff + 8) + "(%rsp), %xmm1");
+        if (xmmSave > 2) emitText("movsd " + std::to_string(xOff + 16) + "(%rsp), %xmm2");
+        if (xmmSave > 3) emitText("movsd " + std::to_string(xOff + 24) + "(%rsp), %xmm3");
+        if (gprSave > 0) emitText("movq 0(%rsp), %rcx");
+        if (gprSave > 1) emitText("movq 8(%rsp), %rdx");
+        if (gprSave > 2) emitText("movq 16(%rsp), %r8");
+        if (gprSave > 3) emitText("movq 24(%rsp), %r9");
+        emitText("addq $" + std::to_string(saveBytes) + ", %rsp");
+      }
       // Fase 3 (x64+GC): os slots registrados acima ainda contêm lixo de
       // pilha — o corpo só os inicializa depois. Um minor GC disparado por
       // qualquer chamada antes da primeira atribuição varreria esses valores
@@ -321,15 +353,7 @@ void Codegen::genFunction(FunctionDecl* fn) {
       }
     }
   }
-  // M13.3: salva callee-saved alocados (apÃ³s subq para nÃ£o deslocar slots)
-  {
-    std::vector<std::string> pushed;
-    for (auto &kv : regForSlot_) {
-      if (std::find(pushed.begin(), pushed.end(), kv.second) == pushed.end())
-        pushed.push_back(kv.second);
-    }
-    for (auto &r : pushed) emitText("pushq " + r);
-  }
+  // (callee-saved já foram salvos logo após emitStackProbe acima)
   // M28 32.1: TCO body label (apÃ³s prologo, add_roots, push callee-saved).
   // Self-tail-calls re-entram aqui via `jmp .L_<fn>_body`, reusando o
   // frame atual sem re-executar add_roots nem push. Spec: TCO.txt Â§5, Â§21.
@@ -347,27 +371,8 @@ void Codegen::genFunction(FunctionDecl* fn) {
     emitText("movl $" + std::to_string(tlsSizeBytes_) + ", %ecx");
     emitRuntimeCall("hphl_tls_setup");
   }
-  // M_RV1 A5: inicializa globais list/map no Main (aloca via runtime e
-  // armazena o ponteiro no label .Lg_NAME em .data). Como `hphl_list_new`
-  // e `hphl_map_new` alocam heap, isso garante que o global aponta para
-  // um objeto válido antes de qualquer leitura.
+  // v2 CG-006 / BUG-V2-024: globais list/map ja inicializados acima no bloco `if (entry)` (linhas 250-270).
   if (fn->isEntryPoint) {
-    for (auto* g : sem_.globals()) {
-      if (g->storage == StoragePolicy::ThreadLocal) continue;
-      std::string lbl = ".Lg_" + g->name;
-      if (g->type.kind == Type::Kind::List) {
-        emitRuntimeCall("hphl_list_new");
-        emitText("movq %rax, " + lbl + "(%rip)");
-      } else if (g->type.kind == Type::Kind::Map) {
-        int tag = 0;
-        if (g->type.elem && g->type.elem->kind == Type::Kind::String) tag = 1;
-        else if (g->type.elem && g->type.elem->kind == Type::Kind::Bool) tag = 2;
-        else if (g->type.elem && g->type.elem->kind == Type::Kind::Char) tag = 3;
-        emitText("movq $" + std::to_string(tag) + ", %rcx");
-        emitRuntimeCall("hphl_map_new");
-        emitText("movq %rax, " + lbl + "(%rip)");
-      }
-    }
     // M31: globals string (escalar + arrays) como roots permanentes do GC.
     emitGlobalStringRoots();
   }
@@ -390,26 +395,24 @@ void Codegen::genFunction(FunctionDecl* fn) {
       slots.push_back(s);
     }
     if (!slots.empty()) {
-      std::string offLbl = ".LgcOffs_" + label + "_rm";
-      emitData(offLbl + ":");
-      for (int s : slots) {
-        std::string r = slotRef(s);
-        std::string num = r.substr(0, r.find('('));
-        emitData("  .quad " + num);
-      }
       emitText("movq $" + std::to_string(slots.size()) + ", %rcx");
       emitRuntimeCall("hphl_gc_pop_roots");
     }
   }
   for (auto it = heapSlots_.rbegin(); it != heapSlots_.rend(); ++it) {
     // M20.1.3 4.3: destrutor de classe libera list/map fields
+    // BUG-V2-042: %r12 é callee-saved na ABI Win64 — preserva com padding de 8B (RSP % 16 == 0)
     if (it->policy == StoragePolicy::Shared && !it->typeName.empty()) {
+      emitText("pushq %r12");
+      emitText("subq $8, %rsp");
       emitText("movq " + slotRef(it->slot) + ", %r12");
       emitText("testq %r12, %r12");
       std::string skip = newLabel("class_dtor_null_skip");
       emitText("je " + skip);
       genClassDestructor(it->typeName);
       emitText(skip + ":");
+      emitText("addq $8, %rsp");
+      emitText("popq %r12");
     }
     emitText("movq " + slotRef(it->slot) + ", %rcx");
     switch (it->policy) {
@@ -451,23 +454,20 @@ void Codegen::genFunction(FunctionDecl* fn) {
     emitRuntimeCall("hphl_map_free");
     emitText(skip + ":");
   }
+  for (auto it = setSlots_.rbegin(); it != setSlots_.rend(); ++it) {
+    emitText("movq " + slotRef(*it) + ", %rcx");
+    std::string skip = newLabel("set_free_skip");
+    emitText("cmpq $0, %rcx");
+    emitText("je " + skip);
+    emitRuntimeCall("hphl_set_free");
+    emitText(skip + ":");
+  }
   if (retSlot_ >= 0) {
     if (retIsFloat_) emitText("movsd " + slotRef(retSlot_) + ", %xmm0");
     else emitText("movq " + slotRef(retSlot_) + ", %rax");
   }
-  // M13.3: restaura callee-saved (UMA vez â€” bloco duplicado corrompia
-  // rbx/r12-r15 do chamador com lixo e desalinhava a pilha)
-  {
-    std::vector<std::string> pushed;
-    for (auto &kv : regForSlot_) {
-      if (std::find(pushed.begin(), pushed.end(), kv.second) == pushed.end())
-        pushed.push_back(kv.second);
-    }
-    for (auto it = pushed.rbegin(); it != pushed.rend(); ++it) emitText("popq " + *it);
-  }
-  if (entry) emitText("xorl %eax, %eax"); // main retorna 0
-  emitText("leave");
-  // M_RV1 A5: libera globais list/map no epílogo do Main (lê do label .Lg_NAME)
+  // M_RV1 A5 + BUG-V2-027 FIX: libera globais e chama hphl_gc ANTES de
+  // restaurar callee-saved / leave para manter RSP alinhado a 16 bytes na ABI Win64.
   if (fn->isEntryPoint) {
     for (auto* g : sem_.globals()) {
       if (g->storage == StoragePolicy::ThreadLocal) continue;
@@ -486,15 +486,30 @@ void Codegen::genFunction(FunctionDecl* fn) {
         emitText("je " + skip);
         emitRuntimeCall("hphl_map_free");
         emitText(skip + ":");
+      } else if (g->type.kind == Type::Kind::Set) {
+        emitText("movq " + lbl + "(%rip), %rcx");
+        std::string skip = newLabel("global_set_free_skip");
+        emitText("testq %rcx, %rcx");
+        emitText("je " + skip);
+        emitRuntimeCall("hphl_set_free");
+        emitText(skip + ":");
       }
     }
-  }
-  // M19 1.4 trigger condicional: só em Main chama GC
-  if (fn->isEntryPoint) {
     emitRuntimeCall("hphl_gc");
   }
+  // M13.3: restaura callee-saved (UMA vez — bloco duplicado corrompia
+  // rbx/r12-r15 do chamador com lixo e desalinhava a pilha)
+  {
+    std::vector<std::string> pushed;
+    for (auto &kv : regForSlot_) {
+      if (std::find(pushed.begin(), pushed.end(), kv.second) == pushed.end())
+        pushed.push_back(kv.second);
+    }
+    for (auto it = pushed.rbegin(); it != pushed.rend(); ++it) emitText("popq " + *it);
+  }
   // M31: Main sempre retorna 0 (ver paridade em expr_hir.cpp).
-  if (fn->isEntryPoint) emitText("xorl %eax, %eax");
+  if (entry || fn->isEntryPoint) emitText("xorl %eax, %eax");
+  emitText("leave");
   emitText("ret");
   emitText(".globl " + endLabel);
   emitText(endLabel + ":");
@@ -541,7 +556,10 @@ bool Codegen::listSlotOwned(int slot) const {
          listSlots_.end();
 }
 
+// ADR: docs/adr/0001-gc-param-roots-and-conditional-list-ownership.md | Issue: docs/issues/001-conditional-list-ownership-gc-fallback.md
 void Codegen::markListSlotOwned(int slot) {
+  if (paramSlots_.count(slot) > 0) return;
+  if (branchDepth_ > 0 && !listSlotOwned(slot)) return;
   if (!listSlotOwned(slot)) listSlots_.push_back(slot);
   auto it = std::find(escapedListSlots_.begin(), escapedListSlots_.end(), slot);
   if (it != escapedListSlots_.end()) escapedListSlots_.erase(it);
@@ -590,7 +608,6 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
     if (depth > 0) return true; // campo struct/classe dentro de container e' ponteiro GC no heap
     auto it = sem_.classes().find(t.name);
     if (it != sem_.classes().end() && it->second.decl && it->second.decl->isStruct) {
-      if (it->second.decl->isLayoutC) return false;
       for (const auto& f : it->second.fields) {
         if (typeMayHoldRef(f.second.first, depth + 1)) return true;
       }
@@ -600,6 +617,7 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
   }
   case Type::Kind::List:
   case Type::Kind::Map:
+  case Type::Kind::Set:
   case Type::Kind::Channel:
   case Type::Kind::Task:
   case Type::Kind::Func:
@@ -613,7 +631,8 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
     return false;
   case Type::Kind::Option:
   case Type::Kind::Result:
-    return t.elem && typeMayHoldRef(*t.elem, depth + 1);
+    // No backend x64, Option/Result sao sempre celulas GC no heap
+    return true;
   case Type::Kind::Enum:
     // v2: enum rico guarda uma célula no heap; o simples é escalar.
     return sem_.isRichEnum(t.name);
@@ -629,8 +648,156 @@ bool Codegen::typeMayHoldRef(const Type& t, int depth) const {
 // errado; se eu tratar como runtime algo que genGlobal ja emitiu, o
 // valor estatico e sobrescrito sem necessidade (inofensivo, por isso o
 // default e conservador e nao o inverso).
+long long Codegen::collElemSize(const Type& t) const {
+  if (isStructType(t)) {
+    auto it = sem_.classes().find(t.name);
+    if (it != sem_.classes().end() && it->second.size > 0) return it->second.size;
+    return 8;
+  }
+  switch (t.kind) {
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+      return 1;
+    case Type::Kind::Int:
+    case Type::Kind::UInt:
+    case Type::Kind::Float:
+      return t.bits > 0 ? ((t.bits + 7) / 8) : 8;
+    case Type::Kind::Enum:
+      if (!sem_.isRichEnum(t.name)) {
+        long long sz = typeSizeC(t);
+        return (sz > 0 && sz <= 8) ? sz : 8;
+      }
+      return 8;
+    default:
+      return 8;
+  }
+}
+
+long long Codegen::collMapFlags(const Type& kt, const Type& vt) const {
+  long long kind = 0;
+  if (kt.kind == Type::Kind::String) kind = 1;
+  else if (kt.kind == Type::Kind::Bool) kind = 2;
+  else if (kt.kind == Type::Kind::Char) kind = 3;
+  else if (isStructType(kt)) kind = 4;
+  long long scanK = typeMayHoldRef(kt) ? 1 : 0;
+  long long scanV = typeMayHoldRef(vt) ? 1 : 0;
+  long long valStruct = isStructType(vt) ? 1 : 0;
+  return kind | (scanK << 4) | (scanV << 5) | (valStruct << 6);
+}
+
+long long Codegen::collSetFlags(const Type& et) const {
+  long long kind = 0;
+  if (et.kind == Type::Kind::String) kind = 1;
+  else if (et.kind == Type::Kind::Bool) kind = 2;
+  else if (et.kind == Type::Kind::Char) kind = 3;
+  else if (isStructType(et)) kind = 4;
+  long long scanK = typeMayHoldRef(et) ? 1 : 0;
+  return kind | (scanK << 4);
+}
+
+void Codegen::emitPackCollReg(const Type& t) {
+  if (t.kind == Type::Kind::Float) {
+    if (t.bits <= 32) {
+      emitText("cvtsd2ss %xmm0, %xmm0");
+      emitText("movd %xmm0, %eax");
+    } else {
+      emitText("movq %xmm0, %rax");
+    }
+  }
+}
+
+void Codegen::emitUnpackCollReg(const Type& t) {
+  if (t.kind == Type::Kind::Float) {
+    if (t.bits <= 32) {
+      emitText("movd %eax, %xmm0");
+      emitText("cvtss2sd %xmm0, %xmm0");
+    } else {
+      emitText("movq %rax, %xmm0");
+    }
+    return;
+  }
+  if (t.kind == Type::Kind::Int && t.bits > 0 && t.bits < 64) {
+    if (t.bits <= 8) emitText("movsbq %al, %rax");
+    else if (t.bits <= 16) emitText("movswq %ax, %rax");
+    else emitText("movslq %eax, %rax");
+    return;
+  }
+  if (t.kind == Type::Kind::Enum && !sem_.isRichEnum(t.name)) {
+    long long sz = typeSizeC(t);
+    if (sz == 1) emitText("movsbq %al, %rax");
+    else if (sz == 2) emitText("movswq %ax, %rax");
+    else if (sz == 4) emitText("movslq %eax, %rax");
+  }
+}
+
+void Codegen::emitMapNewTyped(const Type& mapTy) {
+  Type kt = mapTy.elem ? *mapTy.elem : Type::makeInt(64);
+  Type vt = mapTy.elem2 ? *mapTy.elem2 : Type::makeInt(64);
+  emitText("movq $" + std::to_string(collElemSize(kt)) + ", %rcx");
+  emitText("movq $" + std::to_string(collElemSize(vt)) + ", %rdx");
+  emitText("movq $" + std::to_string(collMapFlags(kt, vt)) + ", %r8");
+  emitRuntimeCall("hphl_map_new_typed");
+}
+
+void Codegen::emitSetNewTyped(const Type& setTy) {
+  Type et = setTy.elem ? *setTy.elem : Type::makeInt(64);
+  emitText("movq $" + std::to_string(collElemSize(et)) + ", %rcx");
+  emitText("movq $" + std::to_string(collSetFlags(et)) + ", %rdx");
+  emitRuntimeCall("hphl_set_new_typed");
+}
+
 bool Codegen::isConstGlobalInit(const Expr* e) const {
   if (!e) return true;
+  auto isScalarConstLit = [](const Expr* a) -> bool {
+    if (!a) return false;
+    switch (a->kind) {
+      case ExprKind::IntLit:
+      case ExprKind::FloatLit:
+      case ExprKind::BoolLit:
+      case ExprKind::CharLit:
+        return true;
+      case ExprKind::Member: {
+        auto* m = static_cast<const MemberExpr*>(a);
+        return m->isEnumConst || m->isArrayLength;
+      }
+      case ExprKind::Unary: {
+        auto* u = static_cast<const UnaryExpr*>(a);
+        return (u->op == UnOp::Neg || u->op == UnOp::BitNot) &&
+               (u->operand->kind == ExprKind::IntLit || u->operand->kind == ExprKind::FloatLit);
+      }
+      case ExprKind::Call: {
+        auto* c = static_cast<const CallExpr*>(a);
+        return c->folded && !c->foldIsStr;
+      }
+      case ExprKind::Comptime: {
+        auto* ct = static_cast<const ComptimeExpr*>(a);
+        return ct->isEvaluated && ct->exprType.kind != Type::Kind::String &&
+               ct->exprType.kind != Type::Kind::Array && ct->exprType.kind != Type::Kind::Class;
+      }
+      default:
+        return false;
+    }
+  };
+  auto isConstStructLit = [&](const Expr* se) -> bool {
+    if (!se || se->kind != ExprKind::New) return false;
+    auto* ne = static_cast<const NewExpr*>(se);
+    if (!ne->isStructLit || ne->exprType.kind != Type::Kind::Class) return false;
+    auto cit = sem_.classes().find(ne->exprType.name);
+    if (cit == sem_.classes().end() || !cit->second.decl || !cit->second.decl->isStruct)
+      return false;
+    const ClassInfo& ci = cit->second;
+    if (ci.size <= 0 || !ci.base.empty()) return false;
+    for (const auto& [fn, fm] : ci.fields) {
+      const Type& ft = fm.first;
+      bool ok = ft.isNumeric() || ft.kind == Type::Kind::Bool ||
+                ft.kind == Type::Kind::Char ||
+                (ft.kind == Type::Kind::Enum && !sem_.isRichEnum(ft.name));
+      if (!ok) return false;
+    }
+    for (const auto& a : ne->args)
+      if (!isScalarConstLit(a.get())) return false;
+    return true;
+  };
   switch (e->kind) {
   case ExprKind::IntLit:
   case ExprKind::CharLit:
@@ -645,12 +812,21 @@ bool Codegen::isConstGlobalInit(const Expr* e) const {
   }
   case ExprKind::Unary: {
     auto* ue = static_cast<const UnaryExpr*>(e);
+    if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::FloatLit) return true;
     return (ue->op == UnOp::Neg || ue->op == UnOp::BitNot) &&
            ue->operand->kind == ExprKind::IntLit;
   }
+  case ExprKind::Call: {
+    auto* ce = static_cast<const CallExpr*>(e);
+    return ce->folded;
+  }
+  case ExprKind::New:
+    return isConstStructLit(e);
   case ExprKind::Comptime: {
     auto* ce = static_cast<const ComptimeExpr*>(e);
-    return ce->isEvaluated;
+    if (!ce->isEvaluated) return false;
+    if (ce->expr && ce->expr->kind == ExprKind::New) return isConstStructLit(ce->expr.get());
+    return true;
   }
   default:
     return false;
@@ -813,7 +989,8 @@ void Codegen::emitGlobalRefRoots() {
   for (auto* g : sem_.globals()) {
     if (g->storage == StoragePolicy::ThreadLocal) continue;
     std::string lbl = ".Lg_" + g->name;
-    if (!typeMayHoldRef(g->type)) continue;
+    bool globalNeedsRoot = typeMayHoldRef(g->type) || (!g->isConst && isStructType(g->type));
+    if (!globalNeedsRoot) continue;
     if (g->type.kind == Type::Kind::Array && g->type.elem &&
         g->type.arraySize > 0 && g->type.arraySize <= 1000000) {
       // array inline: um root por elemento
@@ -839,19 +1016,19 @@ void Codegen::genGlobal(VarDecl* v) {
 
   std::string lbl = ".Lg_" + v->name;
   if (v->storage == StoragePolicy::ThreadLocal) return;
-  emitData(".globl " + lbl); // sem slot em .data
+  bool useRodata = v->isConst && v->init && isConstGlobalInit(v->init.get());
+  auto emitSec = [&](const std::string& s) {
+    if (useRodata) emitRodata(s);
+    else emitData(s);
+  };
+  if (useRodata) emitRodata(".align 8");
+  emitSec(".globl " + lbl);
   // M20-A 4.4: registrar global no debug metadata
   if (debug_) dbgAddGlobal(v->name, v->type, lbl);
   if (!v->init) {
     if (v->type.kind == Type::Kind::Array || v->type.kind == Type::Kind::Tensor) {
       emitData(lbl + ": .zero " + std::to_string(typeSize(v->type)));
     } else if (isStructType(v->type)) {
-      // Struct é representada por POINTER para um bloco. Sem init, o
-      // `.quad 0` deixava o global nulo e `g.a = 1.0` desreferenciava
-      // NULL — segfault cru, sem nem o NullReferenceError, porque a
-      // escrita em campo não passa pelo check de nulo que a leitura tem.
-      // Materializa o bloco em .data (endereço resolvido na linkagem, sem
-      // init em runtime) e o global aponta para ele.
       std::string blk = lbl + "_blk";
       std::string blkAsm;
       emitStructBlock(blk, v->type.name, 0, blkAsm);
@@ -862,55 +1039,193 @@ void Codegen::genGlobal(VarDecl* v) {
     }
     return;
   }
-  if (v->init->kind == ExprKind::ArrayLit) {
+  // v2 LANG-V2-003: struct literal POD constante emitido direto em .rdata/.data (0 init no Main)
+  if (isStructType(v->type)) {
+    Expr* se = v->init.get();
+    if (se->kind == ExprKind::Comptime) {
+      auto* ce = static_cast<ComptimeExpr*>(se);
+      if (ce->isEvaluated && ce->expr) se = ce->expr.get();
+    }
+    if (se->kind == ExprKind::New && isConstGlobalInit(v->init.get())) {
+      auto* ne = static_cast<NewExpr*>(se);
+      auto cit = sem_.classes().find(v->type.name);
+      if (cit != sem_.classes().end() && cit->second.size > 0) {
+        const ClassInfo& ci = cit->second;
+        std::vector<uint8_t> bytes((size_t)ci.size, 0);
+        auto writeFieldBytes = [&](Expr* a, const Type& ft, int off) {
+          long long fsz = typeSizeC(ft);
+          if (fsz <= 0 || off < 0 || off + fsz > ci.size) return;
+          auto putInt = [&](long long val) {
+            for (long long k = 0; k < fsz; k++) {
+              bytes[(size_t)(off + k)] = (uint8_t)(val & 0xFF);
+              val >>= 8;
+            }
+          };
+          auto putFloat = [&](double d) {
+            if (fsz == 4) {
+              float f = (float)d; uint32_t raw; std::memcpy(&raw, &f, 4);
+              for (int k = 0; k < 4; k++) { bytes[(size_t)(off + k)] = (uint8_t)(raw & 0xFF); raw >>= 8; }
+            } else {
+              uint64_t raw; std::memcpy(&raw, &d, 8);
+              for (int k = 0; k < 8; k++) { bytes[(size_t)(off + k)] = (uint8_t)(raw & 0xFF); raw >>= 8; }
+            }
+          };
+          if (a->kind == ExprKind::IntLit) {
+            long long val = static_cast<IntLitExpr*>(a)->value;
+            if (ft.kind == Type::Kind::Float) putFloat((double)val); else putInt(val);
+          } else if (a->kind == ExprKind::FloatLit) {
+            putFloat(static_cast<FloatLitExpr*>(a)->value);
+          } else if (a->kind == ExprKind::BoolLit) {
+            putInt(static_cast<BoolLitExpr*>(a)->value ? 1 : 0);
+          } else if (a->kind == ExprKind::CharLit) {
+            putInt((unsigned char)static_cast<CharLitExpr*>(a)->value);
+          } else if (a->kind == ExprKind::Member) {
+            auto* m = static_cast<MemberExpr*>(a);
+            putInt((m->isEnumConst || m->isArrayLength) ? m->enumValue : 0);
+          } else if (a->kind == ExprKind::Unary) {
+            auto* u = static_cast<UnaryExpr*>(a);
+            if (u->op == UnOp::Neg && u->operand->kind == ExprKind::FloatLit)
+              putFloat(-static_cast<FloatLitExpr*>(u->operand.get())->value);
+            else if (u->op == UnOp::Neg && u->operand->kind == ExprKind::IntLit)
+              putInt(-static_cast<IntLitExpr*>(u->operand.get())->value);
+            else if (u->op == UnOp::BitNot && u->operand->kind == ExprKind::IntLit)
+              putInt(~static_cast<IntLitExpr*>(u->operand.get())->value);
+          } else if (a->kind == ExprKind::Call && static_cast<CallExpr*>(a)->folded) {
+            auto* fc = static_cast<CallExpr*>(a);
+            if (fc->foldIsFloat) putFloat(fc->foldFloat); else putInt(fc->foldValue);
+          } else if (a->kind == ExprKind::Comptime && static_cast<ComptimeExpr*>(a)->isEvaluated) {
+            auto* ct = static_cast<ComptimeExpr*>(a);
+            if (ct->exprType.kind == Type::Kind::Float) putFloat(ct->floatVal); else putInt(ct->intVal);
+          }
+        };
+        for (size_t i = 0; i < ne->args.size() && i < ne->argNames.size(); i++) {
+          auto fit = ci.fields.find(ne->argNames[i]);
+          if (fit != ci.fields.end()) writeFieldBytes(ne->args[i].get(), fit->second.first, fit->second.second);
+        }
+        std::string blk = lbl + "_blk";
+        std::string line = blk + ": .byte ";
+        for (size_t bi = 0; bi < bytes.size(); bi++) {
+          if (bi > 0) line += ", ";
+          line += std::to_string((int)bytes[bi]);
+        }
+        emitSec(line);
+        if (useRodata) emitRodata(".align 8");
+        emitSec(lbl + ": .quad " + blk);
+        return;
+      }
+    }
+  }
+  auto emitArrayLiteralFast = [&](Expr* arrExpr, const Type& elemType) {
+    long long elemSz = typeSizeC(elemType);
+    const char* directive = (elemSz == 1) ? ".byte" : (elemSz == 2) ? ".short" : (elemSz == 4) ? ".long" : ".quad";
+    std::ostringstream& sec = useRodata ? rodata_ : data_;
+    sec << lbl << ":\n";
+    // Fast-path para arrays planos de inteiros (ex.: blobs SPIR-V em Shaders.hphl):
+    // emite direto sem alocar std::vector<std::string> com centenas de milhares de strings.
+    if (arrExpr->kind == ExprKind::ArrayLit) {
+      auto* al = static_cast<ArrayLitExpr*>(arrExpr);
+      bool allIntLits = !al->elements.empty();
+      for (const auto& el : al->elements) {
+        if (el->kind != ExprKind::IntLit) { allIntLits = false; break; }
+      }
+      if (allIntLits) {
+        constexpr size_t kChunk = 32;
+        const size_t n = al->elements.size();
+        for (size_t i = 0; i < n; i += kChunk) {
+          sec << "  " << directive << " ";
+          size_t end = (i + kChunk < n) ? (i + kChunk) : n;
+          for (size_t j = i; j < end; j++) {
+            if (j > i) sec << ',';
+            sec << static_cast<IntLitExpr*>(al->elements[j].get())->value;
+          }
+          sec << '\n';
+        }
+        return;
+      }
+    }
     std::vector<std::string> vals;
-    collectArrayValues(v->init.get(), vals);
-    std::string line = lbl + ": .quad";
-    for (auto& val : vals) line += " " + val + ",";
-    line.pop_back();
-    emitData(line);
+    if (arrExpr->kind == ExprKind::ArrayLit) {
+      vals.reserve(static_cast<ArrayLitExpr*>(arrExpr)->elements.size());
+    }
+    collectArrayValues(arrExpr, elemType, vals);
+    constexpr size_t kChunk = 32;
+    for (size_t i = 0; i < vals.size(); i += kChunk) {
+      sec << "  " << directive << " ";
+      size_t end = (i + kChunk < vals.size()) ? (i + kChunk) : vals.size();
+      for (size_t j = i; j < end; j++) {
+        if (j > i) sec << ',';
+        sec << vals[j];
+      }
+      sec << '\n';
+    }
+  };
+  if (v->init->kind == ExprKind::ArrayLit) {
+    Type elemType = v->type.elem ? *v->type.elem : Type::makeInt(32);
+    emitArrayLiteralFast(v->init.get(), elemType);
     return;
   }
   switch (v->init->kind) {
     case ExprKind::IntLit:
-      emitData(lbl + ": .quad " + std::to_string(static_cast<IntLitExpr*>(v->init.get())->value));
+      emitSec(lbl + ": .quad " + std::to_string(static_cast<IntLitExpr*>(v->init.get())->value));
       break;
     case ExprKind::CharLit:
-      emitData(lbl + ": .quad " + std::to_string(static_cast<CharLitExpr*>(v->init.get())->value));
+      emitSec(lbl + ": .quad " + std::to_string(static_cast<CharLitExpr*>(v->init.get())->value));
       break;
     case ExprKind::BoolLit:
-      emitData(lbl + ": .quad " +
-               std::string(static_cast<BoolLitExpr*>(v->init.get())->value ? "1" : "0"));
+      emitSec(lbl + ": .quad " +
+              std::string(static_cast<BoolLitExpr*>(v->init.get())->value ? "1" : "0"));
       break;
     case ExprKind::FloatLit: {
       double vd = static_cast<FloatLitExpr*>(v->init.get())->value;
       uint64_t bits;
       std::memcpy(&bits, &vd, 8);
-      emitData(lbl + ": .quad " + std::to_string((long long)bits));
+      emitSec(lbl + ": .quad " + std::to_string((long long)bits));
       break;
     }
     case ExprKind::StringLit: {
       std::string strLbl = internString(static_cast<StringLitExpr*>(v->init.get())->value);
-      emitData(lbl + ": .quad " + strLbl);
+      emitSec(lbl + ": .quad " + strLbl);
       break;
     }
     case ExprKind::Member: {
       auto me = static_cast<MemberExpr*>(v->init.get());
-      // enum const (Estado.Pausado) e arr.Length: valor constante resolvido
       if (me->isEnumConst || me->isArrayLength)
-        emitData(lbl + ": .quad " + std::to_string(me->enumValue));
+        emitSec(lbl + ": .quad " + std::to_string(me->enumValue));
       else
-        emitData(lbl + ": .quad 0");
+        emitSec(lbl + ": .quad 0");
       break;
     }
     case ExprKind::Unary: {
       auto ue = static_cast<UnaryExpr*>(v->init.get());
       if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::IntLit) {
-        emitData(lbl + ": .quad " + std::to_string(-static_cast<IntLitExpr*>(ue->operand.get())->value));
+        emitSec(lbl + ": .quad " + std::to_string(-static_cast<IntLitExpr*>(ue->operand.get())->value));
       } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
-        emitData(lbl + ": .quad " + std::to_string(~static_cast<IntLitExpr*>(ue->operand.get())->value));
+        emitSec(lbl + ": .quad " + std::to_string(~static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::FloatLit) {
+        double vd = -static_cast<FloatLitExpr*>(ue->operand.get())->value;
+        uint64_t bits;
+        std::memcpy(&bits, &vd, 8);
+        emitSec(lbl + ": .quad " + std::to_string((long long)bits));
       } else {
-        emitData(lbl + ": .quad 0");
+        emitSec(lbl + ": .quad 0");
+      }
+      break;
+    }
+    case ExprKind::Call: {
+      auto* fc = static_cast<CallExpr*>(v->init.get());
+      if (fc->folded) {
+        if (fc->foldIsFloat) {
+          uint64_t bits;
+          std::memcpy(&bits, &fc->foldFloat, 8);
+          emitSec(lbl + ": .quad " + std::to_string((long long)bits));
+        } else if (fc->foldIsStr) {
+          std::string strLbl = internString(fc->foldStr);
+          emitSec(lbl + ": .quad " + strLbl);
+        } else {
+          emitSec(lbl + ": .quad " + std::to_string(fc->foldValue));
+        }
+      } else {
+        emitSec(lbl + ": .quad 0");
       }
       break;
     }
@@ -918,30 +1233,26 @@ void Codegen::genGlobal(VarDecl* v) {
       auto ce = static_cast<ComptimeExpr*>(v->init.get());
       if (ce->isEvaluated) {
         if (ce->expr && ce->expr->kind == ExprKind::ArrayLit) {
-          std::vector<std::string> vals;
-          collectArrayValues(ce->expr.get(), vals);
-          std::string line = lbl + ": .quad";
-          for (auto& val : vals) line += " " + val + ",";
-          line.pop_back();
-          emitData(line);
+          Type elemType = v->type.elem ? *v->type.elem : Type::makeInt(32);
+          emitArrayLiteralFast(ce->expr.get(), elemType);
         } else if (ce->exprType.kind == Type::Kind::Float) {
           double vd = ce->floatVal;
           uint64_t bits;
           std::memcpy(&bits, &vd, 8);
-          emitData(lbl + ": .quad " + std::to_string((long long)bits));
+          emitSec(lbl + ": .quad " + std::to_string((long long)bits));
         } else if (ce->exprType.kind == Type::Kind::String) {
           std::string strLbl = internString(ce->strVal);
-          emitData(lbl + ": .quad " + strLbl);
+          emitSec(lbl + ": .quad " + strLbl);
         } else {
-          emitData(lbl + ": .quad " + std::to_string(ce->intVal));
+          emitSec(lbl + ": .quad " + std::to_string(ce->intVal));
         }
       } else {
-        emitData(lbl + ": .quad 0");
+        emitSec(lbl + ": .quad 0");
       }
       break;
     }
     default:
-      emitData(lbl + ": .quad 0");
+      emitSec(lbl + ": .quad 0");
       break;
   }
 }

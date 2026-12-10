@@ -5,9 +5,7 @@ import imgui;
 import ide.models.EditorTab;
 import ide.viewmodels.IdeViewModel;
 
-// Tela inicial moderna no estilo Visual Studio / JetBrains:
-// Apresenta layout limpo em 2 colunas (Projetos Recentes à esquerda e Ações Rápidas à direita)
-// sem nenhuma barra de depuração ou janela indesejada.
+// Tela inicial monocromática em 2 colunas (Projetos Recentes + Ações Rápidas)
 public class StartScreenView {
   public StartScreenView() {}
 
@@ -15,7 +13,6 @@ public class StartScreenView {
     if (str_len(vm.project.rootPath) > 0) return;
     if (vm.tabs.Length > 0) return;
 
-    // Janela anfitriã sem bordas, sem título e sem docking para cobrir toda a área central
     ImGuiSetNextWindowPos(0.0, 26.0);
     ImGuiSetNextWindowSize(win.width, win.height - 50.0);
     int hostFlags = ImGuiWindowFlags_NoTitleBar() | ImGuiWindowFlags_NoCollapse() |
@@ -28,10 +25,8 @@ public class StartScreenView {
     double availW = ImGuiGetContentRegionAvailX();
     double availH = ImGuiGetContentRegionAvailY();
 
-    // Espaçamento superior
     ImGuiDummy(0.0, 24.0);
 
-    // Layout em 2 colunas: Esquerda (Recentes, 45%) | Direita (Ações, 55%)
     double leftColW = 440.0;
     if (availW > 1050.0) {
       leftColW = 460.0;
@@ -39,7 +34,6 @@ public class StartScreenView {
       leftColW = availW * 0.44;
     }
 
-    // Margem lateral
     double sideMargin = 32.0;
     if (availW > 1100.0) {
       sideMargin = (availW - 1000.0) * 0.5;
@@ -51,11 +45,10 @@ public class StartScreenView {
     // ========================================================================
     bool leftChild = ImGuiBeginChild("##StartRecentCol", leftColW, availH - 40.0, false);
     if (leftChild) {
-      ImGuiTextColored(0.95, 0.82, 0.35, 1.0, "Projetos Recentes");
+      ImGuiSectionHeader("Projetos Recentes", 0.92, 0.92, 0.92);
       ImGuiDummy(0.0, 4.0);
 
-      // Caixa de Pesquisa para filtrar projetos recentes
-      ImGuiInputTextWithHint("##RecentSearch", "Pesquisar recentes...", 20);
+      ImGuiSearchBox("##RecentSearch", "Pesquisar recentes...", 20, leftColW - 12.0);
       string searchFilter = down_case(ImGuiGetInputText(20));
       ImGuiDummy(0.0, 8.0);
 
@@ -64,7 +57,7 @@ public class StartScreenView {
         ImGuiSpacing();
         ImGuiTextDisabled("Nenhum projeto recente registrado.");
         ImGuiSpacing();
-        ImGuiTextDisabled("Projetos abertos aparecerao aqui para acesso rapido.");
+        ImGuiTextDisabled("Projetos abertos aparecerão aqui para acesso rápido.");
       } else {
         int shown = 0;
         for (int i = 0; i < recentCount; i++) {
@@ -94,9 +87,9 @@ public class StartScreenView {
 
           string mainLabel = (exists ? vm.iconFolder : "?") + "  " + pName + "##Rec_" + toString(i);
           if (exists) {
-            ImGuiPushTextColor(0.85, 0.92, 1.0, 1.0);
+            ImGuiPushTextColor(0.95, 0.95, 0.95, 1.0);
           } else {
-            ImGuiPushTextColor(0.80, 0.40, 0.40, 1.0);
+            ImGuiPushTextColor(0.85, 0.35, 0.35, 1.0);
           }
 
           if (ImGuiButton(mainLabel, btnW, 36.0)) {
@@ -108,16 +101,14 @@ public class StartScreenView {
           }
           ImGuiPopTextColor();
 
-          ImGuiSetTooltip(exists ? ("Abrir projeto em: " + resolveP) : (p + "\n\nPasta não encontrada no disco. Clique para remover do histórico."));
+          ImGuiSetItemTooltip(exists ? ("Abrir projeto em: " + resolveP) : (p + "\n\nPasta não encontrada no disco. Clique para remover do histórico."));
 
-          // Botão [X] para remover individualmente
           ImGuiSameLine();
           if (ImGuiButton("X##DelRec_" + toString(i), 28.0, 36.0)) {
             vm.RemoveRecentProject(p);
           }
-          ImGuiSetTooltip("Remover este item da lista de recentes");
+          ImGuiSetItemTooltip("Remover este item da lista de recentes");
 
-          // Caminho abaixo do botão (dimmed)
           ImGuiTextDisabled("   " + p);
           ImGuiDummy(0.0, 4.0);
 
@@ -125,20 +116,20 @@ public class StartScreenView {
         }
 
         if (shown == 0 && str_len(searchFilter) > 0) {
-          ImGuiTextDisabled("Nenhum projeto recente corresponde a busca.");
+          ImGuiTextDisabled("Nenhum projeto recente corresponde à busca.");
         }
 
         ImGuiDummy(0.0, 12.0);
-        if (ImGuiButton(vm.iconClose + "  Limpar historico completo", leftColW - 16.0, 26.0)) {
+        if (ImGuiButton(vm.iconClose + "  Limpar histórico completo", leftColW - 16.0, 28.0)) {
           vm.ClearRecentProjects();
         }
-        ImGuiSetTooltip("Limpa todo o histórico de projetos recentes");
+        ImGuiSetItemTooltip("Limpa todo o histórico de projetos recentes");
       }
     }
     ImGuiEndChild();
 
     // ========================================================================
-    // COLUNA DIREITA: Começar Agora & Ações Rápidas (Visual Studio style)
+    // COLUNA DIREITA: Cabeçalho Tipográfico & Ações Rápidas
     // ========================================================================
     ImGuiSameLine();
     ImGuiDummy(24.0, 0.0);
@@ -149,49 +140,59 @@ public class StartScreenView {
 
     bool rightChild = ImGuiBeginChild("##StartActionsCol", rightColW, availH - 40.0, false);
     if (rightChild) {
-      ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "HP-HL IDE v1.4.0-dev");
-      ImGuiDummy(0.0, 2.0);
-      ImGuiTextDisabled("Ambiente Integrado de Alta Performance para Engines & Sistemas");
-      ImGuiDummy(0.0, 16.0);
+      double titleX = ImGuiGetCursorScreenPosX();
+      double titleY = ImGuiGetCursorScreenPosY();
+      ImGuiDrawTextScaled(titleX, titleY, 28.0, 0.98, 0.98, 0.98, 1.0, "HP-HL IDE");
+      ImGuiDummy(0.0, 34.0);
 
-      ImGuiTextColored(0.90, 0.90, 0.95, 1.0, "Começar");
+      string gpuName = ImGuiGetBackendName();
+      string gpuShort = starts_with(gpuName, "Vulkan") ? "Vulkan 1.3" : "DirectX 11";
+      ImGuiBadge("pre-release v0.2", 0.165, 0.792, 0.090);
+      ImGuiSameLine();
+      ImGuiBadge("LLVM AOT + x64", 0.78, 0.78, 0.78);
+      ImGuiSameLine();
+      ImGuiBadge(gpuShort, 0.62, 0.62, 0.62);
+
       ImGuiDummy(0.0, 6.0);
+      ImGuiTextDisabled("Ambiente Integrado de Alta Performance para Engines & Sistemas");
+      ImGuiDummy(0.0, 14.0);
+
+      ImGuiSectionHeader("Começar", 0.165, 0.792, 0.090);
+      ImGuiDummy(0.0, 4.0);
 
       double actionBtnW = rightColW - 12.0;
       if (actionBtnW < 280.0) actionBtnW = 280.0;
 
-      // Card 1: Criar Novo Projeto
-      if (ImGuiButton(vm.iconPackage + "  Criar Novo Projeto", actionBtnW, 44.0)) {
+      // Card 1 (CTA Principal): Criar Novo Projeto
+      if (ImGuiAccentButton(vm.iconPackage + "  Criar Novo Projeto", actionBtnW, 44.0, 0.165, 0.792, 0.090)) {
         vm.StartNewProject();
       }
-      ImGuiSetTooltip("Assistente para criar projeto CLI, GUI Vulkan 1.3, IA, Web ou Motor 3D");
+      ImGuiSetItemTooltip("Assistente para criar projeto CLI, GUI Vulkan 1.3, IA, Web ou Motor 3D");
       ImGuiTextDisabled("   Escolha um modelo arquitetural com pacotes nativos vinculados");
       ImGuiDummy(0.0, 8.0);
 
       // Card 2: Abrir Pasta ou Projeto
-      if (ImGuiButton(vm.iconFolder + "  Abrir Pasta ou Projeto", actionBtnW, 44.0)) {
+      if (ImGuiButton(vm.iconFolder + "  Abrir Pasta ou Projeto", actionBtnW, 42.0)) {
         vm.StartOpenFolder();
       }
-      ImGuiSetTooltip("Abra uma pasta de código ou projeto existente com hpproj.json");
+      ImGuiSetItemTooltip("Abra uma pasta de código ou projeto existente com hpproj.json");
       ImGuiTextDisabled("   Navegue pelo sistema de arquivos e carregue uma árvore de projeto");
       ImGuiDummy(0.0, 8.0);
 
       // Card 3: Abrir Arquivo Avulso
-      if (ImGuiButton(vm.iconFileCode + "  Abrir Arquivo Avulso...", actionBtnW, 44.0)) {
+      if (ImGuiButton(vm.iconFileCode + "  Abrir Arquivo Avulso...", actionBtnW, 42.0)) {
         vm.StartOpenFile();
       }
-      ImGuiSetTooltip("Abra qualquer arquivo individual para edição com realce e autocomplete");
+      ImGuiSetItemTooltip("Abra qualquer arquivo individual para edição com realce e autocomplete");
       ImGuiTextDisabled("   Edição rápida de arquivos .hphl sem necessidade de manifesto de projeto");
       ImGuiDummy(0.0, 8.0);
 
       // Card 4: Atalho direto para Prokion Engine (se existir na máquina)
       if (dir_exists("C:\\Projetos\\ProkionEngine")) {
-        ImGuiPushTextColor(0.40, 0.95, 0.70, 1.0);
-        if (ImGuiButton(vm.iconCpu + "  Abrir Prokion Engine (Game Engine)", actionBtnW, 44.0)) {
+        if (ImGuiButton(vm.iconCpu + "  Abrir Prokion Engine (Game Engine)", actionBtnW, 42.0)) {
           vm.SetProjectRoot("C:\\Projetos\\ProkionEngine");
         }
-        ImGuiPopTextColor();
-        ImGuiSetTooltip("Carregar instantaneamente o projeto do motor de jogos Prokion Engine");
+        ImGuiSetItemTooltip("Carregar instantaneamente o projeto do motor de jogos Prokion Engine");
         ImGuiTextDisabled("   Vulkan 1.3 Core, Math3D, Sistema de Áudio e Renderizador 3D");
         ImGuiDummy(0.0, 8.0);
       }
@@ -199,18 +200,17 @@ public class StartScreenView {
       // Card 5: Atalho para Exemplos HP-HL
       if (dir_exists("examples") || dir_exists("..\\examples")) {
         string exPath = dir_exists("examples") ? "examples" : "..\\examples";
-        if (ImGuiButton(vm.iconCheck + "  Explorar Exemplos da Linguagem", actionBtnW, 40.0)) {
+        if (ImGuiButton(vm.iconCheck + "  Explorar Exemplos da Linguagem", actionBtnW, 38.0)) {
           vm.SetProjectRoot(exPath);
         }
-        ImGuiSetTooltip("Navegar pela coleção de exemplos de demonstração da linguagem HP-HL");
+        ImGuiSetItemTooltip("Navegar pela coleção de exemplos de demonstração da linguagem HP-HL");
         ImGuiTextDisabled("   Raytracer 3D, Skia Canvas, Sockets HTTP e Redes Neurais");
         ImGuiDummy(0.0, 8.0);
       }
 
-      // Rodapé informativo
-      ImGuiDummy(0.0, 20.0);
-      ImGuiTextDisabled("Atalhos rápidos: Ctrl+Shift+N (Novo Projeto) | Ctrl+Shift+O (Abrir Pasta)");
-      ImGuiTextDisabled("                   Ctrl+O (Abrir Arquivo)     | Ctrl+Shift+P (Comandos)");
+      ImGuiDummy(0.0, 14.0);
+      ImGuiTextDisabled("Atalhos: Ctrl+Shift+N (Novo Projeto) | Ctrl+Shift+O (Abrir Pasta)");
+      ImGuiTextDisabled("         Ctrl+O (Abrir Arquivo)      | Ctrl+, (Preferências)");
     }
     ImGuiEndChild();
 

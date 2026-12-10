@@ -1,0 +1,80 @@
+// tests/positive/gc_param_list_reassign.hphl
+// Regressão: reatribuir parâmetro list<T> (ou local emprestada em ramo condicional)
+// não pode zerar o parâmetro no prólogo x64, não pode dar hphl_list_free na lista
+// do caller no epílogo e deve manter raízes GC válidas após reatribuição.
+
+class BoxedItem {
+  public int id;
+  public BoxedItem(int id) {
+    this.id = id;
+  }
+}
+
+class Holder {
+  public list<BoxedItem> items;
+  public Holder() {
+    this.items = new list<BoxedItem>();
+  }
+}
+
+void churnGc(int n) {
+  for (int i = 0; i < n; i++) {
+    BoxedItem tmp = new BoxedItem(i);
+    if (tmp.id < 0) print("x");
+  }
+  gc_collect();
+}
+
+int inspectOrReplaceParam(int tag, list<BoxedItem> xs, bool replace) {
+  if (replace) {
+    xs = new list<BoxedItem>();
+    xs.Add(new BoxedItem(999));
+    churnGc(400);
+  }
+  return tag + xs.Length + (xs.Length > 0 ? xs[0].id : 0);
+}
+
+int inspectBorrowedLocal(Holder h, bool replace) {
+  list<BoxedItem> alias = h.items;
+  if (replace) {
+    alias = new list<BoxedItem>();
+    alias.Add(new BoxedItem(555));
+    churnGc(400);
+  }
+  return alias.Length + (alias.Length > 0 ? alias[0].id : 0);
+}
+
+void Main() {
+  Holder h = new Holder();
+  h.items.Add(new BoxedItem(42));
+  h.items.Add(new BoxedItem(84));
+
+  // 1. Branch não tomado: parâmetro NÃO pode ser zerado no prólogo nem liberado no epílogo
+  int r1 = inspectOrReplaceParam(10, h.items, false);
+  assert(r1 == 10 + 2 + 42);
+  churnGc(400);
+  // Lista do caller continua íntegra após retorno + GC
+  assert(h.items.Length == 2);
+  assert(h.items[0].id == 42);
+  assert(h.items[1].id == 84);
+
+  // 2. Branch tomado: nova lista sobrevive ao GC como root e não corrompe lista do caller
+  int r2 = inspectOrReplaceParam(10, h.items, true);
+  assert(r2 == 10 + 1 + 999);
+  assert(h.items.Length == 2);
+  assert(h.items[0].id == 42);
+
+  // 3. Local emprestada reatribuída condicionalmente
+  int r3 = inspectBorrowedLocal(h, false);
+  assert(r3 == 2 + 42);
+  churnGc(400);
+  assert(h.items.Length == 2);
+  assert(h.items[1].id == 84);
+
+  int r4 = inspectBorrowedLocal(h, true);
+  assert(r4 == 1 + 555);
+  assert(h.items.Length == 2);
+  assert(h.items[0].id == 42);
+
+  print("gc_param_list_reassign ok\n");
+}

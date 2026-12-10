@@ -169,6 +169,9 @@ class CG {
         this.tlsBytes = 0;
 
         this.lblSp = 0;
+        this.deferTop = 0;
+        this.curTryDefSlot = -1;
+        this.curTryDefMax = 0;
 
         this.miN = 0; // M23.1 2.3: tabela de instÃ¢ncias
 
@@ -1543,6 +1546,133 @@ class CG {
 
     }
 
+    int LocalIdx(string name) {
+        for (int i = this.lN - 1; i >= 0; i--) {
+            if (this.lNames[i] == name) return i;
+        }
+        return -1;
+    }
+
+    string TrimCollArg(string s) {
+        int a = 0;
+        int b = str_len(s);
+        while (a < b && sub_str(s, a, 1) == " ") a = a + 1;
+        while (b > a && sub_str(s, b - 1, 1) == " ") b = b - 1;
+        return sub_str(s, a, b - a);
+    }
+
+    void EmitSetNew(string ty) {
+        string elem = "int";
+        if (starts_with(ty, "set<") && str_len(ty) > 5) {
+            elem = this.TrimCollArg(sub_str(ty, 4, str_len(ty) - 5));
+        }
+        int esz = 8;
+        int flags = 0;
+        if (elem == "string") {
+            flags = 17; // keyKind=1 | scanKey=16
+        } else if (elem == "bool") {
+            flags = 2;
+        } else if (elem == "char") {
+            flags = 3;
+        } else if (this.IsStruct(elem)) {
+            int fc = this.CntOf(elem);
+            if (fc < 1) fc = 1;
+            esz = (fc + 1) * 8;
+            flags = 4; // pod struct (offset 0 header + fields)
+        } else if (this.IsClass(elem)) {
+            flags = 16; // scanKey
+        }
+        this.Emit("movq $" + esz + ", %rcx");
+        this.Emit("movq $" + flags + ", %rdx");
+        this.Emit("subq $32, %rsp");
+        this.Emit("call hphl_set_new_typed");
+        this.Emit("addq $32, %rsp");
+    }
+
+    void EmitMapNew(string ty) {
+        string kt = "string";
+        string vt = "int";
+        if (starts_with(ty, "map<") && str_len(ty) > 5) {
+            string inner = sub_str(ty, 4, str_len(ty) - 5);
+            var com = index_of(inner, ",");
+            if ((int)com > 0) {
+                kt = this.TrimCollArg(sub_str(inner, 0, (int)com));
+                vt = this.TrimCollArg(sub_str(inner, (int)com + 1, str_len(inner) - (int)com - 1));
+            } else {
+                kt = this.TrimCollArg(inner);
+            }
+        }
+        int ksz = 8;
+        int vsz = 8;
+        int flags = 0;
+        if (kt == "string") {
+            flags = flags + 17; // keyKind=1 | scanKey=16
+        } else if (kt == "bool") {
+            flags = flags + 2;
+        } else if (kt == "char") {
+            flags = flags + 3;
+        } else if (this.IsStruct(kt)) {
+            int kfc = this.CntOf(kt);
+            if (kfc < 1) kfc = 1;
+            ksz = (kfc + 1) * 8;
+            flags = flags + 4;
+        } else if (this.IsClass(kt)) {
+            flags = flags + 16;
+        }
+        if (vt == "string" || this.IsClass(vt)) {
+            flags = flags + 32; // scanVal=32
+        } else if (this.IsStruct(vt)) {
+            int vfc = this.CntOf(vt);
+            if (vfc < 1) vfc = 1;
+            vsz = (vfc + 1) * 8;
+            flags = flags + 64; // valIsStruct=64
+        }
+        this.Emit("movq $" + ksz + ", %rcx");
+        this.Emit("movq $" + vsz + ", %rdx");
+        this.Emit("movq $" + flags + ", %r8");
+        this.Emit("subq $32, %rsp");
+        this.Emit("call hphl_map_new_typed");
+        this.Emit("addq $32, %rsp");
+    }
+
+    void InitCollectionFields(string clsName, int objSlot) {
+        Decl cd = this.gProg;
+        while (cd != null) {
+            if ((cd.kind == PK.Class || cd.kind == PK.Struct || cd.kind == PK.Actor) && cd.name == clsName) {
+                Pm pf = cd.params;
+                while (pf != null) {
+                    if (pf.type == "list" || starts_with(pf.type, "list<")) {
+                        int foff = this.FldOff(clsName, pf.name);
+                        if (foff >= 0) {
+                            this.Emit("subq $32, %rsp");
+                            this.Emit("call hphl_list_new");
+                            this.Emit("addq $32, %rsp");
+                            this.Emit("movq " + this.Off(objSlot) + ", %r10");
+                            this.Emit("movq %rax, " + foff + "(%r10)");
+                        }
+                    } else if (pf.type == "set" || starts_with(pf.type, "set<")) {
+                        int foff = this.FldOff(clsName, pf.name);
+                        if (foff >= 0) {
+                            this.EmitSetNew(pf.type);
+                            this.Emit("movq " + this.Off(objSlot) + ", %r10");
+                            this.Emit("movq %rax, " + foff + "(%r10)");
+                        }
+                    } else if (pf.type == "map" || starts_with(pf.type, "map<")) {
+                        int foff = this.FldOff(clsName, pf.name);
+                        if (foff >= 0) {
+                            this.EmitMapNew(pf.type);
+                            this.Emit("movq " + this.Off(objSlot) + ", %r10");
+                            this.Emit("movq %rax, " + foff + "(%r10)");
+                        }
+                    }
+                    pf = pf.next;
+                }
+                return;
+            }
+            cd = cd.next;
+        }
+    }
+
     string LocalType(string name) {
         for (int i = this.lN - 1; i >= 0; i--) {
             if (this.lNames[i] == name) return this.lTypes[i];
@@ -1643,12 +1773,14 @@ class CG {
         int dsz = this.ArrNameSize(destName);
         int ssz = this.ArrNameSize(srcName);
         if (dsz <= 0 || ssz <= 0 || dsz != ssz) return false;
+        this.Emit("pushq %rsi");
         this.Emit("pushq %rdi");
         this.ArrBaseLea(srcName, "rsi");
         this.ArrBaseLea(destName, "rdi");
         this.Emit("movq $" + dsz + ", %rcx");
         this.Emit("rep movsq");
         this.Emit("popq %rdi");
+        this.Emit("popq %rsi");
         return true;
     }
 
@@ -1679,8 +1811,9 @@ class CG {
         }
         int ls = this.LocalSlot(name);
         if (ls >= 0) {
+            int liArr = this.LocalIdx(name);
             int asz = this.ArrSizeOf(name);
-            if (asz > 0) {
+            if (asz > 0 && !(liArr >= 0 && this.lIsPtr[liArr])) {
                 this.Emit("leaq " + this.Off(ls + asz - 1) + ", %rax");
             } else if (this.IsByRef(name)) {
                 this.Emit("movq " + this.Off(ls) + ", %rcx");
@@ -2015,6 +2148,12 @@ class CG {
             this.Emit("movq %r10, 0(%rax)");
             this.Emit("movq %r10, 8(%rax)");
         }
+        if (this.deferTop > 0) {
+            int tpSav = this.NewTmp();
+            this.Emit("movq %rax, " + this.Off(tpSav));
+            this.EmitDefersDownTo(0);
+            this.Emit("movq " + this.Off(tpSav) + ", %rax");
+        }
         this.Emit("jmp " + this.fnRetLbl);
         this.Emit(okL + ":");
         this.Emit("movq " + this.Off(cellS) + ", %rax");
@@ -2276,7 +2415,6 @@ class CG {
             this.Emit("movq (%rax), %rdx");
             this.Emit("cmpq $" + tag + ", %rdx");
             this.Emit("jne " + nextL);
-            this.Emit("movq " + this.Off(subjS) + ", %r10");
             Node sp = pat.arg;
             int si = 0;
             while (sp != null) {
@@ -2284,6 +2422,7 @@ class CG {
                 if (en != "") pty = this.EnumPayloadTy(en, vn, si);
                 int poff = 8 * (si + 1);
                 int ps = this.NewTmp();
+                this.Emit("movq " + this.Off(subjS) + ", %r10");
                 this.Emit("movq " + poff + "(%r10), %rax");
                 this.Emit("movq %rax, " + this.Off(ps));
                 this.GenMatchPat(sp, ps, pty, nextL);
@@ -2533,6 +2672,18 @@ class CG {
         }
 
         if (n.kind == NK.Member && (n.text == "Length" || n.text == "length" || n.text == "Len")) {
+            string lTyL = n.left.tyHint;
+            if (lTyL == "" && n.left.kind == NK.Var) lTyL = this.LocalType(n.left.text);
+            if (lTyL == "string") {
+                int rTs = this.GenExpr(n.left);
+                int ts2 = this.NewTmp();
+                this.Emit("movq " + this.Off(rTs) + ", %rcx");
+                this.Emit("subq $32, %rsp");
+                this.Emit("call hphl_str_len");
+                this.Emit("addq $32, %rsp");
+                this.Emit("movq %rax, " + this.Off(ts2));
+                return ts2;
+            }
             if (n.left.kind == NK.Var) {
                 int sz = this.ArrSizeOf(n.left.text);
                 if (sz > 0) {
@@ -2627,6 +2778,49 @@ class CG {
             return t;
         }
 
+        if (n.kind == NK.StructLit) {
+            int t = this.NewTmp();
+            string clsName = n.text;
+            int cnt = this.CntOf(clsName);
+            int bytes = (cnt + 64) * 8;
+            if (bytes < 64) bytes = 64;
+            this.Emit("movq $" + bytes + ", %rcx");
+            this.Emit("subq $32, %rsp");
+            this.Emit("call hphl_shared_alloc");
+            this.Emit("addq $32, %rsp");
+            this.Emit("pushq %rdi");
+            this.Emit("pushq %rax");
+            this.Emit("movq %rax, %rdi");
+            this.Emit("movq $" + bytes + ", %rcx");
+            this.Emit("xorl %eax, %eax");
+            this.Emit("rep stosb");
+            this.Emit("popq %rax");
+            this.Emit("popq %rdi");
+            if (this.IsClass(clsName) && this.vsN > 0) {
+                this.Emit("leaq .Lvt_" + clsName + "(%rip), %r10");
+                this.Emit("movq %r10, (%rax)");
+            }
+            this.Emit("movq %rax, " + this.Off(t));
+            this.gRoots[this.gRootN] = t;
+            this.gRootN = this.gRootN + 1;
+            Node fa = n.arg;
+            int fi = 0;
+            while (fa != null) {
+                int fv = this.GenExpr(fa);
+                if (fi < n.argNamesC) {
+                    int foff = this.FldOff(clsName, n.argNames[fi]);
+                    if (foff >= 0) {
+                        this.Emit("movq " + this.Off(t) + ", %rax");
+                        this.Emit("movq " + this.Off(fv) + ", %r10");
+                        this.Emit("movq %r10, " + foff + "(%rax)");
+                    }
+                }
+                fi = fi + 1;
+                fa = fa.next;
+            }
+            return t;
+        }
+
         if (n.kind == NK.New) {
 
             if (n.text == "list") {
@@ -2694,18 +2888,24 @@ class CG {
                 return t;
             }
 
+            if (n.text == "set") {
+                string se = "int";
+                if (n.genArgsC > 0) se = n.genArgs[0];
+                int t = this.NewTmp();
+                this.EmitSetNew("set<" + se + ">");
+                this.Emit("movq %rax, " + this.Off(t));
+                this.gRoots[this.gRootN] = t;
+                this.gRootN = this.gRootN + 1;
+                return t;
+            }
+
             if (n.text == "map") {
                 string kk = "string";
+                string vv = "int";
                 if (n.genArgsC > 0) kk = n.genArgs[0];
-                int kKind = 0;
-                if (contains(kk, "string")) kKind = 1;
-                else if (contains(kk, "bool")) kKind = 2;
-                else if (contains(kk, "char")) kKind = 3;
+                if (n.genArgsC > 1) vv = n.genArgs[1];
                 int t = this.NewTmp();
-                this.Emit("movq $" + kKind + ", %rcx");
-                this.Emit("subq $32, %rsp");
-                this.Emit("call hphl_map_new");
-                this.Emit("addq $32, %rsp");
+                this.EmitMapNew("map<" + kk + ", " + vv + ">");
                 this.Emit("movq %rax, " + this.Off(t));
                 this.gRoots[this.gRootN] = t;
                 this.gRootN = this.gRootN + 1;
@@ -2772,6 +2972,8 @@ class CG {
             this.gRoots[this.gRootN] = t;
 
             this.gRootN = this.gRootN + 1;
+
+            this.InitCollectionFields(clsName, t);
 
             // M15.3: construtor com argumentos -> _sh_Cls_Cls(obj, ...)
 
@@ -4118,11 +4320,11 @@ class CG {
             this.Emit("call hphl_shared_alloc");
             this.Emit("addq $32, %rsp");
             this.Emit("movq %rax, " + this.Off(dataS));
+            this.Emit("pushq %rsi");
+            this.Emit("pushq %rdi");
             this.Emit("movq " + this.Off(baseS) + ", %rsi");
             this.Emit("movq " + this.Off(dataS) + ", %rdi");
             this.Emit("movq $" + total + ", %rcx");
-            this.Emit("pushq %rsi");
-            this.Emit("pushq %rdi");
             this.Emit("rep movsq");
             this.Emit("popq %rdi");
             this.Emit("popq %rsi");
@@ -4241,12 +4443,43 @@ class CG {
             }
         }
 
+        if (n.recv != null && starts_with(n.recv.tyHint, "@static_enum:")) {
+            string sen = sub_str(n.recv.tyHint, 13, str_len(n.recv.tyHint) - 13);
+            int[16] stt;
+            Node saa = n.arg;
+            int sii = 0;
+            while (saa != null && sii < 16) {
+                stt[sii] = this.GenExpr(saa);
+                sii = sii + 1;
+                saa = saa.next;
+            }
+            int stkS = 0;
+            if (sii > 4) stkS = sii - 4;
+            int bytesS = (32 + stkS * 8 + 15) & -16;
+            this.Emit("subq $" + bytesS + ", %rsp");
+            if (sii > 0) this.Emit("movq " + this.Off(stt[0]) + ", %rcx");
+            if (sii > 1) this.Emit("movq " + this.Off(stt[1]) + ", %rdx");
+            if (sii > 2) this.Emit("movq " + this.Off(stt[2]) + ", %r8");
+            if (sii > 3) this.Emit("movq " + this.Off(stt[3]) + ", %r9");
+            int ssi = 4;
+            while (ssi < sii) {
+                this.Emit("movq " + this.Off(stt[ssi]) + ", %rax");
+                this.Emit("movq %rax, " + (32 + 8 * (ssi - 4)) + "(%rsp)");
+                ssi = ssi + 1;
+            }
+            this.Emit("call _sh_" + sen + "_" + n.text + "_" + sii);
+            this.Emit("addq $" + bytesS + ", %rsp");
+            int strR = this.NewTmp();
+            this.Emit("movq %rax, " + this.Off(strR));
+            return strR;
+        }
+
         string cen = "";
         string cvn = "";
-        if (n.recv != null && n.recv.kind == NK.Member && n.recv.left != null && n.recv.left.kind == NK.Var) {
-            cen = n.recv.left.text;
-            cvn = n.recv.text;
-        } else if (n.recv != null && n.recv.kind == NK.Var) {
+        if (n.recv != null && n.recv.kind == NK.Var && this.IsEnum(n.recv.text)) {
+            cen = n.recv.text;
+            cvn = n.text;
+        } else if (n.recv != null && n.recv.kind == NK.Member && this.IsEnum(n.recv.text)) {
             cen = n.recv.text;
             cvn = n.text;
         }
@@ -4521,6 +4754,35 @@ class CG {
             string recvTy = n.recv.tyHint;
             if (recvTy == "" && n.recv.kind == NK.Var) recvTy = this.LocalType(n.recv.text);
 
+            if (recvTy == "set" || starts_with(recvTy, "set<")) {
+                if (n.text == "Add" || n.text == "Contains" || n.text == "Remove") {
+                    int rT = this.GenExpr(n.recv);
+                    int vT = this.GenExpr(n.arg);
+                    this.Emit("movq " + this.Off(rT) + ", %rcx");
+                    this.Emit("movq " + this.Off(vT) + ", %rdx");
+                    string sfn = "hphl_set_add";
+                    if (n.text == "Contains") sfn = "hphl_set_contains";
+                    else if (n.text == "Remove") sfn = "hphl_set_remove";
+                    this.Emit("subq $32, %rsp");
+                    this.Emit("call " + sfn);
+                    this.Emit("addq $32, %rsp");
+                    int trS = this.NewTmp();
+                    this.Emit("movq %rax, " + this.Off(trS));
+                    return trS;
+                }
+                if (n.text == "Clear") {
+                    int rT = this.GenExpr(n.recv);
+                    this.Emit("movq " + this.Off(rT) + ", %rcx");
+                    this.Emit("subq $32, %rsp");
+                    this.Emit("call hphl_set_clear");
+                    this.Emit("addq $32, %rsp");
+                    int trS = this.NewTmp();
+                    this.Emit("movq $0, %rax");
+                    this.Emit("movq %rax, " + this.Off(trS));
+                    return trS;
+                }
+            }
+
             if (recvTy == "list" || starts_with(recvTy, "list<") || (n.text == "Add" && this.FindMethodDecl(recvTy, n.text, 1) == null)) {
                 if (n.text == "Add") {
                     int rT = this.GenExpr(n.recv);
@@ -4663,26 +4925,27 @@ class CG {
                 return mtr;
             }
             if ((this.IsOptionTy(mRecvTy) || this.IsResultTy(mRecvTy)) &&
-                (n.text == "is_some" || n.text == "is_none" || n.text == "unwrap" ||
-                 n.text == "unwrap_err" || n.text == "unwrap_or" || n.text == "is_ok" || n.text == "is_err")) {
+                (n.text == "is_some" || n.text == "is_none" || n.text == "IsSome" || n.text == "IsNone" ||
+                 n.text == "unwrap" || n.text == "unwrap_err" || n.text == "unwrap_or" ||
+                 n.text == "is_ok" || n.text == "is_err" || n.text == "IsOk" || n.text == "IsErr")) {
                 int mro = this.GenExpr(n.recv);
                 int mtr = this.NewTmp();
                 bool mIsRes = this.IsResultTy(mRecvTy);
-                if (n.text == "is_some") {
+                if (n.text == "is_some" || n.text == "IsSome") {
                     this.Emit("movq " + this.Off(mro) + ", %rax");
                     this.Emit("movq 0(%rax), %rax");
                     this.Emit("movq %rax, " + this.Off(mtr));
-                } else if (n.text == "is_none") {
-                    this.Emit("movq " + this.Off(mro) + ", %rax");
-                    this.Emit("movq 0(%rax), %rax");
-                    this.Emit("xorq $1, %rax");
-                    this.Emit("movq %rax, " + this.Off(mtr));
-                } else if (n.text == "is_ok") {
+                } else if (n.text == "is_none" || n.text == "IsNone") {
                     this.Emit("movq " + this.Off(mro) + ", %rax");
                     this.Emit("movq 0(%rax), %rax");
                     this.Emit("xorq $1, %rax");
                     this.Emit("movq %rax, " + this.Off(mtr));
-                } else if (n.text == "is_err") {
+                } else if (n.text == "is_ok" || n.text == "IsOk") {
+                    this.Emit("movq " + this.Off(mro) + ", %rax");
+                    this.Emit("movq 0(%rax), %rax");
+                    this.Emit("xorq $1, %rax");
+                    this.Emit("movq %rax, " + this.Off(mtr));
+                } else if (n.text == "is_err" || n.text == "IsErr") {
                     this.Emit("movq " + this.Off(mro) + ", %rax");
                     this.Emit("movq 0(%rax), %rax");
                     this.Emit("movq %rax, " + this.Off(mtr));
@@ -4904,6 +5167,20 @@ class CG {
             }
             return tr3;
 
+        }
+
+        if (n.recv == null && (n.text == "__set_next_slot" || n.text == "__set_key_at")) {
+            int s0 = this.GenExpr(n.arg);
+            int s1 = this.GenExpr(n.arg.next);
+            this.Emit("movq " + this.Off(s0) + ", %rcx");
+            this.Emit("movq " + this.Off(s1) + ", %rdx");
+            this.Emit("subq $32, %rsp");
+            if (n.text == "__set_next_slot") this.Emit("call hphl_set_next_slot");
+            else this.Emit("call hphl_set_key_at");
+            this.Emit("addq $32, %rsp");
+            int trsk = this.NewTmp();
+            this.Emit("movq %rax, " + this.Off(trsk));
+            return trsk;
         }
 
         if (n.recv == null && n.text == "index_of") {
@@ -5897,15 +6174,17 @@ class CG {
                     this.gRootN = this.gRootN + 1;
                     return;
                 }
+                if (tyNm == "set" || starts_with(tyNm, "set<") || ft == "set" || starts_with(ft, "set<")) {
+                    string sty = ft != "" ? ft : tyNm;
+                    this.EmitSetNew(sty);
+                    this.Emit("movq %rax, " + this.Off(sl));
+                    this.gRoots[this.gRootN] = sl;
+                    this.gRootN = this.gRootN + 1;
+                    return;
+                }
                 if (tyNm == "map" || starts_with(tyNm, "map<") || ft == "map" || starts_with(ft, "map<")) {
-                    int kKind = 0;
-                    if (contains(ft, "<string") || contains(tyNm, "<string")) kKind = 1;
-                    else if (contains(ft, "<bool") || contains(tyNm, "<bool")) kKind = 2;
-                    else if (contains(ft, "<char") || contains(tyNm, "<char")) kKind = 3;
-                    this.Emit("movq $" + kKind + ", %rcx");
-                    this.Emit("subq $32, %rsp");
-                    this.Emit("call hphl_map_new");
-                    this.Emit("addq $32, %rsp");
+                    string mty = ft != "" ? ft : tyNm;
+                    this.EmitMapNew(mty);
                     this.Emit("movq %rax, " + this.Off(sl));
                     this.gRoots[this.gRootN] = sl;
                     this.gRootN = this.gRootN + 1;
@@ -6322,6 +6601,12 @@ class CG {
 
             }
 
+            if (this.deferTop > 0) {
+                int rSav = this.NewTmp();
+                this.Emit("movq %rax, " + this.Off(rSav));
+                this.EmitDefersDownTo(0);
+                this.Emit("movq " + this.Off(rSav) + ", %rax");
+            }
             this.Emit("jmp " + this.fnRetLbl);
 
         } else if (s.kind == SK.If) {
@@ -6364,6 +6649,8 @@ class CG {
 
             this.cntLbl[this.lblSp] = condL;
 
+            this.loopDeferBase[this.lblSp] = this.deferTop;
+
             this.lblSp = this.lblSp + 1;
 
             this.GenStmt(s.body);
@@ -6405,6 +6692,8 @@ class CG {
             this.brkLbl[this.lblSp] = endL;
 
             this.cntLbl[this.lblSp] = stepL;
+
+            this.loopDeferBase[this.lblSp] = this.deferTop;
 
             this.lblSp = this.lblSp + 1;
 
@@ -6450,6 +6739,8 @@ class CG {
 
             this.cntLbl[this.lblSp] = condL;
 
+            this.loopDeferBase[this.lblSp] = this.deferTop;
+
             this.lblSp = this.lblSp + 1;
 
             this.GenStmt(s.body);
@@ -6477,6 +6768,8 @@ class CG {
             this.brkLbl[this.lblSp] = endL;
 
             this.cntLbl[this.lblSp] = endL;
+
+            this.loopDeferBase[this.lblSp] = this.deferTop;
 
             this.lblSp = this.lblSp + 1;
 
@@ -6510,16 +6803,30 @@ class CG {
 
             this.Emit(endL + ":");
 
+        } else if (s.kind == SK.Defer) {
+            if (this.deferTop < 64 && s.body != null) {
+                this.deferStmts[this.deferTop] = s.body;
+                this.deferTop = this.deferTop + 1;
+                if (this.curTryDefSlot >= 0) {
+                    if (this.deferTop > this.curTryDefMax) this.curTryDefMax = this.deferTop;
+                    this.Emit("movq $" + this.deferTop + ", %rax");
+                    this.Emit("movq %rax, " + this.Off(this.curTryDefSlot));
+                }
+            }
         } else if (s.kind == SK.Break) {
-
-            if (this.lblSp > 0) this.Emit("jmp " + this.brkLbl[this.lblSp - 1]);
+            if (this.lblSp > 0) {
+                this.EmitDefersDownTo(this.loopDeferBase[this.lblSp - 1]);
+                this.Emit("jmp " + this.brkLbl[this.lblSp - 1]);
+            }
 
         } else if (s.kind == SK.Continue) {
-
-            if (this.lblSp > 0) this.Emit("jmp " + this.cntLbl[this.lblSp - 1]);
+            if (this.lblSp > 0) {
+                this.EmitDefersDownTo(this.loopDeferBase[this.lblSp - 1]);
+                this.Emit("jmp " + this.cntLbl[this.lblSp - 1]);
+            }
 
         } else if (s.kind == SK.Block) {
-
+            int defMark = this.deferTop;
             Stmt it = s.body;
 
             while (it != null) {
@@ -6528,6 +6835,13 @@ class CG {
 
                 it = it.next;
 
+            }
+            if (this.deferTop > defMark) {
+                int curTop = this.deferTop;
+                this.deferTop = defMark;
+                for (int di = curTop - 1; di >= defMark; di--) {
+                    this.GenStmt(this.deferStmts[di]);
+                }
             }
 
                 } else if (s.kind == SK.Parallel) {
@@ -6579,7 +6893,20 @@ class CG {
 
             this.Emit("movq %rax, hphl_exc_hdl(%rip)");
 
+            int tryDefSlot = this.NewTmp();
+            this.Emit("movq $0, %rax");
+            this.Emit("movq %rax, " + this.Off(tryDefSlot));
+            int prevTryDefSlot = this.curTryDefSlot;
+            int prevTryDefMax = this.curTryDefMax;
+            int tryDefBase = this.deferTop;
+            this.curTryDefSlot = tryDefSlot;
+            this.curTryDefMax = tryDefBase;
+
             this.GenStmt(s.body);
+
+            int tryDefEnd = this.curTryDefMax;
+            this.curTryDefSlot = prevTryDefSlot;
+            this.curTryDefMax = prevTryDefMax;
 
             // caminho de sucesso: restaura o handler anterior e pula o catch
             this.Emit("movq hphl_exc_hdl(%rip), %rax");
@@ -6599,6 +6926,21 @@ class CG {
 
             this.Emit("movq %rcx, hphl_exc_hdl(%rip)");
 
+            int excPayloadSlot = this.NewTmp();
+            this.Emit("movq 32(%rax), %rcx");
+            this.Emit("movq %rcx, " + this.Off(excPayloadSlot));
+
+            if (tryDefEnd > tryDefBase) {
+                for (int td = tryDefEnd - 1; td >= tryDefBase; td--) {
+                    string skL = this.NewLbl("tdef_sk");
+                    this.Emit("movq " + this.Off(tryDefSlot) + ", %rax");
+                    this.Emit("cmpq $" + (td + 1) + ", %rax");
+                    this.Emit("jl " + skL);
+                    this.GenStmt(this.deferStmts[td]);
+                    this.Emit(skL + ":");
+                }
+            }
+
             if (s.catchVar != "") {
 
                 int saveLN = this.lN;
@@ -6617,7 +6959,7 @@ class CG {
 
                 this.lN = this.lN + 1;
 
-                this.Emit("movq 32(%rax), %rcx");
+                this.Emit("movq " + this.Off(excPayloadSlot) + ", %rcx");
 
                 this.Emit("movq %rcx, " + this.Off(slot));
 
@@ -6638,6 +6980,10 @@ class CG {
             string okL = this.NewLbl("throw_ok");
 
             int val = this.GenExpr(s.expr);
+
+            if (this.deferTop > 0) {
+                this.EmitDefersDownTo(0);
+            }
 
             this.Emit("movq " + this.Off(val) + ", %rax");
 
@@ -6710,7 +7056,24 @@ class CG {
 
     string[32] cntLbl;
 
+    int[32] loopDeferBase;
+
     int lblSp;
+
+    Stmt[64] deferStmts;
+    int deferTop;
+    int curTryDefSlot;
+    int curTryDefMax;
+
+    void EmitDefersDownTo(int baseIdx) {
+        if (this.deferTop <= baseIdx) return;
+        int savedTop = this.deferTop;
+        this.deferTop = baseIdx;
+        for (int di = savedTop - 1; di >= baseIdx; di--) {
+            this.GenStmt(this.deferStmts[di]);
+        }
+        this.deferTop = savedTop;
+    }
 
 
 
@@ -6720,6 +7083,10 @@ class CG {
         for (int q = 0; q < 2048; q++) this.lIsPtr[q] = false;
 
         this.lN = 0;
+
+        this.deferTop = 0;
+        this.curTryDefSlot = -1;
+        this.curTryDefMax = 0;
 
         this.bn = 0;
 
@@ -6738,7 +7105,7 @@ class CG {
         int userArity = 0;
         Pm apm = d.params;
         while (apm != null) { userArity = userArity + 1; apm = apm.next; }
-        if (d.owner != "") userArity = userArity - 1;
+        if (d.owner != "" && !d.isStatic) userArity = userArity - 1;
         if (starts_with(d.name, "__lambda_")) userArity = userArity - 1;
         if (starts_with(d.name, "__task_")) userArity = userArity - 2;
         this.curIsTask = starts_with(d.name, "__task_") || d.isAsync;
@@ -6890,6 +7257,18 @@ class CG {
         }
 
             if (isMain && this.gProg != null) {
+                // SH-002 / GC-007: verifica ABI do runtime (200) no prologo de Main
+                string abiMsgLbl = this.InternStr("HPHL runtime ABI mismatch (expected 200)");
+                this.Emit("subq $32, %rsp");
+                this.Emit("call hphl_runtime_abi_version");
+                this.Emit("addq $32, %rsp");
+                this.Emit("cmpq $200, %rax");
+                this.Emit("je .Lsh_abi_ok");
+                this.Emit("leaq " + abiMsgLbl + "(%rip), %rcx");
+                this.Emit("subq $32, %rsp");
+                this.Emit("call hphl_panic");
+                this.Emit("addq $32, %rsp");
+                this.Emit(".Lsh_abi_ok:");
                 if (this.tlsBytes > 0) {
                     this.Emit("movq $" + this.tlsBytes + ", %rcx");
                     this.Emit("subq $32, %rsp");
@@ -6904,15 +7283,11 @@ class CG {
                             this.Emit("call hphl_list_new");
                             this.Emit("addq $32, %rsp");
                             this.Emit("movq %rax, .Lg_" + gd.name + "(%rip)");
+                        } else if (gd.retType == "set" || starts_with(gd.retType, "set<")) {
+                            this.EmitSetNew(gd.retType);
+                            this.Emit("movq %rax, .Lg_" + gd.name + "(%rip)");
                         } else if (gd.retType == "map" || starts_with(gd.retType, "map<")) {
-                            int kKind = 0;
-                            if (contains(gd.retType, "<string")) kKind = 1;
-                            else if (contains(gd.retType, "<bool")) kKind = 2;
-                            else if (contains(gd.retType, "<char")) kKind = 3;
-                            this.Emit("movq $" + kKind + ", %rcx");
-                            this.Emit("subq $32, %rsp");
-                            this.Emit("call hphl_map_new");
-                            this.Emit("addq $32, %rsp");
+                            this.EmitMapNew(gd.retType);
                             this.Emit("movq %rax, .Lg_" + gd.name + "(%rip)");
                         }
                     } else if (gd.kind == PK.GVar && gd.init != null) {
@@ -6929,6 +7304,18 @@ class CG {
                         this.arrCsv = gd.init.text;
                         this.arrG = gd.name;
                         this.GenGArrFill();
+                    } else if (gd.kind == PK.StaticAssert && gd.init != null) {
+                        int sac = this.GenExpr(gd.init);
+                        string saOk = this.NewLbl("sa_ok");
+                        string saMsg = this.InternStr("static_assert failed");
+                        this.Emit("movq " + this.Off(sac) + ", %rax");
+                        this.Emit("cmpq $0, %rax");
+                        this.Emit("jne " + saOk);
+                        this.Emit("leaq " + saMsg + "(%rip), %rcx");
+                        this.Emit("subq $32, %rsp");
+                        this.Emit("call hphl_panic");
+                        this.Emit("addq $32, %rsp");
+                        this.Emit(saOk + ":");
                     }
                     gd = gd.next;
                 }

@@ -5,7 +5,6 @@ backlog — see [`docs/v2-status.md`](docs/v2-status.md)):
 
 > *"Nenhum breaking change de linguagem sem `COMPAT.md` + `[[deprecated]]` +
 > guia de migração."*
-> — `DOCSLOCAIS/archive/ROADMAP_V2.md`, §3
 
 Until this file existed, the rule had no home, and the language was free to
 change semantics without a migration path.
@@ -25,7 +24,7 @@ change semantics without a migration path.
 
 ## Current language version
 
-`1.4.0-dev` (`compiler/src/version.h`).
+`1.8.0-dev` (Pre-Release — Experimental, Not Ready for Production; see [`compiler/src/version.h`](compiler/src/version.h) and Runtime ABI `200` in [`runtime/VERSION`](runtime/VERSION)).
 
 ## v2 is a living backlog
 
@@ -44,11 +43,14 @@ only then do we prepare the release and merge `dev-v2` → `main`.
 
 ### v2 — enums become a real type
 
-**Status:** in progress in `1.4.0-dev` (language v2). The engine
-(`ProkionEngine`) is the validation harness (102/102). The selfhost implements
-the same v2 enum rules and is byte-identical on the 26-target e2e, which is a
-CI gate (`tests/scripts/test_selfhost_e2e.ps1`, no `continue-on-error`). See
-[`docs/v2-status.md`](docs/v2-status.md) for the living backlog.
+**Status:** implemented in `1.8.0-dev` (language v2 pre-release). The engine
+(`ProkionEngine`) is the validation harness (110/110 debug + 20/20 release).
+The selfhost implements the same v2 enum rules, module visibility (`internal`),
+and Phase 4 features, is byte-identical on the 45-target e2e (35 positive + 10
+negative), and reaches bit-for-bit 3-stage bootstrap convergence (`stage2.s ==
+stage3.s`), which are CI gates (`tests/scripts/test_selfhost_e2e.ps1`,
+`tests/scripts/test_bootstrap.ps1`). See [`docs/v2-status.md`](docs/v2-status.md)
+for the living backlog.
 
 The root cause: `E.A` used to be typed as `int`, not as the enum type. That
 single line is why `Dia d = 0;` compiled, why `Dia d = OtherEnum.X;`
@@ -89,11 +91,9 @@ compiled, and why ordering two enum variables was an error.
   Aliases (two names for the same value) render the first name. For a rich
   enum the name is rendered and the payload is ignored. For the numeric tag,
   use `(int)e`.
-- Enums remain rejected in `extern`/FFI signatures. Pass an `int` at the
-  boundary and convert with `E.FromInt` / `(int)e`.
+- Simple enums (`enum E` or `enum E : <int-type>`) are accepted in `extern`/FFI signatures and passed/returned at their base type width (default `i32`). Rich enums (with payloads) remain strictly rejected in FFI.
 - `internal enum` is visible only inside its module; `public` is the default.
-- `enum E : T`, nested enums, generic enums and top-level `private`/`protected`
-  enums are **compile errors**. The old syntax was parsed and silently ignored.
+- `enum E : <int-type>` (`u8`, `i16`, `i32`, `i64`, `byte`, etc.) is supported for simple enums. Nested enums, generic enums, and top-level `private`/`protected` enums are **compile errors**.
 
 #### What breaks
 
@@ -127,19 +127,19 @@ compiled, and why ordering two enum variables was an error.
 - `(E)n` is now available when the tag is known to be valid; `E.FromInt(n)`
   remains the checked path for untrusted input.
 
-#### Open v2 items (living backlog)
+#### Resolved v2 items (formerly open)
 
-These are **not** permanently excluded — they are items that are not done yet.
-See [`docs/v2-status.md`](docs/v2-status.md) for the canonical list and status.
+All four previously open v2 enum & selfhost items have been resolved in
+`1.4.0-dev` (see [`docs/v2-status.md`](docs/v2-status.md)):
 
-- [ ] Rich-enum `==`/`!=` still compares only the tag (`Frozen(7) == Frozen(8)`
-  is true). Value equality remains open; use `match`. See
-  `docs/known_issues.md`.
-- [ ] `derive Equatable` on an enum is still a no-op.
-- [ ] Enum in `extern`/FFI remains rejected; decide the boundary representation.
-- [ ] Selfhost module visibility: the selfhost does not implement modules or
-  visibility, so `internal enum` is public there. `hphlc` enforces it; the
-  selfhost gap is recorded here explicitly (policy §4).
+- [x] Rich-enum `==`/`!=` structural value equality via `derive Equatable`
+  (comparing without `derive Equatable` is a compile error).
+- [x] `derive Equatable` on enums synthesizes structural comparison helpers.
+- [x] Simple enums (`enum E` and `enum E : <int-type>`) accepted in
+  `extern`/FFI signatures at their base-type width (rich enums remain rejected).
+- [x] Selfhost module visibility (`internal`) and top-level `private`/`protected`
+  enum enforcement (`SH-001`), verified in `test_selfhost_e2e.ps1` and
+  3-stage bootstrap.
 
 #### Migration guide
 
@@ -193,3 +193,21 @@ already broken. See `CHANGELOG.md` for the details.
 - **Enum values accept integer constant expressions** (`A = 1 + 1`,
   `B = A + 1`, `C = 1 << 4`). Purely additive: every literal-only enum keeps
   the same values. Forward references, calls and variables are compile errors.
+
+### v2 — Strict integer narrowing, `ptr`, container invariance & control-flow soundness (`EDGE-001`..`EDGE-007`)
+
+**Status:** implemented in `1.4.0-dev` (RoadToV2Definitive Phase 4; runtime ABI bumped to `200`).
+
+#### What breaks
+
+| Before | After | Migration |
+|---|---|---|
+| `int small = big64;` / `u32 x = signedInt;` | error — implicit narrowing or signed↔unsigned mismatch (`EDGE-004`) | explicit cast: `int small = (int)big64;`, `u32 x = (u32)signedInt;` |
+| `u8 b = 256;` / `u8 b = -1;` | error — untyped integer literal out of target range (`EDGE-004`) | fix literal value or explicit cast |
+| `ptr p = 42;` / `ptr p = addr64;` | error — only `null` or constant literal `0` converts implicitly to `ptr` (`EDGE-004`) | explicit cast: `ptr p = (ptr)42;`, `ptr p = (ptr)addr64;` |
+| `list<Dog> → list<Animal>` / `Span<i64> → Span<i32>` | error — mutable containers (`list<T>`, `Span<T>`, `map<K,V>`, `set<T>`) are invariant (`EDGE-003`) | match exact element type |
+| `match` with partial sub-patterns (`Some(1)` without wildcard, `[0, ..r]`) | error — full Maranget exhaustiveness matrix reports missing concrete witness (`EDGE-001`) | add missing arm or wildcard `_` |
+| `extern` structs with nested GC structs, `Option`/`Result`/`Span`/tuples/rich enums | error — recursive FFI validation (`EDGE-002`) | pass flat C-layout POD structs or `ptr` at the FFI boundary |
+| Non-`void` function falling off the end, reading uninitialized scalar local, dereferencing variable that may be `null` on one `if` branch, `break`/`continue` outside loop/switch | error — sound control-flow & dataflow checks (`EDGE-005`) | return on all paths, initialize locals, guard `!= null` |
+| Constant `/ 0`, `% 0`, `MIN / -1`, shift `< 0` or `>= bits`, cyclic value `struct` | error — compile-time UB & cycle rejection (`EDGE-007`) | fix expression or break cycle via class/pointer |
+

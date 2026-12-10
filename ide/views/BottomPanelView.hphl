@@ -1,5 +1,6 @@
 module ide.views.BottomPanelView;
 
+import window;
 import imgui;
 import ide.models.Diagnostic;
 import ide.viewmodels.IdeViewModel;
@@ -11,63 +12,74 @@ public class BottomPanelView {
     this.lastTerminalCount = 0;
   }
 
-  public void Render(IdeViewModel vm) {
+  public void Render(IdeViewModel vm, Window win) {
     bool pnlOpen = ImGuiBegin(vm.i18n.T("pnl_terminal") + "###HphlBottomPanelWindow");
     if (pnlOpen) {
       if (Hphl_igBeginTabBar("BottomPanelTabBar", 0)) {
+        int f0 = (vm.bottomTabFocusNeeded && vm.bottomTab == 0) ? 2 : 0;
         string termTitle = vm.iconTerminal + " " + vm.i18n.T("pnl_terminal") + "###BottomTabTerm";
-        if (Hphl_igBeginTabItem(termTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(termTitle, null, f0)) {
           vm.bottomTab = 0;
+          if (f0 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
+        int f1 = (vm.bottomTabFocusNeeded && vm.bottomTab == 1) ? 2 : 0;
         string probTitle = vm.iconError + " " + vm.i18n.T("pnl_problems") + " (" + toString(vm.diagnostics.Length) + ")###BottomTabProb";
-        if (Hphl_igBeginTabItem(probTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(probTitle, null, f1)) {
           vm.bottomTab = 1;
+          if (f1 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
+        int f2 = (vm.bottomTabFocusNeeded && vm.bottomTab == 2) ? 2 : 0;
         string debugTitle = vm.iconBug + " " + vm.i18n.T("pnl_debugger") + " (" + toString(vm.debug.breakpoints.Length) + ")###BottomTabDbg";
-        if (Hphl_igBeginTabItem(debugTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(debugTitle, null, f2)) {
           vm.bottomTab = 2;
+          if (f2 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
+        int f3 = (vm.bottomTabFocusNeeded && vm.bottomTab == 3) ? 2 : 0;
         int gitCount = vm.git.modifiedFiles.Length + vm.git.untrackedFiles.Length + vm.git.stagedFiles.Length;
         string gitTitle = vm.iconGit + " " + vm.i18n.T("pnl_git") + " (" + toString(gitCount) + ")###BottomTabGit";
-        if (Hphl_igBeginTabItem(gitTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(gitTitle, null, f3)) {
           vm.bottomTab = 3;
+          if (f3 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
+        int f4 = (vm.bottomTabFocusNeeded && vm.bottomTab == 4) ? 2 : 0;
         string testTitle = vm.iconCheck + " Testes (" + toString(vm.testFiles.Length) + ")###BottomTabTest";
-        if (Hphl_igBeginTabItem(testTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(testTitle, null, f4)) {
           vm.bottomTab = 4;
+          if (f4 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
+        int f5 = (vm.bottomTabFocusNeeded && vm.bottomTab == 5) ? 2 : 0;
         string profTitle = vm.iconCpu + " Profiler###BottomTabProf";
-        if (Hphl_igBeginTabItem(profTitle, null, 0)) {
+        if (Hphl_igBeginTabItem(profTitle, null, f5)) {
           vm.bottomTab = 5;
+          if (f5 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
         if (file_exists("crash.log")) {
+          int f6 = (vm.bottomTabFocusNeeded && vm.bottomTab == 6) ? 2 : 0;
           string crashTitle = vm.iconError + " Crash Log###BottomTabCrash";
-          if (Hphl_igBeginTabItem(crashTitle, null, 0)) {
+          if (Hphl_igBeginTabItem(crashTitle, null, f6)) {
             vm.bottomTab = 6;
+            if (f6 != 0) vm.bottomTabFocusNeeded = false;
             Hphl_igEndTabItem();
           }
         }
 
+        int f7 = (vm.bottomTabFocusNeeded && vm.bottomTab == 7) ? 2 : 0;
         string refTitle = vm.iconSearch + " Referências (" + toString(vm.referenceLines.Length) + ")###BottomTabRef";
-        int refFlags = 0;
-        if (vm.bottomTabFocusNeeded && vm.bottomTab == 7) {
-          refFlags = 2;
-        }
-        if (Hphl_igBeginTabItem(refTitle, null, refFlags)) {
+        if (Hphl_igBeginTabItem(refTitle, null, f7)) {
           vm.bottomTab = 7;
-          vm.bottomTabFocusNeeded = false;
+          if (f7 != 0) vm.bottomTabFocusNeeded = false;
           Hphl_igEndTabItem();
         }
 
@@ -113,13 +125,13 @@ public class BottomPanelView {
             bool isOkLine = starts_with(line, "[Sucesso]") || starts_with(line, "[Success]") || starts_with(line, "[Éxito]") || starts_with(line, "  [PASS]");
             bool isWarnLine = starts_with(line, "[Aviso]") || starts_with(line, "[Warning]") || index_of(line, "warning:") >= 0;
             if (isErrLine) {
-              ImGuiTextColored(1.0, 0.35, 0.35, 1.0, line);
+              ImGuiTextColored(0.95, 0.35, 0.35, 1.0, line);
             } else if (isOkLine) {
-              ImGuiTextColored(0.3, 0.9, 0.4, 1.0, line);
+              ImGuiTextColored(0.95, 0.95, 0.95, 1.0, line);
             } else if (isWarnLine) {
-              ImGuiTextColored(0.95, 0.85, 0.25, 1.0, line);
+              ImGuiTextColored(0.84, 0.84, 0.84, 1.0, line);
             } else if (starts_with(line, ">") || starts_with(line, "===")) {
-              ImGuiTextColored(0.4, 0.8, 1.0, 1.0, line);
+              ImGuiTextColored(0.92, 0.92, 0.92, 1.0, line);
             } else {
               ImGuiText(line);
             }
@@ -140,7 +152,7 @@ public class BottomPanelView {
           ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("lbl_no_problems"));
           ImGuiTextDisabled(vm.i18n.T("lbl_clean_build"));
         } else {
-          ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_found"));
+          ImGuiTextColored(0.95, 0.35, 0.35, 1.0, vm.iconError + " " + toString(vm.diagnostics.Length) + " " + vm.i18n.T("lbl_problems_found"));
           ImGuiSeparator();
           bool probChild = ImGuiBeginChild("ProblemsScrollArea", 0.0, 0.0, false);
           if (probChild) {
@@ -161,22 +173,22 @@ public class BottomPanelView {
         }
       } else if (vm.bottomTab == 2) {
         // Tab 2: Depurador DAP Completo
-        ImGuiTextColored(0.95, 0.6, 0.2, 1.0, vm.iconBug + " " + vm.i18n.T("dbg_title"));
+        ImGuiTextColored(0.95, 0.95, 0.95, 1.0, vm.iconBug + " " + vm.i18n.T("dbg_title"));
         ImGuiSameLine();
-        if (ImGuiSmallButton(vm.i18n.T("dbg_continue"))) {
+        if (ImGuiAccentButton(vm.i18n.T("dbg_continue"), 0.0, 22.0, 0.94, 0.94, 0.94)) {
           vm.RunProject();
         }
         ImGuiSameLine();
         if (ImGuiSmallButton(vm.i18n.T("dbg_step_over"))) {
-          vm.statusMessage = vm.i18n.T("dbg_step_over");
+          vm.DebugStep(0);
         }
         ImGuiSameLine();
         if (ImGuiSmallButton(vm.i18n.T("dbg_step_into"))) {
-          vm.statusMessage = vm.i18n.T("dbg_step_into");
+          vm.DebugStep(1);
         }
         ImGuiSameLine();
         if (ImGuiSmallButton(vm.i18n.T("dbg_step_out"))) {
-          vm.statusMessage = vm.i18n.T("dbg_step_out");
+          vm.DebugStep(2);
         }
         ImGuiSameLine();
         if (ImGuiSmallButton(vm.i18n.T("dbg_toggle_bp"))) {
@@ -193,35 +205,35 @@ public class BottomPanelView {
         bool dbgChild = ImGuiBeginChild("DapPanelsScroll", 0.0, 0.0, false);
         if (dbgChild) {
           // Seção 1: Pilha de Chamadas (Call Stack) e Threads
-          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("dbg_callstack"));
+          ImGuiSectionHeader(vm.i18n.T("dbg_callstack"), 0.92, 0.92, 0.92);
           for (int c = 0; c < vm.debug.callStack.Length; c++) {
             ImGuiText("  #" + toString(c) + " " + vm.debug.callStack[c]);
           }
 
           ImGuiSpacing();
-          ImGuiTextColored(0.4, 0.8, 1.0, 1.0, vm.i18n.T("dbg_threads"));
+          ImGuiSectionHeader(vm.i18n.T("dbg_threads"), 0.84, 0.84, 0.84);
           for (int th = 0; th < vm.debug.threads.Length; th++) {
             ImGuiText("  " + vm.debug.threads[th]);
           }
 
-          ImGuiSeparator();
+          ImGuiSpacing();
 
           // Seção 2: Variáveis Locais e Globais
-          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, vm.i18n.T("dbg_locals"));
+          ImGuiSectionHeader(vm.i18n.T("dbg_locals"), 0.90, 0.90, 0.90);
           for (int lv = 0; lv < vm.debug.localVariables.Length; lv++) {
             ImGuiText("  " + vm.debug.localVariables[lv]);
           }
 
           ImGuiSpacing();
-          ImGuiTextColored(0.95, 0.8, 0.3, 1.0, vm.i18n.T("dbg_globals"));
+          ImGuiSectionHeader(vm.i18n.T("dbg_globals"), 0.80, 0.80, 0.80);
           for (int gv = 0; gv < vm.debug.globalVariables.Length; gv++) {
             ImGuiText("  " + vm.debug.globalVariables[gv]);
           }
 
-          ImGuiSeparator();
+          ImGuiSpacing();
 
           // Seção 3: Expressões Vigiadas (Watch Expressions)
-          ImGuiTextColored(0.3, 0.9, 0.4, 1.0, vm.i18n.T("dbg_watch"));
+          ImGuiSectionHeader(vm.i18n.T("dbg_watch"), 0.88, 0.88, 0.88);
           ImGuiInputTextWithHint("##NewWatchExpr", vm.i18n.T("dbg_watch_hint"), 12);
           ImGuiSameLine();
           if (ImGuiSmallButton(vm.i18n.T("btn_add_watch"))) {
@@ -312,7 +324,8 @@ public class BottomPanelView {
           ImGuiText(vm.i18n.T("lbl_commit_msg"));
           ImGuiInputTextWithHint("##GitCommitMsg", vm.i18n.T("lbl_commit_hint"), 8);
           ImGuiSameLine();
-          if (ImGuiButton(vm.i18n.T("btn_commit") + " [Ctrl+Enter]", 160.0, 26.0)) {
+          bool commitHotKey = win.input.IsKeyDown(KEY_CONTROL()) && ImGuiIsKeyPressed(525, false);
+          if (ImGuiAccentButton(vm.i18n.T("btn_commit") + " [Ctrl+Enter]", 175.0, 26.0, 0.94, 0.94, 0.94) || commitHotKey) {
             string msg = ImGuiGetInputText(8);
             if (str_len(msg) > 0) {
               vm.CommitGit(msg);
@@ -341,9 +354,9 @@ public class BottomPanelView {
         if (vm.testResults.Length > 0) {
           string statText = vm.i18n.T("lbl_res_a") + toString(vm.testPassCount) + vm.i18n.T("lbl_res_b") + toString(vm.testFailCount) + vm.i18n.T("lbl_res_c") + toString(vm.testResults.Length) + vm.i18n.T("lbl_res_d");
           if (vm.testFailCount == 0) {
-            ImGuiTextColored(0.3, 0.9, 0.4, 1.0, "● " + statText);
+            ImGuiTextColored(0.165, 0.792, 0.090, 1.0, vm.iconCheck + " " + statText);
           } else {
-            ImGuiTextColored(1.0, 0.35, 0.35, 1.0, "● " + statText);
+            ImGuiTextColored(0.95, 0.35, 0.35, 1.0, vm.iconError + " " + statText);
           }
           ImGuiSeparator();
         }
@@ -450,7 +463,7 @@ public class BottomPanelView {
         ImGuiEndChild();
       } else if (vm.bottomTab == 6) {
         // Tab 6: Visualizador de Relatório de Falha (crash.log)
-        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " Relatório de Crash HP-HL v1.4.0-dev (crash.log)");
+        ImGuiTextColored(1.0, 0.35, 0.35, 1.0, vm.iconError + " Relatório de Crash HP-HL IDE pre-release v0.2 (crash.log)");
         ImGuiSameLine();
         if (ImGuiButton("Abrir no Editor", 140.0, 24.0)) {
           vm.OpenFile("crash.log");

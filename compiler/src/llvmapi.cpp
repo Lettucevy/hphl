@@ -25,6 +25,9 @@
 #include "llvm/Passes/OptimizationLevel.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Target/TargetMachine.h"
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
 #include <map>
 #include <set>
 #include <string>
@@ -105,20 +108,22 @@ static bool linkRuntimeBitcode(LLVMModuleRef userMod, LLVMContextRef ctx,
   return true;
 }
 
-// Milestone 4: roda o pipeline default<O1..O3> do pass manager C++ do LLVM
-static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLevel, std::string& err) {
+// Milestone 4 + v2 BIN-002: roda o pipeline default<O1..O3/Os/Oz> do pass manager C++ do LLVM
+static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLevel, int optSize, std::string& err) {
   try {
     llvm::Module* lm = llvm::unwrap(mod);
     llvm::TargetMachine* ltm = reinterpret_cast<llvm::TargetMachine*>(tm);
     llvm::PipelineTuningOptions pto;
-    if (optLevel >= 2) {
+    if (optLevel >= 2 && optSize == 0) {
       pto.LoopInterleaving = true;
       pto.LoopVectorization = true;
       pto.SLPVectorization = true;
       pto.LoopUnrolling = true;
-      if (optLevel >= 3) {
-        pto.LoopFusion = true;
-      }
+    } else if (optSize > 0) {
+      pto.LoopUnrolling = false;
+      pto.LoopInterleaving = false;
+      pto.LoopVectorization = false;
+      pto.SLPVectorization = (optSize == 1);
     }
     llvm::PassBuilder pb(ltm, pto);
     llvm::LoopAnalysisManager lam;
@@ -131,11 +136,13 @@ static bool optimizeModule(LLVMModuleRef mod, LLVMTargetMachineRef tm, int optLe
     pb.registerLoopAnalyses(lam);
     pb.crossRegisterProxies(lam, fam, cgam, mam);
     llvm::OptimizationLevel level =
-        (optLevel >= 3)  ? llvm::OptimizationLevel::O3
+        (optSize >= 2)    ? llvm::OptimizationLevel::Oz
+        : (optSize == 1)  ? llvm::OptimizationLevel::Os
+        : (optLevel >= 3) ? llvm::OptimizationLevel::O3
         : (optLevel == 2) ? llvm::OptimizationLevel::O2
                           : llvm::OptimizationLevel::O1;
     llvm::ModulePassManager mpm;
-    if (optLevel >= 2) {
+    if (optLevel >= 2 || optSize > 0) {
       mpm.addPass(llvm::AlwaysInlinerPass());
     }
     mpm.addPass(pb.buildPerModuleDefaultPipeline(level));
@@ -154,6 +161,19 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
                         int optLevel, std::string& err,
                         const std::string& targetTriple,
                         const std::string& runtimeBcPath) {
+  LlvmEmitOptions opts;
+  opts.optLevel = optLevel;
+  opts.targetTriple = targetTriple;
+  opts.runtimeBcPath = runtimeBcPath;
+  return llvmEmitObjectFileEx(irText, objPath, opts, err);
+}
+
+bool llvmEmitObjectFileEx(const std::string& irText, const std::string& objPath,
+                          const LlvmEmitOptions& opts, std::string& err) {
+  const int optLevel = opts.optLevel;
+  const int optSize = opts.optSize;
+  const std::string& targetTriple = opts.targetTriple;
+  const std::string& runtimeBcPath = opts.runtimeBcPath;
   // inicializa o target nativo (x86-64) — na C API do LLVM 22 os inits
   // por-target ficam atrás das macros LLVM_NATIVE_TARGET*
   LLVMInitializeNativeTarget();
@@ -191,6 +211,9 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     return false;
   }
 
+  const bool prof = (std::getenv("HPHL_PROFILE") != nullptr);
+  auto t0 = std::chrono::steady_clock::now();
+
   LLVMModuleRef mod = nullptr;
   char* msg = nullptr;
   if (LLVMParseIRInContext2(ctx, buf, &mod, &msg)) {
@@ -199,6 +222,7 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     LLVMContextDispose(ctx);
     return false;
   }
+  auto t_parse = std::chrono::steady_clock::now();
 
   if (LLVMVerifyModule(mod, LLVMReturnStatusAction, &msg)) {
     err = msg ? msg : "IR inválido";
@@ -207,6 +231,7 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     LLVMContextDispose(ctx);
     return false;
   }
+  auto t_vpre = std::chrono::steady_clock::now();
 
   // Fase 2 (LTO): funde o bitcode do runtime antes de otimizar, de modo
   // que o AlwaysInlinerPass + O1..O3 enxerguem os corpos dos fast-paths.
@@ -318,19 +343,28 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
   // Aggressive/Default/Less e aloca registradores — SSA values permanecem
   // em registradores LLVM sem derramar para stack. Contrato de exceção
   // preserva callee-saved (rbx/rsi/rdi/r12-15/xmm6-15) no HphlExc.
-  LLVMCodeGenOptLevel codegenLevel = (optLevel >= 3)  ? LLVMCodeGenLevelAggressive
-                                   : (optLevel == 2) ? LLVMCodeGenLevelDefault
-                                   : (optLevel == 1) ? LLVMCodeGenLevelLess
-                                                     : LLVMCodeGenLevelNone;
+  // v2 BIN-003 (fecha BUG-V2-024): target CPU portável por padrão (`x86-64-v2`
+  // em -O2+), nunca `native` silenciosamente (evita SIGILL em máquinas de jogadores).
+  // `--cpu=native` continua disponível como opt-in explícito.
+  LLVMCodeGenOptLevel codegenLevel = (optLevel >= 3 && optSize == 0) ? LLVMCodeGenLevelAggressive
+                                   : (optLevel >= 2 || optSize > 0)  ? LLVMCodeGenLevelDefault
+                                   : (optLevel == 1)                 ? LLVMCodeGenLevelLess
+                                                                     : LLVMCodeGenLevelNone;
   char* hostCpu = nullptr;
   char* hostFeatures = nullptr;
   const char* cpuStr = "";
   const char* featStr = "";
-  if (targetTriple.empty() && optLevel >= 2) {
-    hostCpu = LLVMGetHostCPUName();
-    hostFeatures = LLVMGetHostCPUFeatures();
-    if (hostCpu) cpuStr = hostCpu;
-    if (hostFeatures) featStr = hostFeatures;
+  if (targetTriple.empty()) {
+    if (opts.cpu == "native") {
+      hostCpu = LLVMGetHostCPUName();
+      hostFeatures = LLVMGetHostCPUFeatures();
+      if (hostCpu) cpuStr = hostCpu;
+      if (hostFeatures) featStr = hostFeatures;
+    } else if (!opts.cpu.empty()) {
+      cpuStr = opts.cpu.c_str();
+    } else if (optLevel >= 2 || optSize > 0) {
+      cpuStr = "x86-64-v2";
+    }
   }
   LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
       target, triple, cpuStr, featStr, codegenLevel, LLVMRelocDefault,
@@ -345,32 +379,43 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     LLVMContextDispose(ctx);
     return false;
   }
+  // v2 BIN-002: FunctionSections + DataSections para habilitar --gc-sections no linker
+  if (!isWasm) {
+    llvm::TargetMachine* ltm = reinterpret_cast<llvm::TargetMachine*>(tm);
+    ltm->Options.FunctionSections = opts.functionSections;
+    ltm->Options.DataSections = opts.dataSections;
+  }
   // M10.5: o data layout do alvo é aplicado ao módulo (essencial p/ wasm32,
   // onde i64 tem layout diferente do host x86-64)
   char* dl = LLVMCopyStringRepOfTargetData(LLVMCreateTargetDataLayout(tm));
   LLVMSetDataLayout(mod, dl);
   LLVMDisposeMessage(dl);
 
-  // Milestone 4: otimização via pass manager do LLVM (-O1/-O2/-O3)
-  if (optLevel > 0) {
-    if (!optimizeModule(mod, tm, optLevel, err)) {
+  // Milestone 4 + v2 BIN-002: otimização via pass manager do LLVM (-O1..-O3/-Os/-Oz)
+  auto t_opt0 = std::chrono::steady_clock::now();
+  if (optLevel > 0 || optSize > 0) {
+    if (!optimizeModule(mod, tm, optLevel, optSize, err)) {
       LLVMDisposeTargetMachine(tm);
       LLVMDisposeMessage(triple);
       LLVMDisposeModule(mod);
       LLVMContextDispose(ctx);
       return false;
     }
-    // re-verifica: os passes não podem quebrar o módulo
-    if (LLVMVerifyModule(mod, LLVMReturnStatusAction, &msg)) {
-      err = msg ? msg : "IR inválido após otimização";
-      if (msg) LLVMDisposeMessage(msg);
-      LLVMDisposeTargetMachine(tm);
-      LLVMDisposeMessage(triple);
-      LLVMDisposeModule(mod);
-      LLVMContextDispose(ctx);
-      return false;
+    // Verificação pós-passes é opcional (HPHL_VERIFY_IR=1): o IR pré-otimização
+    // já foi verificado, evitando segunda varredura completa do módulo em builds Release.
+    if (std::getenv("HPHL_VERIFY_IR") != nullptr) {
+      if (LLVMVerifyModule(mod, LLVMReturnStatusAction, &msg)) {
+        err = msg ? msg : "IR inválido após otimização";
+        if (msg) LLVMDisposeMessage(msg);
+        LLVMDisposeTargetMachine(tm);
+        LLVMDisposeMessage(triple);
+        LLVMDisposeModule(mod);
+        LLVMContextDispose(ctx);
+        return false;
+      }
     }
   }
+  auto t_opt1 = std::chrono::steady_clock::now();
 
   bool ok = true;
   if (LLVMTargetMachineEmitToFile(tm, mod, objPath.c_str(), LLVMObjectFile,
@@ -378,6 +423,17 @@ bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
     err = msg ? msg : "falha ao emitir o object file";
     if (msg) LLVMDisposeMessage(msg);
     ok = false;
+  }
+  auto t_emit = std::chrono::steady_clock::now();
+
+  if (prof) {
+    auto ms = [](auto a, auto b) {
+      return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
+    };
+    std::cerr << "[llvm profile] ParseIR:   " << ms(t0, t_parse) << "ms\n"
+              << "[llvm profile] VerifyPre: " << ms(t_parse, t_vpre) << "ms\n"
+              << "[llvm profile] Optimize:  " << ms(t_opt0, t_opt1) << "ms\n"
+              << "[llvm profile] EmitObj:   " << ms(t_opt1, t_emit) << "ms\n";
   }
 
   LLVMDisposeMessage(triple);

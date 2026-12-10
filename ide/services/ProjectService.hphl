@@ -365,14 +365,21 @@ public class ProjectService {
     proj.hasProjectFile = true;
   }
 
-  // Executa os scripts de pré-build configurados (ex: gen-gamescripts, gen-shaders)
+  // Executa os scripts de pré-build configurados no diretório raiz do projeto
   public void ExecutePreBuild(Project proj) {
+    if (proj.preBuildCommands.Length == 0) return;
+    string bat = "@echo off\r\n";
+    if (str_len(proj.rootPath) > 0 && proj.rootPath != ".") {
+      bat = bat + "cd /d \"" + Path.Normalize(proj.rootPath) + "\"\r\n";
+    }
     for (int i = 0; i < proj.preBuildCommands.Length; i++) {
       string cmd = proj.preBuildCommands[i];
       if (str_len(cmd) > 0) {
-        SystemRun(cmd);
+        bat = bat + cmd + "\r\n";
       }
     }
+    write_file("_ide_prebuild.bat", bat);
+    SystemRun("call _ide_prebuild.bat");
   }
 
   // Copia as DLLs dependentes dos pacotes para a pasta de saída do alvo (ex: build/bin/)
@@ -384,9 +391,15 @@ public class ProjectService {
       string pkg = (i < proj.copyDllPackages.Length) ? proj.copyDllPackages[i] : "";
       string dll = proj.copyDllNames[i];
       string src = Path.Join(pkg, dll);
+      if (!file_exists(src)) {
+        string alt1 = Path.Join("..", src);
+        string alt2 = Path.Join("C:\\Projetos\\HPHL", src);
+        if (file_exists(alt1)) src = alt1;
+        else if (file_exists(alt2)) src = alt2;
+      }
       string dst = Path.Join(targetOutputDir, dll);
-      if (file_exists(src) && !file_exists(dst)) {
-        SystemRun("cmd.exe /c copy /Y \"" + src + "\" \"" + dst + "\" > nul 2>&1");
+      if (file_exists(src)) {
+        SystemRun("cmd.exe /c copy /Y \"" + Path.Normalize(src) + "\" \"" + Path.Normalize(dst) + "\" > nul 2>&1");
       }
     }
   }

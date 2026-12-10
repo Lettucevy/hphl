@@ -4,7 +4,7 @@
 # Default: all
 
 param(
-    [ValidateSet("positive", "negative", "all", "ci", "backends", "selfhost", "x64", "llvm", "ir", "aarch64", "wasm", "debug", "lsp", "dap")]
+    [ValidateSet("positive", "negative", "all", "ci", "parity", "stress", "backends", "selfhost", "x64", "llvm", "ir", "aarch64", "wasm", "debug", "lsp", "dap")]
     [string]$Suite = "all",
     [switch]$Verbose,
     [switch]$Help
@@ -161,6 +161,9 @@ function Run-Test {
         }
         $compilerArgs = @($File, "-o", "$TestsDir\_out\$name$outExt")
     }
+    if ($src -match '(?m)^\s*//\s*@no-link\b') {
+        $compilerArgs += "--no-link"
+    }
     switch ($Backend) {
         "llvm"    { $compilerArgs += @("--backend", "llvm") }
         "ir"      { $compilerArgs += @("--backend", "ir", "--no-link") }
@@ -208,7 +211,8 @@ function Run-Test {
     # celula de enum rico (irgen.cpp: malloc(i64 16) fixo com 3 payloads)
     # sobreviveu. Ver tests/positive/enum_rich_regress.hphl.
     $runnable = ($Backend -eq "x64" -or $Backend -eq "llvm")
-    if ($Expected -eq "ok" -and $exitCode -eq 0 -and $runnable -and $src -notmatch '(?m)^\s*//\s*@no-run\b') {
+    $noRun = ($src -match '(?m)^\s*//\s*@no-run\b') -or ($src -match '(?m)^\s*//\s*@no-link\b')
+    if ($Expected -eq "ok" -and $exitCode -eq 0 -and $runnable -and -not $noRun) {
         $exe = [System.IO.Path]::Combine($TestsDir, "_out", "$name$ExeSuffix")
         if (Test-Path $exe) {
             $prev = Get-Location
@@ -351,6 +355,40 @@ function Run-Backend {
 
 New-Item -ItemType Directory -Force -Path "$TestsDir\_out" | Out-Null
 
+$cProbeSrc = Join-Path $RootDir "tests\native_abi\c_probe.c"
+if (Test-Path $cProbeSrc) {
+    $gccExe = "C:\msys64\ucrt64\bin\gcc.exe"
+    if (-not (Test-Path $gccExe)) { $gccExe = "gcc" }
+    $probeOutDir = Join-Path $TestsDir "_out"
+    $probeAbiDir = Join-Path $RootDir "tests\native_abi"
+    $probeDll = Join-Path $probeAbiDir "c_probe.dll"
+    if (-not (Test-Path $probeDll)) {
+        & $gccExe -shared -o (Join-Path $probeAbiDir "libc_probe.dll") "-Wl,--out-implib,$probeAbiDir\libc_probe.a" $cProbeSrc
+        Copy-Item (Join-Path $probeAbiDir "libc_probe.dll") $probeDll -Force -ErrorAction SilentlyContinue
+    }
+    Copy-Item $probeDll $probeOutDir -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $probeAbiDir "libc_probe.dll") $probeOutDir -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $probeAbiDir "libc_probe.a") $probeOutDir -Force -ErrorAction SilentlyContinue
+
+    $sampleApiSrc = Join-Path $RootDir "tests\bindgen\sample_c_api.c"
+    if (Test-Path $sampleApiSrc) {
+        $sampleAbiDir = Join-Path $RootDir "tests\bindgen"
+        $sampleDll = Join-Path $sampleAbiDir "my_graphics.dll"
+        if (-not (Test-Path $sampleDll)) {
+            & $gccExe -shared -o (Join-Path $sampleAbiDir "libmy_graphics.dll") "-Wl,--out-implib,$sampleAbiDir\libmy_graphics.a" $sampleApiSrc
+            Copy-Item (Join-Path $sampleAbiDir "libmy_graphics.dll") $sampleDll -Force -ErrorAction SilentlyContinue
+        }
+        Copy-Item $sampleDll $probeOutDir -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $sampleAbiDir "libmy_graphics.dll") $probeOutDir -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $sampleAbiDir "libmy_graphics.a") $probeOutDir -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $env:HPHL_LIBDIR) {
+        $env:HPHL_LIBDIR = "$probeAbiDir;$probeOutDir"
+    } elseif ($env:HPHL_LIBDIR -notmatch "native_abi") {
+        $env:HPHL_LIBDIR = "$probeAbiDir;$probeOutDir;$env:HPHL_LIBDIR"
+    }
+}
+
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "HP-HL Test Suite: $Suite" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
@@ -381,7 +419,30 @@ switch ($Suite) {
     # localmente ninguem quer), mas o CI precisa: o backend LLVM/IR e o do
     # engine, e era nele que viviam os bugs de enum rico. `all` tambem nao
     # checa os executaveis dos backends que produzem .exe.
+    "parity"    {
+        $parityScript = Join-Path $ScriptDir "check_backend_parity.ps1"
+        if (Test-Path $parityScript) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $parityScript
+            if ($LASTEXITCODE -eq 0) { $pass++ } else { $fail++; $failures += "check_backend_parity.ps1" }
+        }
+    }
+    "stress"    {
+        $stressDir = Join-Path $TestsDir "stress"
+        if (Test-Path $stressDir) {
+            Get-ChildItem -Path $stressDir -Filter "*.hphl" | ForEach-Object {
+                Run-Test -File $_.FullName -Expected "ok" -Backend "x64"
+                Run-Test -File $_.FullName -Expected "ok" -Backend "llvm"
+            }
+        } else {
+            Write-Host "SKIP: tests/stress/ not found" -ForegroundColor Yellow
+        }
+    }
     "ci" {
+        $parityScript = Join-Path $ScriptDir "check_backend_parity.ps1"
+        if (Test-Path $parityScript) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $parityScript
+            if ($LASTEXITCODE -eq 0) { $pass++ } else { $fail++; $failures += "check_backend_parity.ps1" }
+        }
         Run-Positive
         Run-Negative
         Run-Selfhost

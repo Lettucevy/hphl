@@ -160,16 +160,15 @@ genExpr(st->value.get());
           // struct: retorno por valor â€” copia antes que o epÃ­logo libere o
           // bloco da funÃ§Ã£o (a cÃ³pia sobrevive e nÃ£o Ã© liberada)
           if (isStructType(st->value->exprType))
-            genStructCopy(st->value->exprType);
+            genStructReturnCopy(st->value->exprType);
           // epÃ­logo libera memÃ³ria (free) e pode clobberar rax/xmm0: preserva
           // o valor de retorno num slot temporÃ¡rio (um Ãºnico por funÃ§Ã£o, pois
           // sÃ³ um caminho de return executa) e restaura antes do leave
           if (st->value->kind == ExprKind::Ident &&
               !isStructType(st->value->exprType)) {
             auto* l = findLocal(static_cast<IdentExpr*>(st->value.get())->name);
-            // M10.1b: tuple local retornado escapa como objeto/list
-            bool isTuple = st->value->exprType.kind == Type::Kind::Tuple;
-            if (l && !isTuple) releaseEscapeSlot(l->slot);
+            // M10.1b / BUG-V2-028: tuple local retornado escapa como objeto/list
+            if (l) releaseEscapeSlot(l->slot);
           }
           if (retSlot_ < 0) {
             retSlot_ = nextSlot_++;
@@ -508,14 +507,25 @@ FunctionDecl* Codegen::makeTaskFunction(
 void Codegen::emitSpawnSite(FunctionDecl* fn,
                             const std::vector<std::pair<std::string, Type>>& captures) {
   if (!captures.empty()) {
-    genCallMalloc((long long)captures.size() * 8);
+    int envSlot = nextSlot_++;
+    emitText("movq $" + std::to_string((long long)captures.size() * 8) + ", %rcx");
+    emitRuntimeCall("hphl_gc_alloc_array");
+    emitText("movq %rax, " + slotRef(envSlot));
     for (size_t i = 0; i < captures.size(); i++) {
       auto* l = findLocal(captures[i].first);
-      if (!l) continue; // inalcanÃ§Ã¡vel (validaÃ§Ã£o semÃ¢ntica)
-      emitText("movq " + slotRef(l->slot) + ", %r10");
+      if (!l) continue; // inalcançável (validação semântica)
+      if (isStructType(l->type)) {
+        emitText("movq " + slotRef(l->slot) + ", %rax");
+        genStructCopy(l->type);
+        emitText("movq %rax, %r10");
+        emitText("movq " + slotRef(envSlot) + ", %rax");
+      } else {
+        emitText("movq " + slotRef(l->slot) + ", %r10");
+        emitText("movq " + slotRef(envSlot) + ", %rax");
+      }
       emitText("movq %r10, " + std::to_string(i * 8) + "(%rax)");
     }
-    emitText("movq %rax, %rdx");
+    emitText("movq " + slotRef(envSlot) + ", %rdx");
   } else {
     emitText("xorq %rdx, %rdx"); // env = NULL
   }
@@ -879,10 +889,13 @@ void Codegen::genVarDecl(VarDecl* v) {
                            ? sem_.soaTotalBytes(l.type.elem->name, l.type.arraySize)
                            : typeSize(l.type);
       long long qwords = (totalBytes + 7) / 8;
+      // BUG-V2-042: %rdi é callee-saved na ABI Win64
+      emitText("pushq %rdi");
       emitText("leaq " + slotRefMem(l.slot) + ", %rdi");
       emitText("xorl %eax, %eax");
       emitText("movq $" + std::to_string(qwords) + ", %rcx");
       emitText("rep stosq");
+      emitText("popq %rdi");
     }
     if (v->init && v->init->kind == ExprKind::ArrayLit) {
       storeArrayLit(l, l.type, static_cast<ArrayLitExpr*>(v->init.get()), 0);
@@ -896,7 +909,11 @@ void Codegen::genVarDecl(VarDecl* v) {
       genExpr(v->init.get());
       emitText("movq %rax, " + slotRef(l.slot));
     } else {
-      emitRuntimeCall("hphl_list_new");
+      long long es = l.type.elem ? sem_.listElemSizeOf(*l.type.elem) : 8;
+      long long sc = l.type.elem ? (sem_.listScanOf(*l.type.elem) ? 1 : 0) : 1;
+      emitText("movq $" + std::to_string(es) + ", %rcx");
+      emitText("movq $" + std::to_string(sc) + ", %rdx");
+      emitRuntimeCall("hphl_list_new_elem");
       emitText("movq %rax, " + slotRef(l.slot));
     }
     // Só `new list<T>()` / sem init é DONO. Init de campo/índice/chamada é
@@ -919,15 +936,27 @@ void Codegen::genVarDecl(VarDecl* v) {
   }
 
   if (l.type.kind == Type::Kind::Map) {
-    int tag = 0;
-    if (l.type.elem && l.type.elem->kind == Type::Kind::String) tag = 1;
-    else if (l.type.elem && l.type.elem->kind == Type::Kind::Bool) tag = 2;
-    else if (l.type.elem && l.type.elem->kind == Type::Kind::Char) tag = 3;
-    emitText("movq $" + std::to_string(tag) + ", %rcx");
-    emitRuntimeCall("hphl_map_new");
-    emitText("movq %rax, " + slotRef(l.slot));
-    mapSlots_.push_back(l.slot);
-    gcRefSlots_.push_back(l.slot);  // M28 28.1
+    if (v->init) {
+      genExpr(v->init.get());
+      emitText("movq %rax, " + slotRef(l.slot));
+    } else {
+      emitMapNewTyped(l.type);
+      emitText("movq %rax, " + slotRef(l.slot));
+      mapSlots_.push_back(l.slot);
+    }
+    gcRefSlots_.push_back(l.slot);
+    return;
+  }
+  if (l.type.kind == Type::Kind::Set) {
+    if (v->init) {
+      genExpr(v->init.get());
+      emitText("movq %rax, " + slotRef(l.slot));
+    } else {
+      emitSetNewTyped(l.type);
+      emitText("movq %rax, " + slotRef(l.slot));
+      setSlots_.push_back(l.slot);
+    }
+    gcRefSlots_.push_back(l.slot);
     return;
   }
 

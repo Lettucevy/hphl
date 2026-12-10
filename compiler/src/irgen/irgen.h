@@ -44,10 +44,25 @@ public:
   }
   const std::string& getLanguage() const { return language_; }
 
+  // v2 CG-002 / BIN-002: controles de linkage/release/tamanho
+  void setSharedLib(bool s) { sharedLib_ = s; }
+  void setRelease(bool r) { release_ = r; }
+  void setOptSize(int lvl) { optSize_ = lvl; } // 0=none, 1=Os, 2=Oz
+
 private:
   Semantic& sem_;
   std::string filename_;
   std::string language_ = "pt";
+  bool sharedLib_ = false;
+  bool release_ = false;
+  int optSize_ = 0;
+  std::string tbaaSuffixFor(const std::string& llvmTy) const {
+    if (llvmTy == "i64" || llvmTy == "i32" || llvmTy == "i16") return ", !tbaa !20";
+    if (llvmTy == "float") return ", !tbaa !21";
+    if (llvmTy == "double") return ", !tbaa !22";
+    if (llvmTy == "ptr") return ", !tbaa !23";
+    return "";
+  }
   // Linha do statement HIR em codificação, usada nas mensagens de
   // NullReferenceError. -1 = desconhecida.
   int curLine_ = -1;
@@ -171,6 +186,14 @@ private:
   Type curFnRetType_;                // tipo de retorno da função corrente
   FunctionDecl* curFnDecl_ = nullptr; // M10: decl corrente (litParams)
   bool curFnAlwaysInline_ = false;    // função corrente é alwaysinline
+  bool curFnSret_ = false;            // v2 CG-004: retorno struct POD via %.sret na stack do caller
+  int curFnSretSize_ = 0;
+  std::unordered_set<const FunctionDecl*> addrTakenFns_;
+  std::unordered_set<const FunctionDecl*> definedUserFns_;
+  std::unordered_set<std::string> hasSubclass_;
+  void collectAddrTakenFns(const HirProgram& hir);
+  bool isFlatPodStruct(const Type& t) const;
+  bool usesInternalStructSret(const FunctionDecl* fn) const;
 
   // locais: slots (allocas) ÚNICOS por declaração (nomes SSA não podem ser
   // redefinidos — dois `for (var i...)` no mesmo escopo colidiriam). Pilha de
@@ -233,12 +256,19 @@ private:
   // costuma virar um trap (0x80000003) sem diagnóstico; aqui emitimos um panic
   // "DivisaoPorZero: divisor e zero (arquivo:linha)".
   void emitDivZeroCheck(const std::string& aDiv, const std::string& aType, bool aIsMod);
+  void emitSafepointPoll();
+  static bool exprContainsCallForSafepoint(const HirExpr* e);
+  static bool stmtContainsLoopOrCallForSafepoint(const HirStmt* s);
 
   // tipo HP-HL → tipo LLVM IR
   std::string llvmType(const Type& t);
+  std::string llvmCFieldType(const Type& t);
   std::string llvmFieldType(const Type& t);
   // tipo de retorno (void → "void", etc.)
   std::string llvmReturnType(const Type& t);
+  // tipo FFI nativo (C ABI) para funções extern (declare e call)
+  std::string llvmFfiType(const Type& t) const;
+  bool isFfiSigned(const Type& t) const;
 
   // função: label
   std::string fnLabel(FunctionDecl* fn);
@@ -262,6 +292,11 @@ private:
   // Era a causa do crash pre-existente em Window.PollEvents
   // (gWindowDroppedPaths). Emitido uma vez, antes do init dos globais no Main.
   bool typeMayHoldRef(const Type& t, int depth = 0) const;
+  long long collElemSize(const Type& t) const;
+  long long collMapFlags(const Type& kt, const Type& vt) const;
+  long long collSetFlags(const Type& et) const;
+  std::string packForCollection(const std::string& val, const HirExpr* expr, const Type& expected);
+  std::string unpackFromCollection(const std::string& rawI64, const Type& expected);
   void emitGlobalRoots();
   int globalRootCount_ = 0;
 
@@ -274,6 +309,10 @@ private:
   void gcFrameBegin(); // limpa gcRootSlots_
   void gcFrameEnd(); // array+call frame_push (marca) no fim do prologo
   void emitGcPop(); // frame_pop (restaura a marca, antes de cada ret)
+  void finalizeGcBody(std::string& body);
+  bool canStackPromoteNew(const HirNew* n) const;
+  std::set<std::string> stackPromotedVars_;
+  std::set<std::string> volatileSlots_;
 
   // M33/v2 Fase 3: scope-end releases (espelha x64 heapSlots_/listSlots_/mapSlots_).
   struct TrackedLocal {
@@ -284,6 +323,7 @@ private:
     bool isEscaped;
   };
   std::vector<TrackedLocal> trackedLocals_;
+  int branchDepth_ = 0; // profundidade de if/loops: evita reativar free incondicional em reatribuição condicional
   std::vector<std::string> scratchStack_;
   void trackLocal(const std::string& name, const std::string& slot, const Type& type, StoragePolicy policy);
   void escapeLocal(const std::string& name);
@@ -303,9 +343,21 @@ private:
   bool isRefPointerType(const Type& t) const {
     return t.kind == Type::Kind::Class ||
            t.kind == Type::Kind::List ||
-           t.kind == Type::Kind::Map ||
-           t.kind == Type::Kind::Tuple;
+           t.kind == Type::Kind::Map;
   }
+  bool isAggregateLlvmType(const std::string& ty) const {
+    return !ty.empty() && ty[0] == '{';
+  }
+  enum class OptionRepr { PtrNiche, BoolNiche, TaggedStruct };
+  OptionRepr optionRepr(const Type& t) const;
+  int inlineRichEnumArity(const std::string& enumName) const;
+  bool richEnumSlotMayHoldRef(const std::string& enumName, int payloadIdx) const;
+  std::string emitAdtTagI64(const std::string& val, const Type& t);
+  std::string emitOptionPayload(const std::string& val, const Type& optType, const Type& outType);
+  size_t aggregateStorageBytes(const Type& t);
+  void registerGcRootsForSlot(const std::string& slotPtr, const Type& t, std::ostringstream& targetStream);
+  void markAggregateClassBitmap(const Type& t, int baseOff, int totalSlots, std::vector<unsigned char>& bm);
+  void emitAggregateGlobalRoots(const Type& t, const std::string& baseExpr, std::vector<std::string>& outEntries);
 
   // M33/v2 Fase 4: write barrier p/ GC geracional
   void emitWriteBarrier(const std::string& objPtr, const std::string& fieldPtr);
@@ -348,7 +400,7 @@ private:
 
   // helpers para cond i1 e br condicional
   void emitCondBranch(const HirExpr* cond, const std::string& trueLabel,
-                      const std::string& falseLabel);
+                      const std::string& falseLabel, int branchHint = 0);
 
   // tarefas sintéticas
   std::string makeTaskLabel();
@@ -404,6 +456,9 @@ private:
   };
   std::map<std::string, std::vector<HoistedVar>> hoistedVars_;
   std::string emitListIndexBase(const std::string& listPtr, const std::string& idx64, const std::string& varName = "");
+  long long arrayElementStride(const HirExpr* object, const Type& elemType) const;
+  void emitListAddInline(const std::string& listPtr, const Type& et,
+                         const std::string& val, const Type& valActualType);
   std::string genHirArrayLit(const HirArrayLit* a);
 std::string genHirTupleLit(const HirTupleLit* a);
   // grava os elementos inline no buffer (sub-arrays inline, stride 8/typeSize)
@@ -449,8 +504,10 @@ std::string genHirTupleLit(const HirTupleLit* a);
   std::string llvmUnaryOp(UnOp op);
   // overflow policy: wrap/saturate/checked para int<w> (valor em tmp, retorna tmp)
   std::string applyOverflowPolicy(const std::string& val, const Type& t);
+  std::string llvmCallingConvPrefix(CallingConv cc) const;
   // struct: classe com semântica de valor — cópia nas fronteiras de passagem
   bool isStructType(const Type& t) const;
+  int structSize(const Type& t) const;
   bool isLayoutCType(const Type& t) const;
   // A2 (interface como tipo): Class cujo decl é interface (ponteiro único)
   bool isInterfaceType(const Type& t) const;

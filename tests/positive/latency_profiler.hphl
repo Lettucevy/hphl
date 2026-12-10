@@ -1,0 +1,35 @@
+// tests/positive/latency_profiler.hphl
+// Valida o profiler de latência em tempo real e monitoramento de deadlines (RT-006)
+
+void Main() {
+    string profName = "control_loop";
+    latency_reset(profName);
+
+    // Define deadline de 100 microssegundos (100_000 ns)
+    latency_set_deadline(profName, 100000);
+
+    for (int i = 0; i < 20; i++) {
+        int t0 = latency_start();
+        int acc = 0;
+        for (int j = 0; j < 500; j++) {
+            acc = acc + j;
+        }
+        int elapsed = latency_record(profName, t0);
+        assert(elapsed >= 0);
+    }
+
+    assert(latency_count(profName) == 20);
+    assert(latency_min_ns(profName) >= 0);
+    assert(latency_max_ns(profName) >= latency_min_ns(profName));
+    assert(latency_avg_ns(profName) >= latency_min_ns(profName));
+    assert(latency_p50_ns(profName) >= latency_min_ns(profName));
+    assert(latency_p90_ns(profName) >= latency_p50_ns(profName));
+    assert(latency_p99_ns(profName) >= latency_p90_ns(profName));
+
+    // Simula tempo decorrido acima da deadline (200 us)
+    int tFake = latency_start() - 200000;
+    latency_record(profName, tFake);
+    assert(latency_deadlines_exceeded(profName) >= 1);
+
+    print("latency_profiler ok\n");
+}

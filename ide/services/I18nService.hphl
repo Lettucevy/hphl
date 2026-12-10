@@ -87,7 +87,7 @@ public class I18nService {
     if (key == "lbl_no_open_files") return isEn ? "No open files. Press Ctrl+N to create a new file or click a file in Explorer." : (isEs ? "No hay archivos abiertos. Presione Ctrl+N para crear o elija del Explorador." : "Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
 
     // Aba de Problemas
-    if (key == "lbl_no_problems") return isEn ? "● No errors or warnings detected." : (isEs ? "● No se detectaron errores ni advertencias." : "● Nenhum erro ou aviso detectado.");
+    if (key == "lbl_no_problems") return isEn ? "* No errors or warnings detected." : (isEs ? "* No se detectaron errores ni advertencias." : "* Nenhum erro ou aviso detectado.");
     if (key == "lbl_clean_build") return isEn ? "Code compiled cleanly. Press F7 to verify the project." : (isEs ? "El código compila limpio. Presione F7 para verificar el proyecto." : "O código compilou limpo. Pressione F7 para verificar o projeto.");
     if (key == "lbl_problems_found") return isEn ? "diagnostics found:" : (isEs ? "diagnósticos encontrados:" : "diagnósticos encontrados:");
 
@@ -122,10 +122,11 @@ public class I18nService {
     if (key == "pref_title")      return isEn ? "IDE Preferences & Settings" : (isEs ? "Preferencias y Ajustes de la IDE" : "Preferências & Configurações da IDE");
     if (key == "pref_theme")      return isEn ? "Interface Theme" : (isEs ? "Tema de Interfaz" : "Tema da Interface");
     if (key == "pref_lang")       return isEn ? "Language" : (isEs ? "Idioma" : "Idioma");
-    if (key == "theme_oled")      return isEn ? "OLED Pure Black (High Contrast)" : (isEs ? "OLED Negro Puro (Alto Contraste)" : "OLED Pure Black (Alto Contraste)");
-    if (key == "theme_dark")      return isEn ? "Modern Dark (Graphite / VS Code)" : (isEs ? "Modern Dark (Grafito / VS Code)" : "Modern Dark (Grafite / VS Code)");
-    if (key == "theme_light")     return isEn ? "Light Minimal" : (isEs ? "Claro Minimalista" : "Light Minimalista");
+    if (key == "theme_oled")      return isEn ? "Monochrome Noir (B&W)" : (isEs ? "Monocromático Noir (B&N)" : "Monocromático Noir (P&B)");
+    if (key == "theme_dark")      return isEn ? "Modern Dark (Graphite)" : (isEs ? "Oscuro Moderno (Grafito)" : "Escuro Moderno (Grafite)");
+    if (key == "theme_light")     return isEn ? "Light Minimal" : (isEs ? "Claro Minimalista" : "Claro Minimalista");
     if (key == "theme_classic")   return isEn ? "Classic ImGui" : (isEs ? "ImGui Clásico" : "ImGui Clássico");
+    if (key == "theme_slate")     return isEn ? "Studio Slate" : (isEs ? "Studio Slate" : "Studio Slate");
     if (key == "lbl_compiler_build") return isEn ? "Compiler & Build:" : (isEs ? "Compilador y Compilación:" : "Compilador & Build:");
     if (key == "lbl_default_backend") return isEn ? "Default Backend:" : (isEs ? "Backend Predeterminado:" : "Backend Padrão:");
     if (key == "lbl_opt_level")   return isEn ? "Optimization Level:" : (isEs ? "Nivel de Optimización:" : "Nível de Otimização:");
@@ -214,7 +215,7 @@ public class I18nService {
     if (key == "pkg_title")       return isEn ? "HP-HL Package Manager" : (isEs ? "Gestor de Paquetes HP-HL" : "Gerenciador de Pacotes HP-HL");
 
     // Painel inferior: terminal e depurador
-    if (key == "lbl_autoscroll")  return isEn ? "● Auto-Scroll On" : (isEs ? "● Auto-Scroll Activo" : "● Auto-Scroll Ativo");
+    if (key == "lbl_autoscroll")  return isEn ? "* Auto-Scroll On" : (isEs ? "* Auto-Scroll Activo" : "* Auto-Scroll Ativo");
     if (key == "dbg_title")       return isEn ? "HP-HL DEBUGGER (DAP)" : (isEs ? "DEPURADOR HP-HL (DAP)" : "DEPURADOR HP-HL (DAP)");
     if (key == "dbg_continue")    return isEn ? "Continue [F5]" : (isEs ? "Continuar [F5]" : "Continuar [F5]");
     if (key == "dbg_step_over")   return isEn ? "Step Over [F10]" : (isEs ? "Paso a Paso [F10]" : "Passo a Passo [F10]");
@@ -222,17 +223,17 @@ public class I18nService {
     if (key == "dbg_step_out")    return isEn ? "Step Out [Shift+F11]" : (isEs ? "Salir [Shift+F11]" : "Sair [Shift+F11]");
     if (key == "dbg_toggle_bp")   return isEn ? "Toggle BP [F9]" : (isEs ? "Alternar BP [F9]" : "Alternar BP [F9]");
     if (key == "dbg_clear_bps")   return isEn ? "Clear BPs" : (isEs ? "Limpiar BPs" : "Limpar BPs");
-    if (key == "dbg_callstack")   return isEn ? "● Call Stack:" : (isEs ? "● Pila de Llamadas (Call Stack):" : "● Pilha de Chamadas (Call Stack):");
-    if (key == "dbg_threads")     return isEn ? "● Active Threads:" : (isEs ? "● Hilos Activos:" : "● Threads Ativas:");
-    if (key == "dbg_locals")      return isEn ? "● Local Variables:" : (isEs ? "● Variables Locales:" : "● Variáveis Locais:");
-    if (key == "dbg_globals")     return isEn ? "● Global Variables:" : (isEs ? "● Variables Globales:" : "● Variáveis Globais:");
-    if (key == "dbg_watch")       return isEn ? "● Watch Expressions:" : (isEs ? "● Expresiones Vigiladas (Watch):" : "● Expressões Vigiadas (Watch):");
+    if (key == "dbg_callstack")   return isEn ? "* Call Stack:" : (isEs ? "* Pila de Llamadas (Call Stack):" : "* Pilha de Chamadas (Call Stack):");
+    if (key == "dbg_threads")     return isEn ? "* Active Threads:" : (isEs ? "* Hilos Activos:" : "* Threads Ativas:");
+    if (key == "dbg_locals")      return isEn ? "* Local Variables:" : (isEs ? "* Variables Locales:" : "* Variáveis Locais:");
+    if (key == "dbg_globals")     return isEn ? "* Global Variables:" : (isEs ? "* Variables Globales:" : "* Variáveis Globais:");
+    if (key == "dbg_watch")       return isEn ? "* Watch Expressions:" : (isEs ? "* Expresiones Vigiladas (Watch):" : "* Expressões Vigiadas (Watch):");
     if (key == "dbg_watch_hint")  return isEn ? "Type an expression (e.g. counter + 1)..." : (isEs ? "Escriba una expresión (ej.: counter + 1)..." : "Digite uma expressão (ex: counter + 1)...");
     if (key == "btn_add_watch")   return isEn ? "+ Add" : (isEs ? "+ Añadir" : "+ Adicionar");
 
     // Painel inferior: testes
     if (key == "test_title")      return isEn ? "HP-HL TEST RUNNER" : (isEs ? "EJECUTOR DE PRUEBAS HP-HL" : "EXECUTOR DE TESTES HP-HL");
-    if (key == "btn_run_tests")   return isEn ? "▶ Run All Tests" : (isEs ? "▶ Ejecutar Todas las Pruebas" : "▶ Executar Todos os Testes");
+    if (key == "btn_run_tests")   return isEn ? "> Run All Tests" : (isEs ? "> Ejecutar Todas las Pruebas" : "> Executar Todos os Testes");
     if (key == "btn_new_test")    return isEn ? "+ New Unit Test" : (isEs ? "+ Nueva Prueba Unitaria" : "+ Novo Teste Unitário");
     if (key == "btn_refresh_tests") return isEn ? " Refresh" : (isEs ? " Actualizar" : " Atualizar");
     if (key == "lbl_test_files_a") return isEn ? "Detected Test Files (" : (isEs ? "Archivos de Prueba Detectados (" : "Arquivos de Teste Detectados (");
@@ -249,15 +250,15 @@ public class I18nService {
 
     // Painel inferior: profiler de processo
     if (key == "prof_title")      return isEn ? "TARGET PROCESS PROFILER (DIAGNOSTICS SESSION)" : (isEs ? "PROFILER DE PROCESO (DIAGNOSTICS SESSION)" : "PROFILER DE PROCESSO (DIAGNOSTICS SESSION)");
-    if (key == "btn_prof_start")  return isEn ? "▶ Start Profiler [F5]" : (isEs ? "▶ Iniciar Profiler [F5]" : "▶ Iniciar Profiler [F5]");
+    if (key == "btn_prof_start")  return isEn ? "> Start Profiler [F5]" : (isEs ? "> Iniciar Profiler [F5]" : "> Iniciar Profiler [F5]");
     if (key == "btn_prof_stop")   return isEn ? "⏹ Stop Process" : (isEs ? "⏹ Detener Proceso" : "⏹ Parar Processo");
     if (key == "btn_prof_snap")   return isEn ? "+ Memory Snapshot" : (isEs ? "+ Instantánea de Memoria" : "+ Snapshot de Memória");
-    if (key == "prof_idle")       return isEn ? "● No target process running at the moment." : (isEs ? "● Ningún proceso objetivo en ejecución." : "● Nenhum processo alvo em execução no momento.");
+    if (key == "prof_idle")       return isEn ? "* No target process running at the moment." : (isEs ? "* Ningún proceso objetivo en ejecución." : "* Nenhum processo alvo em execução no momento.");
     if (key == "prof_desc")       return isEn ? "The HP-HL IDE Profiler exclusively monitors your program's executed process (output_run.exe)." : (isEs ? "El Profiler del IDE HP-HL monitorea exclusivamente el proceso ejecutado de tu programa (output_run.exe)." : "O Profiler do HP-HL IDE monitora exclusivamente o processo executado do seu programa (output_run.exe).");
     if (key == "prof_desc2")      return isEn ? "It captures CPU time, runtime Heap memory allocations, GC collections and code hotspots." : (isEs ? "Captura tiempo de CPU, asignaciones de memoria en el Heap del runtime, recolecciones del GC y hotspots de código." : "Ele captura tempo de CPU, alocações de memória no Heap do runtime, coletas de lixo do GC e hotspots de código.");
     if (key == "prof_hint_a")     return isEn ? "Press F5 or click '" : (isEs ? "Presione F5 o pulse '" : "Pressione F5 ou clique em '");
     if (key == "prof_hint_b")     return isEn ? "' above to compile and start sampling." : (isEs ? "' arriba para compilar e iniciar el muestreo." : "' acima para compilar e iniciar a amostragem.");
-    if (key == "prof_target_a")   return isEn ? "● Target Process: output_run.exe (PID: " : (isEs ? "● Proceso Objetivo: output_run.exe (PID: " : "● Processo Alvo: output_run.exe (PID: ");
+    if (key == "prof_target_a")   return isEn ? "* Target Process: output_run.exe (PID: " : (isEs ? "* Proceso Objetivo: output_run.exe (PID: " : "* Processo Alvo: output_run.exe (PID: ");
     if (key == "prof_target_on")  return isEn ? " - ACTIVE)" : (isEs ? " - ACTIVO)" : " - ATIVO)");
     if (key == "prof_target_off") return isEn ? ")" : (isEs ? ")" : ")");
     if (key == "prof_state_run")  return isEn ? "  Session State:                     Running (Real-Time Monitoring)" : (isEs ? "  Estado de la Sesión:               Ejecutando (Monitoreo en Tiempo Real)" : "  Estado da Sessão:                  Executando (Monitoramento em Tempo Real)");
@@ -268,11 +269,11 @@ public class I18nService {
     if (key == "prof_gc_b")       return isEn ? " collections" : (isEs ? " recolecciones" : " coletas");
     if (key == "prof_pressure_a") return isEn ? "  Memory Allocation Pressure:      " : (isEs ? "  Presión de Asignación de Memoria: " : "  Pressão de Alocação de Memória:    ");
     if (key == "prof_pressure_low") return isEn ? "Low (Stable)" : (isEs ? "Baja (Estable)" : "Baixa (Estável)");
-    if (key == "prof_hotspots")   return isEn ? "● Program Execution Sampling (Hotspots):" : (isEs ? "● Muestreo de Ejecución del Programa (Hotspots):" : "● Amostragem de Execução do Programa (Hotspots):");
+    if (key == "prof_hotspots")   return isEn ? "* Program Execution Sampling (Hotspots):" : (isEs ? "* Muestreo de Ejecución del Programa (Hotspots):" : "* Amostragem de Execução do Programa (Hotspots):");
     if (key == "prof_hot_main")   return isEn ? "  Main() - User Code:               62% of CPU" : (isEs ? "  Main() - Código de Usuario:       62% de CPU" : "  Main() - Código do Usuário:        62% da CPU");
     if (key == "prof_hot_alloc")  return isEn ? "  String and Object Allocations:   23% of CPU" : (isEs ? "  Asignaciones de Strings y Objetos: 23% de CPU" : "  Alocações de Strings e Objetos:    23% da CPU");
     if (key == "prof_hot_io")     return isEn ? "  Console / I/O Operations:        15% of CPU" : (isEs ? "  Operaciones de Consola / I/O:    15% de CPU" : "  Operações de Console / I/O:        15% da CPU");
-    if (key == "prof_snaps")      return isEn ? "● Memory Snapshots:" : (isEs ? "● Instantáneas de Memoria:" : "● Instantâneos de Memória (Snapshots):");
+    if (key == "prof_snaps")      return isEn ? "* Memory Snapshots:" : (isEs ? "* Instantáneas de Memoria:" : "* Instantâneos de Memória (Snapshots):");
 
     // Barra de status: dicas
     if (key == "tip_goto_status") return isEn ? "Click to Go to Line (Ctrl+G)" : (isEs ? "Clic para Ir a la Línea (Ctrl+G)" : "Clique para Ir para a Linha (Ctrl+G)");
@@ -309,7 +310,7 @@ public class I18nService {
     if (key == "pal_packages")    return isEn ? "> HP-HL Package Manager" : (isEs ? "> Gestor de Paquetes HP-HL" : "> Gerenciador de Pacotes HP-HL");
 
     // Erros de runtime detectados ao rodar (NullReferenceError, índice fora
-    // dos limites, etc.) — surfaced no painel de Problemas.
+    // dos limites, etc.) - surfaced no painel de Problemas.
     if (key == "st_runtime_err_a") return isEn ? "Runtime error: " : (isEs ? "Error en tiempo de ejecucion: " : "Erro de runtime: ");
     if (key == "st_runtime_err_b") return isEn ? " problem(s) found (see Problems panel)." : (isEs ? " problema(s) encontrado(s) (ver panel Problemas)." : " problema(s) encontrado(s) (veja o painel Problemas).");
 
@@ -345,7 +346,7 @@ public class I18nService {
     if (key == "lbl_goto_line_b") return isEn ? "):" : (isEs ? "):" : "):");
     if (key == "btn_go")          return isEn ? "Go" : (isEs ? "Ir" : "Ir");
 
-    // Renomear símbolo (Ctrl+R) — renomeia em todo o projeto
+    // Renomear símbolo (Ctrl+R) - renomeia em todo o projeto
     if (key == "rn_title")        return isEn ? "Rename Symbol" : (isEs ? "Renombrar Símbolo" : "Renomear Símbolo");
     if (key == "rn_current")      return isEn ? "Current name: " : (isEs ? "Nombre actual: " : "Nome atual: ");
     if (key == "rn_new_name")     return isEn ? "New name:" : (isEs ? "Nombre nuevo:" : "Novo nome:");
@@ -487,7 +488,7 @@ public class I18nService {
     if (key == "st_nav_a")        return isEn ? "Navigating to " : (isEs ? "Navegando a " : "Navegando para ");
     if (key == "st_nav_b")        return isEn ? " (line " : (isEs ? " (línea " : " (linha ");
     if (key == "st_nav_c")        return isEn ? ")" : (isEs ? ")" : ")");
-    if (key == "st_about")        return isEn ? "HP-HL IDE v1 - 100% Native Compiler and IDE." : (isEs ? "HP-HL IDE v1 - Compilador e IDE 100% Nativos." : "HP-HL IDE v1 - Compilador e IDE 100% Nativos.");
+    if (key == "st_about")        return isEn ? "HP-HL IDE pre-release v0.2 - 100% Native Compiler and IDE." : (isEs ? "HP-HL IDE pre-release v0.2 - Compilador e IDE 100% Nativos." : "HP-HL IDE pre-release v0.2 - Compilador e IDE 100% Nativos.");
     if (key == "st_zoom_a")       return isEn ? "Editor zoom: " : (isEs ? "Zoom del editor: " : "Zoom do editor: ");
     if (key == "st_zoom_reset")   return isEn ? "Editor zoom reset to 100%." : (isEs ? "Zoom del editor restablecido al 100%." : "Zoom do editor restaurado para 100%.");
     if (key == "st_backend_sel_a") return isEn ? "Selected backend: " : (isEs ? "Backend seleccionado: " : "Backend selecionado: ");

@@ -1067,12 +1067,12 @@ static void BeginCardHeader(const char* iconName, const char* title, const char*
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.09f, 0.11f, 0.15f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.24f, 0.32f, 0.44f, 0.85f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.055f, 0.055f, 0.055f, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.165f, 0.792f, 0.090f, 0.85f));
     ImGui::BeginTooltip();
 
     // Top Header Line: Icon + Title + Category Badge
-    ImGui::TextColored(ImVec4(0.40f, 0.78f, 1.0f, 1.0f), "%s ", Hphl_RiIcon(iconName));
+    ImGui::TextColored(ImVec4(0.165f, 0.792f, 0.090f, 1.0f), "%s ", Hphl_RiIcon(iconName));
     ImGui::SameLine();
     ImGui::TextColored(ImVec4(0.98f, 0.98f, 0.98f, 1.0f), "%s", title);
     ImGui::SameLine();

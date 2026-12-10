@@ -1,0 +1,50 @@
+// stress_defer_exits.hphl — GATE-003 / BUG-V2-017 / EDGE-006
+// Garante que defer executa em break, continue, return, throw e operador ?.
+int gDeferCount = 0;
+
+void IncDefer() {
+    gDeferCount = gDeferCount + 1;
+}
+
+Option<int> TestTry(bool fail) {
+    defer IncDefer();
+    Option<int> v = None;
+    if (!fail) v = Some(42);
+    int x = v?;
+    return Some(x + 1);
+}
+
+void TestThrow() {
+    defer IncDefer();
+    throw 123;
+}
+
+void Main() {
+    // 1. continue e break em loop
+    for (int i = 0; i < 5; i++) {
+        defer IncDefer();
+        if (i == 1) continue;
+        if (i == 3) break;
+    }
+    // iteracoes 0, 1 (continue), 2, 3 (break) => 4 defers
+    assert(gDeferCount == 4);
+
+    // 2. operador ? (None e Some)
+    Option<int> r1 = TestTry(true);
+    Option<int> r2 = TestTry(false);
+    assert(r1.IsNone());
+    assert(r2.IsSome());
+    assert(gDeferCount == 6);
+
+    // 3. throw dentro de try/catch
+    int caught = 0;
+    try {
+        TestThrow();
+    } catch (int e) {
+        caught = e;
+    }
+    assert(caught == 123);
+    assert(gDeferCount == 7);
+
+    print("stress_defer_exits OK\n");
+}

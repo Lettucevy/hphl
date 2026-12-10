@@ -1,8 +1,8 @@
-# HP-HL IDE v1
+# HP-HL IDE pre-release v0.2
 
 > Official, lightweight, high-performance Integrated Development Environment (IDE), written **100% natively in HP-HL**.
 
-The **HP-HL IDE** is the primary official environment for editing, navigating and compiling HP-HL code. Fully decoupled from external runtimes, it replaces the old C# Avalonia implementation with an ultralight native AOT binary (~420 KB) generated via the LLVM backend, rendering at 60 FPS via `hphl.ui` and `hphl.window`.
+The **HP-HL IDE pre-release v0.2** is the primary official environment for editing, navigating, building and running HP-HL projects. Written 100% natively in HP-HL with Dear ImGui (Vulkan 1.3 with DirectX 11 fallback), it features a **Monochrome Noir (Black & White)** primary theme accented with the official icon green (`#2ACA17`), Studio UX widgets, multi-target `hpproj.json` project management, integrated Package Browser, and hardware-accelerated 60 FPS rendering.
 
 ---
 
@@ -49,15 +49,10 @@ The PNGs in `assets/` (`Hphl-IDE.png`, `HphlFile.png`, 1000×1000) are the
 single source of truth for icons. The build derives and applies everything
 by itself:
 
-1. `tools/png2ico.py` regenerates `assets/*.ico` from the PNGs whenever a PNG
-   is newer (PNG payload inside `.ico`, Vista+ standard).
-2. `ide/addicon.exe` (built from `ide/addicon.c` via TCC/MinGW) stamps
-   `Hphl-IDE.ico` as the main icon of `HPHL_IDE.exe` (group id 1).
+1. `ide/build_ide.ps1` regenerates multi-resolution `assets/*.ico` (16, 24, 32, 48, 64, 128 and 256px) from the PNGs via `System.Drawing` (with `tools/png2ico.py` fallback) whenever a PNG is newer.
+2. `ide/addicon.exe` (built from `ide/addicon.c` via MinGW) stamps `Hphl-IDE.ico` as the main icon of `HPHL_IDE.exe` (group id 1).
 3. `HphlFile.ico` is copied to `ide/` next to the executable.
-4. The `window` package applies the embedded icon (via the `exe_icon()`
-   builtin) to the window class (`hIcon`) and with `WM_SETICON` (big/small)
-   — this is what shows in the title bar, taskbar and Alt+Tab. Without an
-   embedded icon it falls back to the Windows default with no behavior change.
+4. `Hphl_ImGui_Init` applies the embedded icon (32×32 `ICON_BIG` and 16×16 `ICON_SMALL`) to the Win32 GUI window via `WM_SETICON` / `GCLP_HICON` and enables the Windows dark titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`).
 
 To open `.hphl` on double click (HKCU only, no admin needed):
 

@@ -1,0 +1,51 @@
+// sizeof_primitives.hphl — teste de sizeof, alignof e offsetof para primitivos, arrays e structs (LANG-010, LANG-011)
+
+struct S1 {
+    u8 a;
+    int b;
+}
+
+enum CorU8 : u8 { Red, Green, Blue }
+enum CorI32 : i32 { Small = 1, Big = 100 }
+
+void Main() {
+    // Escalares primitivos
+    assert(sizeof(int) == 4);
+    assert(sizeof(u8) == 1);
+    assert(sizeof(i16) == 2);
+    assert(sizeof(i32) == 4);
+    assert(sizeof(i64) == 8);
+    assert(sizeof(float) == 4);
+    assert(sizeof(double) == 8);
+    assert(sizeof(f32) == 4);
+    assert(sizeof(f64) == 8);
+    assert(sizeof(byte) == 1);
+    assert(sizeof(bool) == 1);
+    assert(sizeof(char) == 1);
+    assert(sizeof(ptr) == 8);
+
+    // Arrays
+    assert(sizeof(int[4]) == 16);
+    assert(sizeof(u8[10]) == 10);
+    assert(sizeof(double[3]) == 24);
+
+    // Enums
+    assert(sizeof(CorU8) == 1);
+    assert(sizeof(CorI32) == 4);
+
+    // Alinhamentos
+    assert(alignof(int) == 4);
+    assert(alignof(u8) == 1);
+    assert(alignof(i16) == 2);
+    assert(alignof(i64) == 8);
+    assert(alignof(double) == 8);
+    assert(alignof(int[4]) == 4);
+    assert(alignof(S1) == 4);
+
+    // Structs e offsetof
+    assert(sizeof(S1) == 8);
+    assert(offsetof(S1, a) == 0);
+    assert(offsetof(S1, b) == 4);
+
+    println("ok");
+}

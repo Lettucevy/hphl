@@ -1,34 +1,48 @@
-# HP-HL Documentation Summary
+# HP-HL Technical Manual — Table of Contents (`1.8.0-dev` Pre-Release)
 
-- [Overview](index.md)
+> **Status:** Experimental Pre-Release (`1.8.0-dev`) · Runtime ABI `200` · **Not Ready for Production**
 
-## Getting Started
-- [SDK Download & Installation](installation.md)
-- [Package Management & Modules (SDK v1 & v2)](PACKAGES.md)
-- [HP-HL in 30 Minutes](tutorial/30min.md)
+- [Manual Overview & Operating Limitations](index.md)
+- [Manual em Português (PT-BR)](pt/index.md)
 
-## Core Concepts & Performance
-- [Performance Guide: Structs vs Classes](performance_guide.md)
-- [Memory Model & Policies](reference/memory.md)
-- [Concurrency and Multithreading](tutorial/30min.md#lesson-4--concurrency-with-channels-and-spawn-6-min)
+## Section 0 — Operating Limitations, Status & Releases
+- [v1.8.0-dev Pre-Release Notes](releases/RELEASE_NOTES_v1.8.0-dev.md)
+- [v1.0.0 Release Notes (Archive)](releases/RELEASE_NOTES_v1.0.0.md)
+- [HP-HL v2 Living Backlog & Status](v2-status.md)
+- [Known Issues & Workarounds](known_issues.md)
+- [Compatibility Policy (`1.8.0-dev` / v2)](../COMPAT.md)
+- [Versioning & Runtime ABI Policy](COMPAT.md)
 
-## Game Development & Graphics
-- [Game Engine Architecture with Vulkan](vulkan_game_engines.md)
+## Section 1 — System Architecture & CLI Toolchain
+- [Compiler Architecture, Backends & Self-Hosting](reference/architecture.md)
+- [CLI Reference Manual (`hphlc`)](reference/cli.md)
+
+## Section 2 — Language Specification
+- [Complete Language Syntax & Semantics Reference](reference/language.md)
+
+## Section 3 — Memory Model, GC & Concurrency
+- [Memory Model, Policies & Generational GC (`ABI 200`)](reference/memory.md)
+- [Performance Guide: Structs vs Classes & Zero-Cost Patterns](performance_guide.md)
+- [Concurrency & Multithreading](tutorial/30min.md#lesson-4--concurrency-with-channels-and-spawn-6-min)
+
+## Section 4 — Native ABI, Data Layout & FFI
+- [Native ABI, Data Layout & Binary Guarantees](reference/abi.md)
 - [FFI v2 & Native C Interoperability](reference/ffi.md)
 
-## Web & Cloud
-- [WebAssembly, Canvas & Web Integration](webassembly.md)
+## Section 5 — Standard Library & Runtime Primitives
+- [Standard Library (`stdlib`)](stdlib/index.md)
+- [Runtime Primitives & Intrinsics](stdlib/runtime.md)
 
-## Language Reference
-- [Complete Language Syntax Reference](reference/language.md)
-- [Diagnostics & Error Codes](reference/diagnostics.md)
-- [Standard Library (stdlib)](stdlib/index.md)
-- [Runtime Primitives](stdlib/runtime.md)
+## Section 6 — Normal & Abnormal Procedures
+- [Build & Installation Manual](installation.md)
+- [Package Management & Modules (`.hpproj` / `package.hpkg`)](PACKAGES.md)
+- [Diagnostics & Error Codes (`E####`)](reference/diagnostics.md)
+- [Abnormal Procedures: Crash Containment (`crash.log`)](CRASH_CONTAINMENT.md)
+- [Migration Guide (`1.0.0` → `1.8.0-dev` / v2)](migration.md)
 
-## Idioms & Migration
+## Section 7 — Tutorials, Cookbooks & Domain Guides
+- [HP-HL in 30 Minutes](tutorial/30min.md)
 - [Design Patterns Cookbook](cookbook/index.md)
-- [Migration Guide](migration.md)
-
-## Project Status
-- [HP-HL v2 Status & Living Backlog](v2-status.md)
-- [Known Issues](known_issues.md)
+- [Game Engine Architecture with Vulkan](vulkan_game_engines.md)
+- [WebAssembly, Canvas & Web Integration](webassembly.md)
+- [License & Legal Notices](license.md)

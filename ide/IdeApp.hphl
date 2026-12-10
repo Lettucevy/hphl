@@ -126,10 +126,12 @@ public class IdeApp {
         this.vm.showNewProjectWizard = true;
       } else if (ctrl && vk == KEY_N()) {
         this.vm.NewFile();
-      } else if (ctrl && vk == KEY_O()) {
-        this.vm.BrowseAndOpenFile();
-      } else if (ctrl && shift && vk == 79) { // Ctrl+Shift+O = abrir pasta/projeto
+      } else if (ctrl && shift && vk == KEY_O()) { // Ctrl+Shift+O = abrir pasta/projeto
         this.vm.BrowseAndOpenFolder();
+      } else if (ctrl && !shift && vk == KEY_O()) {
+        this.vm.BrowseAndOpenFile();
+      } else if (ctrl && !shift && vk == 188) { // Ctrl+, = Preferências da IDE
+        this.vm.showPreferences = true;
       } else if (vk == KEY_F12() || vk == 123) {
         if (shift) this.vm.FindAllReferencesUnderCursor();
         else this.vm.GoToDefinition();
@@ -197,7 +199,7 @@ public class IdeApp {
     this.editorView.Render(this.vm, win);
 
     // Painel Inferior (Terminal com auto-scroll, Problemas, Depurador DAP, Git, Testes, Profiler de Processo)
-    this.bottomPanelView.Render(this.vm);
+    this.bottomPanelView.Render(this.vm, win);
 
     // Barra de Status Fixa no Rodapé
     this.statusBarView.Render(this.vm, win);

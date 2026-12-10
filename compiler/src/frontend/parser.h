@@ -64,14 +64,26 @@ private:
     std::string deprecatedReason;
     bool suppressDeprecation = false;
     bool isInline = false;
+    bool isAlwaysInline = false;
+    bool isNoInline = false;
+    bool isCold = false;
+    bool isHot = false;
     bool isNoReturn = false;
+    bool isNoDiscard = false;
+    std::string noDiscardReason;
+    bool isLikely = false;
+    bool isUnlikely = false;
     bool isPacked = false;
     bool isNoGc = false;
     bool isLayoutC = false;
     bool isSoa = false;
     int customAlign = 0;
+    CallingConv callConv = CallingConv::Default;
     bool hasAny() const {
-      return isDeprecated || suppressDeprecation || isInline || isNoReturn || isPacked || isNoGc || isLayoutC || isSoa;
+      return isDeprecated || suppressDeprecation || isInline || isAlwaysInline ||
+             isNoInline || isCold || isHot || isNoReturn || isNoDiscard ||
+             isLikely || isUnlikely || isPacked || isNoGc || isLayoutC || isSoa ||
+             customAlign > 0 || callConv != CallingConv::Default;
     }
   };
   ParsedAttributes parseAttributes();

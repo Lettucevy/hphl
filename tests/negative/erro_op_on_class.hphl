@@ -1,0 +1,14 @@
+// LANG-V2-001: sobrecarga de operador em class (não-struct) deve falhar
+class Foo {
+  public int x;
+  public operator +(Foo b) -> Foo {
+    Foo r = new Foo();
+    r.x = this.x + b.x;
+    return r;
+  }
+}
+
+void Main() {
+  Foo a = new Foo();
+  print(a.x);
+}

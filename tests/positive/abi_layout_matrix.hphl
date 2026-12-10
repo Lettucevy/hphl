@@ -1,0 +1,84 @@
+// tests/positive/abi_layout_matrix.hphl
+// Matriz abrangente de sizeof/alignof/offsetof por tipo (TEST-001)
+
+enum Status8 : u8 {
+    Init = 1,
+    Ready = 2,
+    Done = 3
+}
+
+enum Status16 : i16 {
+    Low = 10,
+    High = 20
+}
+
+enum Status64 : i64 {
+    BigA = 1000,
+    BigB = 2000
+}
+
+struct MixedStruct {
+    u8 a;
+    i16 b;
+    i32 c;
+    f64 d;
+    Status8 e;
+}
+
+[[packed]]
+struct PackedMatrix {
+    u8 a;
+    f32 b;
+    i16 c;
+    u8 d;
+}
+
+void Main() {
+    // 1. Escalares e aliases
+    assert(sizeof(u8) == 1 && alignof(u8) == 1);
+    assert(sizeof(i8) == 1 && alignof(i8) == 1);
+    assert(sizeof(byte) == 1 && alignof(byte) == 1);
+    assert(sizeof(char) == 1 && alignof(char) == 1);
+    assert(sizeof(bool) == 1 && alignof(bool) == 1);
+
+    assert(sizeof(i16) == 2 && alignof(i16) == 2);
+    assert(sizeof(u16) == 2 && alignof(u16) == 2);
+
+    assert(sizeof(i32) == 4 && alignof(i32) == 4);
+    assert(sizeof(u32) == 4 && alignof(u32) == 4);
+    assert(sizeof(int) == 4 && alignof(int) == 4);
+    assert(sizeof(f32) == 4 && alignof(f32) == 4);
+    assert(sizeof(float) == 4 && alignof(float) == 4);
+
+    assert(sizeof(i64) == 8 && alignof(i64) == 8);
+    assert(sizeof(u64) == 8 && alignof(u64) == 8);
+    assert(sizeof(f64) == 8 && alignof(f64) == 8);
+    assert(sizeof(double) == 8 && alignof(double) == 8);
+    assert(sizeof(ptr) == 8 && alignof(ptr) == 8);
+
+    // 2. Enums com tipo base
+    assert(sizeof(Status8) == 1 && alignof(Status8) == 1);
+    assert(sizeof(Status16) == 2 && alignof(Status16) == 2);
+    assert(sizeof(Status64) == 8 && alignof(Status64) == 8);
+
+    // 3. Mixed Struct com alinhamento natural C
+    // a(1) + pad(1) + b(2) + c(4) + d(8) + e(1) + pad(7) = 24
+    assert(sizeof(MixedStruct) == 24);
+    assert(alignof(MixedStruct) == 8);
+    assert(offsetof(MixedStruct, a) == 0);
+    assert(offsetof(MixedStruct, b) == 2);
+    assert(offsetof(MixedStruct, c) == 4);
+    assert(offsetof(MixedStruct, d) == 8);
+    assert(offsetof(MixedStruct, e) == 16);
+
+    // 4. Packed Struct
+    // a(1) + b(4) + c(2) + d(1) = 8
+    assert(sizeof(PackedMatrix) == 8);
+    assert(alignof(PackedMatrix) == 1);
+    assert(offsetof(PackedMatrix, a) == 0);
+    assert(offsetof(PackedMatrix, b) == 1);
+    assert(offsetof(PackedMatrix, c) == 5);
+    assert(offsetof(PackedMatrix, d) == 7);
+
+    print("abi_layout_matrix ok\n");
+}

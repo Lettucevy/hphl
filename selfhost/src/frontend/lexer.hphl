@@ -105,6 +105,8 @@ class Lexer {
                 text == "new" || text == "var" || text == "int" ||
                 text == "uint" || text == "u8" || text == "u16" ||
                 text == "u32" || text == "u64" ||
+                text == "i8" || text == "i16" || text == "i32" || text == "i64" ||
+                text == "f32" || text == "f64" || text == "ptr" ||
                 text == "float" || text == "double" ||
                 text == "bool" || text == "char" || text == "string" ||
                 text == "void" || text == "true" || text == "false" ||
@@ -116,7 +118,8 @@ class Lexer {
                 text == "break" || text == "continue" ||
                 text == "do" || text == "switch" ||
                 text == "case" || text == "default" ||
-                text == "list" || text == "map" ||
+                text == "list" || text == "map" || text == "set" ||
+                text == "defer" ||
                 text == "Option" || text == "option" ||
                 text == "Result" || text == "result" ||
                 text == "interface" || text == "abstract" || text == "when" ||
@@ -142,7 +145,9 @@ class Lexer {
             while (this.pos < n && this.IsDigit(this.At(this.pos))) {
                 this.pos = this.pos + 1;
             }
+            bool hasDotOrExp = false;
             if (this.pos < n && this.At(this.pos) == "." && this.IsDigit(this.At(this.pos + 1))) {
+                hasDotOrExp = true;
                 this.pos = this.pos + 1;
                 while (this.pos < n && this.IsDigit(this.At(this.pos))) {
                     this.pos = this.pos + 1;
@@ -155,6 +160,7 @@ class Lexer {
                     this.pos = this.pos + 1;
                 }
                 if (this.pos < n && this.IsDigit(this.At(this.pos))) {
+                    hasDotOrExp = true;
                     while (this.pos < n && this.IsDigit(this.At(this.pos))) {
                         this.pos = this.pos + 1;
                     }
@@ -162,7 +168,11 @@ class Lexer {
                     this.pos = esave;
                 }
             }
-            return new Token(TokenKind.Number, sub_str(this.src, start, this.pos - start));
+            string numTx = sub_str(this.src, start, this.pos - start);
+            if (hasDotOrExp && this.pos < n && (this.At(this.pos) == "f" || this.At(this.pos) == "F")) {
+                this.pos = this.pos + 1;
+            }
+            return new Token(TokenKind.Number, numTx);
         }
 
         // string literal com escape \"

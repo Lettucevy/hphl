@@ -1,0 +1,63 @@
+// mem_escape_stack_promote.hphl — MEM-007 & MEM-008:
+// Non-escaping class allocations and fixed local arrays are stack-promoted,
+// while escaping allocations stay on the GC heap and survive GC.
+
+class Accum {
+    public int sum;
+    public int count;
+
+    public Accum(int init) {
+        this.sum = init;
+        this.count = 0;
+    }
+
+    public void Add(int x) {
+        this.sum = this.sum + x;
+        this.count = this.count + 1;
+    }
+
+    public int Result() {
+        return this.sum + this.count;
+    }
+}
+
+int computeLocal(int n) {
+    // Non-escaping class instance: promoted to stack alloca (0 heap allocs!)
+    Accum a = new Accum(10);
+    // Non-escaping local fixed array: promoted to stack alloca (0 calloc leaks!)
+    int[16] buf;
+    for (int i = 0; i < 16; i++) {
+        buf[i] = (i + n) * 2;
+    }
+    Span<int> sp = buf[0..16];
+    for (int i = 0; i < sp.Length; i++) {
+        a.Add(sp[i]);
+    }
+    return a.Result();
+}
+
+Accum makeEscaping(int v) {
+    // Escapes via return -> MUST stay on GC heap!
+    Accum a = new Accum(v);
+    a.Add(5);
+    return a;
+}
+
+void Main() {
+    int total = 0;
+    for (int i = 0; i < 10000; i++) {
+        total = total + (computeLocal(i & 7) & 255);
+    }
+    assert(total > 0);
+
+    // Escaping instance must survive GC intact
+    Accum esc = makeEscaping(100);
+    gc_minor();
+    gc_minor();
+    gc_collect();
+    assert(esc.sum == 105);
+    assert(esc.count == 1);
+    assert(esc.Result() == 106);
+
+    print("mem_escape_stack_promote OK\n");
+}

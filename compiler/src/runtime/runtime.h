@@ -25,8 +25,9 @@
 #endif
 #endif
 
-/* COMPAT-2 (Sprint 4): versão estável de ABI do runtime.
- * v1.0 = 100. Mudanças incompatíveis exigem bump do major (ex: 200 = v2.0).
+/* COMPAT-2 / GC-007 (RoadToV2Definitive): versão de ABI do runtime.
+ * v1.0 = 100 (header GC 16B: [rc][hdr], 10b classId).
+ * v2.0 = 200 (header GC enxuto 8B: [hdr], 20b classId até 1.048.575 classes).
  * O programa aborta na inicialização se a versão do runtime for diferente. */
-#define HPHL_RUNTIME_ABI_VERSION 100
+#define HPHL_RUNTIME_ABI_VERSION 200
 

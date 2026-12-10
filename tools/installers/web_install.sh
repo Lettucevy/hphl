@@ -5,7 +5,7 @@
 # ==============================================================================
 set -e
 
-VERSION="1.0.0"
+VERSION="1.8.0-dev"
 INSTALL_DIR="$HOME/.hphl"
 REPO="Lettucevy/hphl"
 

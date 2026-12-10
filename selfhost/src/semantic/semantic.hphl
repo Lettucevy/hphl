@@ -41,6 +41,7 @@ class Semantic {
     bool _enumValOk; // EnumVal: true se a variante existe (tags podem ser negativas)
 
     string curOwner;
+    string curModule;
     Decl progHead;
     Node curLambda;
     int curLambdaBase;
@@ -66,6 +67,7 @@ class Semantic {
         this._swLabelVal = 0;
         this._enumValOk = false;
         this.curOwner = "";
+        this.curModule = "";
         this.curLambda = null;
         this.curLambdaBase = 0;
         this.curTask = null;
@@ -203,8 +205,14 @@ class Semantic {
         if (b == "") return "";
         var blen = str_len(b);
         int start = 0;
+        int depth = 0;
         for (int k = 0; k <= blen; k++) {
-            if (k == blen || sub_str(b, k, 1) == ",") {
+            if (k < blen) {
+                string ch = sub_str(b, k, 1);
+                if (ch == "<") depth = depth + 1;
+                else if (ch == ">") depth = depth - 1;
+            }
+            if (k == blen || (depth == 0 && sub_str(b, k, 1) == ",")) {
                 string item = sub_str(b, start, k - start);
                 var colon = index_of(item, "#");
                 string fname = sub_str(item, colon + 1, str_len(item) - colon - 1);
@@ -221,8 +229,14 @@ class Semantic {
         int off = 0;
         var blen = str_len(b);
         int start = 0;
+        int depth = 0;
         for (int k = 0; k <= blen; k++) {
-            if (k == blen || sub_str(b, k, 1) == ",") {
+            if (k < blen) {
+                string ch = sub_str(b, k, 1);
+                if (ch == "<") depth = depth + 1;
+                else if (ch == ">") depth = depth - 1;
+            }
+            if (k == blen || (depth == 0 && sub_str(b, k, 1) == ",")) {
                 string item = sub_str(b, start, k - start);
                 var colon = index_of(item, "#");
                 string fname = sub_str(item, colon + 1, str_len(item) - colon - 1);
@@ -436,6 +450,9 @@ class Semantic {
         if ((this.IsOptionTy(a) && this.IsOptionTy(b)) || (this.IsResultTy(a) && this.IsResultTy(b))) {
             if (this.OptHead(a) != "" && this.OptElem(a) == this.OptElem(b)) return true;
         }
+        if (starts_with(a, "list<") && starts_with(b, "list<")) return this.NoSp(a) == this.NoSp(b);
+        if (starts_with(a, "set<") && starts_with(b, "set<")) return this.NoSp(a) == this.NoSp(b);
+        if (starts_with(a, "map<") && starts_with(b, "map<")) return this.NoSp(a) == this.NoSp(b);
         string ba0 = this.BaseOfTy(a);
         string bb0 = this.BaseOfTy(b);
         if ((ba0 == "char" && (bb0 == "int" || bb0 == "uint")) ||
@@ -471,12 +488,15 @@ class Semantic {
     bool IsNumTy(string t) {
         string b = this.BaseOfTy(t);
         return b == "int" || b == "uint" || b == "float" || b == "double" ||
-               b == "bool" || b == "u8" || b == "u16" || b == "u32" || b == "u64";
+               b == "bool" || b == "u8" || b == "u16" || b == "u32" || b == "u64" ||
+               b == "i8" || b == "i16" || b == "i32" || b == "i64" ||
+               b == "f32" || b == "f64" || b == "byte" || b == "usize" || b == "isize" ||
+               starts_with(b, "c_");
     }
 
     bool IsFloatTy(string t) {
         string b = this.BaseOfTy(t);
-        return b == "float" || b == "double";
+        return b == "float" || b == "double" || b == "f32" || b == "f64";
     }
 
     bool IsReflected(string name) {
@@ -704,8 +724,132 @@ class Semantic {
         return null;
     }
 
+    Decl FindStaticMethodDecl(string owner, string name, int argc) {
+        Decl dd = this.progHead;
+        while (dd != null) {
+            if (dd.kind == PK.Fn && dd.owner == owner && dd.name == name && dd.isStatic) {
+                int c = 0;
+                Pm p = dd.params;
+                while (p != null) { c = c + 1; p = p.next; }
+                if (c == argc) return dd;
+            }
+            dd = dd.next;
+        }
+        return null;
+    }
+
+    string OpTagOf(string op) {
+        if (op == "+") return "op_add";
+        if (op == "-") return "op_sub";
+        if (op == "*") return "op_mul";
+        if (op == "/") return "op_div";
+        if (op == "%") return "op_mod";
+        if (op == "==") return "op_eq";
+        if (op == "!=") return "op_neq";
+        if (op == "<") return "op_lt";
+        if (op == "<=") return "op_le";
+        if (op == ">") return "op_gt";
+        if (op == ">=") return "op_ge";
+        return "";
+    }
+
+    string FindOpMethod(string owner, string tag, string rhsTy, int arity) {
+        string m1 = tag + "__" + rhsTy;
+        if (this.FnGetArity(owner + "." + m1, arity) != "") return m1;
+        if (rhsTy == "float") {
+            string m2 = tag + "__double";
+            if (this.FnGetArity(owner + "." + m2, arity) != "") return m2;
+            string m3 = tag + "__f64";
+            if (this.FnGetArity(owner + "." + m3, arity) != "") return m3;
+        }
+        if (rhsTy == "double") {
+            string m4 = tag + "__float";
+            if (this.FnGetArity(owner + "." + m4, arity) != "") return m4;
+        }
+        if (rhsTy == "int") {
+            if (this.FnGetArity(owner + "." + tag + "__i64", arity) != "") return tag + "__i64";
+            if (this.FnGetArity(owner + "." + tag + "__i32", arity) != "") return tag + "__i32";
+            if (this.FnGetArity(owner + "." + tag + "__u64", arity) != "") return tag + "__u64";
+            if (this.FnGetArity(owner + "." + tag + "__u32", arity) != "") return tag + "__u32";
+            if (this.FnGetArity(owner + "." + tag + "__double", arity) != "") return tag + "__double";
+            if (this.FnGetArity(owner + "." + tag + "__float", arity) != "") return tag + "__float";
+        }
+        return "";
+    }
+
+    bool IsDeclVisible(Decl d) {
+        if (d == null) return true;
+        if (!d.isInternal) return true;
+        if (d.ownerModule == "" || this.curModule == "") return true;
+        return d.ownerModule == this.curModule;
+    }
+
+    void CheckTypeVis(string ty) {
+        if (ty == "") return;
+        string b = this.BaseOfTy(ty);
+        var brk = index_of(b, "[");
+        if ((int)brk > 0) b = sub_str(b, 0, (int)brk);
+        if (b == "" || b == "int" || b == "uint" || b == "float" || b == "double" ||
+            b == "bool" || b == "char" || b == "string" || b == "void" || b == "var" ||
+            b == "ptr" || b == "handle" || this.IsBuiltinGenericTy(b)) return;
+        Decl dd = this.progHead;
+        while (dd != null) {
+            if ((dd.kind == PK.Class || dd.kind == PK.Struct || dd.kind == PK.Actor ||
+                 dd.kind == PK.Interface || dd.kind == PK.Enum) && dd.name == b) {
+                if (!this.IsDeclVisible(dd)) {
+                    this.AddErr("tipo '" + b + "' eh internal (nao visivel fora de seu modulo)");
+                }
+                return;
+            }
+            dd = dd.next;
+        }
+    }
+
+    void CheckFnVis(string name) {
+        Decl dd = this.progHead;
+        while (dd != null) {
+            if (dd.kind == PK.Fn && dd.owner == "" && dd.name == name) {
+                if (!this.IsDeclVisible(dd)) {
+                    this.AddErr("funcao '" + name + "' eh internal (nao visivel fora de seu modulo)");
+                }
+                return;
+            }
+            dd = dd.next;
+        }
+    }
+
+    void CheckMethodVis(string owner, string name) {
+        if (owner == "" || name == "") return;
+        Decl dd = this.progHead;
+        while (dd != null) {
+            if (dd.kind == PK.Fn && dd.owner == owner && dd.name == name) {
+                if (!this.IsDeclVisible(dd)) {
+                    this.AddErr("metodo '" + owner + "." + name + "' eh internal (nao visivel fora de seu modulo)");
+                }
+                return;
+            }
+            dd = dd.next;
+        }
+    }
+
+    void CheckGVarVis(string name) {
+        for (int i = this.vnN - 1; i >= this.fnBaseTop; i--) {
+            if (this.vn[i] == name) return;
+        }
+        Decl dd = this.progHead;
+        while (dd != null) {
+            if ((dd.kind == PK.GVar || dd.kind == PK.GVarArray) && dd.name == name) {
+                if (!this.IsDeclVisible(dd)) {
+                    this.AddErr("global '" + name + "' eh internal (nao visivel fora de seu modulo)");
+                }
+                return;
+            }
+            dd = dd.next;
+        }
+    }
+
     bool IsBuiltinGenericTy(string name) {
-        return name == "list" || name == "map" || name == "channel" ||
+        return name == "list" || name == "map" || name == "set" || name == "channel" ||
                name == "Option" || name == "option" || name == "Result" || name == "result" ||
                name == "task" || name == "mutex" || name == "barrier" ||
                name == "semaphore" || name == "event";
@@ -889,6 +1033,8 @@ class Semantic {
         this.FnPut("mem_peek_f32", "float#2");
         this.FnPut("mem_peek_f64", "float#2");
         this.FnPut("mem_peek_ptr", "ptr#2");
+        this.FnPut("__set_next_slot", "int#2");
+        this.FnPut("__set_key_at", "int#2");
         Decl d = prog;
         while (d != null) {
             if (d.kind == PK.GVar) {
@@ -921,6 +1067,8 @@ class Semantic {
                     this.impPath[this.impC] = d.retType;
                     this.impC = this.impC + 1;
                 }
+            } else if (d.kind == PK.StaticAssert) {
+                // checado na segunda passada
             } else if (d.kind == PK.Reflect) {
                 Decl cd = this.FindClassDecl(d.name);
                 if (cd == null) {
@@ -954,26 +1102,61 @@ class Semantic {
         this.fnBaseTop = baseTop;
         d = prog;
         while (d != null) {
-            if (d.kind == PK.GVar && d.init != null) {
-                this.vnN = baseTop;
-                string it = this.TypeOfExpr(d.init);
-                this.vnN = baseTop;
-                if (!this.Compat(it, d.retType)) {
-                    this.AddErr("inicializador de '" + d.name + "' tem tipo '" + it +
-                             "', declarado '" + d.retType + "'");
+            if (d.kind == PK.GVar) {
+                this.curModule = d.ownerModule;
+                this.CheckTypeVis(d.retType);
+                if (d.init != null) {
+                    this.vnN = baseTop;
+                    string it = this.TypeOfExpr(d.init);
+                    this.vnN = baseTop;
+                    if (!this.Compat(it, d.retType)) {
+                        this.AddErr("inicializador de '" + d.name + "' tem tipo '" + it +
+                                 "', declarado '" + d.retType + "'");
+                    }
                 }
-            } else if (d.kind == PK.GVarArray && d.init != null) {
-                this.vnN = baseTop;
-                if (d.init.kind == NK.ArrayInit) {
-                    string at = d.fullTy != "" ? d.fullTy : (d.retType + "[]");
-                    this.CheckArrCsv(d.init.text, at);
-                } else {
-                    this.TypeOfExpr(d.init);
+                this.curModule = "";
+            } else if (d.kind == PK.GVarArray) {
+                this.curModule = d.ownerModule;
+                this.CheckTypeVis(d.retType);
+                if (d.init != null) {
+                    this.vnN = baseTop;
+                    if (d.init.kind == NK.ArrayInit) {
+                        string at = d.fullTy != "" ? d.fullTy : (d.retType + "[]");
+                        this.CheckArrCsv(d.init.text, at);
+                    } else {
+                        this.TypeOfExpr(d.init);
+                    }
+                    this.vnN = baseTop;
                 }
-                this.vnN = baseTop;
+                this.curModule = "";
+            } else if (d.kind == PK.Class || d.kind == PK.Struct || d.kind == PK.Actor || d.kind == PK.Interface) {
+                this.curModule = d.ownerModule;
+                if (d.fullBases != "") this.CheckTypeVis(d.fullBases);
+                Pm pf2 = d.params;
+                while (pf2 != null) {
+                    this.CheckTypeVis(pf2.type);
+                    pf2 = pf2.next;
+                }
+                this.curModule = "";
+            } else if (d.kind == PK.StaticAssert) {
+                this.curModule = d.ownerModule;
+                if (d.init != null) {
+                    this.vnN = baseTop;
+                    string sat = this.TypeOfExpr(d.init);
+                    this.vnN = baseTop;
+                    if (sat != "" && sat != "bool") {
+                        this.AddErr("static_assert exige condicao bool");
+                    }
+                    if (d.init.kind == NK.Num && d.init.tyHint == "bool" && d.init.text == "0") {
+                        this.AddErr("static_assert falhou em tempo de compilacao");
+                    }
+                }
+                this.curModule = "";
             } else if (d.kind == PK.Fn) {
                 println("[chk] " + d.name);
                 this.curOwner = d.owner;
+                this.curModule = d.ownerModule;
+                this.CheckTypeVis(d.retType);
                 this.vnN = baseTop;
                 Pm pm = d.params;
                 while (pm != null) {
@@ -986,6 +1169,7 @@ class Semantic {
                         }
                         pty = pm.type + "<" + gcsv + ">";
                     }
+                    this.CheckTypeVis(pm.type);
                     this.VarPut(pm.name, pty);
                     pm = pm.next;
                 }
@@ -998,6 +1182,7 @@ class Semantic {
                 this.CheckStmt(d.body, d.retType);
                 this.vnN = baseTop;
                 this.curOwner = "";
+                this.curModule = "";
             }
             d = d.next;
         }
@@ -1028,6 +1213,7 @@ class Semantic {
         if (s == null) return null;
         if (s.kind == SK.VarDecl && s.isArray) {
             string at = s.fullTy != "" ? s.fullTy : (s.name + "[]");
+            this.CheckTypeVis(s.name);
             this.VarPut(s.text, at);
             if (s.expr != null) {
                 if (s.expr.kind == NK.ArrayInit) {
@@ -1044,6 +1230,7 @@ class Semantic {
         }
         if (s.kind == SK.VarDecl) {
             string dt = s.fullTy != "" ? s.fullTy : s.name;
+            this.CheckTypeVis(dt);
             if (s.expr != null && s.expr.kind == NK.Lambda && starts_with(dt, "func")) {
                 this.VarPut(s.text, dt);
                 s.expr.lamSelfName = s.text;
@@ -1069,7 +1256,12 @@ class Semantic {
                     dt = vt;
                 } else if (this.ClsGet(vt) != "" && !this.IsInterface(dt)) {
                     dt = vt;
-                } else if (!this.Compat(vt, dt) && !(starts_with(dt, "list") && starts_with(vt, "list")) && !(starts_with(dt, "map") && starts_with(vt, "map"))) {
+                } else if (dt == "ptr" && s.expr.kind == NK.Num && s.expr.text == "0") {
+                    // ptr p0 = 0 (null pointer literal)
+                } else if (!this.Compat(vt, dt) &&
+                           !((dt == "list" && starts_with(vt, "list")) || (vt == "list" && starts_with(dt, "list"))) &&
+                           !((dt == "map" && starts_with(vt, "map")) || (vt == "map" && starts_with(dt, "map"))) &&
+                           !((dt == "set" && starts_with(vt, "set")) || (vt == "set" && starts_with(dt, "set")))) {
                     this.AddErr("init de '" + s.text + "' tem tipo '" + vt +
                              "', declarado '" + dt + "'");
                 }
@@ -1116,7 +1308,24 @@ class Semantic {
             }
         } else if (s.kind == SK.Assign && s.targetIdx != null) {
             string at = this.LookupVar(s.name);
+            this.CheckGVarVis(s.name);
             string it = this.TypeOfExpr(s.targetIdx);
+            if (at != "" && this.ClsGet(at) != "") {
+                string opIdxSet = this.FindOpMethod(at, "op_idx_set", it, 3);
+                if (opIdxSet != "") {
+                    Node sc = mkCall(opIdxSet);
+                    sc.recv = mkVar(s.name);
+                    s.targetIdx.next = s.expr;
+                    sc.arg = s.targetIdx;
+                    s.kind = SK.ExprStmt;
+                    s.expr = sc;
+                    s.targetIdx = null;
+                    s.name = "";
+                    s.op = "";
+                    this.TypeOfExpr(sc);
+                    return null;
+                }
+            }
             if (it != "" && !this.IsNumTy(it)) {
                 this.AddErr("indice de array exige numerico");
             }
@@ -1140,8 +1349,15 @@ class Semantic {
             }
         } else if (s.kind == SK.Assign) {
             string tt = this.LookupVar(s.name);
+            this.CheckGVarVis(s.name);
             if (tt == "") {
                 this.AddErr("atribuicao a variavel nao declarada '" + s.name + "'");
+            }
+            if (s.op != "=" && tt != "" && this.ClsGet(tt) != "" && str_len(s.op) == 2 && sub_str(s.op, 1, 1) == "=") {
+                string bop = sub_str(s.op, 0, 1);
+                Node bin = mkBin(bop, mkVar(s.name), s.expr);
+                s.op = "=";
+                s.expr = bin;
             }
             string vt = this.TypeOfExpr(s.expr);
             if (tt != "" && vt != "" && !this.Compat(vt, tt)) {
@@ -1152,7 +1368,40 @@ class Semantic {
                 this.AddErr("operador composto '" + s.op + "' exige numerico ('" +
                          s.name + "' eh '" + tt + "')");
             }
+        } else if (s.kind == SK.Defer) {
+            if (s.body != null) this.CheckStmt(s.body, retTy);
         } else if (s.kind == SK.For) {
+            if (s.initS != null && s.initS.kind == SK.VarDecl && starts_with(s.initS.text, "_fei_") &&
+                s.expr != null && s.expr.kind == NK.Bin && s.expr.right != null &&
+                s.expr.right.kind == NK.Member && s.expr.right.text == "Length") {
+                Node collE = s.expr.right.left;
+                string cTy = this.TypeOfExpr(collE);
+                if (cTy == "set" || starts_with(cTy, "set<")) {
+                    string sIdx = s.initS.text;
+                    Node c1 = collE.kind == NK.Var ? mkVar(collE.text) : collE;
+                    Node c2 = collE.kind == NK.Var ? mkVar(collE.text) : collE;
+                    Node c3 = collE.kind == NK.Var ? mkVar(collE.text) : collE;
+                    c1.next = null; c2.next = null; c3.next = null;
+                    Node cInit = mkCall("__set_next_slot");
+                    callAddArg(cInit, c1);
+                    callAddArg(cInit, mkNum("0"));
+                    s.initS.expr = cInit;
+                    s.expr = mkBin(">=", mkVar(sIdx), mkNum("0"));
+                    if (s.stepS != null) {
+                        Node cStep = mkCall("__set_next_slot");
+                        callAddArg(cStep, c2);
+                        callAddArg(cStep, mkBin("+", mkVar(sIdx), mkNum("1")));
+                        s.stepS.op = "=";
+                        s.stepS.expr = cStep;
+                    }
+                    if (s.body != null && s.body.body != null && s.body.body.kind == SK.VarDecl) {
+                        Node cKey = mkCall("__set_key_at");
+                        callAddArg(cKey, c3);
+                        callAddArg(cKey, mkVar(sIdx));
+                        s.body.body.expr = cKey;
+                    }
+                }
+            }
             if (s.initS != null) this.CheckStmt(s.initS, retTy);
             string ct2 = "";
             if (s.expr != null) ct2 = this.TypeOfExpr(s.expr);
@@ -1163,16 +1412,21 @@ class Semantic {
             this.CheckStmt(s.body, retTy);
             this.loopDepth = this.loopDepth - 1;
             if (s.stepS != null) this.CheckStmt(s.stepS, retTy);
-        } else if (s.kind == SK.If || s.kind == SK.While) {
+        } else if (s.kind == SK.If) {
             string ct = this.TypeOfExpr(s.expr);
             if (ct != "bool" && ct != "") {
-                this.AddErr("condicao de '" + (s.kind == SK.If ? "if" : "while") +
-                         "' tem tipo '" + ct + "' (esperado bool)");
+                this.AddErr("condicao de 'if' tem tipo '" + ct + "' (esperado bool)");
+            }
+            this.CheckStmt(s.body, retTy);
+            if (s.elseBody != null) this.CheckStmt(s.elseBody, retTy);
+        } else if (s.kind == SK.While) {
+            string ct = this.TypeOfExpr(s.expr);
+            if (ct != "bool" && ct != "") {
+                this.AddErr("condicao de 'while' tem tipo '" + ct + "' (esperado bool)");
             }
             this.loopDepth = this.loopDepth + 1;
             this.CheckStmt(s.body, retTy);
             this.loopDepth = this.loopDepth - 1;
-            if (s.elseBody != null) this.CheckStmt(s.elseBody, retTy);
         } else if (s.kind == SK.Do) {
             string ct = this.TypeOfExpr(s.expr);
             if (ct != "bool" && ct != "") {
@@ -1315,6 +1569,14 @@ class Semantic {
         } else if (s.kind == SK.Throw) {
             if (s.expr != null) {
                 this.TypeOfExpr(s.expr);
+            }
+        } else if (s.kind == SK.Break) {
+            if (this.loopDepth <= 0) {
+                this.AddErr("'break' fora de loop ou switch");
+            }
+        } else if (s.kind == SK.Continue) {
+            if (this.loopDepth <= 0) {
+                this.AddErr("'continue' fora de loop");
             }
         } else if (s.kind == SK.Block) {
             Stmt it = s.body;
@@ -1545,6 +1807,7 @@ class Semantic {
                 this.AddErr("'" + pat.text + "' nao e struct/classe conhecida");
                 return;
             }
+            this.CheckTypeVis(pat.text);
             Node fp = pat.arg;
             while (fp != null) {
                 if (this.FieldIdx(pat.text, fp.text) < 0) {
@@ -1602,6 +1865,7 @@ class Semantic {
                 this.AddErr("'" + en + "' nao e enum");
                 return;
             }
+            this.CheckTypeVis(en);
             this.EnumVal(en, vn);
             if (!this._enumValOk) this.AddErr("variante ausente");
             return;
@@ -1940,6 +2204,7 @@ class Semantic {
         }
         if (n.kind == NK.Member && n.left.kind == NK.Var &&
             this.IsEnum(n.left.text)) {
+            this.CheckTypeVis(n.left.text);
             int v = this.EnumVal(n.left.text, n.text);
             if (!this._enumValOk) this.AddErr("variante ausente");
             return n.left.text;
@@ -1950,7 +2215,7 @@ class Semantic {
                 return "int";
             }
             string bt = this.TypeOfExpr(n.left);
-            if ((contains(bt, "[") || starts_with(bt, "list") || starts_with(bt, "map")) && (n.text == "Length" || n.text == "length" || n.text == "Len")) {
+            if ((contains(bt, "[") || starts_with(bt, "list") || starts_with(bt, "map") || starts_with(bt, "set") || bt == "string") && (n.text == "Length" || n.text == "length" || n.text == "Len")) {
                 return "int";
             }
             if (starts_with(bt, "Result<") || starts_with(bt, "result<")) {
@@ -2021,6 +2286,37 @@ class Semantic {
             }
             return ft;
         }
+        if (n.kind == NK.StructLit) {
+            this.CheckTypeVis(n.text);
+            if (this.ClsGet(n.text) == "") {
+                this.AddErr("struct/classe '" + n.text + "' nao definida");
+                return "";
+            }
+            Node fa = n.arg;
+            int fi = 0;
+            while (fa != null) {
+                string ft = "";
+                if (fi < n.argNamesC) {
+                    string fnm = n.argNames[fi];
+                    if (this.FieldIdx(n.text, fnm) < 0) {
+                        this.AddErr("campo '" + fnm + "' nao existe em '" + n.text + "'");
+                    } else {
+                        ft = this.FieldType(n.text, fnm);
+                    }
+                }
+                string saveExpSL = this.expTy;
+                this.expTy = ft;
+                string vtSL = this.TypeOfExpr(fa);
+                this.expTy = saveExpSL;
+                if (ft != "" && vtSL != "" && !this.Compat(vtSL, ft)) {
+                    this.AddErr("campo de '" + n.text + "' espera '" + ft + "', recebeu '" + vtSL + "'");
+                }
+                fi = fi + 1;
+                fa = fa.next;
+            }
+            n.tyHint = n.text;
+            return n.text;
+        }
         if (n.kind == NK.New) {
             if (n.text == "list") {
                 string elem = "int";
@@ -2064,6 +2360,14 @@ class Semantic {
                 n.tyHint = chrty;
                 return chrty;
             }
+            if (n.text == "set") {
+                string elem = "int";
+                if (n.genArgsC > 0) elem = n.genArgs[0];
+                if (n.arg != null) this.TypeOfExpr(n.arg);
+                string srty = "set<" + elem + ">";
+                n.tyHint = srty;
+                return srty;
+            }
             if (n.text == "map") {
                 string k = "string";
                 string v = "int";
@@ -2078,6 +2382,7 @@ class Semantic {
                 this.AddErr("classe '" + n.text + "' nao definida");
                 return "";
             }
+            this.CheckTypeVis(n.text);
             // M23.1 2.3: anota tyHint com o nome mangled para monomorfizaÃ§Ã£o.
             // O CG usa tyHint para FldOff (campos) e method dispatch (call).
             string resolvedName = n.text;
@@ -2154,6 +2459,7 @@ class Semantic {
         if (n.kind == NK.Str) return "string";
         if (n.kind == NK.Var) {
             string t = this.LookupVar(n.text);
+            this.CheckGVarVis(n.text);
             if (t == "" && this.curOwner != "" && this.HasGetter(this.curOwner, n.text)) {
                 Node th = mkVar("this");
                 n.kind = NK.Call;
@@ -2191,6 +2497,7 @@ class Semantic {
         if (n.kind == NK.Cast) {
             string srcTy = this.TypeOfExpr(n.left);
             string tgt = n.text;
+            this.CheckTypeVis(tgt);
             // v2 (D1): enum rico e um handle de celula, nao uma tag; converter
             // para numero truncaria o ponteiro. Enum simples pode ir para int.
             if (this.IsEnum(srcTy) && this.IsRichEnum(srcTy) && this.IsNumTy(tgt)) {
@@ -2230,6 +2537,15 @@ class Semantic {
                 if (t != "bool" && t != "") this.AddErr("'!' exige bool");
                 return "bool";
             }
+            if (n.op == "-" && t != "" && this.ClsGet(t) != "" && this.FnGetArity(t + ".op_neg", 1) != "") {
+                n.kind = NK.Call;
+                n.recv = n.left;
+                n.left = null;
+                n.text = "op_neg";
+                n.arg = null;
+                n.op = "";
+                return this.TypeOfExpr(n);
+            }
             if (!this.IsNumTy(t) && t != "") this.AddErr("unario '-' exige numerico");
             return t;
         }
@@ -2266,7 +2582,7 @@ class Semantic {
         }
         if (n.kind == NK.Match) {
             string subjT = this.TypeOfExpr(n.left);
-            bool subjOk = subjT == "int" || subjT == "uint" || subjT == "bool" ||
+            bool subjOk = this.IsNumTy(subjT) ||
                           subjT == "char" || subjT == "string" || subjT == "" ||
                           this.IsEnum(subjT) || this.IsOptionTy(subjT) || this.IsResultTy(subjT) ||
                           starts_with(subjT, "list") || contains(subjT, "[") ||
@@ -2277,9 +2593,39 @@ class Semantic {
                 return "";
             }
             string resTy = "";
+            bool hasWildArm = false;
+            bool optHasSomeFull = false;
+            bool optHasSomeEmptyL = false;
+            bool optHasSomeConsL = false;
+            bool optHasNone = false;
+            bool resHasOkFull = false;
+            bool resHasErrFull = false;
             Node a = n.arg;
             while (a != null) {
                 this.CheckMatchPat(a.left, subjT);
+                if (a.right == null && a.left != null) {
+                    if (a.left.kind == NK.MatchWild || a.left.kind == NK.MatchBind) {
+                        hasWildArm = true;
+                    } else if (a.left.kind == NK.MatchConst && a.left.text == "None") {
+                        optHasNone = true;
+                    } else if (a.left.kind == NK.MatchVariant) {
+                        bool innerIrref = (a.left.arg == null) || (a.left.arg.kind == NK.MatchWild || a.left.arg.kind == NK.MatchBind);
+                        if (a.left.text == "None") optHasNone = true;
+                        else if (a.left.text == "Some") {
+                            if (innerIrref) optHasSomeFull = true;
+                            else if (a.left.arg != null && a.left.arg.kind == NK.MatchList) {
+                                if (a.left.arg.arg == null && a.left.arg.text == "") optHasSomeEmptyL = true;
+                                else if (a.left.arg.text != "" && a.left.arg.arg != null && a.left.arg.arg.next == null &&
+                                         (a.left.arg.arg.kind == NK.MatchWild || a.left.arg.arg.kind == NK.MatchBind)) {
+                                    optHasSomeConsL = true;
+                                }
+                                if (optHasSomeEmptyL && optHasSomeConsL) optHasSomeFull = true;
+                            }
+                        }
+                        else if (a.left.text == "Ok" && innerIrref) resHasOkFull = true;
+                        else if (a.left.text == "Err" && innerIrref) resHasErrFull = true;
+                    }
+                }
                 if (a.right != null) {
                     string gt = this.TypeOfExpr(a.right);
                     if (gt != "" && gt != "bool") this.AddErr("guarda do match exige bool");
@@ -2293,6 +2639,14 @@ class Semantic {
                     this.CheckStmt(a.lamBody, "");
                 }
                 a = a.next;
+            }
+            if (!hasWildArm) {
+                if (this.IsOptionTy(subjT) && !(optHasSomeFull && optHasNone)) {
+                    this.AddErr("match sobre Option nao exaustivo");
+                }
+                if (this.IsResultTy(subjT) && !(resHasOkFull && resHasErrFull)) {
+                    this.AddErr("match sobre Result nao exaustivo");
+                }
             }
             n.tyHint = resTy;
             return resTy;
@@ -2354,6 +2708,19 @@ class Semantic {
                 n.tyHint = elemTy;
                 return elemTy;
             }
+            if (bt != "" && this.ClsGet(bt) != "") {
+                string itIdx = this.TypeOfExpr(n.right);
+                string opIdxNm = this.FindOpMethod(bt, "op_idx", itIdx, 2);
+                if (opIdxNm != "") {
+                    n.kind = NK.Call;
+                    n.recv = n.left;
+                    n.left = null;
+                    n.arg = n.right;
+                    n.right = null;
+                    n.text = opIdxNm;
+                    return this.TypeOfExpr(n);
+                }
+            }
             if (bt == "" || !contains(bt, "[")) {
                 this.AddErr("indexacao exige array");
                 return "";
@@ -2372,14 +2739,15 @@ class Semantic {
         if (n.kind == NK.Call && n.recv != null) {
             string en = "";
             string evn = "";
-            if (n.recv.kind == NK.Member && n.recv.left != null && n.recv.left.kind == NK.Var) {
-                en = n.recv.left.text;
-                evn = n.recv.text;
-            } else if (n.recv.kind == NK.Var) {
+            if (n.recv.kind == NK.Var && this.IsEnum(n.recv.text)) {
+                en = n.recv.text;
+                evn = n.text;
+            } else if (n.recv.kind == NK.Member && this.IsEnum(n.recv.text)) {
                 en = n.recv.text;
                 evn = n.text;
             }
             if (en != "" && this.IsEnum(en) && evn == "FromInt") {
+                this.CheckTypeVis(en);
                 int fc = 0;
                 Node fa = n.arg;
                 while (fa != null) { fc = fc + 1; fa = fa.next; }
@@ -2395,7 +2763,31 @@ class Semantic {
                 n.tyHint = "Option<" + en + ">";
                 return "Option<" + en + ">";
             }
+            if (en != "" && this.IsEnum(en)) {
+                int sgot = 0;
+                Node sa = n.arg;
+                while (sa != null) { sgot = sgot + 1; sa = sa.next; }
+                Decl smd = this.FindStaticMethodDecl(en, evn, sgot);
+                if (smd != null) {
+                    this.CheckTypeVis(en);
+                    this.CheckMethodVis(en, evn);
+                    Node sa2 = n.arg;
+                    Pm spm = smd.params;
+                    string saveExpS = this.expTy;
+                    while (sa2 != null) {
+                        if (spm != null) this.expTy = spm.type; else this.expTy = "";
+                        this.TypeOfExpr(sa2);
+                        sa2 = sa2.next;
+                        if (spm != null) spm = spm.next;
+                    }
+                    this.expTy = saveExpS;
+                    n.recv.tyHint = "@static_enum:" + en;
+                    n.tyHint = smd.retType;
+                    return smd.retType;
+                }
+            }
             if (en != "" && this.IsEnum(en) && this.IsRichEnum(en)) {
+                this.CheckTypeVis(en);
                 int tag = this.EnumVal(en, evn);
                 if (!this._enumValOk) {
                     this.AddErr("variante ausente");
@@ -2457,13 +2849,15 @@ class Semantic {
                 return elTy;
             }
             if ((this.IsOptionTy(rt) || this.IsResultTy(rt)) &&
-                (n.text == "is_some" || n.text == "is_none" || n.text == "unwrap" ||
-                 n.text == "unwrap_err" || n.text == "unwrap_or" || n.text == "is_ok" || n.text == "is_err")) {
+                (n.text == "is_some" || n.text == "is_none" || n.text == "IsSome" || n.text == "IsNone" ||
+                 n.text == "unwrap" || n.text == "unwrap_err" || n.text == "unwrap_or" ||
+                 n.text == "is_ok" || n.text == "is_err" || n.text == "IsOk" || n.text == "IsErr")) {
                 int mg = 0;
                 Node ma = n.arg;
                 while (ma != null) { mg = mg + 1; ma = ma.next; }
                 string mt = "";
-                if (n.text == "is_some" || n.text == "is_none" || n.text == "is_ok" || n.text == "is_err") {
+                if (n.text == "is_some" || n.text == "is_none" || n.text == "IsSome" || n.text == "IsNone" ||
+                    n.text == "is_ok" || n.text == "is_err" || n.text == "IsOk" || n.text == "IsErr") {
                     if (mg != 0) this.AddErr("'" + n.text + "' nao recebe args");
                     mt = "bool";
                 } else if (n.text == "unwrap") {
@@ -2591,6 +2985,7 @@ class Semantic {
             }
             if (sig != "") {
                 n.recv.tyHint = methOwner;
+                this.CheckMethodVis(methOwner, n.text);
             }
             if (sig == "") {
                 if (n.text == "Equals") return "bool";
@@ -2599,6 +2994,16 @@ class Semantic {
                 if (n.text == "Hash" || n.text == "GetHashCode") return "int";
                 if (n.text == "Serialize") return "string";
                 if ((rt == "list" || starts_with(rt, "list<")) && n.text == "Add") {
+                    n.recv.tyHint = rt;
+                    n.tyHint = "void";
+                    return "void";
+                }
+                if ((rt == "set" || starts_with(rt, "set<")) && (n.text == "Add" || n.text == "Contains" || n.text == "Remove")) {
+                    n.recv.tyHint = rt;
+                    n.tyHint = "bool";
+                    return "bool";
+                }
+                if ((rt == "set" || starts_with(rt, "set<")) && n.text == "Clear") {
                     n.recv.tyHint = rt;
                     n.tyHint = "void";
                     return "void";
@@ -2717,6 +3122,17 @@ class Semantic {
                 n.tyHint = retTy;
                 return retTy;
             }
+            if (n.text == "__set_key_at") {
+                string sct = "";
+                if (n.arg != null) {
+                    sct = this.TypeOfExpr(n.arg);
+                    if (n.arg.next != null) this.TypeOfExpr(n.arg.next);
+                }
+                string elT = "int";
+                if (starts_with(sct, "set<")) elT = sub_str(sct, 4, str_len(sct) - 5);
+                n.tyHint = elT;
+                return elT;
+            }
             if (n.text == "print" || n.text == "println") {
                 Node aa = n.arg;
                 while (aa != null) {
@@ -2802,6 +3218,7 @@ class Semantic {
                 return "int";
             }
             if (this.ClsGet(n.text) != "") {
+                this.CheckTypeVis(n.text);
                 int cc0 = 0;
                 Node ca0 = n.arg;
                 while (ca0 != null) { cc0 = cc0 + 1; ca0 = ca0.next; }
@@ -2862,9 +3279,28 @@ class Semantic {
             string saveExp = this.expTy;
             Pm cpi = cpm;
             while (a != null) {
-                if (cpi != null) this.expTy = cpi.type;
-                else this.expTy = "";
+                string wantP = "";
+                if (cpi != null) {
+                    wantP = cpi.type;
+                    if (cpi.genArgsC > 0) {
+                        string pgc = "";
+                        for (int pgi = 0; pgi < cpi.genArgsC; pgi++) {
+                            if (pgi > 0) pgc = pgc + ", ";
+                            pgc = pgc + cpi.genArgs[pgi];
+                        }
+                        wantP = cpi.type + "<" + pgc + ">";
+                    }
+                    this.expTy = wantP;
+                } else this.expTy = "";
                 string aty = this.TypeOfExpr(a);
+                if (wantP != "" && aty != "" &&
+                    ((starts_with(wantP, "list<") && starts_with(aty, "list<")) ||
+                     (starts_with(wantP, "set<") && starts_with(aty, "set<")) ||
+                     (starts_with(wantP, "map<") && starts_with(aty, "map<")))) {
+                    if (this.NoSp(wantP) != this.NoSp(aty)) {
+                        this.AddErr("invariancia de container: esperado '" + wantP + "', recebeu '" + aty + "'");
+                    }
+                }
                 if (firstArgTy == "") firstArgTy = aty;
                 got = got + 1;
                 a = a.next;
@@ -2880,6 +3316,7 @@ class Semantic {
                 this.AddErr("funcao '" + n.text + "' nao definida");
                 return "";
             }
+            this.CheckFnVis(n.text);
             var hash = index_of(sig, "#");
             string wantStr = sub_str(sig, hash + 1, str_len(sig) - hash - 1);
             var want = parse_int(wantStr);
@@ -2939,6 +3376,35 @@ class Semantic {
         string l = this.TypeOfExpr(n.left);
         string r = this.TypeOfExpr(n.right);
         string op = n.op;
+        if (l != "" && this.ClsGet(l) != "") {
+            string otag = this.OpTagOf(op);
+            if (otag != "") {
+                string omnm = this.FindOpMethod(l, otag, r, 2);
+                if (omnm != "") {
+                    n.kind = NK.Call;
+                    n.recv = n.left;
+                    n.left = null;
+                    n.arg = n.right;
+                    n.right = null;
+                    n.text = omnm;
+                    n.op = "";
+                    return this.TypeOfExpr(n);
+                }
+                if (op == "!=") {
+                    string eqNm = this.FindOpMethod(l, "op_eq", r, 2);
+                    if (eqNm != "") {
+                        Node eqC = mkCall(eqNm);
+                        eqC.recv = n.left;
+                        eqC.arg = n.right;
+                        n.kind = NK.Un;
+                        n.op = "!";
+                        n.left = eqC;
+                        n.right = null;
+                        return this.TypeOfExpr(n);
+                    }
+                }
+            }
+        }
         if (op == "?") {
             // convencao: left=cond, right=THEN, arg=ELSE
             // M15-fix6: checa AMBOS os ramos (senao o ELSE nunca ÃƒÂ©
@@ -2975,7 +3441,11 @@ class Semantic {
             // conversao explicita — `(int)e == n`.
             bool le = this.IsEnum(l);
             bool re = this.IsEnum(r);
-            if (le && re && l != r) {
+            if (le && re && l == r && this.IsRichEnum(l)) {
+                if (!this.EnumHasDerive(l, "Equatable")) {
+                    this.AddErr("comparacao ==/!= em enum com dados exige 'derive Equatable' (ou use match)");
+                }
+            } else if (le && re && l != r) {
                 this.AddErr("comparacao entre enums diferentes ('" + l + "' e '" + r + "')");
             } else if (le && !re && r != "") {
                 this.AddErr("comparacao de enum com '" + r + "' (use (int) para comparar com inteiro)");
@@ -3016,6 +3486,9 @@ class Semantic {
                 this.AddErr("'" + op + "' exige numericos (obteve '" + l + "' e '" + r + "')");
             }
             return "";
+        }
+        if ((op == "/" || op == "%") && n.right != null && n.right.kind == NK.Num && n.right.text == "0") {
+            this.AddErr("divisao por zero constante");
         }
         return this.Wider(l, r);
     }

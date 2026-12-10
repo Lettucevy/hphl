@@ -1,0 +1,16 @@
+// EDGE-005 / BUG-V2-015: maybeNull_ usa UNIÃO após if/else — x pode ser null aqui
+class Node {
+  public int val;
+  public Node(int v) { this.val = v; }
+}
+
+void Main() {
+  bool cond = true;
+  Node n = new Node(1);
+  if (cond) {
+    n = null;
+  } else {
+    n = new Node(2);
+  }
+  print(n.val);
+}

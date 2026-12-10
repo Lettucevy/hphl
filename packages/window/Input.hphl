@@ -140,6 +140,11 @@ public class InputState {
   public int mouseY;
   public int deltaX;
   public int deltaY;
+  public double mouseXf;
+  public double mouseYf;
+  public double deltaXf;
+  public double deltaYf;
+  public bool hasMouseInit;
   public bool mouseLeft;
   public bool mouseRight;
   public bool mouseMiddle;
@@ -155,6 +160,11 @@ public class InputState {
     this.mouseY = 0;
     this.deltaX = 0;
     this.deltaY = 0;
+    this.mouseXf = 0.0;
+    this.mouseYf = 0.0;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
+    this.hasMouseInit = false;
     this.mouseLeft = false;
     this.mouseRight = false;
     this.mouseMiddle = false;
@@ -222,16 +232,42 @@ public class InputState {
     return false;
   }
 
+  public void ResetMouseAnchor(double newX, double newY) {
+    this.mouseXf = newX;
+    this.mouseYf = newY;
+    this.mouseX = (int)newX;
+    this.mouseY = (int)newY;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.hasMouseInit = true;
+  }
+
+  public void OnMouseMoveF(double newX, double newY) {
+    if (!this.hasMouseInit) {
+      this.ResetMouseAnchor(newX, newY);
+      return;
+    }
+    this.deltaXf = newX - this.mouseXf;
+    this.deltaYf = newY - this.mouseYf;
+    this.mouseXf = newX;
+    this.mouseYf = newY;
+    this.deltaX = (int)this.deltaXf;
+    this.deltaY = (int)this.deltaYf;
+    this.mouseX = (int)newX;
+    this.mouseY = (int)newY;
+  }
+
   public void OnMouseMove(int newX, int newY) {
-    this.deltaX = newX - this.mouseX;
-    this.deltaY = newY - this.mouseY;
-    this.mouseX = newX;
-    this.mouseY = newY;
+    this.OnMouseMoveF((double)newX, (double)newY);
   }
 
   public void ResetFrame() {
     this.deltaX = 0;
     this.deltaY = 0;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
     this.scrollDelta = 0.0;
     if (this.typedChars.Length > 0) {
       list<int> emptyC;

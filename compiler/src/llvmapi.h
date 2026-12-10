@@ -23,6 +23,19 @@ namespace hphl {
 // definidos pelo runtime são internalizados, de modo que o .o resultante
 // continua linkável junto ao runtime.o tradicional (sem duplicatas).
 // Com --target (cross) ou -O0, o LTO é recusado com erro explícito.
+struct LlvmEmitOptions {
+  int optLevel = 0;          // 0 = O0, 1..3 = O1..O3
+  int optSize = 0;           // 0 = speed, 1 = -Os, 2 = -Oz
+  std::string targetTriple;  // vazio = host nativo
+  std::string runtimeBcPath; // vazio = sem LTO
+  std::string cpu;           // "", "x86-64", "x86-64-v2", "x86-64-v3", "native"
+  bool functionSections = true;
+  bool dataSections = true;
+};
+
+bool llvmEmitObjectFileEx(const std::string& irText, const std::string& objPath,
+                          const LlvmEmitOptions& opts, std::string& err);
+
 bool llvmEmitObjectFile(const std::string& irText, const std::string& objPath,
                         int optLevel, std::string& err,
                         const std::string& targetTriple = "",

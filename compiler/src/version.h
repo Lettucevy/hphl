@@ -5,4 +5,4 @@
 // serverInfo, mensagens de erro e RuntimeTag do crash.log.
 // Convenção: "-dev" enquanto a milestone (v2) ainda está em desenvolvimento;
 // ex: "1.4.0-dev" = rumo à v2, ainda não é release.
-#define HPHL_VERSION "1.4.0-dev"
+#define HPHL_VERSION "1.8.0-dev"

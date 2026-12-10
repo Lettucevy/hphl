@@ -2,7 +2,7 @@
 // Variants may carry payloads (Connected(int ping, string host)); a rich enum
 // value is a cell handle, matched with bindings, `when` guards and `_`.
 
-enum NetworkState {
+enum NetworkState derive Equatable {
     Disconnected,
     Connecting(string addr),
     Connected(int ping, string host),

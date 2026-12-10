@@ -1,6 +1,6 @@
 {
   "name": "hphl_ide",
-  "version": "1.0.0",
+  "version": "0.2.0-pre",
   "description": "Official cross-platform IDE for HP-HL written 100% in HP-HL",
   "author": "velaface",
   "entry": "Main.hphl",

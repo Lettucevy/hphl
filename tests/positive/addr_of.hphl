@@ -21,9 +21,9 @@ void Bump(ptr p) {
   mem_poke_u32(p, 0, mem_peek_u32(p, 0) + 1);
 }
 
-// Elemento de array ocupa slot de 8 bytes (como todo escalar no runtime).
+// Elemento de array int ocupa 4 bytes na memória (ADR-0003).
 int Sum2(int[2] a) {
-  return mem_peek_u32(addr_of(a), 0) + mem_peek_u32(addr_of(a), 8);
+  return mem_peek_u32(addr_of(a), 0) + mem_peek_u32(addr_of(a), 4);
 }
 
 void Main() {

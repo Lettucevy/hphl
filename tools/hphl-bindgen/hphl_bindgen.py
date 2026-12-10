@@ -1,84 +1,298 @@
 #!/usr/bin/env python3
 """
 hphl-bindgen: Gerador automático de bindings C seguros para o HP-HL (hphlc).
-Gera definições com Zero-Cost Static Safety:
-  - type Name = handle; (para typedef struct Name_T* Name)
-  - [layout(C)] struct Name { ... } (para structs com layout C nativo)
-  - Assinaturas de funções com ptr<T>, ptr e out
+Utiliza libclang (clang.cindex) para parsing completo de AST C com extração exata de layout,
+tamanhos, alinhamentos, offsets, bitfields, unions e convenções de chamada.
+Gera definições nativas HP-HL:
+  - type Name = handle; (para handles opacos e ponteiros opacos)
+  - [layout(C)] struct Name { ... } (com bitfields e arrays fixos)
+  - union Name { ... } (com sobreposição em offset zero)
+  - extern "lib" { ... } (bloco de assinaturas com [[cdecl]], [[stdcall]], etc.)
+  - static_assert(sizeof(...) == ..., "...") e offsetof checks (quando --emit-checks é usado)
 """
 
 import sys
-import re
+import os
 import argparse
 from pathlib import Path
 
-TYPE_MAP = {
-    "void": "void",
-    "void*": "ptr",
-    "const void*": "ptr",
-    "char": "char",
-    "char*": "string",
-    "const char*": "string",
-    "int": "int",
-    "int32_t": "int",
-    "uint32_t": "u32",
-    "uint64_t": "u64",
-    "int64_t": "int<64>",
-    "float": "float",
-    "double": "double",
-    "bool": "bool",
-    "_Bool": "bool",
-    "size_t": "u64",
+# Tentativa de import do libclang
+try:
+    import clang.cindex
+    from clang.cindex import CursorKind, TypeKind
+    HAVE_CLANG = True
+except Exception as e:
+    HAVE_CLANG = False
+
+CLANG_TYPE_MAP = {
+    TypeKind.VOID: "void",
+    TypeKind.BOOL: "bool",
+    TypeKind.CHAR_U: "u8",
+    TypeKind.UCHAR: "u8",
+    TypeKind.CHAR_S: "i8",
+    TypeKind.SCHAR: "i8",
+    TypeKind.WCHAR: "c_wchar_t",
+    TypeKind.SHORT: "i16",
+    TypeKind.USHORT: "u16",
+    TypeKind.INT: "int",
+    TypeKind.UINT: "u32",
+    TypeKind.LONG: "c_long",
+    TypeKind.ULONG: "c_ulong",
+    TypeKind.LONGLONG: "int<64>",
+    TypeKind.ULONGLONG: "u64",
+    TypeKind.FLOAT: "float",
+    TypeKind.DOUBLE: "double",
 }
 
-def map_c_type_to_hphl(c_type: str, handles: set) -> str:
-    c_type = c_type.strip()
-    if c_type in TYPE_MAP:
-        return TYPE_MAP[c_type]
-    
-    # Ponteiro para handle ou struct: ptr<T>
-    if c_type.endswith("*"):
-        base = c_type[:-1].replace("const", "").strip()
-        if base in handles:
-            return f"ptr<{base}>"
-        elif base in TYPE_MAP:
-            mapped_base = TYPE_MAP[base]
-            return f"ptr<{mapped_base}>"
-        else:
-            return f"ptr<{base}>"
-    
-    if c_type in handles:
-        return c_type
-    
-    return c_type
+TYPEDEF_EXACT_MAP = {
+    "uint8_t": "u8",
+    "int8_t": "i8",
+    "uint16_t": "u16",
+    "int16_t": "i16",
+    "uint32_t": "u32",
+    "int32_t": "int",
+    "uint64_t": "u64",
+    "int64_t": "int<64>",
+    "size_t": "c_size_t",
+    "intptr_t": "isize",
+    "uintptr_t": "usize",
+    "ptrdiff_t": "isize",
+    "bool": "bool",
+    "_Bool": "bool",
+}
 
-def generate_bindings(header_text: str, lib_name: str = "vulkan-1") -> str:
+
+def map_clang_type(t, handles=None):
+    if handles is None:
+        handles = set()
+
+    spelling = t.spelling.strip()
+
+    # Remover const / volatile para casar tipo base
+    clean_spelling = spelling.replace("const", "").replace("volatile", "").strip()
+
+    if clean_spelling in TYPEDEF_EXACT_MAP:
+        return TYPEDEF_EXACT_MAP[clean_spelling]
+
+    if clean_spelling in handles:
+        return clean_spelling
+
+    tk = t.kind
+
+    if tk in CLANG_TYPE_MAP:
+        return CLANG_TYPE_MAP[tk]
+
+    if tk == TypeKind.POINTER:
+        pointee = t.get_pointee()
+        ptk = pointee.kind
+        if ptk == TypeKind.VOID:
+            return "ptr"
+        if pointee.is_const_qualified() and ptk in (TypeKind.CHAR_S, TypeKind.CHAR_U, TypeKind.SCHAR, TypeKind.UCHAR):
+            return "string"
+        elif ptk == TypeKind.FUNCTIONPROTO:
+            return "fnptr"
+        else:
+            p_mapped = map_clang_type(pointee, handles)
+            return f"ptr<{p_mapped}>" if p_mapped != "void" else "ptr"
+
+    if tk == TypeKind.CONSTANTARRAY:
+        elem_t = t.get_array_element_type()
+        elem_mapped = map_clang_type(elem_t, handles)
+        num_elements = t.get_array_size()
+        return f"fixed {elem_mapped} [size:{num_elements}]"
+
+    if tk == TypeKind.RECORD:
+        record_name = clean_spelling.replace("struct ", "").replace("union ", "").strip()
+        return record_name
+
+    if tk == TypeKind.TYPEDEF:
+        canon = t.get_canonical()
+        if canon.kind in CLANG_TYPE_MAP:
+            return CLANG_TYPE_MAP[canon.kind]
+        return clean_spelling
+
+    return clean_spelling if clean_spelling else "ptr"
+
+
+def get_calling_conv(cursor):
+    try:
+        for token in cursor.get_tokens():
+            if token.spelling in ("__stdcall", "stdcall", "WINAPI", "APIENTRY"):
+                return "[[stdcall]] "
+            elif token.spelling in ("__fastcall", "fastcall"):
+                return "[[fastcall]] "
+            elif token.spelling in ("__cdecl", "cdecl"):
+                return "[[cdecl]] "
+            elif token.spelling in ("__win64", "win64"):
+                return "[[win64]] "
+            elif token.spelling in ("__sysv64", "sysv64"):
+                return "[[sysv64]] "
+    except Exception:
+        pass
+    return ""
+
+
+def generate_with_libclang(header_path: Path, lib_name: str, emit_checks: bool = False, clang_args: list = None):
+    if clang_args is None:
+        clang_args = ["-x", "c"]
+
+    index = clang.cindex.Index.create()
+    tu = index.parse(str(header_path), args=clang_args)
+
     out_lines = [
-        "// Generated by hphl-bindgen with Zero-Cost Static Safety",
-        "// Automatic bindings with [layout(C)], ptr<T> and phantom handles\n"
+        "// Generated by hphl-bindgen via libclang AST parser",
+        f'// Source: {header_path.name} | Target Library: "{lib_name}"\n'
     ]
-    
+
+    checks_lines = []
     handles = set()
-    
-    # 1. Identificar handles / typedef struct ...*
+    processed_records = set()
+    fn_decls = []
+
+    header_abs = header_path.resolve()
+
+    # Passagem 1: Identificar Handles
+    for c in tu.cursor.get_children():
+        if not c.location.file:
+            continue
+        c_file = Path(c.location.file.name).resolve()
+        if c_file != header_abs:
+            continue
+
+        if c.kind == CursorKind.TYPEDEF_DECL:
+            underlying = c.underlying_typedef_type
+            if underlying.kind == TypeKind.POINTER and underlying.get_pointee().kind == TypeKind.RECORD:
+                hname = c.spelling
+                handles.add(hname)
+                out_lines.append(f"using {hname} = ptr;")
+
+    if handles:
+        out_lines.append("")
+
+    # Passagem 2: Declarações de Structs e Unions
+    for c in tu.cursor.get_children():
+        if not c.location.file:
+            continue
+        c_file = Path(c.location.file.name).resolve()
+        if c_file != header_abs:
+            continue
+
+        if c.kind in (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL):
+            if not c.is_definition():
+                continue
+
+            rname = c.spelling
+            if not rname:
+                continue
+
+            if rname in processed_records:
+                continue
+            processed_records.add(rname)
+
+            is_union = (c.kind == CursorKind.UNION_DECL)
+            sz = c.type.get_size()
+            align = c.type.get_align()
+
+            if is_union:
+                out_lines.append(f"union {rname} {{")
+            else:
+                # Se alinhamento for 1 e tamanho > 1 com padding omitido, [[packed]]
+                if align == 1 and sz > 1:
+                    out_lines.append("[[packed]]")
+                out_lines.append("[layout(C)]")
+                out_lines.append(f"struct {rname} {{")
+
+            fields = []
+            for child in c.get_children():
+                if child.kind == CursorKind.FIELD_DECL:
+                    fname = child.spelling
+                    ftype = child.type
+                    is_bf = child.is_bitfield()
+                    bf_width = child.get_bitfield_width() if is_bf else 0
+
+                    if is_bf:
+                        mapped_t = map_clang_type(ftype, handles)
+                        out_lines.append(f"    {mapped_t} {fname} : {bf_width};")
+                    else:
+                        if ftype.kind == TypeKind.CONSTANTARRAY:
+                            elem_t = ftype.get_array_element_type()
+                            elem_m = map_clang_type(elem_t, handles)
+                            arr_sz = ftype.get_array_size()
+                            out_lines.append(f"    fixed {elem_m} {fname}[{arr_sz}];")
+                        else:
+                            mapped_t = map_clang_type(ftype, handles)
+                            out_lines.append(f"    {mapped_t} {fname};")
+
+                    if emit_checks and not is_union and not is_bf:
+                        try:
+                            bit_off = c.type.get_offset(fname)
+                            if bit_off >= 0:
+                                byte_off = bit_off // 8
+                                checks_lines.append(
+                                    f'static_assert(offsetof({rname}, {fname}) == {byte_off}, '
+                                    f'"offsetof({rname}, {fname}) mismatch");'
+                                )
+                        except Exception:
+                            pass
+
+            out_lines.append("}\n")
+
+            if emit_checks and sz > 0:
+                checks_lines.append(
+                    f'static_assert(sizeof({rname}) == {sz}, "sizeof({rname}) mismatch");'
+                )
+
+        elif c.kind == CursorKind.FUNCTION_DECL:
+            fn_name = c.spelling
+            if not fn_name:
+                continue
+
+            ret_type = map_clang_type(c.result_type, handles)
+            cc_str = get_calling_conv(c)
+            is_varargs = c.type.is_function_variadic()
+
+            params = []
+            for arg in c.get_arguments():
+                arg_name = arg.spelling if arg.spelling else f"arg{len(params)}"
+                arg_type = map_clang_type(arg.type, handles)
+                params.append(f"{arg_type} {arg_name}")
+
+            if is_varargs:
+                params.append("...")
+
+            params_formatted = ", ".join(params)
+            fn_decls.append(f"    {cc_str}{ret_type} {fn_name}({params_formatted});")
+
+    # Passagem 3: Bloco de Funções Externas
+    if fn_decls:
+        out_lines.append(f'extern "{lib_name}" {{')
+        for f in fn_decls:
+            out_lines.append(f)
+        out_lines.append("}\n")
+
+    # Passagem 4: Static Asserts de Layout
+    if emit_checks and checks_lines:
+        out_lines.append("// === Static Assert Layout Sanity Checks ===")
+        for chk in checks_lines:
+            out_lines.append(chk)
+        out_lines.append("")
+
+    return "\n".join(out_lines)
+
+
+def generate_fallback_regex(header_text: str, lib_name: str) -> str:
+    import re
+    out_lines = [
+        "// Generated by hphl-bindgen (Regex Fallback Engine)",
+        f'// Target Library: "{lib_name}"\n'
+    ]
+    handles = set()
     handle_pattern = re.compile(r"typedef\s+struct\s+(\w+)_T\s*\*\s*(\w+)\s*;")
     for m in handle_pattern.finditer(header_text):
         hname = m.group(2)
         handles.add(hname)
         out_lines.append(f"type {hname} = handle;")
-    
-    # VK_DEFINE_HANDLE / VK_DEFINE_NON_DISPATCHABLE_HANDLE
-    vk_handle_pattern = re.compile(r"VK_DEFINE(?:_NON_DISPATCHABLE)?_HANDLE\((\w+)\)")
-    for m in vk_handle_pattern.finditer(header_text):
-        hname = m.group(1)
-        if hname not in handles:
-            handles.add(hname)
-            out_lines.append(f"type {hname} = handle;")
-    
-    if handles:
-        out_lines.append("")
 
-    # 2. Identificar Structs
     struct_pattern = re.compile(r"typedef\s+struct\s+(\w+)\s*\{([^}]+)\}\s*(\w+)\s*;", re.MULTILINE | re.DOTALL)
     for m in struct_pattern.finditer(header_text):
         sname = m.group(3)
@@ -91,68 +305,65 @@ def generate_bindings(header_text: str, lib_name: str = "vulkan-1") -> str:
                 continue
             parts = line.split()
             if len(parts) >= 2:
-                field_name = parts[-1].lstrip("*")
-                field_c_type = " ".join(parts[:-1])
-                if parts[-1].startswith("*"):
-                    field_c_type += "*"
-                hphl_type = map_c_type_to_hphl(field_c_type, handles)
-                out_lines.append(f"  {hphl_type} {field_name};")
+                fname = parts[-1].lstrip("*")
+                ftype = " ".join(parts[:-1])
+                out_lines.append(f"    {ftype} {fname};")
         out_lines.append("}\n")
 
-    # 3. Identificar Funções extern
-    fn_pattern = re.compile(r"(?:VKAPI_ATTR\s+)?([\w\*\s]+)\s+(?:VKAPI_CALL\s+)?(\w+)\s*\(([^)]*)\)\s*;", re.MULTILINE)
+    fn_pattern = re.compile(r"([\w\*\s]+)\s+(\w+)\s*\(([^)]*)\)\s*;", re.MULTILINE)
+    fn_lines = []
     for m in fn_pattern.finditer(header_text):
-        ret_c = m.group(1).replace("VKAPI_ATTR", "").strip()
+        ret_c = m.group(1).strip()
         fn_name = m.group(2)
         params_str = m.group(3).strip()
-        
-        # Ignora ponteiros de função de typedef
-        if fn_name.startswith("PFN_"):
-            continue
-            
-        ret_hphl = map_c_type_to_hphl(ret_c, handles)
-        param_decls = []
-        if params_str and params_str != "void":
-            for p in params_str.split(","):
-                p = p.strip()
-                if not p:
-                    continue
-                p_parts = p.split()
-                if len(p_parts) >= 2:
-                    p_name = p_parts[-1].lstrip("*")
-                    p_c_type = " ".join(p_parts[:-1])
-                    if p_parts[-1].startswith("*"):
-                        p_c_type += "*"
-                    p_hphl_type = map_c_type_to_hphl(p_c_type, handles)
-                    param_decls.append(f"{p_hphl_type} {p_name}")
-                elif len(p_parts) == 1:
-                    param_decls.append(map_c_type_to_hphl(p_parts[0], handles))
-                    
-        params_formatted = ", ".join(param_decls)
-        out_lines.append(f'extern "{lib_name}" {ret_hphl} {fn_name}({params_formatted});')
+        fn_lines.append(f"    {ret_c} {fn_name}({params_str});")
+
+    if fn_lines:
+        out_lines.append(f'extern "{lib_name}" {{')
+        out_lines.extend(fn_lines)
+        out_lines.append("}\n")
 
     return "\n".join(out_lines)
 
+
 def main():
-    parser = argparse.ArgumentParser(description="hphl-bindgen: C headers to HP-HL safe bindings")
-    parser.add_argument("input", help="C header file path")
-    parser.add_argument("-o", "--output", help="Output HP-HL file path")
-    parser.add_argument("--lib", default="vulkan-1", help="Target dynamic library name")
-    
+    parser = argparse.ArgumentParser(description="hphl-bindgen: C headers to HP-HL safe bindings via libclang AST")
+    parser.add_argument("input", help="C header file path (.h)")
+    parser.add_argument("-o", "--output", help="Output HP-HL file path (.hphl)")
+    parser.add_argument("--lib", default="native_lib", help="Target dynamic library name for extern block")
+    parser.add_argument("--emit-checks", action="store_true", help="Emit static_assert checks for sizeof/offsetof")
+    parser.add_argument("-I", "--include-dir", action="append", default=[], help="Include directory for clang preprocessor")
+
     args = parser.parse_args()
     input_path = Path(args.input)
     if not input_path.exists():
         print(f"Error: input file '{input_path}' not found", file=sys.stderr)
         sys.exit(1)
-        
-    content = input_path.read_text(encoding="utf-8", errors="ignore")
-    bindings = generate_bindings(content, args.lib)
-    
+
+    clang_args = ["-x", "c"]
+    for inc in args.include_dir:
+        clang_args.extend(["-I", inc])
+
+    if HAVE_CLANG:
+        try:
+            bindings = generate_with_libclang(input_path, args.lib, emit_checks=args.emit_checks, clang_args=clang_args)
+        except Exception as e:
+            print(f"Warning: libclang failed with '{e}'; falling back to regex parser", file=sys.stderr)
+            content = input_path.read_text(encoding="utf-8", errors="ignore")
+            bindings = generate_fallback_regex(content, args.lib)
+    else:
+        print("Notice: clang.cindex not available; using regex fallback engine", file=sys.stderr)
+        content = input_path.read_text(encoding="utf-8", errors="ignore")
+        bindings = generate_fallback_regex(content, args.lib)
+
     if args.output:
-        Path(args.output).write_text(bindings, encoding="utf-8")
-        print(f"Generated HP-HL bindings written to '{args.output}'")
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(bindings, encoding="utf-8")
+        print(f"hphl-bindgen: generated bindings at '{out_path}'")
     else:
         print(bindings)
+
 
 if __name__ == "__main__":
     main()

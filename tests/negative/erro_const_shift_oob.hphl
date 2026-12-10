@@ -1,0 +1,6 @@
+// EDGE-007: shift constante >= largura do tipo deve falhar na compilação
+void Main() {
+  i32 x = 1;
+  i32 y = x << 32;
+  print(y);
+}

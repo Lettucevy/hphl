@@ -1,0 +1,92 @@
+// abi_bitfields.hphl — ABI-003: Bitfields em structs C com empacotamento nativo
+
+[layout(C)]
+struct ByteFlags {
+    u8 a : 1;
+    u8 b : 3;
+    u8 c : 4;
+}
+
+[layout(C)]
+struct Header {
+    u32 version : 4;
+    u32 kind : 8;
+    u32 length : 20;
+}
+
+[layout(C)]
+struct SignedBits {
+    int x : 4;
+    int y : 4;
+}
+
+void Main() {
+    print("=== ABI-003: Bitfields ===\n");
+
+    print("sizeof(ByteFlags): ");
+    print(sizeof(ByteFlags));
+    print("\n");
+    assert(sizeof(ByteFlags) == 1);
+
+    print("sizeof(Header): ");
+    print(sizeof(Header));
+    print("\n");
+    assert(sizeof(Header) == 4);
+
+    ByteFlags flags;
+    flags.a = 1;
+    flags.b = 5;
+    flags.c = 10;
+
+    print("flags.a = ");
+    print((int)flags.a);
+    print("\n");
+    assert((int)flags.a == 1);
+
+    print("flags.b = ");
+    print((int)flags.b);
+    print("\n");
+    assert((int)flags.b == 5);
+
+    print("flags.c = ");
+    print((int)flags.c);
+    print("\n");
+    assert((int)flags.c == 10);
+
+    // Modificar um campo sem afetar os outros
+    flags.b = 2;
+    assert((int)flags.a == 1);
+    assert((int)flags.b == 2);
+    assert((int)flags.c == 10);
+
+    Header hdr;
+    hdr.version = 12;
+    hdr.kind = 171;
+    hdr.length = 524287; // 2^19 - 1
+
+    print("hdr.version = ");
+    print((int)hdr.version);
+    print("\n");
+    assert((int)hdr.version == 12);
+
+    print("hdr.kind = ");
+    print((int)hdr.kind);
+    print("\n");
+    assert((int)hdr.kind == 171);
+
+    print("hdr.length = ");
+    print((int)hdr.length);
+    print("\n");
+    assert((int)hdr.length == 524287);
+
+    SignedBits s;
+    s.x = -3;
+    s.y = 5;
+    print("s.x = ");
+    print(s.x);
+    print("\n");
+    assert(s.x == -3);
+    assert(s.y == 5);
+
+    print("OK: abi_bitfields\n");
+}

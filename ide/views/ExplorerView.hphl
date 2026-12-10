@@ -48,11 +48,8 @@ public class ExplorerView {
   public void Render(IdeViewModel vm) {
     bool expOpen = ImGuiBegin(vm.i18n.T("pnl_explorer") + "###HphlExplorerWindow");
     if (expOpen) {
-      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(vm.iconFolder + " " + vm.project.name);
-      ImGuiPopTextColor();
+      ImGuiSectionHeader(vm.iconFolder + "  " + vm.project.name, 0.92, 0.92, 0.92);
       ImGuiTextDisabled(vm.project.rootPath);
-      ImGuiSeparator();
 
       if (ImGuiSmallButton(vm.iconFolder + " " + vm.i18n.T("btn_folder"))) {
         string sel = ImGuiOpenFolderDialog();
@@ -60,15 +57,21 @@ public class ExplorerView {
           vm.SetProjectRoot(sel);
         }
       }
-      ImGuiSetTooltip(vm.i18n.T("tip_open_folder"));
+      ImGuiSetItemTooltip(vm.i18n.T("tip_open_folder"));
       ImGuiSameLine();
       if (ImGuiSmallButton(vm.iconFile + " " + vm.i18n.T("btn_file"))) {
         vm.NewFile();
       }
+      ImGuiSetItemTooltip("Criar novo arquivo .hphl [Ctrl+N]");
       ImGuiSameLine();
       if (ImGuiSmallButton(ICON_REFRESH() + " " + vm.i18n.T("btn_refresh"))) {
         vm.RefreshProjectFiles();
       }
+      ImGuiSetItemTooltip(vm.i18n.T("tip_reload"));
+
+      ImGuiSpacing();
+      ImGuiSearchBox("##ExplorerFilter", "Filtrar arquivos...", 22, 0.0);
+      string filterQ = down_case(ImGuiGetInputText(22));
       ImGuiSeparator();
 
       bool listOpen = ImGuiBeginChild("FileList", 0.0, 0.0, false);
@@ -77,7 +80,7 @@ public class ExplorerView {
           ImGuiSpacing();
           ImGuiTextDisabled(vm.i18n.T("lbl_no_files_found"));
           ImGuiSpacing();
-          if (ImGuiButton(vm.iconFile + " " + vm.i18n.T("act_new_file"), 160.0, 26.0)) {
+          if (ImGuiAccentButton(vm.iconFile + " " + vm.i18n.T("act_new_file"), 170.0, 28.0, 0.92, 0.92, 0.92)) {
             vm.NewFile();
           }
         } else {
@@ -86,56 +89,66 @@ public class ExplorerView {
             activePath = vm.tabs[vm.activeTab].filePath;
           }
 
-          // Agrupamento via cache no ViewModel: calculado 1x quando a lista
-          // de arquivos muda; por frame usa direto os campos (sem alias
-          // local de lista, sem char_at por caractere).
           vm.EnsureExplorerCache();
 
-          // Dependências e Pacotes Vinculados (Visual Studio style)
-          int pkgCount = vm.project.packages.Length;
-          string pkgNodeLabel = vm.iconPackage + " Dependências (" + toString(pkgCount) + ")###ProjDependencies";
-          bool pkgOpen = ImGuiTreeNodeEx(pkgNodeLabel, 32);
-          if (pkgOpen) {
-            if (pkgCount == 0) {
-              ImGuiTextDisabled("  Nenhum pacote vinculado.");
-            } else {
-              for (int p = 0; p < vm.project.packages.Length; p++) {
-                string pRaw = vm.project.packages[p];
-                string pName = Path.FileName(pRaw);
-                string pItemLabel = "  " + vm.iconPackage + " " + pName + "##ExpPkg_" + toString(p);
-                if (ImGuiSelectable(pItemLabel, false)) {
-                  vm.showPackageManager = true;
-                }
-                ImGuiSetTooltip("Pacote '" + pName + "' vinculado. Clique para abrir no Navegador de Pacotes.");
+          if (str_len(filterQ) > 0) {
+            // Modo filtrado: lista plana rápida dos arquivos correspondentes
+            int matchCount = 0;
+            for (int i = 0; i < vm.project.files.Length; i++) {
+              string fp = vm.project.files[i];
+              if (index_of(down_case(fp), filterQ) >= 0) {
+                this.RenderFileItem(vm, fp, vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
+                matchCount = matchCount + 1;
               }
             }
-            if (ImGuiSmallButton("+ Gerenciar Pacotes...##ManagePkgsBtn")) {
-              vm.showPackageManager = true;
+            if (matchCount == 0) {
+              ImGuiSpacing();
+              ImGuiTextDisabled("Nenhum arquivo corresponde ao filtro.");
             }
-            ImGuiTreePop();
-            ImGuiSeparator();
-          }
-
-          // Renderizar Pastas em nós colapsáveis (Tree-View).
-          // Zero construção de strings por frame: pastas, nomes e pertinência
-          // vêm das listas paralelas do cache (mesma ordem de project.files).
-          for (int fIdx = 0; fIdx < vm.explorerFolders.Length; fIdx++) {
-            string fldName = vm.explorerFolders[fIdx];
-            // 32 = ImGuiTreeNodeFlags_DefaultOpen
-            bool nodeOpen = ImGuiTreeNodeEx(vm.explorerFolderLabels[fIdx], 32);
-            if (nodeOpen) {
-              for (int i = 0; i < vm.project.files.Length; i++) {
-                if (vm.explorerItemFolder[i] == fldName) {
-                  this.RenderFileItem(vm, vm.project.files[i], vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
+          } else {
+            // Dependências e Pacotes Vinculados
+            int pkgCount = vm.project.packages.Length;
+            string pkgNodeLabel = vm.iconPackage + " Dependências (" + toString(pkgCount) + ")###ProjDependencies";
+            bool pkgOpen = ImGuiTreeNodeEx(pkgNodeLabel, 32);
+            if (pkgOpen) {
+              if (pkgCount == 0) {
+                ImGuiTextDisabled("  Nenhum pacote vinculado.");
+              } else {
+                for (int p = 0; p < vm.project.packages.Length; p++) {
+                  string pRaw = vm.project.packages[p];
+                  string pName = Path.FileName(pRaw);
+                  string pItemLabel = "  " + vm.iconPackage + " " + pName + "##ExpPkg_" + toString(p);
+                  if (ImGuiSelectable(pItemLabel, false)) {
+                    vm.showPackageManager = true;
+                  }
+                  ImGuiSetItemTooltip("Pacote '" + pName + "' vinculado. Clique para abrir no Gerenciador de Pacotes.");
                 }
+              }
+              if (ImGuiSmallButton("+ Gerenciar Pacotes...##ManagePkgsBtn")) {
+                vm.showPackageManager = true;
               }
               ImGuiTreePop();
+              ImGuiSeparator();
             }
-          }
 
-          // Renderizar Arquivos na Raiz (labels pré-construídos em cache)
-          for (int r = 0; r < vm.explorerRootFiles.Length; r++) {
-            this.RenderFileItem(vm, vm.explorerRootFiles[r], vm.explorerRootLabels[r], vm.explorerRootCtx[r], activePath, vm.explorerFolders);
+            // Renderizar Pastas em nós colapsáveis (Tree-View).
+            for (int fIdx = 0; fIdx < vm.explorerFolders.Length; fIdx++) {
+              string fldName = vm.explorerFolders[fIdx];
+              bool nodeOpen = ImGuiTreeNodeEx(vm.explorerFolderLabels[fIdx], 32);
+              if (nodeOpen) {
+                for (int i = 0; i < vm.project.files.Length; i++) {
+                  if (vm.explorerItemFolder[i] == fldName) {
+                    this.RenderFileItem(vm, vm.project.files[i], vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
+                  }
+                }
+                ImGuiTreePop();
+              }
+            }
+
+            // Renderizar Arquivos na Raiz
+            for (int r = 0; r < vm.explorerRootFiles.Length; r++) {
+              this.RenderFileItem(vm, vm.explorerRootFiles[r], vm.explorerRootLabels[r], vm.explorerRootCtx[r], activePath, vm.explorerFolders);
+            }
           }
         }
       }

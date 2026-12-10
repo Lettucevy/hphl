@@ -60,9 +60,9 @@ public class AutoCompletePopup {
     int flags = 1 | 2 | 4 | 32 | 256 | 4096 | 65536 | 131072 | 524288;
 
     ImGuiPushStyleVar2f(2, 6.0, 6.0); // WindowPadding
-    ImGuiPushStyleVar1f(3, 4.0);      // WindowRounding
-    ImGuiPushStyleColor(2, 0.11, 0.12, 0.15, 0.98); // ImGuiCol_WindowBg
-    ImGuiPushStyleColor(5, 0.30, 0.52, 0.88, 0.90); // ImGuiCol_Border
+    ImGuiPushStyleVar1f(3, 5.0);      // WindowRounding
+    ImGuiPushStyleColor(2, 0.055, 0.055, 0.055, 0.98); // ImGuiCol_WindowBg
+    ImGuiPushStyleColor(5, 0.165, 0.792, 0.090, 0.92); // ImGuiCol_Border (Icon Green)
 
     bool open = ImGuiBeginFlags("##AutoCompleteFloatWindow", flags);
     if (open) {
@@ -80,7 +80,7 @@ public class AutoCompletePopup {
       string acIconCpu = vm.iconCpu;
       string acIconHammer = vm.iconHammer;
       string acIconCheck = vm.iconCheck;
-      ImGuiPushTextColor(0.55, 0.78, 1.0, 1.0);
+      ImGuiPushTextColor(0.92, 0.92, 0.92, 1.0);
       ImGuiText(acIconFile + " " + vm.i18n.T("ac_suggest") + ": '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
       ImGuiPopTextColor();
       ImGuiSeparator();
@@ -106,7 +106,7 @@ public class AutoCompletePopup {
 
           bool isSel = (i == vm.selectedCompletionIndex);
           if (isSel) {
-            ImGuiPushStyleColor(24, 0.22, 0.44, 0.75, 0.95); // ImGuiCol_Header
+            ImGuiPushStyleColor(24, 0.12, 0.34, 0.08, 0.98); // ImGuiCol_Header (Icon Green Tint)
           }
 
           string itemLabel = iconStr + " [" + badge + "]  " + word + "##ACItem_" + toString(i);

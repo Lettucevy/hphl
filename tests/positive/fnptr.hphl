@@ -37,8 +37,8 @@ void Main() {
     // --- 1. C chama nosso codigo (qsort) ---------------------------------
     nCalls = 0;
     int[5] a = {5, 3, 9, 1, 7};
-    // size=8: `int` do HP-HL tem 8 bytes, como o layout de C neste runtime.
-    qsort(addr_of(a[0]), 5, 8, &CmpInt);
+    // size=4: `int` do HP-HL tem 4 bytes na memória (ADR-0003).
+    qsort(addr_of(a[0]), 5, 4, &CmpInt);
 
     if (a[0] != 1 || a[1] != 3 || a[2] != 5 || a[3] != 7 || a[4] != 9) {
         println("sort-falhou");
@@ -58,7 +58,7 @@ void Main() {
     // Passar o endereco para uma FFI e' o uso real (o callback vive num
     // registro). Guardar em `fnptr` e' o mesmo valor de `ptr`.
     fnptr saved = &OnScroll;
-    qsort(addr_of(a[0]), 5, 8, saved);
+    qsort(addr_of(a[0]), 5, 4, saved);
     if (a[0] != 1 || a[4] != 9) { println("fnptr-variavel-falhou"); bad = 1; }
 
     println("fnptr-bad=");

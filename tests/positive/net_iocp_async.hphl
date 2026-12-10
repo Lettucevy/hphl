@@ -112,7 +112,7 @@ void Main() {
     panic("falha no listen UDP");
   }
 
-  Addr a2 = Addr.Loopback(u2.boundPort);
+  Addr a2 = Addr.Loopback((int)u2.boundPort);
   ptr udpTx = mem_alloc(48);
   ptr udpRx = mem_alloc(48);
   int k = 0;

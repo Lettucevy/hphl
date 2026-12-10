@@ -1,0 +1,103 @@
+// rt_strings_fast_and_safe.hphl — RT-V2-005 / BUG-V2-020
+// Valida:
+// 1. O(1) .Length e s[i] em strings grandes (elimina O(N^2))
+// 2. Multi-concat (hphl_str_concat_n) para cadeias a+b+c+d+... em 1 alocacao
+// 3. Interning/SSO (.rodata) para bool, ASCII, -16..255 + fast 2-digit int/uint
+// 4. Hardening BUG-V2-020: format (%s/%d/%f/%%), lastIndexOf, trim, up/down, split, GC safety
+
+void Main() {
+    // 1. Interning/SSO zero-alloc e conversoes rapidas
+    assert(toString(true) == "true");
+    assert(toString(false) == "false");
+    assert(toString(-16) == "-16");
+    assert(toString(-1) == "-1");
+    assert(toString(0) == "0");
+    assert(toString(42) == "42");
+    assert(toString(255) == "255");
+    assert(toString(256) == "256");
+    assert(toString(-17) == "-17");
+    assert(toString(1234567890) == "1234567890");
+    assert(toString(-987654321) == "-987654321");
+    u64 bigU = (u64)0 - (u64)1;
+    assert(toString(bigU) == "18446744073709551615");
+    u64 smallU = (u64)99;
+    assert(toString(smallU) == "99");
+    assert(chr(65) == "A");
+    assert(chr(122) == "z");
+
+    // 2. Multi-concat (cadeia de + com >= 3 termos -> hphl_str_concat_n em 1 alocacao)
+    int x = 10;
+    int y = -5;
+    int z = 9999;
+    bool ok = true;
+    string msg = "x=" + toString(x) + ", y=" + toString(y) + ", z=" + toString(z) + ", ok=" + toString(ok);
+    assert(msg == "x=10, y=-5, z=9999, ok=true");
+    assert(msg.Length == 27);
+
+    string joined = "A" + "-" + "B" + "-" + "C" + "-" + toString(77);
+    assert(joined == "A-B-C-77");
+    assert("" + "only" + "" == "only");
+    assert("" + "" + "" == "");
+
+    // Constant-fold .Length de literal
+    assert("hello world".Length == 11);
+
+    // 3. O(1) indexing em string grande (65536 bytes: O(N^2) levaria segundos, O(1) < 5ms)
+    string chunk = "0123456789abcdef";
+    string big = chunk;
+    for (int d = 0; d < 12; d++) {
+        big = big + big; // 16 * 4096 = 65536 bytes
+    }
+    assert(big.Length == 65536);
+    i64 checksum = 0;
+    for (int i = 0; i < big.Length; i++) {
+        checksum = checksum + (i64)big[i];
+    }
+    i64 chunkSum = 0;
+    for (int i = 0; i < 16; i++) {
+        chunkSum = chunkSum + (i64)chunk[i];
+    }
+    assert(checksum == chunkSum * 4096);
+    assert(big[65535] == 'f');
+    assert(big[65536] == (char)0);
+
+    // 4. Hardening BUG-V2-020: Trim, ToUpper, ToLower, LastIndexOf, Split, EndsWith, StartsWith, format
+    assert("   \t\r\n  hi  \n ".Trim() == "hi");
+    assert("   ".Trim() == "");
+    assert("  X  ".Trim() == "X");
+    assert("abc-123-xyz".ToUpper() == "ABC-123-XYZ");
+    assert("ABC-123-XYZ".ToLower() == "abc-123-xyz");
+    assert("abracadabra".LastIndexOf("abra") == 7);
+    assert("abracadabra".LastIndexOf("zzz") == -1);
+    assert("prokion_engine".StartsWith("prokion"));
+    assert("prokion_engine".EndsWith("engine"));
+    assert(!"hi".EndsWith("longer"));
+    assert(sub_str("abcdef", 2, 1) == "c");
+    assert(sub_str("abcdef", 10, 5) == "");
+
+    list<string> parts = "a,b,,c".Split(",");
+    assert(parts.Length == 4);
+    assert(parts[0] == "a" && parts[1] == "b" && parts[2] == "" && parts[3] == "c");
+    assert(join(parts, "|") == "a|b||c");
+
+    list<string> chars = "xyz".Split("");
+    assert(chars.Length == 3 && chars[0] == "x" && chars[1] == "y" && chars[2] == "z");
+
+    // format com %s, %d, %lld, %f e %%
+    assert(format("hello %s (100%%)!", "world") == "hello world (100%)!");
+    assert(format("score=%d pts", 42) == "score=42 pts");
+    assert(format("big=%lld", 123456789) == "big=123456789");
+    assert(format("pi=%f", 3.5) == "pi=3.5");
+
+    // 5. Estresse misto de strings internadas + alocadas sob GC
+    list<string> bag = new list<string>();
+    for (int i = 0; i < 400; i++) {
+        string s = "id=" + toString(i) + ":flag=" + toString(i % 2 == 0) + ":ch=" + chr(65 + (i % 26));
+        bag.Add(s);
+    }
+    assert(bag.Length == 400);
+    assert(bag[0] == "id=0:flag=true:ch=A");
+    assert(bag[399] == "id=399:flag=false:ch=J");
+
+    print("rt_strings_fast_and_safe OK\n");
+}

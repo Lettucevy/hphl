@@ -130,10 +130,17 @@ bench/definitive/csharp/obj/
 
 # Scratch / temporary
 scratch/
+build/
 test_vk.hphl
+_tmp_*
+*.ppm
+img_rt.ppm
+teste.txt
 
 # Distribuição e pacotes gerados
 dist/
+*.msi
+*.wixpdb
 *.png
 !assets/*.png
 !assets/*.jpg

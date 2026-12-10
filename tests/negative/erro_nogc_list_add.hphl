@@ -1,0 +1,8 @@
+// EDGE-007: [[no_gc]] deve bloquear list.Add (alocação GC)
+[[no_gc]] void Bad(list<int> xs) {
+  xs.Add(42);
+}
+void Main() {
+  list<int> xs;
+  Bad(xs);
+}

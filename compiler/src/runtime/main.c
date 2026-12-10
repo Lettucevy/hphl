@@ -9,6 +9,7 @@
 #include "../version.h"
 
 #include "net/socket.c"
+#include "core/base.c"
 #include "core/core.c"
 #include "strings/strings.c"
 #include "concurrency/concurrency.c"
@@ -20,3 +21,4 @@
 #include "img/img.c"
 #include "mem/mem.c"
 #include "tensor/tensor.c"
+#include "rt/latency.c"

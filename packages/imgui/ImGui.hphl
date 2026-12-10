@@ -262,6 +262,30 @@ extern "cimgui" double Hphl_ProcessGetElapsedMs(ptr handle);
 extern "cimgui" void   Hphl_ProcessTerminate(ptr handle);
 extern "cimgui" void   Hphl_ProcessClose(ptr handle);
 
+// ==== Studio UX Widgets & Input Capture Helpers ====
+extern "cimgui" bool   Hphl_igWantCaptureKeyboard();
+extern "cimgui" bool   Hphl_igWantCaptureMouse();
+extern "cimgui" bool   Hphl_igWantTextInput();
+extern "cimgui" bool   Hphl_igIsAnyItemActive();
+extern "cimgui" bool   Hphl_igIsAnyItemFocused();
+extern "cimgui" void   Hphl_igSetMouseDisabled(bool disabled);
+extern "cimgui" void   Hphl_igSetItemTooltip(string text);
+extern "cimgui" bool   Hphl_igColorEdit4Wheel(string label, ptr rgba);
+extern "cimgui" bool   Hphl_igColorEdit3Wheel(string label, ptr rgb);
+extern "cimgui" bool   Hphl_igColorPicker4Wheel(string label, ptr rgba);
+extern "cimgui" bool   Hphl_igToggleSwitch(string label, bool value);
+extern "cimgui" bool   Hphl_igToggleButton(string label, bool active, double w, double h, double ar, double ag, double ab);
+extern "cimgui" bool   Hphl_igAccentButton(string label, double w, double h, double r, double g, double b);
+extern "cimgui" int    Hphl_igSegmented2(string id, int activeIdx, string l0, string l1);
+extern "cimgui" int    Hphl_igSegmented3(string id, int activeIdx, string l0, string l1, string l2);
+extern "cimgui" bool   Hphl_igDragVec3Colored(string label, ptr xyz, double resetVal, double speed);
+extern "cimgui" bool   Hphl_igDragVec2Colored(string label, ptr xy, double resetVal, double speed, string tag0, string tag1);
+extern "cimgui" void   Hphl_igSectionHeader(string title, double r, double g, double b);
+extern "cimgui" void   Hphl_igBadge(string text, double r, double g, double b);
+extern "cimgui" bool   Hphl_igSearchBox(string id, string hint, int buf_id, double width);
+extern "cimgui" void   Hphl_igDrawList_AddTextScaled(double x, double y, double fontSizePx, double r, double g, double b, double a, string text);
+extern "cimgui" double Hphl_igCalcTextSizeScaledX(string text, double fontSizePx);
+
 // ==== Wrappers de Alto Nivel em HP-HL ====
 
 public bool ImGuiInit(ptr hwnd) {
@@ -1359,3 +1383,50 @@ public void ImGuiDestroyTextureDescriptor(ptr descriptorSet) {
 }
 
 
+// ==== Studio UX Widgets & Input Capture Wrappers ====
+public bool ImGuiWantCaptureKeyboard() { return Hphl_igWantCaptureKeyboard(); }
+public bool ImGuiWantCaptureMouse()    { return Hphl_igWantCaptureMouse(); }
+public bool ImGuiWantTextInput()       { return Hphl_igWantTextInput(); }
+public bool ImGuiIsAnyItemActive()     { return Hphl_igIsAnyItemActive(); }
+public bool ImGuiIsAnyItemFocused()    { return Hphl_igIsAnyItemFocused(); }
+public void ImGuiSetMouseDisabled(bool disabled) { Hphl_igSetMouseDisabled(disabled); }
+public void ImGuiSetItemTooltip(string text)     { Hphl_igSetItemTooltip(text); }
+
+public bool ImGuiColorEdit4Wheel(string label, ptr rgba)   { return Hphl_igColorEdit4Wheel(label, rgba); }
+public bool ImGuiColorEdit3Wheel(string label, ptr rgb)    { return Hphl_igColorEdit3Wheel(label, rgb); }
+public bool ImGuiColorPicker4Wheel(string label, ptr rgba) { return Hphl_igColorPicker4Wheel(label, rgba); }
+
+public bool ImGuiToggleSwitch(string label, bool value) { return Hphl_igToggleSwitch(label, value); }
+public bool ImGuiToggleButton(string label, bool active, double w, double h, double ar, double ag, double ab) {
+  return Hphl_igToggleButton(label, active, w, h, ar, ag, ab);
+}
+public bool ImGuiAccentButton(string label, double w, double h, double r, double g, double b) {
+  return Hphl_igAccentButton(label, w, h, r, g, b);
+}
+public int ImGuiSegmented2(string id, int activeIdx, string l0, string l1) {
+  return Hphl_igSegmented2(id, activeIdx, l0, l1);
+}
+public int ImGuiSegmented3(string id, int activeIdx, string l0, string l1, string l2) {
+  return Hphl_igSegmented3(id, activeIdx, l0, l1, l2);
+}
+public bool ImGuiDragVec3Colored(string label, ptr xyz, double resetVal, double speed) {
+  return Hphl_igDragVec3Colored(label, xyz, resetVal, speed);
+}
+public bool ImGuiDragVec2Colored(string label, ptr xy, double resetVal, double speed, string tag0, string tag1) {
+  return Hphl_igDragVec2Colored(label, xy, resetVal, speed, tag0, tag1);
+}
+public void ImGuiSectionHeader(string title, double r, double g, double b) {
+  Hphl_igSectionHeader(title, r, g, b);
+}
+public void ImGuiBadge(string text, double r, double g, double b) {
+  Hphl_igBadge(text, r, g, b);
+}
+public bool ImGuiSearchBox(string id, string hint, int buf_id, double width) {
+  return Hphl_igSearchBox(id, hint, buf_id, width);
+}
+public void ImGuiDrawTextScaled(double x, double y, double fontSizePx, double r, double g, double b, double a, string text) {
+  Hphl_igDrawList_AddTextScaled(x, y, fontSizePx, r, g, b, a, text);
+}
+public double ImGuiCalcTextSizeScaledX(string text, double fontSizePx) {
+  return Hphl_igCalcTextSizeScaledX(text, fontSizePx);
+}

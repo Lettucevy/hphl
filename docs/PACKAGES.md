@@ -40,9 +40,9 @@ C:\HPHL\
 
 ## 3. Official Packages & IDE Package Browser
 
-The **HP-HL IDE** provides a built-in **Package Browser** (`Ctrl+Shift+B` or `Project > Package Browser`):
+The **HP-HL IDE pre-release v0.2** provides a built-in **Package Browser** (`Ctrl+Shift+B` or `Options > Package Browser`):
 - **Browse Tab:** Search and filter all official modules.
-- **1-Click Installation:** Updates `"packages"` and `"copyDlls"` in [hpproj.json](file:///C:/Projetos/ProkionEngine/hpproj.json).
+- **1-Click Installation:** Updates `"packages"` and `"copyDlls"` in `hpproj.json`, automatically wiring all package directories into `HPHL_LIBDIR` and `PATH` during build & run.
 - **Native DLL Sync:** Automatically copies precompiled dynamic libraries to the target executable directory (`build/bin/`).
 
 ---

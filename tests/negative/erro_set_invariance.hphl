@@ -1,0 +1,11 @@
+// erro_set_invariance.hphl — v2 LANG-V2-005 / EDGE-003: set<T> é invariante
+
+void TakeI64Set(set<i64> s) {
+    print(s.Length);
+}
+
+void Main() {
+    set<int> s;
+    s.Add(1);
+    TakeI64Set(s);
+}

@@ -1,0 +1,71 @@
+// tests/positive/span_stride_c.hphl
+// TEST-002 (ADR-0003 / ADR-0004): Valida Span<T> com strides C (4B para int/f32, 2B para i16, 1B para u8).
+
+void Main() {
+    // 1. Span<int> com stride 4
+    int[6] arr = {10, 20, 30, 40, 50, 60};
+    Span<int> spInt = arr;
+    assert(spInt.Length == 6);
+    assert(spInt[0] == 10);
+    assert(spInt[1] == 20);
+    assert(spInt[2] == 30);
+    assert(spInt[3] == 40);
+    assert(spInt[4] == 50);
+    assert(spInt[5] == 60);
+
+    // Modificação in-place via span
+    spInt[2] = 999;
+    assert(arr[2] == 999);
+    assert(spInt[2] == 999);
+
+    // Slice de Span<int>
+    Span<int> subInt = spInt.Slice(2, 3);
+    assert(subInt.Length == 3);
+    assert(subInt[0] == 999);
+    assert(subInt[1] == 40);
+    assert(subInt[2] == 50);
+
+    // 2. Span<f32> com stride 4
+    f32[4] arrF = {1.5, 2.5, 3.5, 4.5};
+    Span<f32> spF = arrF;
+    assert(spF.Length == 4);
+    assert(spF[0] == 1.5);
+    assert(spF[1] == 2.5);
+    assert(spF[2] == 3.5);
+    assert(spF[3] == 4.5);
+
+    spF[1] = 8.25;
+    assert(arrF[1] == 8.25);
+    assert(spF[1] == 8.25);
+
+    // 3. Span<i16> com stride 2
+    i16[4] arr16 = {100, 200, 300, 400};
+    Span<i16> sp16 = arr16;
+    assert(sp16.Length == 4);
+    assert(sp16[0] == 100);
+    assert(sp16[1] == 200);
+    assert(sp16[2] == 300);
+    assert(sp16[3] == 400);
+
+    // 4. Span<u8> com stride 1
+    u8[4] arr8 = {10, 20, 30, 40};
+    Span<u8> sp8 = arr8;
+    assert(sp8.Length == 4);
+    assert(sp8[0] == 10);
+    assert(sp8[1] == 20);
+    assert(sp8[2] == 30);
+    assert(sp8[3] == 40);
+
+    // 5. Span<int> a partir de list<int>
+    list<int> lInt = new list<int>();
+    lInt.Add(111);
+    lInt.Add(222);
+    lInt.Add(333);
+    Span<int> spList = lInt;
+    assert(spList.Length == 3);
+    assert(spList[0] == 111);
+    assert(spList[1] == 222);
+    assert(spList[2] == 333);
+
+    println("span_stride_c ok");
+}

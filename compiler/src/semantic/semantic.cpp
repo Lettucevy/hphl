@@ -3,7 +3,9 @@
 #include "stdlib/stdbuiltins.h"
 #include "messages/message_loader.h"
 #include <algorithm>
+#include <climits>
 #include <functional>
+#include <limits>
 #include <sstream>
 #include <iostream>
 
@@ -62,6 +64,7 @@ Type substType(const Type& t, const Subst& m) {
   }
   Type r = t;
   if (t.kind == Type::Kind::Array || t.kind == Type::Kind::List ||
+      t.kind == Type::Kind::Set || t.kind == Type::Kind::Span ||
       t.kind == Type::Kind::Option || t.kind == Type::Kind::Channel) {
     if (t.elem) r.elem = std::make_shared<Type>(substType(*t.elem, m));
     // M10 (v0.45): dimensão simbólica `T[N]` → concreta com o valor do param
@@ -72,7 +75,7 @@ Type substType(const Type& t, const Subst& m) {
         r.arraySizeSym.clear();
       }
     }
-  } else if (t.kind == Type::Kind::Result) {
+  } else if (t.kind == Type::Kind::Result || t.kind == Type::Kind::Map) {
     if (t.elem) r.elem = std::make_shared<Type>(substType(*t.elem, m));
     if (t.elem2) r.elem2 = std::make_shared<Type>(substType(*t.elem2, m));
   } else if (t.kind == Type::Kind::Class) {
@@ -144,6 +147,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& e) {
       auto n = std::make_unique<FloatLitExpr>();
       n->line = e.line; n->exprType = e.exprType;
       n->value = static_cast<const FloatLitExpr&>(e).value;
+      n->explicitBits = static_cast<const FloatLitExpr&>(e).explicitBits;
       r = std::move(n);
       break;
     }
@@ -318,6 +322,7 @@ std::unique_ptr<Expr> cloneExpr(const Expr& e) {
       auto& s = static_cast<const NewExpr&>(e);
       auto n = std::make_unique<NewExpr>();
       n->line = e.line;
+      n->isStructLit = s.isStructLit;
       if (g_litSubst) {
         n->exprType = substType(e.exprType, *g_litSubst);
         auto it = g_litSubst->find(s.className);
@@ -451,6 +456,7 @@ std::unique_ptr<Stmt> cloneStmt(const Stmt& s) {
       auto& b = static_cast<const IfStmt&>(s);
       auto n = std::make_unique<IfStmt>();
       n->line = s.line;
+      n->branchHint = b.branchHint;
       n->cond = cloneExpr(*b.cond);
       n->thenBranch = cloneStmt(*b.thenBranch);
       n->elseBranch = b.elseBranch ? cloneStmt(*b.elseBranch) : nullptr;
@@ -730,12 +736,14 @@ Semantic::Semantic(Program* prog, const std::string& filename)
 
 void Semantic::error(int line, const std::string& msg) {
   std::ostringstream ss;
-  ss << filename_ << ":" << line << ": " << hphl::messages().get("semantic_error_prefix") << ": " << msg;
+  const std::string& f = curFile_.empty() ? filename_ : curFile_;
+  ss << f << ":" << line << ": " << hphl::messages().get("semantic_error_prefix") << ": " << msg;
   throw CompileError{line, 0, ss.str()};
 }
 // A10: warning (não-erro) — não aborta compilação
 void Semantic::warn(int line, const std::string& msg) {
-  std::cerr << filename_ << ":" << line << ": " << hphl::messages().get("warning_prefix") << ": " << msg << "\n";
+  const std::string& f = curFile_.empty() ? filename_ : curFile_;
+  std::cerr << f << ":" << line << ": " << hphl::messages().get("warning_prefix") << ": " << msg << "\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +965,38 @@ void Semantic::registerDeclarations() {
                             en->name + "'");
       enums_[canon] = en;
       simpleEnums_[en->name].push_back(canon);
+      // v2 LANG-V2-002: registra métodos declarados no corpo do enum
+      for (size_t mi = 0; mi < en->methods.size(); mi++) {
+        auto& m = en->methods[mi];
+        m->isEnumMethod = true;
+        m->isMethod = false;
+        m->ownerEnum = canon;
+        m->moduleName = d->moduleName;
+        m->filePath = d->filePath;
+        if (findEnumEntry(en, m->name) >= 0) {
+          error(m->line, "método '" + m->name + "' colide com variante do enum '" + en->name + "'");
+        }
+        // Para métodos de instância, pré-anexa o parâmetro `this` do tipo do enum
+        // (funciona tanto para enum simples quanto rico em ambos os backends!)
+        if (!m->isStatic) {
+          auto thisP = std::make_unique<Param>();
+          thisP->name = "this";
+          thisP->type = Type::makeEnum(canon);
+          thisP->line = m->line;
+          m->params.insert(m->params.begin(), std::move(thisP));
+        }
+        for (size_t mj = 0; mj < mi; mj++) {
+          auto& prev = en->methods[mj];
+          if (prev->name == m->name && prev->params.size() == m->params.size() &&
+              prev->isStatic == m->isStatic) {
+            error(m->line, "método '" + m->name + "' duplicado no enum '" + en->name + "'");
+          }
+        }
+        FunctionInfo mfi;
+        mfi.decl = m.get();
+        mfi.moduleName = d->moduleName;
+        functions_.push_back(mfi);
+      }
       if (!topScope().symbols.count(en->name)) {
         SymbolInfo si;
         si.kind = SymbolKind::TypeName;
@@ -996,7 +1036,7 @@ void Semantic::registerDeclarations() {
       } else {
         // overload global exige aridades distintas (resolução é por arity)
         for (auto& fi : functions_)
-          if (!fi.decl->isMethod && fi.decl->name == fn->name &&
+          if (!fi.decl->isMethod && !fi.decl->isEnumMethod && fi.decl->name == fn->name &&
               fi.decl->params.size() == fn->params.size() &&
               visibleFrom(fi.decl->moduleName, fi.decl->filePath, fi.decl->access))
             error(fn->line, "função '" + fn->name + "' com " +
@@ -1067,6 +1107,24 @@ void Semantic::registerDeclarations() {
       // Adiado para depois do layout (final de registerDeclarations).
       if (v->init) globalsPendingInit_.push_back(v);
     }
+  }
+  // LANG-006: resolve tipos base dos enums antes do layout das classes
+  for (auto& [name, en] : enums_) {
+    curModule_ = en->moduleName;
+    curFile_ = en->filePath;
+    if (en->hasExplicitBase) {
+      Type bt = resolveType(en->baseType, en->line);
+      if (!(bt.kind == Type::Kind::Int || bt.kind == Type::Kind::UInt)) {
+        error(en->line, "tipo base de enum deve ser inteiro escalar (u8, byte, i8, u16, i16, u32, i32, int, u64, i64)");
+      }
+      en->baseType = bt;
+    } else {
+      en->baseType = Type::makeInt(32);
+    }
+    Type et = Type::makeEnum(name);
+    et.bits = 64;
+    et.elem = std::make_shared<Type>(en->baseType);
+    topScope().varTypes[en->name] = et;
   }
   // layout das classes (campos + base já podem ser resolvidos com tudo registrado)
   for (auto& [name, ci] : classes_) {
@@ -1229,6 +1287,38 @@ void Semantic::registerDeclarations() {
       }
     }
 
+    // v2 EDGE-007: detecção de ciclo de contenção por valor em structs/unions
+    // (ex: `struct A { B b; } struct B { A a; }` ou via array fixo `A[2]`).
+    if (ci.decl->isStruct && !ci.isTemplate) {
+      std::set<std::string> visiting;
+      std::function<void(const Type&, int)> checkStructCycle = [&](const Type& ft, int errLine) {
+        if (ft.kind == Type::Kind::Array && ft.elem) {
+          checkStructCycle(*ft.elem, errLine);
+          return;
+        }
+        if (ft.kind == Type::Kind::Class) {
+          auto fit = classes_.find(ft.name);
+          if (fit != classes_.end() && fit->second.decl && fit->second.decl->isStruct) {
+            if (fit->first == name || visiting.count(fit->first)) {
+              error(errLine, "ciclo de contenção por valor detectado na struct '" +
+                                 ci.decl->name + "' via '" + fit->second.decl->name + "'");
+            }
+            visiting.insert(fit->first);
+            for (auto& sf : fit->second.decl->fields) {
+              Type sft = resolveType(sf->type, sf->line);
+              checkStructCycle(sft, errLine);
+            }
+            visiting.erase(fit->first);
+          }
+        }
+      };
+      visiting.insert(name);
+      for (auto& f : ci.decl->fields) {
+        Type ft = resolveType(f->type, f->line);
+        checkStructCycle(ft, f->line);
+      }
+    }
+
     layoutClass(ci);
     for (auto& m : ci.decl->methods) {
       for (auto& tp : m->typeParams) {
@@ -1245,6 +1335,54 @@ void Semantic::registerDeclarations() {
                            std::to_string(m->params.size()) + " parâmetro(s) já " +
                            "declarado (overload exige aridades distintas)");
         ci.ctors.push_back(m.get());
+      } else if (m->isOperator) {
+        // v2 LANG-V2-001: sobrecarga de operador permitida apenas em struct
+        if (!ci.decl->isStruct || ci.decl->isUnion || ci.decl->isInterface) {
+          error(m->line, "sobrecarga de operador só é permitida em 'struct' (não em '" +
+                             ci.decl->name + "')");
+        }
+        if (m->isStatic) {
+          error(m->line, "operador sobrecarregado em struct não pode ser 'static'");
+        }
+        if (m->name == "__op_neg") {
+          if (!m->params.empty())
+            error(m->line, "operador unário '-' não aceita parâmetros (recebe apenas 'this')");
+        } else if (m->name == "__op_idx_get") {
+          if (m->params.size() != 1)
+            error(m->line, "operador '[]' (leitura) exige exatamente 1 parâmetro de índice");
+        } else if (m->name == "__op_idx_set") {
+          if (m->params.size() != 2)
+            error(m->line, "operador '[]=' (escrita) exige exatamente 2 parâmetros (índice e valor)");
+        } else {
+          if (m->params.size() != 1)
+            error(m->line, "operador binário em struct exige exatamente 1 parâmetro (operando direito)");
+        }
+        if (m->name == "__op_eq" || m->name == "__op_ne" || m->name == "__op_lt" ||
+            m->name == "__op_le" || m->name == "__op_gt" || m->name == "__op_ge") {
+          Type rt = resolveType(m->returnType, m->line);
+          if (!m->hasReturnType || rt.kind != Type::Kind::Bool)
+            error(m->line, "operador de comparação em struct deve retornar 'bool'");
+        }
+        int sameNameCount = 0;
+        for (auto* e : ci.methods) {
+          if (e->isOperator && e->name == m->name) {
+            if (e->params.size() == m->params.size()) {
+              bool sameParams = true;
+              for (size_t pi = 0; pi < e->params.size(); pi++) {
+                Type t1 = resolveType(e->params[pi]->type, e->params[pi]->line);
+                Type t2 = resolveType(m->params[pi]->type, m->params[pi]->line);
+                if (!(t1 == t2)) { sameParams = false; break; }
+              }
+              if (sameParams) {
+                error(m->line, "operador duplicado com os mesmos tipos de parâmetros em '" +
+                                   ci.decl->name + "'");
+              }
+            }
+            sameNameCount++;
+          }
+        }
+        m->opOverloadTag = std::to_string(sameNameCount);
+        ci.methods.push_back(m.get());
       } else {
         for (auto* e : ci.methods)
           if (e->name == m->name && e->params.size() == m->params.size())
@@ -1523,6 +1661,9 @@ void Semantic::registerDeclarations() {
       }
       maxBytes = maxBytes > bytes ? maxBytes : bytes;
     }
+    if (en->anyPayload && en->hasExplicitBase) {
+      error(en->line, "enum com dados (payload) não aceita tipo base customizado");
+    }
     // "derive Equatable / Comparable / Serializable" �?? traços de automação
     for (auto& d : en->derives) {
       if (d != "Equatable" && d != "Comparable" && d != "Serializable")
@@ -1532,6 +1673,7 @@ void Semantic::registerDeclarations() {
         error(en->line, "'derive Comparable' exige enum de valores simples");
     }
     en->payloadBytes = maxBytes;
+    synthEnumDerivedHelpers(en);
   }
   // M32: inicializadores de global, agora que `ci.ctors` esta populado
   // (o layout de classes acima e quem preenche). Ver o comentário no
@@ -1540,33 +1682,31 @@ void Semantic::registerDeclarations() {
     curModule_ = v->moduleName;
     curFile_ = v->filePath;
     if (!v->init) continue;
-    checkExpr(v->init.get());
-    if (v->isConst && v->type.isInteger()) {
-      // Constantes globais anteriores entram no ambiente: `const int B = A + 1;`
-      // dobra se A já foi processado (declaração anterior).
-      std::map<std::string, long long> ctEnv;
-      collectConstEnv(ctEnv);
-      auto ctVal = evalCtExpr(v->init.get(), ctEnv, nullptr, 0);
-      if (ctVal) {
-        auto lit = std::make_unique<IntLitExpr>();
-        lit->line = v->init->line;
-        lit->exprType = v->type;
-        lit->value = *ctVal;
-        v->init = std::move(lit);
-      }
-    }
-    // Registra o valor para resolução de padrões de match (`X` e `Mod.X`).
+    checkExpr(v->init.get(), v->type);
     if (v->isConst) {
-      if (v->init->kind == ExprKind::IntLit) {
-        topScope().constVals[v->name] =
-            static_cast<IntLitExpr*>(v->init.get())->value;
-      } else if (v->init->kind == ExprKind::CharLit) {
-        topScope().constVals[v->name] =
-            (long long)static_cast<CharLitExpr*>(v->init.get())->value;
-      } else if (v->type.kind == Type::Kind::String &&
-                 v->init->kind == ExprKind::StringLit) {
-        topScope().constStrVals[v->name] =
-            static_cast<StringLitExpr*>(v->init.get())->value;
+      // v2 LANG-V2-003: constantes globais (escalares, string, array, struct) são
+      // avaliadas em compile-time pelo motor CTFE determinístico e dobradas para .rodata.
+      CtEnv ctEnv(1);
+      collectConstCtEnv(ctEnv[0]);
+      CtState ctSt;
+      auto ctVal = evalCtExprV(v->init.get(), ctEnv, nullptr, 0, ctSt);
+      if (ctVal) {
+        CtVal coerced = coerceCtVal(*ctVal, v->type);
+        if (auto folded = ctValToExpr(coerced, v->type, v->init->line)) {
+          v->init = std::move(folded);
+        }
+        topScope().constCtVals[v->name] = coerced;
+        if (coerced.kind == CtVal::Kind::Int || coerced.kind == CtVal::Kind::Bool) {
+          topScope().constVals[v->name] = coerced.i;
+        } else if (coerced.kind == CtVal::Kind::UInt) {
+          topScope().constVals[v->name] = (long long)coerced.u;
+        } else if (coerced.kind == CtVal::Kind::Str) {
+          topScope().constStrVals[v->name] = coerced.s;
+        }
+      } else {
+        std::string reason = ctSt.errorMsg.empty() ? "" : (": " + ctSt.errorMsg);
+        error(v->line, "inicializador da constante global '" + v->name +
+                       "' deve ser avaliável em tempo de compilação" + reason);
       }
     }
   }
@@ -1630,7 +1770,10 @@ Type Semantic::moduleTypeMember(const std::string& modKey, const std::string& me
   if (eit != enums_.end()) {
     if (!visibleFrom(eit->second->moduleName, eit->second->filePath, eit->second->access))
       error(line, "enum '" + member + "' é internal (não visível fora de seu módulo)");
-    return Type::makeEnum(canon);
+    Type ret = Type::makeEnum(canon);
+    ret.bits = 64;
+    ret.elem = std::make_shared<Type>(eit->second->baseType);
+    return ret;
   }
   // reexportação (`public use X.Nome;` no módulo): encaminha para o alvo
   auto rit = reexports_.find(canon);
@@ -1670,8 +1813,63 @@ FunctionDecl* Semantic::moduleFunction(const std::string& modKey, const std::str
   return nullptr;
 }
 
+std::optional<Type> Semantic::resolveContextualScalarType(const std::string& name) const {
+  bool isWasm = (targetTriple_.rfind("wasm32", 0) == 0 || targetTriple_.rfind("wasm", 0) == 0);
+  bool isWindows = false;
+  bool isLinux = false;
+  bool isAArch64 = (targetTriple_.find("aarch64") != std::string::npos || targetTriple_.find("arm64") != std::string::npos);
+
+  if (!targetOs_.empty()) {
+    if (targetOs_ == "windows") isWindows = true;
+    else if (targetOs_ == "linux") isLinux = true;
+  } else if (!targetTriple_.empty()) {
+    if (targetTriple_.find("windows") != std::string::npos || targetTriple_.find("win32") != std::string::npos ||
+        targetTriple_.find("msvc") != std::string::npos || targetTriple_.find("mingw") != std::string::npos) {
+      isWindows = true;
+    } else if (targetTriple_.find("linux") != std::string::npos) {
+      isLinux = true;
+    }
+  } else {
+#ifdef _WIN32
+    isWindows = true;
+#else
+    isLinux = true;
+#endif
+  }
+
+  if (name == "i8") return Type::makeInt(8);
+  if (name == "i16") return Type::makeInt(16);
+  if (name == "i32") return Type::makeInt(32);
+  if (name == "i64") return Type::makeInt(64);
+  if (name == "f32") return Type::makeFloat(32);
+  if (name == "f64") return Type::makeFloat(64);
+  if (name == "byte") return Type::makeUInt(8);
+  if (name == "usize") return isWasm ? Type::makeUInt(32) : Type::makeUInt(64);
+  if (name == "isize") return isWasm ? Type::makeInt(32) : Type::makeInt(64);
+  if (name == "c_char") return (isAArch64 && isLinux) ? Type::makeUInt(8) : Type::makeInt(8);
+  if (name == "c_schar") return Type::makeInt(8);
+  if (name == "c_uchar") return Type::makeUInt(8);
+  if (name == "c_short") return Type::makeInt(16);
+  if (name == "c_ushort") return Type::makeUInt(16);
+  if (name == "c_int") return Type::makeInt(32);
+  if (name == "c_uint") return Type::makeUInt(32);
+  if (name == "c_long") return (isWindows || isWasm) ? Type::makeInt(32) : Type::makeInt(64);
+  if (name == "c_ulong") return (isWindows || isWasm) ? Type::makeUInt(32) : Type::makeUInt(64);
+  if (name == "c_longlong") return Type::makeInt(64);
+  if (name == "c_ulonglong") return Type::makeUInt(64);
+  if (name == "c_size_t") return isWasm ? Type::makeUInt(32) : Type::makeUInt(64);
+  if (name == "c_ssize_t") return isWasm ? Type::makeInt(32) : Type::makeInt(64);
+  if (name == "c_ptrdiff_t") return isWasm ? Type::makeInt(32) : Type::makeInt(64);
+  if (name == "c_intptr_t") return isWasm ? Type::makeInt(32) : Type::makeInt(64);
+  if (name == "c_uintptr_t") return isWasm ? Type::makeUInt(32) : Type::makeUInt(64);
+  if (name == "c_wchar_t") return isWindows ? Type::makeUInt(16) : Type::makeUInt(32);
+
+  return std::nullopt;
+}
+
 Type Semantic::resolveType(const Type& t, int line) {
   if (t.isTypeVar()) return t;
+  if (t.kind == Type::Kind::LitValue) return t;
   if (t.kind == Type::Kind::Ptr) {
     if (t.elem) {
       Type re = resolveType(*t.elem, line);
@@ -1743,6 +1941,9 @@ Type Semantic::resolveType(const Type& t, int line) {
           cands.push_back(c);
       }
       if (cands.empty()) {
+        if (auto sc = resolveContextualScalarType(t.name)) {
+          return *sc;
+        }
         if (!simpleClasses_[t.name].empty() || !simpleEnums_[t.name].empty())
           error(line, "tipo '" + t.name + "' é internal (não visível fora de seu módulo)");
         error(line, "tipo desconhecido '" + t.name + "'");
@@ -1763,7 +1964,14 @@ Type Semantic::resolveType(const Type& t, int line) {
         // (ponteiro único; dispatch via vtable da implementação concreta).
         // `new` em interface continua proibido (ver checkNew).
       }
-      else r.kind = Type::Kind::Enum;
+      else {
+        r.kind = Type::Kind::Enum;
+        r.bits = 64;
+        auto eit = enums_.find(r.name);
+        if (eit != enums_.end()) {
+          r.elem = std::make_shared<Type>(eit->second->baseType);
+        }
+      }
       return r;
     }
     // qualificado (ou já canônico): 'A.B.Type' ou 'main.Type'
@@ -1779,7 +1987,10 @@ Type Semantic::resolveType(const Type& t, int line) {
     if (eit != enums_.end()) {
       if (!visibleFrom(eit->second->moduleName, eit->second->filePath, eit->second->access))
         error(line, "tipo '" + t.name + "' é internal (não visível fora de seu módulo)");
-      return Type::makeEnum(canon);
+      Type ret = Type::makeEnum(canon);
+      ret.bits = 64;
+      ret.elem = std::make_shared<Type>(eit->second->baseType);
+      return ret;
     }
     // reexportação: 'Mod.Nome' pode ter sido re-exportado de outro módulo
     auto rit = reexports_.find(canon);
@@ -1820,27 +2031,84 @@ Type Semantic::resolveType(const Type& t, int line) {
         l.isSoa = true;
       }
     }
-    // M2: elementos de list ocupam um slot (8 bytes); classe/string/list ok
-    if (!l.isSoa && typeSize(r) != 8) {
-      error(line, "elemento de 'list' deve ocupar 8 bytes (use classe, string, "
-                  "list aninhada ou primitivo)");
+    // ADR-0004: list<T> suporta escalares (1, 2, 4, 8 bytes), classes, strings, handles e structs boxed.
+    // Rejeita array, tuple e void aninhados.
+    if (r.kind == Type::Kind::Array || r.kind == Type::Kind::Tuple || r.kind == Type::Kind::Void) {
+      error(line, "tipo '" + typeName(r) + "' não pode ser elemento de 'list'");
     }
     if (r != *t.elem) {
       l.elem = std::make_shared<Type>(r);
     }
     return l;
   }
-  if (t.kind == Type::Kind::Map) {
+  if (t.kind == Type::Kind::Map || t.kind == Type::Kind::Set) {
+    // v2 LANG-V2-005: chaves de map<K,V> e elementos de set<T> aceitam escalares
+    // (i8..i64, u8..u64, float, double, bool, char), string, ptr, handle,
+    // enum simples e struct POD (sem referências GC, comparada/hasheada por valor).
+    std::function<bool(const Type&, std::set<std::string>&)> isPodStructRec =
+        [&](const Type& x, std::set<std::string>& vis) -> bool {
+      switch (x.kind) {
+        case Type::Kind::Int:
+        case Type::Kind::UInt:
+        case Type::Kind::Float:
+        case Type::Kind::Bool:
+        case Type::Kind::Char:
+        case Type::Kind::Ptr:
+        case Type::Kind::Handle:
+          return true;
+        case Type::Kind::Enum:
+          return !isRichEnum(x.name);
+        case Type::Kind::Array:
+          return x.isFixed && x.elem && isPodStructRec(*x.elem, vis);
+        case Type::Kind::Class: {
+          auto it = classes_.find(x.name);
+          if (it == classes_.end() || !it->second.decl || !it->second.decl->isStruct)
+            return false;
+          if (!vis.insert(x.name).second) return false;
+          for (const auto& [fn, fm] : it->second.fields) {
+            if (!isPodStructRec(fm.first, vis)) return false;
+          }
+          if (!it->second.base.empty()) {
+            if (!isPodStructRec(Type::makeClass(it->second.base), vis)) return false;
+          }
+          return true;
+        }
+        default:
+          return false;
+      }
+    };
+    auto isValidHashKey = [&](const Type& k) -> bool {
+      if (k.isScalarNumeric() || k.kind == Type::Kind::Bool || k.kind == Type::Kind::Char ||
+          k.kind == Type::Kind::String || k.kind == Type::Kind::Ptr || k.kind == Type::Kind::Handle)
+        return true;
+      if (k.kind == Type::Kind::Enum && !isRichEnum(k.name)) return true;
+      if (k.kind == Type::Kind::Class) {
+        std::set<std::string> vis;
+        return isPodStructRec(k, vis);
+      }
+      return false;
+    };
+    if (t.kind == Type::Kind::Set) {
+      Type re = resolveType(*t.elem, line);
+      if (!isValidHashKey(re)) {
+        error(line, "elemento de 'set<" + typeName(re) + ">' deve ser escalar, string, enum simples ou struct POD");
+      }
+      if (re != *t.elem) {
+        Type s = t;
+        s.elem = std::make_shared<Type>(re);
+        return s;
+      }
+      return t;
+    }
     Type rk = resolveType(*t.elem, line);
     Type rv = resolveType(*t.elem2, line);
-    if (typeSize(rk) != 8 || typeSize(rv) != 8) {
-      error(line, "chave e valor de 'map' devem ocupar 8 bytes");
+    if (!isValidHashKey(rk)) {
+      error(line, "chave de 'map<" + typeName(rk) + ", ...>' deve ser escalar, string, enum simples ou struct POD");
     }
-    // chaves suportadas v0.41: int, string, bool, char
-    if (rk.kind != Type::Kind::Int && rk.kind != Type::Kind::UInt &&
-        rk.kind != Type::Kind::String && rk.kind != Type::Kind::Bool &&
-        rk.kind != Type::Kind::Char) {
-      error(line, "chave de 'map' deve ser int, string, bool ou char (v0.41)");
+    if (rv.kind == Type::Kind::Void || rv.kind == Type::Kind::Array ||
+        rv.kind == Type::Kind::Tuple || (rv.kind == Type::Kind::Enum && isRichEnum(rv.name)) ||
+        rv.kind == Type::Kind::Option || rv.kind == Type::Kind::Result) {
+      error(line, "tipo '" + typeName(rv) + "' não é suportado como valor de 'map'");
     }
     if (rk != *t.elem || rv != *t.elem2) {
       Type m = t;
@@ -1912,13 +2180,68 @@ Type Semantic::resolveType(const Type& t, int line) {
 // ---------------------------------------------------------------------------
 // Passada 2: checagem das funções
 // ---------------------------------------------------------------------------
+void Semantic::ensureCompiletimeChecked(FunctionDecl* fn) {
+  if (!fn || !fn->isCompiletime || !fn->body || !fn->typeParams.empty()) return;
+  if (checkedFns_.count(fn) || checkingCompiletimeFns_.count(fn)) return;
+  // Salva contexto de função/módulo/escopo caso chamado de fora do loop normal
+  checkingCompiletimeFns_.insert(fn);
+  std::string m0 = curModule_, f0 = curFile_;
+  FunctionDecl* prevFn = currentFunction_;
+  ClassDecl* prevCls = currentClass_;
+  std::string prevBase = currentClassBase_;
+  std::vector<Scope> savedLocalScopes;
+  while (scopes_.size() > 1) {
+    savedLocalScopes.push_back(std::move(scopes_.back()));
+    scopes_.pop_back();
+  }
+  auto prevOut = outAssigned_;
+  auto prevMoved = movedVars_;
+  auto prevMaybe = maybeNull_;
+  auto prevUninit = uninitLocals_;
+  auto prevArena = arenaLocals_;
+  auto prevArenaFreed = arenaFreed_;
+  auto prevScoped = scopedOrigins_;
+  int prevLoop = loopDepth_, prevSw = switchDepth_, prevScratch = scratchDepth_;
+
+  checkFunction(fn);
+
+  curModule_ = m0;
+  curFile_ = f0;
+  currentFunction_ = prevFn;
+  currentClass_ = prevCls;
+  currentClassBase_ = prevBase;
+  for (auto it = savedLocalScopes.rbegin(); it != savedLocalScopes.rend(); ++it)
+    scopes_.push_back(std::move(*it));
+  outAssigned_ = std::move(prevOut);
+  movedVars_ = std::move(prevMoved);
+  maybeNull_ = std::move(prevMaybe);
+  uninitLocals_ = std::move(prevUninit);
+  arenaLocals_ = std::move(prevArena);
+  arenaFreed_ = std::move(prevArenaFreed);
+  scopedOrigins_ = std::move(prevScoped);
+  loopDepth_ = prevLoop;
+  switchDepth_ = prevSw;
+  scratchDepth_ = prevScratch;
+  checkingCompiletimeFns_.erase(fn);
+}
+
 void Semantic::checkFunctions() {
+  // v2 LANG-V2-003: checa funções `const`/`compiletime` primeiro para que
+  // chamadas a elas em funções normais possam ser dobradas imediatamente.
+  for (auto& fi : functions_) {
+    if (fi.decl && fi.decl->isCompiletime) checkFunction(fi.decl);
+  }
   for (auto& fi : functions_) {
     checkFunction(fi.decl);
   }
 }
 
 void Semantic::checkFunction(FunctionDecl* fn) {
+  if (checkedFns_.count(fn)) return;
+  checkedFns_.insert(fn);
+  if (fn->isVarargs && !fn->isExtern) {
+    error(fn->line, "função variádica (...) só é permitida em declarações 'extern'");
+  }
   if (!fn->body && !fn->isExtern) {
     // assinatura de interface ou método abstract: resolve tipos de retorno e
     // parâmetros no módulo/arquivo de origem para que o codegen enxergue tipos canônicos
@@ -1939,42 +2262,84 @@ void Semantic::checkFunction(FunctionDecl* fn) {
       error(fn->line, "função extern '" + fn->name + "' não pode ser genérica");
     if (fn->isMethod)
       error(fn->line, "função extern '" + fn->name + "' não pode ser método");
-    auto ffiOk = [](const Type& t, bool isRet) {
+    // v2 EDGE-002 (BUG-V2-010): validação FFI recursiva com detecção de ciclo.
+    // Em campos de struct/union FFI só aceita escalares C, ptr, enum simples,
+    // arrays fixos de tipo FFI e structs/unions aninhados recursivamente FFI.
+    std::function<bool(const Type&, bool, bool, std::set<std::string>&)> ffiOkRec =
+        [&](const Type& t, bool isRet, bool inStructField, std::set<std::string>& visiting) -> bool {
       switch (t.kind) {
         case Type::Kind::Int: case Type::Kind::UInt:
         case Type::Kind::Float: case Type::Kind::Bool:
-        case Type::Kind::Char: case Type::Kind::String:
-        case Type::Kind::Ptr: // FFI v2: ponteiro opaco (void*) p/ interop C/Vulkan
+        case Type::Kind::Char:
           return true;
+        case Type::Kind::Ptr: // FFI v2: ponteiro opaco (void*) ou tipado p/ interop C/Vulkan
+          return true;
+        case Type::Kind::String:
+          // const char* permitido como param/retorno direto, mas proibido dentro de struct FFI
+          return !inStructField;
+        case Type::Kind::Enum:
+          return !isRichEnum(t.name);
+        case Type::Kind::Array:
+          // fixed T[N] dentro de struct FFI exige que T seja recursivamente FFI
+          if (!inStructField || !t.elem || t.arraySize <= 0) return false;
+          return ffiOkRec(*t.elem, false, true, visiting);
+        case Type::Kind::Class: {
+          if (!isStructType(t)) return false;
+          auto it = classes_.find(t.name);
+          if (it == classes_.end() || !it->second.decl) return false;
+          if (visiting.count(it->first)) return false;
+          visiting.insert(it->first);
+          for (const auto& f : it->second.decl->fields) {
+            Type ft = resolveType(f->type, f->line);
+            if (!ffiOkRec(ft, false, true, visiting)) {
+              visiting.erase(it->first);
+              return false;
+            }
+          }
+          visiting.erase(it->first);
+          return true;
+        }
         case Type::Kind::Task: // Fase 5: handles assincronos retornados pelo runtime (IOCP / io_uring)
-          return isRet;
+          return !inStructField && isRet;
         case Type::Kind::Void:
-          return isRet;
+          return !inStructField && isRet;
         default:
           return false;
       }
+    };
+    auto ffiOk = [&](const Type& t, bool isRet) {
+      std::set<std::string> visiting;
+      return ffiOkRec(t, isRet, false, visiting);
     };
     if (fn->hasReturnType) {
       Type rt = resolveType(fn->returnType, fn->line);
       fn->returnType = rt;
       if (!ffiOk(rt, true))
-        error(fn->line, "tipo de retorno de extern '" + fn->name + "' não suportado no FFI (use int/float/double/bool/char/string/ptr/void)");
+        error(fn->line, "tipo de retorno de extern '" + fn->name + "' não suportado no FFI (use int/float/double/bool/char/string/ptr/enum simples/struct/void)");
     }
     for (auto& p : fn->params) {
       Type pt = resolveType(p->type, p->line);
       p->type = pt;
       if (!ffiOk(pt, false))
-        error(p->line, "parâmetro '" + p->name + "' de extern '" + fn->name + "' tem tipo não suportado no FFI (use int/float/double/bool/char/string/ptr)");
+        error(p->line, "parâmetro '" + p->name + "' de extern '" + fn->name + "' tem tipo não suportado no FFI (use int/float/double/bool/char/string/ptr/enum simples/struct)");
       if (p->isByRef())
         error(p->line, "parâmetro '" + p->name + "' de extern não pode ser ref/out/in");
       if (p->defaultVal)
         error(p->line, "parâmetro '" + p->name + "' de extern não pode ter valor padrão");
     }
     if (!fn->externLib.empty()) {
-      if (std::find(externLibs_.begin(), externLibs_.end(), fn->externLib) == externLibs_.end())
-        externLibs_.push_back(fn->externLib);
-      if (std::find(prog_->externLibs.begin(), prog_->externLibs.end(), fn->externLib) == prog_->externLibs.end())
-        prog_->externLibs.push_back(fn->externLib);
+      std::string norm = fn->externLib;
+      if (norm.size() > 4 && (norm.rfind(".dll") == norm.size() - 4 || norm.rfind(".lib") == norm.size() - 4))
+        norm = norm.substr(0, norm.size() - 4);
+      else if (norm.size() > 3 && norm.rfind(".so") == norm.size() - 3)
+        norm = norm.substr(0, norm.size() - 3);
+      else if (norm.size() > 6 && norm.rfind(".dylib") == norm.size() - 6)
+        norm = norm.substr(0, norm.size() - 6);
+      fn->externLib = norm;
+      if (std::find(externLibs_.begin(), externLibs_.end(), norm) == externLibs_.end())
+        externLibs_.push_back(norm);
+      if (std::find(prog_->externLibs.begin(), prog_->externLibs.end(), norm) == prog_->externLibs.end())
+        prog_->externLibs.push_back(norm);
     }
     return;
   }
@@ -1988,6 +2353,9 @@ void Semantic::checkFunction(FunctionDecl* fn) {
   maybeNull_.clear();
   arenaLocals_.clear();
   arenaFreed_.clear();
+  scopedOrigins_.clear();
+  scratchDepth_ = 0;
+  scratchScopeDepth_ = 0;
   pushScope();
 
   if (fn->hasReturnType) {
@@ -2110,11 +2478,36 @@ void Semantic::checkFunction(FunctionDecl* fn) {
     if (hasResult) popScope();
   }
 
+  if (fn->isNoReturn && fn->hasReturnType && fn->returnType.kind != Type::Kind::Void) {
+    error(fn->line, "função marcada [[noreturn]] deve ter tipo de retorno 'void'");
+  }
   // corpo
   if (fn->body) {
+    int prevLoopDepth = loopDepth_;
+    int prevSwitchDepth = switchDepth_;
+    auto prevUninit = std::move(uninitLocals_);
+    loopDepth_ = 0;
+    switchDepth_ = 0;
+    uninitLocals_.clear();
     pushScope();
     checkBlock(fn->body.get(), fn->returnType);
     popScope();
+    // v2 LANG-V2-004: função [[noreturn]] não pode chegar ao fim do corpo
+    if (!fn->isExtern && !fn->isAbstract && fn->isNoReturn) {
+      if (!alwaysReturns(fn->body.get())) {
+        error(fn->line, "função [[noreturn]] '" + fn->name + "' pode retornar normalmente");
+      }
+    }
+    // v2 EDGE-005 (BUG-V2-014): garante return/throw/panic em todos os caminhos
+    if (!fn->isExtern && !fn->isAbstract && !fn->isConstructor && !fn->isSynthetic &&
+        fn->hasReturnType && fn->returnType.kind != Type::Kind::Void) {
+      if (!alwaysReturns(fn->body.get())) {
+        error(fn->line, "nem todos os caminhos da função '" + fn->name + "' retornam um valor");
+      }
+    }
+    loopDepth_ = prevLoopDepth;
+    switchDepth_ = prevSwitchDepth;
+    uninitLocals_ = std::move(prevUninit);
   }
   currentFunction_ = nullptr;
   popScope();
@@ -2140,28 +2533,29 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // atribuição definida para 'out': depois do if, só o que foi atribuído em
       // AMBOS os caminhos (sem else, o caminho de não-entrar mantém o anterior)
       std::set<std::string> before = outAssigned_;
-      // M11.6 Safety: USE AFTER MOVE vira dataflow por ramos — move num ramo
-      // não envenena o outro nem os usos que não são dominados pela mudança
       std::set<std::string> movedBefore = movedVars_;
-      // M11.7: polaridade da condição (`x != null` / `x == null`) ajusta o
-      // estado possivelmente-null de cada ramo
-      std::string ncName;
-      int ncp = nullCondPolarity(st->cond.get(), ncName);
+      auto uninitBefore = uninitLocals_;
+      // M11.7 / v2 EDGE-005: polaridade da condição (`x != null`, `x != null && y != null`,
+      // `!(x == null)`, `x == null || ...`) ajusta o estado possivelmente-null de cada ramo
+      std::set<std::string> nnT, nT, nnF, nF;
+      collectNullChecks(st->cond.get(), nnT, nT, nnF, nF);
       std::set<std::string> maybeThen = maybeNull_;
       std::set<std::string> maybeElse = maybeNull_;
-      if (ncp && !ncName.empty()) {
-        if (ncp == 1) { maybeThen.erase(ncName); maybeElse.insert(ncName); }
-        else { maybeThen.insert(ncName); maybeElse.erase(ncName); }
+      for (const auto& nm : nnT) maybeThen.erase(nm);
+      for (const auto& nm : nT)  maybeThen.insert(nm);
+      for (const auto& nm : nnF) maybeElse.erase(nm);
+      if (st->elseBranch) {
+        for (const auto& nm : nF) maybeElse.insert(nm);
       }
       pushScope();
       maybeNull_ = maybeThen;
-      if (ncp == 1 && !ncName.empty()) {
+      for (const auto& nm : nnT) {
         SymbolInfo si;
         Type origType;
-        if (lookup(ncName, si, origType)) {
+        if (lookup(nm, si, origType)) {
           if (origType.isOption() && origType.elem) {
-            topScope().symbols[ncName] = si;
-            topScope().varTypes[ncName] = *origType.elem;
+            topScope().symbols[nm] = si;
+            topScope().varTypes[nm] = *origType.elem;
           }
         }
       }
@@ -2170,19 +2564,21 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       std::set<std::string> thenSet = outAssigned_;
       std::set<std::string> movedThen = movedVars_;
       std::set<std::string> maybeThenEnd = maybeNull_;
+      auto uninitThenEnd = uninitLocals_;
       outAssigned_ = before;
       movedVars_ = movedBefore;
+      uninitLocals_ = uninitBefore;
       std::set<std::string> elseSet = before;
       maybeNull_ = maybeElse;
       if (st->elseBranch) {
         pushScope();
-        if (ncp == 2 && !ncName.empty()) {
+        for (const auto& nm : nnF) {
           SymbolInfo si;
           Type origType;
-          if (lookup(ncName, si, origType)) {
+          if (lookup(nm, si, origType)) {
             if (origType.isOption() && origType.elem) {
-              topScope().symbols[ncName] = si;
-              topScope().varTypes[ncName] = *origType.elem;
+              topScope().symbols[nm] = si;
+              topScope().varTypes[nm] = *origType.elem;
             }
           }
         }
@@ -2191,18 +2587,37 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         elseSet = outAssigned_;
       }
       std::set<std::string> maybeElseEnd = maybeNull_;
-      outAssigned_ = outIntersect(thenSet, elseSet);
-      // movido definitivamente = movido em AMBOS os caminhos; sem else, o
-      // caminho de não-entrar mantém o anterior (só o base sobrevive)
-      std::set<std::string> movedMerged;
-      for (auto& m : movedVars_)
-        if (movedThen.count(m)) movedMerged.insert(m);
-      movedVars_ = movedMerged;
-      // possivelmente-null depois do if = presente nos DOIS caminhos finais
-      std::set<std::string> maybeMerged;
-      for (auto& m : maybeThenEnd)
-        if (maybeElseEnd.count(m)) maybeMerged.insert(m);
-      maybeNull_ = maybeMerged;
+      std::set<std::string> movedElse = movedVars_;
+      auto uninitElseEnd = uninitLocals_;
+
+      // v2 EDGE-005 (BUG-V2-015): se um ramo sempre termina (return/throw/panic),
+      // após o `if` sobrevive apenas o estado do outro ramo (ex: `if (x == null) return;`).
+      // Caso contrário, `maybeNull_` e `uninitLocals_` fazem UNIÃO (não interseção!).
+      bool thenTerm = alwaysReturns(st->thenBranch.get(), true);
+      bool elseTerm = st->elseBranch && alwaysReturns(st->elseBranch.get(), true);
+      if (thenTerm && !elseTerm) {
+        outAssigned_ = elseSet;
+        movedVars_ = movedElse;
+        maybeNull_ = maybeElseEnd;
+        uninitLocals_ = uninitElseEnd;
+      } else if (!thenTerm && elseTerm) {
+        outAssigned_ = thenSet;
+        movedVars_ = movedThen;
+        maybeNull_ = maybeThenEnd;
+        uninitLocals_ = uninitThenEnd;
+      } else {
+        outAssigned_ = outIntersect(thenSet, elseSet);
+        std::set<std::string> movedMerged;
+        for (auto& m : movedElse)
+          if (movedThen.count(m)) movedMerged.insert(m);
+        movedVars_ = movedMerged;
+        std::set<std::string> maybeMerged = maybeThenEnd;
+        maybeMerged.insert(maybeElseEnd.begin(), maybeElseEnd.end());
+        maybeNull_ = maybeMerged;
+        auto uninitMerged = uninitThenEnd;
+        uninitMerged.insert(uninitElseEnd.begin(), uninitElseEnd.end());
+        uninitLocals_ = uninitMerged;
+      }
       break;
     }
     case StmtKind::For: {
@@ -2212,15 +2627,19 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // atribuição definida: o for pode rodar 0 vezes → depois do for vale o
       // estado pós-init; cond/body/step checam leituras contra esse início
       std::set<std::string> initEnd = outAssigned_;
+      auto uninitInitEnd = uninitLocals_;
       if (st->cond) {
         Type ct = checkExpr(st->cond.get());
         if (ct.kind != Type::Kind::Bool) error(st->line, "condição do for deve ser bool");
       }
       pushScope();
+      loopDepth_++;
       checkStatement(st->body.get(), returnType);
+      loopDepth_--;
       popScope();
       if (st->step) checkExpr(st->step.get());
       outAssigned_ = initEnd;
+      uninitLocals_ = uninitInitEnd;
       popScope();
       break;
     }
@@ -2231,17 +2650,30 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // atribuição definida: o corpo pode não rodar nenhuma vez → o estado
       // anterior vale depois do while (o corpo é analisado a partir dele)
       std::set<std::string> before = outAssigned_;
+      auto uninitBefore = uninitLocals_;
+      auto maybeBefore = maybeNull_;
+      std::set<std::string> nnT, nT, nnF, nF;
+      collectNullChecks(st->cond.get(), nnT, nT, nnF, nF);
+      for (const auto& nm : nnT) maybeNull_.erase(nm);
       pushScope();
+      loopDepth_++;
       checkStatement(st->body.get(), returnType);
+      loopDepth_--;
       popScope();
       outAssigned_ = before;
+      uninitLocals_ = uninitBefore;
+      maybeNull_ = maybeBefore;
       break;
     }
     case StmtKind::DoWhile: {
       auto st = static_cast<DoWhileStmt*>(s);
+      auto uninitBefore = uninitLocals_;
       pushScope();
+      loopDepth_++;
       checkStatement(st->body.get(), returnType);
+      loopDepth_--;
       popScope();
+      if (stmtHasTopLevelBreak(st->body.get())) uninitLocals_ = uninitBefore;
       Type ct = checkExpr(st->cond.get());
       if (ct.kind != Type::Kind::Bool) error(st->line, "condição do do-while deve ser bool");
       break;
@@ -2255,9 +2687,14 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       if (inSpawnDepth_ > 0)
         error(s->line, "break/continue dentro de 'spawn' não faz sentido "
                        "(cada tarefa é uma função nova)");
-      if (inLambdaDepth_ > 0)
+      if (inLambdaDepth_ > 0 && loopDepth_ == 0 && (s->kind == StmtKind::Continue || switchDepth_ == 0))
         error(s->line, "break/continue dentro de lambda não atravessa a "
                        "fronteira da função (a lambda é uma função nova)");
+      // v2 EDGE-005 (BUG-V2-016): rejeita break fora de loop/switch e continue fora de loop
+      if (s->kind == StmtKind::Continue && loopDepth_ == 0)
+        error(s->line, "'continue' fora de loop");
+      if (s->kind == StmtKind::Break && loopDepth_ == 0 && switchDepth_ == 0)
+        error(s->line, "'break' fora de loop ou 'switch'");
       break;
     case StmtKind::Return: {
       auto st = static_cast<ReturnStmt*>(s);
@@ -2306,37 +2743,19 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
                         "(cada tarefa é uma função nova; use uma global)");
       if (inLockDepth_ > 0)
         error(st->line, "return dentro de 'lock' não suportado (trap de deadlock)");
+      if (currentFunction_ && currentFunction_->isNoReturn && inLambdaDepth_ == 0 && inSpawnExpr_ == 0)
+        error(st->line, "'return' não é permitido em função marcada [[noreturn]]");
       if (st->value) {
         Type vt = checkExpr(st->value.get(), returnType);
         if (returnType.kind == Type::Kind::Void) {
           error(st->line, "função sem retorno não pode retornar valor");
         }
-        // M10.4 Safety Analysis (spec §3): ARENA ESCAPE — objeto alocado em
-        // arena não pode escapar da função: a arena inteira é destruída no
-        // retorno, o chamador receberia ponteiro morto
+        // M10.4 / v2 MEM-009 (BUG-V2-013): nao-escape estatico no return
+        // (arena, pool, scratch e Span apoiado em array local da stack, incluindo aliases/wrappers)
         {
-          const Expr* v = st->value.get();
-          while (v->kind == ExprKind::Member)
-            v = static_cast<const MemberExpr*>(v)->object.get();
-          if (v->kind == ExprKind::Ident) {
-            SymbolInfo si;
-            Type t2;
-            StoragePolicy pol;
-            if (lookup(static_cast<const IdentExpr*>(v)->name, si, t2, &pol)) {
-              if (pol == StoragePolicy::Arena)
-                error(st->line, "ARENA ESCAPE: '" +
-                                    static_cast<const IdentExpr*>(v)->name +
-                                    "' vive em arena e escapa da função "
-                                    "(a arena é destruída no retorno)");
-              // M11.5 Safety (spec §3): POOL ESCAPE — o slot do pool também
-              // volta ao freelist no epílogo; o chamador receberia memória
-              // que o próximo alloc recicla (dangling latente)
-              if (pol == StoragePolicy::Pool)
-                error(st->line, "POOL ESCAPE: '" +
-                                    static_cast<const IdentExpr*>(v)->name +
-                                    "' vive em pool e escapa da função "
-                                    "(o slot volta ao freelist no retorno)");
-            }
+          auto orig = exprScopedOriginForTarget(st->value.get(), returnType);
+          if (orig.origin != EscapeOrigin::None) {
+            reportEscapeError(st->line, orig, "retorno da função");
           }
         }
         if (!isAssignable(returnType, vt)) {
@@ -2351,7 +2770,18 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
     }
     case StmtKind::ExprStmt: {
       auto st = static_cast<ExprStmt*>(s);
-      checkExpr(st->expr.get());
+      Type et = checkExpr(st->expr.get());
+      // v2 LANG-V2-004: [[nodiscard]] avisa quando retorno não-void é descartado
+      if (st->expr && st->expr->kind == ExprKind::Call && et.kind != Type::Kind::Void) {
+        auto* ce = static_cast<CallExpr*>(st->expr.get());
+        if (ce->resolved && ce->resolved->isNoDiscard) {
+          std::string msg = "valor de retorno de '" + ce->resolved->name +
+                            "' descartado (marcado [[nodiscard]])";
+          if (!ce->resolved->noDiscardReason.empty())
+            msg += ": " + ce->resolved->noDiscardReason;
+          warn(st->line, msg);
+        }
+      }
       break;
     }
     case StmtKind::Panic: {
@@ -2404,11 +2834,12 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       break;
     }
     case StmtKind::Spawn: {
+      if (currentFunction_ && currentFunction_->isNoGc) {
+        error(s->line, "spawn (alocação e concorrência gerenciada) não permitido em função [[no_gc]]");
+      }
       auto st = static_cast<SpawnStmt*>(s);
       inSpawnDepth_++;
-      spawnBaseScope_ = scopes_.size();
-      auto* prevSink = spawnCaptureSink_;
-      spawnCaptureSink_ = &st->captures;
+      spawnFrames_.push_back({scopes_.size(), &st->captures, false});
       // atribuição definida: o corpo lê o ESTADO ATUAL (captura por valor é um
       // snapshot no site do spawn); escritas no corpo são locais à tarefa →
       // nada se propaga para depois do spawn
@@ -2416,18 +2847,18 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // M11.6: move dentro da task é isolado — a origem no CHAMADOR continua
       // válida (a task recebeu uma cópia do ponteiro; a posse não saiu daqui)
       std::set<std::string> spawnMovedBefore = movedVars_;
+      pushScope();
       checkBlock(st->body.get(), returnType);
+      popScope();
       movedVars_ = spawnMovedBefore;
       outAssigned_ = spawnBefore;
-      spawnCaptureSink_ = prevSink;
+      spawnFrames_.pop_back();
       inSpawnDepth_--;
       break;
     }
     case StmtKind::Parallel: {
       auto st = static_cast<ParallelStmt*>(s);
       inSpawnDepth_++;
-      spawnBaseScope_ = scopes_.size();
-      auto* prevSink = spawnCaptureSink_;
       // captura POR VALOR por parte (v0.22.1): cada parte tem seu próprio env
       // de capturas (snapshot dos locais no site do spawn), como em `spawn`
       st->partCaptures.assign(st->parts.size(), {});
@@ -2439,18 +2870,18 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // para o chamador (mesma razão do spawn)
       std::set<std::string> parMovedBefore = movedVars_;
       for (size_t i = 0; i < st->parts.size(); i++) {
+        spawnFrames_.push_back({scopes_.size(), &st->partCaptures[i], false});
         pushScope(); // escopo da parte (nada dela vaza para as irmãs)
         parallelPartStack_.push_back(i);
-        spawnCaptureSink_ = &st->partCaptures[i];
         checkStatement(st->parts[i].get(), returnType);
         parallelPartStack_.pop_back();
         popScope();
+        spawnFrames_.pop_back();
         movedVars_ = parMovedBefore;
       }
       parallelSiblings_.pop_back();
       movedVars_ = parMovedBefore;
       outAssigned_ = parBefore;
-      spawnCaptureSink_ = prevSink;
       inSpawnDepth_--;
       break;
     }
@@ -2467,18 +2898,31 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // atribuição definida: o corpo pode lançar a qualquer momento → depois do
       // try só vale o que foi atribuído no corpo E no catch (sem catch, nada)
       std::set<std::string> before = outAssigned_;
+      auto uninitBefore = uninitLocals_;
       checkStatement(st->body.get(), returnType);
       std::set<std::string> trySet = outAssigned_;
+      auto uninitTryEnd = uninitLocals_;
       catchTypes_.pop_back();
       if (st->hasCatch) {
         outAssigned_ = before;
+        uninitLocals_ = uninitBefore;
         pushScope();
         declareVar(st->catchVar, ct, StoragePolicy::Stack, false, st->line);
         checkStatement(st->catchBody.get(), returnType);
         popScope();
         outAssigned_ = outIntersect(trySet, outAssigned_);
+        bool tryTerm = alwaysReturns(st->body.get());
+        bool catchTerm = st->catchBody && alwaysReturns(st->catchBody.get());
+        if (tryTerm && !catchTerm) {
+          // só o catch continua
+        } else if (!tryTerm && catchTerm) {
+          uninitLocals_ = uninitTryEnd;
+        } else {
+          uninitLocals_.insert(uninitTryEnd.begin(), uninitTryEnd.end());
+        }
       } else {
         outAssigned_ = before;
+        uninitLocals_ = uninitBefore;
       }
       break;
     }
@@ -2503,6 +2947,13 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         if (st->isVar) {
           if (!st->init) error(st->line, "'var' exige inicializador");
           t = checkExpr(st->init.get());
+          // v2 EDGE-004: `var x = 0` materializa literais inteiros não-tipados para o
+          // tipo padrão (i32 se cabe, i64 se > 32b), mantendo compatibilidade com `out`/`ref`.
+          if (t.kind == Type::Kind::Int && t.bits == 0) {
+            bool fits32 = !t.hasConstIntVal ||
+                          (t.constIntVal >= -2147483648LL && t.constIntVal <= 2147483647LL);
+            t = Type::makeInt(fits32 ? 32 : 64);
+          }
           st->type = t; // codegen usa o tipo inferido (importante para arrays/floats)
         } else {
           t = resolveType(st->type, st->line);
@@ -2558,6 +3009,9 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
               }
             }
           } else if (!isAssignable(t, it)) {
+            if (t.isSpan() && it.kind == Type::Kind::List && it.elem && isStructType(*it.elem)) {
+              error(st->line, "Span a partir de list<struct> não é suportado (elementos de struct são boxed); use struct[N] ou copie para array");
+            }
             error(st->line, "tipo incompatível na inicialização de '" + st->name + "'");
           }
         }
@@ -2567,6 +3021,23 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         if (st->storage == StoragePolicy::Arena) {
           arenaLocals_.insert(st->name);
           arenaFreed_.erase(st->name); // declarado após o reset: fresco
+          scopedOrigins_[st->name] = {EscapeOrigin::Arena, (int)scopes_.size(), st->name};
+        } else if (st->storage == StoragePolicy::Pool) {
+          scopedOrigins_[st->name] = {EscapeOrigin::Pool, (int)scopes_.size(), st->name};
+        } else if (scratchDepth_ > 0 &&
+                   ((t.kind == Type::Kind::Class && !isStructType(t)) ||
+                    t.kind == Type::Kind::Array || t.kind == Type::Kind::List ||
+                    t.kind == Type::Kind::Map || t.kind == Type::Kind::Set)) {
+          scopedOrigins_[st->name] = {EscapeOrigin::Scratch, scratchScopeDepth_, st->name};
+        } else if (st->init) {
+          auto initOrig = exprScopedOriginForTarget(st->init.get(), t);
+          if (initOrig.origin != EscapeOrigin::None) {
+            scopedOrigins_[st->name] = initOrig;
+          } else {
+            scopedOrigins_.erase(st->name);
+          }
+        } else {
+          scopedOrigins_.erase(st->name);
         }
         StoragePolicy pol = st->storage;
         if (pol == StoragePolicy::ThreadLocal) {
@@ -2586,6 +3057,9 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         // v0.95 (lambdas): `var` com init lambda não tem tipo ainda — nada a
         // pré-declarar aqui (recursão exige `func<...> f = ...` explícito).
         if (t.kind == Type::Kind::List) {
+          if (!st->init && currentFunction_ && currentFunction_->isNoGc) {
+            error(st->line, "alocação implícita de 'list' no heap gerenciado não permitida em função [[no_gc]]");
+          }
           if (st->init) {
             // B11: permite `list<T> x = list<T>(n)` (construtor com cap)
             // e `list<T> x = new list<T>()` (bug 1.4)
@@ -2607,15 +3081,39 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
           }
         }
         if (t.kind == Type::Kind::Map) {
-          if (st->init) {
-            error(st->line, "map não possui inicializador (começa vazio)");
+          if (!st->init && currentFunction_ && currentFunction_->isNoGc) {
+            error(st->line, "alocação implícita de 'map' no heap gerenciado não permitida em função [[no_gc]]");
           }
-          // if (pol == StoragePolicy::Auto) {
-          //   error(st->line, "map exige política explícita: 'stack map<K,V> m;' ...");
-          // }
+          if (st->init) {
+            bool isNewMap = st->init->kind == ExprKind::New &&
+                static_cast<NewExpr*>(st->init.get())->isMap;
+            bool isMapValue = st->init->exprType.kind == Type::Kind::Map;
+            bool isNull = st->init->kind == ExprKind::NullLit;
+            if (!isNewMap && !isMapValue && !isNull) {
+              error(st->line, "map não possui inicializador (use sem inicializador ou 'new map<K, V>()')");
+            }
+          }
           if (pol == StoragePolicy::Arena || pol == StoragePolicy::Pool ||
               pol == StoragePolicy::Shared || pol == StoragePolicy::ThreadLocal) {
             error(st->line, "map exige política 'stack' ou 'heap' (v0.41)");
+          }
+        }
+        if (t.kind == Type::Kind::Set) {
+          if (!st->init && currentFunction_ && currentFunction_->isNoGc) {
+            error(st->line, "alocação implícita de 'set' no heap gerenciado não permitida em função [[no_gc]]");
+          }
+          if (st->init) {
+            bool isNewSet = st->init->kind == ExprKind::New &&
+                static_cast<NewExpr*>(st->init.get())->isSet;
+            bool isSetValue = st->init->exprType.kind == Type::Kind::Set;
+            bool isNull = st->init->kind == ExprKind::NullLit;
+            if (!isNewSet && !isSetValue && !isNull) {
+              error(st->line, "set não possui inicializador (use sem inicializador ou 'new set<T>()')");
+            }
+          }
+          if (pol == StoragePolicy::Arena || pol == StoragePolicy::Pool ||
+              pol == StoragePolicy::Shared || pol == StoragePolicy::ThreadLocal) {
+            error(st->line, "set exige política 'stack' ou 'heap'");
           }
         }
         if (isPrimitiveSyncType(t.kind)) {
@@ -2637,31 +3135,39 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
         }
         if (!lambdaPredeclared)
           declareVar(st->name, t, pol, st->isConst, st->line, SymbolKind::LocalVar, st->atomic, st->isVolatile, st->memoryOrder);
+        // v2 EDGE-005: definite assignment para variáveis locais escalares sem inicializador
+        if (!st->init && !st->isConst && !st->atomic && !t.isVector() &&
+            (t.kind == Type::Kind::Int || t.kind == Type::Kind::UInt ||
+             t.kind == Type::Kind::Float || t.kind == Type::Kind::Bool ||
+             t.kind == Type::Kind::Char)) {
+          uninitLocals_.insert({scopes_.size() - 1, st->name});
+        }
         validateAtomicDecl(st->line, t, st->atomic);
-        // Valor compile-time de constantes locais: permite usá-las como
-        // padrão de match (`const int X = 1; match (v) { X => ... }`).
+        // Valor compile-time de constantes locais (LANG-V2-003): dobra via CTFE
+        // quando constante e registra para match/comptime/static_assert.
         if (st->isConst && st->init) {
-          if (t.isInteger() || t.kind == Type::Kind::Char) {
-            std::map<std::string, long long> ctEnv;
-            collectConstEnv(ctEnv);
-            auto cv = evalCtExpr(st->init.get(), ctEnv, nullptr, 0);
-            if (cv) topScope().constVals[st->name] = *cv;
-          } else if (t.kind == Type::Kind::String &&
-                     st->init->kind == ExprKind::StringLit) {
-            topScope().constStrVals[st->name] =
-                static_cast<StringLitExpr*>(st->init.get())->value;
-          } else if (t.kind == Type::Kind::String &&
-                     st->init->kind == ExprKind::Ident) {
-            auto* id = static_cast<IdentExpr*>(st->init.get());
-            SymbolInfo si2;
-            Type t2;
-            bool c2 = false;
-            size_t s2 = 0;
-            if (lookup(id->name, si2, t2, nullptr, &c2, &s2) && c2 &&
-                t2.kind == Type::Kind::String) {
-              auto it = scopes_[s2].constStrVals.find(id->name);
-              if (it != scopes_[s2].constStrVals.end())
-                topScope().constStrVals[st->name] = it->second;
+          CtEnv ctEnv(1);
+          collectConstCtEnv(ctEnv[0]);
+          CtState ctSt;
+          auto cv = evalCtExprV(st->init.get(), ctEnv, nullptr, 0, ctSt);
+          if (ctSt.fuelExceeded) {
+            error(st->line, "avaliação compile-time da constante '" + st->name +
+                            "' excedeu o limite de passos (possível loop infinito)");
+          }
+          if (cv) {
+            CtVal coerced = coerceCtVal(*cv, t);
+            topScope().constCtVals[st->name] = coerced;
+            if (coerced.kind == CtVal::Kind::Int || coerced.kind == CtVal::Kind::Bool) {
+              topScope().constVals[st->name] = coerced.i;
+            } else if (coerced.kind == CtVal::Kind::UInt) {
+              topScope().constVals[st->name] = (long long)coerced.u;
+            } else if (coerced.kind == CtVal::Kind::Str) {
+              topScope().constStrVals[st->name] = coerced.s;
+            }
+            if (t.isNumeric() || t.kind == Type::Kind::Bool ||
+                t.kind == Type::Kind::Char || t.kind == Type::Kind::String) {
+              if (auto folded = ctValToExpr(coerced, t, st->init->line))
+                st->init = std::move(folded);
             }
           }
         }
@@ -2736,25 +3242,50 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // depois do switch vale a interseção de todos os caminhos com o anterior
       std::set<std::string> before = outAssigned_;
       std::set<std::string> after = before;
+      auto uninitBefore = uninitLocals_;
+      std::set<std::pair<size_t, std::string>> uninitAfter;
+      bool anyNonTermCase = false;
+      switchDepth_++;
       for (auto& c : st->cases) {
         outAssigned_ = before;
+        uninitLocals_ = uninitBefore;
         pushScope();
         for (auto& bodyStmt : c.body) checkStatement(bodyStmt.get(), returnType);
         popScope();
         after = outIntersect(after, outAssigned_);
+        if (!stmtListAlwaysReturns(c.body)) {
+          uninitAfter.insert(uninitLocals_.begin(), uninitLocals_.end());
+          anyNonTermCase = true;
+        }
       }
       outAssigned_ = before;
+      uninitLocals_ = uninitBefore;
       pushScope();
       for (auto& bodyStmt : st->defaultBody) checkStatement(bodyStmt.get(), returnType);
       popScope();
+      switchDepth_--;
       outAssigned_ = outIntersect(after, outAssigned_);
+      if (st->defaultBody.empty()) {
+        uninitAfter.insert(uninitBefore.begin(), uninitBefore.end());
+        uninitLocals_ = uninitAfter;
+      } else {
+        if (!stmtListAlwaysReturns(st->defaultBody)) {
+          uninitAfter.insert(uninitLocals_.begin(), uninitLocals_.end());
+          anyNonTermCase = true;
+        }
+        uninitLocals_ = anyNonTermCase ? uninitAfter : uninitBefore;
+      }
       break;
     }
     case StmtKind::Foreach: {
       auto st = static_cast<ForeachStmt*>(s);
       Type ct = checkExpr(st->collection.get());
-      if (ct.kind != Type::Kind::Array && ct.kind != Type::Kind::List && ct.kind != Type::Kind::Span) {
-        error(st->line, "foreach exige um array, list ou span");
+      if (ct.kind != Type::Kind::Array && ct.kind != Type::Kind::List &&
+          ct.kind != Type::Kind::Span && ct.kind != Type::Kind::Set) {
+        error(st->line, "foreach exige um array, list, span ou set");
+      }
+      if (st->parallel && ct.kind == Type::Kind::Set) {
+        error(st->line, "'parallel foreach' não é suportado diretamente sobre 'set'");
       }
       if (st->parallel) {
         // `parallel foreach` (v0.22.5): o sujeito é compartilhado pelo
@@ -2788,15 +3319,13 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       // atribuição definida para 'out': foreach pode iterar 0 vezes → depois
       // vale o estado anterior; o corpo é analisado a partir dele
       std::set<std::string> feBefore = outAssigned_;
-      auto* prevSink = spawnCaptureSink_;
+      auto uninitFeBefore = uninitLocals_;
       if (st->parallel) {
         // corpo: mesmos vetos de spawn/parallel (return/break/continue/try/
         // spawn aninhado) e SEM captura: nenhum local do escopo externo é
         // visível (o corpo roda em outras threads; só globais/shared).
-        // spawnBaseScope_ = índice do escopo do ITEM (por iteração, permitido)
         inSpawnDepth_++;
-        spawnBaseScope_ = scopes_.size();
-        spawnCaptureSink_ = nullptr; // leitura de local externo → erro
+        spawnFrames_.push_back({scopes_.size(), nullptr, true});
         inParallelForeach_ = true;
       }
       pushScope();
@@ -2810,15 +3339,18 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
       }
       declareVar(st->itemName, st->itemType, StoragePolicy::Stack, false, st->line);
       pushScope();
+      loopDepth_++;
       checkStatement(st->body.get(), returnType);
+      loopDepth_--;
       popScope();
       popScope();
       if (st->parallel) {
         inParallelForeach_ = false;
-        spawnCaptureSink_ = prevSink;
+        spawnFrames_.pop_back();
         inSpawnDepth_--;
       }
       outAssigned_ = feBefore;
+      uninitLocals_ = uninitFeBefore;
       break;
     }
     case StmtKind::Defer: {
@@ -2830,7 +3362,12 @@ void Semantic::checkStatement(Stmt* s, const Type& returnType) {
     }
     case StmtKind::Scratch: {
       auto st = static_cast<ScratchBlockStmt*>(s);
+      int prevScratchScope = scratchScopeDepth_;
+      scratchDepth_++;
+      scratchScopeDepth_ = (int)scopes_.size() + 1;
       if (st->block) checkBlock(st->block.get(), returnType);
+      scratchDepth_--;
+      scratchScopeDepth_ = prevScratchScope;
       break;
     }
   }
@@ -2843,15 +3380,19 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
   switch (e->kind) {
     case ExprKind::IntLit: {
       auto ex = static_cast<IntLitExpr*>(e);
-      // literal inteiro: bits = 0 significa "cabe em qualquer tipo inteiro"
-      // (o alvo define a largura real; evita rejeitar `int<32> x = 5;`)
-      ex->exprType = Type::makeInt(0);
+      // literal inteiro: bits = 0 significa "constante inteira não-tipada"
+      // v2 EDGE-004: carrega o valor exato para validar faixa no tipo alvo e
+      // restringir conversão implícita para ptr apenas ao literal 0.
+      Type lt = Type::makeInt(0);
+      lt.hasConstIntVal = true;
+      lt.constIntVal = ex->value;
+      ex->exprType = lt;
       return ex->exprType;
     }
     case ExprKind::FloatLit: {
       auto ex = static_cast<FloatLitExpr*>(e);
-      // literal float: bits = 0 = "cabe em qualquer largura de float"
-      ex->exprType = Type::makeFloat(0);
+      // literal float: bits = 0 = "cabe em qualquer largura de float", ou bits explícitos se tem sufixo f/d
+      ex->exprType = Type::makeFloat(ex->explicitBits);
       return ex->exprType;
     }
     case ExprKind::StringLit: {
@@ -2909,50 +3450,35 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
     case ExprKind::Comptime: {
       auto ex = static_cast<ComptimeExpr*>(e);
       Type t = checkExpr(ex->expr.get(), expected);
-      if (ex->expr->kind == ExprKind::ArrayLit) {
-        auto al = static_cast<ArrayLitExpr*>(ex->expr.get());
-        bool allConst = true;
-        std::map<std::string, long long> ctEnv;
-        collectConstEnv(ctEnv);
-        for (auto& elem : al->elements) {
-          auto cv = evalCtExpr(elem.get(), ctEnv, nullptr, 0);
-          if (cv) {
-            auto lit = std::make_unique<IntLitExpr>();
-            lit->line = elem->line;
-            lit->exprType = elem->exprType;
-            lit->value = *cv;
-            elem = std::move(lit);
-          } else {
-            allConst = false;
-            break;
-          }
-        }
-        if (allConst) {
-          ex->isEvaluated = true;
-          ex->exprType = t;
-        } else {
-          error(e->line, "expressão 'comptime' não pôde ser avaliada em tempo de compilação (elementos de array não constantes)");
-        }
-      } else if (ex->expr->kind == ExprKind::FloatLit) {
-        ex->isEvaluated = true;
-        ex->floatVal = static_cast<FloatLitExpr*>(ex->expr.get())->value;
-        ex->exprType = t;
-      } else if (ex->expr->kind == ExprKind::StringLit) {
-        ex->isEvaluated = true;
-        ex->strVal = static_cast<StringLitExpr*>(ex->expr.get())->value;
-        ex->exprType = t;
+      CtEnv ctEnv(1);
+      collectConstCtEnv(ctEnv[0]);
+      CtState ctSt;
+      auto val = evalCtExprV(ex->expr.get(), ctEnv, nullptr, 0, ctSt);
+      if (!val) {
+        std::string reason = ctSt.errorMsg.empty()
+            ? "deve ser constante ou determinística"
+            : ctSt.errorMsg;
+        error(e->line, "expressão 'comptime' não pôde ser avaliada em tempo de compilação (" + reason + ")");
+      }
+      CtVal coerced = coerceCtVal(*val, t);
+      ex->isEvaluated = true;
+      ex->exprType = t;
+      if (coerced.kind == CtVal::Kind::Array || coerced.kind == CtVal::Kind::Struct) {
+        if (auto folded = ctValToExpr(coerced, t, ex->expr->line))
+          ex->expr = std::move(folded);
+      } else if (coerced.kind == CtVal::Kind::Float) {
+        ex->floatVal = coerced.d;
+      } else if (coerced.kind == CtVal::Kind::Str) {
+        ex->strVal = coerced.s;
+      } else if (coerced.kind == CtVal::Kind::Bool) {
+        ex->boolVal = (coerced.i != 0);
+        ex->intVal = coerced.i;
+      } else if (coerced.kind == CtVal::Kind::UInt) {
+        ex->intVal = (long long)coerced.u;
+        ex->boolVal = (coerced.u != 0);
       } else {
-        std::map<std::string, long long> ctEnv;
-        collectConstEnv(ctEnv);
-        auto val = evalCtExpr(ex->expr.get(), ctEnv, nullptr, 0);
-        if (val) {
-          ex->isEvaluated = true;
-          ex->intVal = *val;
-          ex->boolVal = (*val != 0);
-          ex->exprType = t;
-        } else {
-          error(e->line, "expressão 'comptime' não pôde ser avaliada em tempo de compilação (deve ser constante ou determinística)");
-        }
+        ex->intVal = coerced.i;
+        ex->boolVal = (coerced.i != 0);
       }
       return ex->exprType;
     }
@@ -2969,29 +3495,32 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       return ex->exprType;
     }
     case ExprKind::Spawn: {
+      if (currentFunction_ && currentFunction_->isNoGc) {
+        error(e->line, "spawn (alocação e concorrência gerenciada) não permitido em função [[no_gc]]");
+      }
       // `task<T> t = spawn { ... }` — payload inferido do `return` do corpo
       auto ex = static_cast<SpawnExpr*>(e);
       inSpawnDepth_++;
-      spawnBaseScope_ = scopes_.size();
+      spawnFrames_.push_back({scopes_.size(), &ex->captures, false});
       Type payload;
       Type* prevPayload = spawnPayload_;
       bool prevSet = spawnPayloadSet_;
-      auto* prevSink = spawnCaptureSink_;
       spawnPayload_ = &payload;
       spawnPayloadSet_ = false;
-      spawnCaptureSink_ = &ex->captures;
       inSpawnExpr_++;
       // atribuição definida: o snapshot das capturas é tirado no site do spawn
       // → o corpo lê o estado atual; escritas dentro são locais à tarefa
       std::set<std::string> spawnBefore = outAssigned_;
+      pushScope();
       checkBlock(ex->body.get(), Type::makeVoid());
+      popScope();
       outAssigned_ = spawnBefore;
       inSpawnExpr_--;
       bool hasPayload = spawnPayloadSet_;
+      spawnFrames_.pop_back();
       inSpawnDepth_--;
       spawnPayload_ = prevPayload;
       spawnPayloadSet_ = prevSet;
-      spawnCaptureSink_ = prevSink;
       if (!hasPayload)
         error(e->line, "'spawn' como expressão precisa de um 'return <valor>;' "
                        "no corpo (use 'spawn' de instrução para tarefa sem payload)");
@@ -3022,6 +3551,10 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       auto ex = static_cast<ThisExpr*>(e);
       if (inSpawnDepth_ > 0)
         error(e->line, "'spawn' não captura 'this' no M2");
+      if (currentFunction_ && currentFunction_->isEnumMethod && !currentFunction_->isStatic) {
+        ex->exprType = Type::makeEnum(currentFunction_->ownerEnum);
+        return ex->exprType;
+      }
       if (!currentFunction_ || !currentFunction_->isMethod || currentFunction_->isStatic) {
         error(e->line, "'this' usado fora de método de instância");
       }
@@ -3055,6 +3588,10 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
           if (t.kind == Type::Kind::Array)
             error(e->line, "lambda não captura array local '" + ex->name +
                                "' (env de 8 bytes/slot); use 'heap' ou global");
+          auto sit = scopedOrigins_.find(ex->name);
+          if (sit != scopedOrigins_.end() && sit->second.origin != EscapeOrigin::None) {
+            reportEscapeError(e->line, sit->second, "captura em lambda");
+          }
           if (lambdaCaptureSink_) {
             bool dup = false;
             for (auto& c : *lambdaCaptureSink_) {
@@ -3063,62 +3600,73 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
             if (!dup) lambdaCaptureSink_->emplace_back(ex->name, t);
           }
         }
-        if (inSpawnDepth_ > 0 && foundScope < spawnBaseScope_ &&
+        if (!spawnFrames_.empty() &&
             (si.kind == SymbolKind::LocalVar || si.kind == SymbolKind::Param)) {
-          if (spawnCaptureSink_) {
-            // M11.2 Safety (spec §3): FRAME ESCAPE — arena/pool têm vida útil
-            // do frame da função (liberados no epílogo); capturar o PONTEIRO
-            // por valor num spawn deixa a task lendo memória morta se a
-            // função retornar antes (use-after-free não-determinístico)
-            if (pol == StoragePolicy::Arena || pol == StoragePolicy::Pool) {
-              error(e->line, "FRAME ESCAPE: '" + ex->name + "' tem política '" +
-                                 storagePolicyName(pol) + "' (vida útil do " +
-                                 "frame da função) e não pode ser capturada " +
-                                 "por 'spawn'/'parallel' — a task pode rodar " +
-                                 "depois do retorno; use 'heap'/'shared'");
+          bool checkedSafety = false;
+          for (auto fit = spawnFrames_.rbegin(); fit != spawnFrames_.rend(); ++fit) {
+            if (foundScope >= fit->baseScope) break;
+            if (fit->sink) {
+              if (!checkedSafety) {
+                checkedSafety = true;
+                // M11.2 Safety (spec §3): FRAME ESCAPE — arena/pool têm vida útil
+                // do frame da função (liberados no epílogo)
+                if (pol == StoragePolicy::Arena || pol == StoragePolicy::Pool) {
+                  error(e->line, "FRAME ESCAPE: '" + ex->name + "' tem política '" +
+                                     storagePolicyName(pol) + "' (vida útil do " +
+                                     "frame da função) e não pode ser capturada " +
+                                     "por 'spawn'/'parallel' — a task pode rodar " +
+                                     "depois do retorno; use 'heap'/'shared'");
+                }
+                auto sit = scopedOrigins_.find(ex->name);
+                if (sit != scopedOrigins_.end() && sit->second.origin != EscapeOrigin::None) {
+                  reportEscapeError(e->line, sit->second, "captura em spawn/parallel");
+                }
+                // M11.4 Safety (spec §3): arrays locais são blocos NO FRAME
+                if (t.kind == Type::Kind::Array)
+                  error(e->line, "FRAME ESCAPE: '" + ex->name +
+                                     "' é um array local (alocado no frame da " +
+                                     "função) e não pode ser capturado por " +
+                                     "'spawn'/'parallel'; use uma global 'shared'");
+                // M11.4 Safety (spec §3/§10): SENDABLE
+                if ((t.kind == Type::Kind::Class || t.kind == Type::Kind::List ||
+                     t.kind == Type::Kind::Map || t.kind == Type::Kind::Set) &&
+                    pol != StoragePolicy::Shared && !isSendableType(t)) {
+                  std::string tyName =
+                      t.kind == Type::Kind::Class ? t.name : typeKey(t);
+                  error(e->line, "NOT SENDABLE: '" + ex->name + "' (" + tyName +
+                                     ") é capturado por 'spawn' mas não pode " +
+                                     "atravessar threads com segurança — derive " +
+                                     "'Sendable' na classe ou declare-a como " +
+                                     "'shared'");
+                }
+              }
+              // captura por valor (transitivamente em cada task envolvente!)
+              bool dup = false;
+              for (auto& c : *fit->sink) {
+                if (c.first == ex->name) { dup = true; break; }
+              }
+              if (!dup) fit->sink->emplace_back(ex->name, t);
+            } else {
+              if (fit->isParallelForeach || inParallelForeach_)
+                error(e->line, "'parallel foreach' no M2 não acessa variáveis "
+                               "locais do escopo externo; use globais (ou "
+                               "'threadlocal'/'atomic')");
+              error(e->line, "'spawn' não captura variáveis locais no M2; "
+                             "use uma variável 'global' (ou 'shared')");
+              break;
             }
-            // M11.4 Safety (spec §3): arrays locais são blocos NO FRAME do
-            // chamador (access violation confirmada em runtime) — nunca
-            // atravessam spawn
-            if (t.kind == Type::Kind::Array)
-              error(e->line, "FRAME ESCAPE: '" + ex->name +
-                                 "' é um array local (alocado no frame da " +
-                                 "função) e não pode ser capturado por " +
-                                 "'spawn'/'parallel'; use uma global 'shared'");
-            // M11.4 Safety (spec §3/§10): SENDABLE — classe/list/map
-            // capturado por valor compartilha o OBJETO entre as threads
-            // (corrida latente); exige capacidade sendable ou política
-            // `shared` (intenção explícita de compartilhar)
-            if ((t.kind == Type::Kind::Class || t.kind == Type::Kind::List ||
-                 t.kind == Type::Kind::Map) &&
-                pol != StoragePolicy::Shared && !isSendableType(t)) {
-              std::string tyName =
-                  t.kind == Type::Kind::Class ? t.name : typeKey(t);
-              error(e->line, "NOT SENDABLE: '" + ex->name + "' (" + tyName +
-                                 ") é capturado por 'spawn' mas não pode " +
-                                 "atravessar threads com segurança — derive " +
-                                 "'Sendable' na classe ou declare-a como " +
-                                 "'shared'");
-            }
-            // captura por valor: copia do local no momento do spawn para o env
-            bool dup = false;
-            for (auto& c : *spawnCaptureSink_) {
-              if (c.first == ex->name) { dup = true; break; }
-            }
-            if (!dup) spawnCaptureSink_->emplace_back(ex->name, t);
-          } else {
-            if (inParallelForeach_)
-              error(e->line, "'parallel foreach' no M2 não acessa variáveis "
-                             "locais do escopo externo; use globais (ou "
-                             "'threadlocal'/'atomic')");
-            error(e->line, "'spawn' não captura variáveis locais no M2; "
-                           "use uma variável 'global' (ou 'shared')");
           }
         }
         // atribuição definida para 'out' (SPEC §5.2): ler antes de atribuir em
         // todos os caminhos é erro; `=` puro e argumento `out` não leem (nome
         // em outWriteName_ durante o checkExpr correspondente)
         if (isOutParam(si) && si.name != outWriteName_) outReadCheck(e->line, si.name);
+        // v2 EDGE-005: definite assignment para locais escalares sem inicializador
+        if (!uninitWriteSuppress_ && si.kind == SymbolKind::LocalVar &&
+            uninitLocals_.count({foundScope, si.name})) {
+          error(e->line, "leitura da variável local '" + si.name +
+                             "' antes de atribuição definida");
+        }
         // M10.4 Safety (spec §3): USE AFTER MOVE — referência cuja posse foi
         // transferida por atribuição não pode mais ser lida
         if (!inAssignLhs_ && si.kind == SymbolKind::LocalVar &&
@@ -3219,7 +3767,13 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       Type ot = checkExpr(ex->object.get());
       if (ex->isRange) {
         Type elemT;
-        if (ot.kind == Type::Kind::Array || ot.kind == Type::Kind::List || ot.kind == Type::Kind::Span) {
+        if (ot.kind == Type::Kind::List) {
+          if ((isStructType(*ot.elem) && !isContiguousStruct(*ot.elem)) ||
+              listElemSizeOf(*ot.elem) != spanElemStrideOf(*ot.elem)) {
+            error(e->line, "fatiamento (slice range) não suportado em list<struct> não-POD (elementos são boxed); use struct POD plano ou copie para array");
+          }
+          elemT = *ot.elem;
+        } else if (ot.kind == Type::Kind::Array || ot.kind == Type::Kind::Span) {
           elemT = *ot.elem;
         } else if (ot.kind == Type::Kind::String) {
           elemT = Type::makeChar();
@@ -3290,6 +3844,27 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         }
         return ex->exprType;
       }
+      if (ot.kind == Type::Kind::Class && isStructType(ot)) {
+        Type it = checkExpr(ex->index.get());
+        if (inAssignLhs_) {
+          // Escrita em `s[i] = v`: resolvida em checkAssign via `__op_idx_set`
+          FunctionDecl* getter = findStructOp(ot.name, "__op_idx_get", {it}, e->line);
+          ex->opGetMethod = getter;
+          ex->exprType = getter ? resolveType(getter->returnType, e->line) : Type::makeVoid();
+          return ex->exprType;
+        }
+        FunctionDecl* getter = findStructOp(ot.name, "__op_idx_get", {it}, e->line);
+        if (!getter) {
+          error(e->line, "struct '" + ot.name + "' não declara 'operator []' compatível com índice de tipo '" +
+                             typeName(it) + "'");
+        }
+        if (currentFunction_ && currentFunction_->isNoGc && !getter->isNoGc) {
+          error(e->line, "chamada a 'operator []' sem [[no_gc]] não permitida em função [[no_gc]]");
+        }
+        ex->opGetMethod = getter;
+        ex->exprType = resolveType(getter->returnType, e->line);
+        return ex->exprType;
+      }
       if (ot.kind != Type::Kind::Array && ot.kind != Type::Kind::List && ot.kind != Type::Kind::Span) {
         error(e->line, "indexação exige um array, list ou span");
       }
@@ -3329,6 +3904,7 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
     }
     case ExprKind::Member: {
       auto ex = static_cast<MemberExpr*>(e);
+      if (ex->isEnumConst) return ex->exprType;
       // `Task.IsCancelled` (v0.23.0): pseudomembro da runtime — sinal de
       // cancelamento cooperativo da tarefa corrente. O Ident "Task" não é um
       // valor do programa; tratado antes de qualquer resolução de objeto.
@@ -3467,6 +4043,14 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         }
         error(e->line, "maps possuem apenas 'Put(k,v)', 'Get(k)', 'Contains(k)', 'Remove(k)', 'Clear()' e 'Length'");
       }
+      if (objType.kind == Type::Kind::Set) {
+        if (ex->member == "Length") {
+          ex->isSetLength = true;
+          ex->exprType = Type::makeInt(32);
+          return ex->exprType;
+        }
+        error(e->line, "sets possuem apenas 'Add(x)', 'Contains(x)', 'Remove(x)', 'Clear()' e 'Length'");
+      }
       if (objType.kind == Type::Kind::Span) {
         if (ex->member == "Length") {
           ex->isSpanLength = true;
@@ -3542,18 +4126,21 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         auto en = enums_[objType.name];
         for (auto& entry : en->entries) {
           if (entry.name == ex->member) {
+            Type enumTy = Type::makeEnum(objType.name);
+            enumTy.bits = 64;
+            enumTy.elem = std::make_shared<Type>(en->baseType);
             if (en->anyPayload) {
               // enum rico: mesmo sem payload, o valor é uma célula alocada
               ex->isEnumCtor = true;
               ex->enumCtorEnum = objType.name;
               ex->enumCtorIndex = (int)(&entry - en->entries.data());
-              ex->exprType = objType;
+              ex->exprType = enumTy;
             } else {
               ex->isEnumConst = true;
               ex->enumValue = entry.value;
               // v2 (D1): a variante tem o tipo do enum, não um literal int.
               // `Dia d = 0;` e `int x = Dia.SEG;` deixam de compilar sem cast.
-              ex->exprType = objType;
+              ex->exprType = enumTy;
             }
             return ex->exprType;
           }
@@ -3620,6 +4207,12 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         ex->fieldAtomic = isFieldAtomic(ci, ex->member);
         ex->memoryOrder = fieldMemoryOrder(ci, ex->member);
         ex->exprType = ft;
+        auto bfit = ci.fieldBitfields.find(ex->member);
+        if (bfit != ci.fieldBitfields.end()) {
+          ex->bitOffset = bfit->second.bitOffset;
+          ex->bitWidth = bfit->second.bitWidth;
+          ex->bitUnitSize = bfit->second.unitSize;
+        }
         return ft;
       }
       error(e->line, "acesso a membro em tipo não-classe");
@@ -3629,7 +4222,25 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
     case ExprKind::Binary: {
       auto ex = static_cast<BinaryExpr*>(e);
       Type lt = checkExpr(ex->lhs.get());
-      Type rt = checkExpr(ex->rhs.get());
+      Type rt;
+      if (ex->op == BinOp::And || ex->op == BinOp::Or) {
+        // v2 EDGE-005: curto-circuito `x != null && x.f` ou `x == null || x.f`
+        // restringe `maybeNull_` durante a verificação do operando direito.
+        std::set<std::string> nnT, nT, nnF, nF;
+        collectNullChecks(ex->lhs.get(), nnT, nT, nnF, nF);
+        auto savedNull = maybeNull_;
+        if (ex->op == BinOp::And) {
+          for (const auto& nm : nnT) maybeNull_.erase(nm);
+          for (const auto& nm : nT)  maybeNull_.insert(nm);
+        } else {
+          for (const auto& nm : nnF) maybeNull_.erase(nm);
+          for (const auto& nm : nF)  maybeNull_.insert(nm);
+        }
+        rt = checkExpr(ex->rhs.get());
+        maybeNull_ = savedNull;
+      } else {
+        rt = checkExpr(ex->rhs.get());
+      }
 
       if (ex->op == BinOp::MatMul) {
         if (lt.kind != Type::Kind::Tensor || rt.kind != Type::Kind::Tensor) {
@@ -3646,6 +4257,46 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         Type elemT = commonNumeric(*lt.elem, *rt.elem);
         ex->exprType = Type::makeTensor(elemT, {lt.tensorDims[0], rt.tensorDims[1]});
         return ex->exprType;
+      }
+      // v2 LANG-V2-001: sobrecarga de operadores binários em struct
+      if (lt.kind == Type::Kind::Class && isStructType(lt)) {
+        const char* opMethodName = nullptr;
+        switch (ex->op) {
+          case BinOp::Add: opMethodName = "__op_add"; break;
+          case BinOp::Sub: opMethodName = "__op_sub"; break;
+          case BinOp::Mul: opMethodName = "__op_mul"; break;
+          case BinOp::Div: opMethodName = "__op_div"; break;
+          case BinOp::Mod: opMethodName = "__op_mod"; break;
+          case BinOp::Eq:  opMethodName = "__op_eq";  break;
+          case BinOp::Ne:  opMethodName = "__op_ne";  break;
+          case BinOp::Lt:  opMethodName = "__op_lt";  break;
+          case BinOp::Le:  opMethodName = "__op_le";  break;
+          case BinOp::Gt:  opMethodName = "__op_gt";  break;
+          case BinOp::Ge:  opMethodName = "__op_ge";  break;
+          default: break;
+        }
+        if (opMethodName) {
+          FunctionDecl* om = findStructOp(lt.name, opMethodName, {rt}, e->line);
+          bool negateRes = false;
+          if (!om && ex->op == BinOp::Ne) {
+            om = findStructOp(lt.name, "__op_eq", {rt}, e->line);
+            if (om) negateRes = true;
+          }
+          if (om) {
+            if (currentFunction_ && currentFunction_->isNoGc && !om->isNoGc) {
+              error(e->line, "operador sobrecarregado sem [[no_gc]] não permitido em função [[no_gc]]");
+            }
+            if (om->isDeprecated && !isDeprecationSuppressed()) {
+              std::string msg = "'" + om->name + "' is deprecated";
+              if (!om->deprecatedReason.empty()) msg += ": " + om->deprecatedReason;
+              warn(e->line, msg);
+            }
+            ex->opMethod = om;
+            ex->opNegateResult = negateRes;
+            ex->exprType = resolveType(om->returnType, e->line);
+            return ex->exprType;
+          }
+        }
       }
       if ((ex->op == BinOp::Add || ex->op == BinOp::Sub || ex->op == BinOp::Mul || ex->op == BinOp::Div) &&
           (lt.kind == Type::Kind::Tensor || rt.kind == Type::Kind::Tensor)) {
@@ -3688,6 +4339,25 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         return ex->exprType;
       }
       if (ex->op == BinOp::Eq || ex->op == BinOp::Ne) {
+        // v2 / derive Equatable: enum com dados compara estruturalmente se derivar
+        // Equatable; sem o derive, emite erro apontando para 'derive Equatable' ou match.
+        if (lt.kind == Type::Kind::Enum && rt.kind == Type::Kind::Enum &&
+            lt.name == rt.name && isRichEnum(lt.name)) {
+          if (derived(lt.name, "Equatable")) {
+            auto eit = enums_.find(lt.name);
+            if (eit != enums_.end() && eit->second->equFn) {
+              ex->derivedEq = eit->second->equFn;
+              ex->exprType = Type::makeBool();
+              return ex->exprType;
+            }
+          } else {
+            error(e->line, "comparação ==/!= em enum com dados exige 'derive Equatable' (ou use match)");
+            ex->exprType = Type::makeBool();
+            return ex->exprType;
+          }
+        }
+      }
+      if (ex->op == BinOp::Eq || ex->op == BinOp::Ne) {
         // M14.4: igualdade de STRING é por CONTEÚDO (hphl_str_eq) — antes
         // comparava ponteiros (só funcionava para literais internados)
         if (lt.kind == Type::Kind::String && rt.kind == Type::Kind::String) {
@@ -3706,8 +4376,9 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
             return ex->exprType;
           }
         }
-        // ponteiros/nulos podem ser comparados com qualquer coisa do mesmo grupo
-        bool ok = isAssignable(lt, rt) || isAssignable(rt, lt);
+        // ponteiros/nulos podem ser comparados com qualquer coisa do mesmo grupo,
+        // e numéricos comparam com promoção padrão (como <, <=, >, >=)
+        bool ok = isAssignable(lt, rt) || isAssignable(rt, lt) || isNumericBinary(lt, rt);
         if (!ok) error(e->line, "tipos incompatíveis na comparação");
         ex->exprType = Type::makeBool();
         return ex->exprType;
@@ -3746,10 +4417,23 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       }
       if (ex->op == BinOp::Shl || ex->op == BinOp::Shr) {
         if (!lt.isInteger() || !rt.isInteger()) error(e->line, "deslocamento exige inteiros");
+        // v2 EDGE-007: rejeita shift constante negativo ou >= largura em bits (UB / LLVM poison)
+        std::map<std::string, long long> ctEnv;
+        for (const auto& sc : scopes_)
+          for (const auto& kv : sc.constVals) ctEnv[kv.first] = kv.second;
+        if (auto sv = evalCtExpr(ex->rhs.get(), ctEnv, nullptr, 0)) {
+          int w = lt.bits > 0 ? lt.bits : 64;
+          if (*sv < 0 || *sv >= w)
+            error(e->line, "deslocamento constante (" + std::to_string(*sv) +
+                               ") fora dos limites do tipo de " + std::to_string(w) + " bits");
+        }
         ex->exprType = lt;
         return ex->exprType;
       }
       if (ex->op == BinOp::Add && (lt.kind == Type::Kind::String || rt.kind == Type::Kind::String)) {
+        if (currentFunction_ && currentFunction_->isNoGc) {
+          error(e->line, "concatenação de strings (alocação gerenciada) não permitida em função [[no_gc]]");
+        }
         // M5 (v0.36.0): coer��o � o operando n�o-string vira __hphl_to_str(...)
         // (reescrita do AST; os backends s� veem strings no concat). O
         // operando j� foi checkExpr'ado � a valida��o � feita aqui para n�o
@@ -3784,7 +4468,35 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
         return ex->exprType;
       }
       if (!isNumericBinary(lt, rt)) error(e->line, "operador aritmético exige números");
-      ex->exprType = commonNumeric(lt, rt);
+      Type resT = commonNumeric(lt, rt);
+      // v2 EDGE-007: rejeita divisão/módulo inteiro por zero constante e MIN / -1 constante
+      if ((ex->op == BinOp::Div || ex->op == BinOp::Mod) && lt.isInteger() && rt.isInteger()) {
+        std::map<std::string, long long> ctEnv;
+        for (const auto& sc : scopes_)
+          for (const auto& kv : sc.constVals) ctEnv[kv.first] = kv.second;
+        if (auto rv = evalCtExpr(ex->rhs.get(), ctEnv, nullptr, 0)) {
+          if (*rv == 0)
+            error(e->line, "divisão ou módulo inteiro por zero constante");
+          if (*rv == -1 && resT.kind == Type::Kind::Int) {
+            if (auto lv = evalCtExpr(ex->lhs.get(), ctEnv, nullptr, 0)) {
+              int w = resT.bits > 0 ? resT.bits : 64;
+              long long minVal = (w == 64) ? LLONG_MIN : -(1LL << (w - 1));
+              if (*lv == minVal)
+                error(e->line, "overflow constante em divisão/módulo inteiro (MIN / -1)");
+            }
+          }
+        }
+      }
+      if (resT.kind == Type::Kind::Int && resT.bits == 0) {
+        std::map<std::string, long long> ctEnv;
+        for (const auto& sc : scopes_)
+          for (const auto& kv : sc.constVals) ctEnv[kv.first] = kv.second;
+        if (auto cv = evalCtExpr(e, ctEnv, nullptr, 0)) {
+          resT.hasConstIntVal = true;
+          resT.constIntVal = *cv;
+        }
+      }
+      ex->exprType = resT;
       return ex->exprType;
     }
     case ExprKind::Unary: {
@@ -3792,7 +4504,22 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       Type t = checkExpr(ex->operand.get());
       switch (ex->op) {
         case UnOp::Neg:
+          if (t.kind == Type::Kind::Class && isStructType(t)) {
+            FunctionDecl* om = findStructOp(t.name, "__op_neg", {}, e->line);
+            if (om) {
+              if (currentFunction_ && currentFunction_->isNoGc && !om->isNoGc) {
+                error(e->line, "operador unário '-' sem [[no_gc]] não permitido em função [[no_gc]]");
+              }
+              ex->opMethod = om;
+              ex->exprType = resolveType(om->returnType, e->line);
+              break;
+            }
+          }
           if (!t.isNumeric()) error(e->line, "negação exige número");
+          if (t.kind == Type::Kind::Int && t.bits == 0 && t.hasConstIntVal) {
+            if (t.constIntVal != LLONG_MIN) t.constIntVal = -t.constIntVal;
+            else t.hasConstIntVal = false;
+          }
           ex->exprType = t;
           break;
         case UnOp::Not:
@@ -3801,6 +4528,9 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
           break;
         case UnOp::BitNot:
           if (!t.isInteger()) error(e->line, "'~' exige inteiro");
+          if (t.kind == Type::Kind::Int && t.bits == 0 && t.hasConstIntVal) {
+            t.constIntVal = ~t.constIntVal;
+          }
           ex->exprType = t;
           break;
         case UnOp::PreInc: case UnOp::PreDec:
@@ -3832,26 +4562,28 @@ Type Semantic::checkExpr(Expr* e, const Type& expected) {
       auto ex = static_cast<TernaryExpr*>(e);
       Type ct = checkExpr(ex->cond.get());
       if (ct.kind != Type::Kind::Bool) error(e->line, "condição do ternário deve ser bool");
-      // M11.7: polaridade null no ternário (`s == null ? a : s`) — cada braço
-      // é analisado com o estado correto; depois, merge por interseção
-      std::string ncName;
-      int ncp = nullCondPolarity(ex->cond.get(), ncName);
+      // M11.7 / v2 EDGE-005: polaridade null no ternário (inclui &&/||/!)
+      std::set<std::string> nnT, nT, nnF, nF;
+      collectNullChecks(ex->cond.get(), nnT, nT, nnF, nF);
       std::set<std::string> maybeBase = maybeNull_;
       std::set<std::string> maybeThen = maybeBase;
       std::set<std::string> maybeElse = maybeBase;
-      if (ncp && maybeNull_.count(ncName)) {
-        if (ncp == 1) { maybeThen.erase(ncName); maybeElse.insert(ncName); }
-        else { maybeThen.insert(ncName); maybeElse.erase(ncName); }
-      }
+      for (const auto& nm : nnT) maybeThen.erase(nm);
+      for (const auto& nm : nT)  maybeThen.insert(nm);
+      for (const auto& nm : nnF) maybeElse.erase(nm);
+      for (const auto& nm : nF)  maybeElse.insert(nm);
       maybeNull_ = maybeThen;
-      Type at = checkExpr(ex->thenExpr.get());
+      Type at = checkExpr(ex->thenExpr.get(), expected);
       std::set<std::string> thenEnd = maybeNull_;
       maybeNull_ = maybeElse;
-      Type bt = checkExpr(ex->elseExpr.get());
+      Type bt = checkExpr(ex->elseExpr.get(), expected);
       std::set<std::string> elseEnd = maybeNull_;
-      std::set<std::string> merged;
-      for (auto& m : thenEnd)
-        if (elseEnd.count(m)) merged.insert(m);
+      // v2 EDGE-005 (BUG-V2-015): merge por UNIÃO (possivelmente-null em qualquer braço),
+      // sem envenenar variáveis não-anuláveis que apenas apareceram na condição.
+      for (const auto& nm : nT) if (!maybeBase.count(nm)) thenEnd.erase(nm);
+      for (const auto& nm : nF) if (!maybeBase.count(nm)) elseEnd.erase(nm);
+      std::set<std::string> merged = thenEnd;
+      merged.insert(elseEnd.begin(), elseEnd.end());
       maybeNull_ = merged;
       if (isAssignable(at, bt) || isAssignable(bt, at)) {
         ex->exprType = at.kind == Type::Kind::Void ? bt : at;
@@ -4408,7 +5140,11 @@ Type Semantic::checkLambda(LambdaExpr* l, const Type& expected) {
   bool prevHad = lambdaHadReturn_;
   auto* prevSink = lambdaCaptureSink_;
   int prevDepth = inLambdaDepth_;
+  int prevLoopD = loopDepth_;
+  int prevSwitchD = switchDepth_;
   std::set<std::string> outBefore = outAssigned_;
+  loopDepth_ = 0;
+  switchDepth_ = 0;
   lambdaBaseScope_ = scopes_.size() - 1; // escopo dos params no topo; captura = abaixo
   Type payload;
   lambdaReturn_ = &payload;
@@ -4421,6 +5157,8 @@ Type Semantic::checkLambda(LambdaExpr* l, const Type& expected) {
   Type bodyRet = payload;
   bool bodyRetSet = lambdaReturnSet_;
   outAssigned_ = outBefore;
+  loopDepth_ = prevLoopD;
+  switchDepth_ = prevSwitchD;
   inLambdaDepth_ = prevDepth;
   lambdaCaptureSink_ = prevSink;
   lambdaReturn_ = prevRet;
@@ -4447,6 +5185,9 @@ Type Semantic::checkLambda(LambdaExpr* l, const Type& expected) {
   } else {
     ret = bodyRet;
   }
+  if (currentFunction_ && currentFunction_->isNoGc && !l->captures.empty()) {
+    error(l->line, "lambda com captura (alocação no heap gerenciado) não permitida em função [[no_gc]]");
+  }
   l->returnType = ret;
   l->hasReturnType = true;
   for (size_t i = 0; i < n; i++) l->params[i].type = ptypes[i]; // canônico p/ HIR
@@ -4456,6 +5197,7 @@ Type Semantic::checkLambda(LambdaExpr* l, const Type& expected) {
 }
 
 Type Semantic::checkCall(CallExpr* c, const Type& expected) {
+  if (c->isEnumName) return c->exprType;
   // v0.95 (lambdas): callee é valor `func` — `f(args)` ou `((x) => ...)(args)`.
   // Ident resolvido p/ local/parâmetro de tipo func, ou lambda direta.
   if (c->callee->kind == ExprKind::Lambda) {
@@ -4511,6 +5253,9 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
     auto ident = static_cast<IdentExpr*>(c->callee.get());
     // B11: `list<T>(n)` — construtor de list com capacidade inicial
     if (ident->name == "list" && !c->genericArgs.empty()) {
+      if (currentFunction_ && currentFunction_->isNoGc) {
+        error(c->line, "alocação de 'list' no heap gerenciado não permitida em função [[no_gc]]");
+      }
       if (c->args.size() != 1) {
         error(c->line, "list<T>(n) espera exatamente 1 argumento (capacidade)");
       }
@@ -4595,8 +5340,12 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
           return c->exprType;
         }
       }
+      bool prevSupp = uninitWriteSuppress_;
+      if (a0->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
       Type targetType = checkExpr(c->args[0].get());
+      uninitWriteSuppress_ = prevSupp;
       requireLvalue(c->args[0].get(), "'addr_of'");
+      if (a0->kind == ExprKind::Ident) uninitMarkAssigned(static_cast<IdentExpr*>(a0)->name);
       c->isAddrOf = true;
       c->exprType = Type::makePtr(targetType);
       return c->exprType;
@@ -4633,6 +5382,9 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
             at.kind == Type::Kind::UInt))
         error(c->args[0]->line, ident->name + "() aceita apenas int, uint, float, "
                                 "bool ou char (M5)");
+      if (currentFunction_ && currentFunction_->isNoGc) {
+        error(c->line, ident->name + "() (alocação de string no heap gerenciado) não permitido em função [[no_gc]]");
+      }
       c->isToStr = true;
       c->exprType = Type::makeString();
       return c->exprType;
@@ -4718,7 +5470,7 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
             break;
           case SBType::Void:
             break;
-          case SBType::Ptr: c->exprType = Type::makeInt(64); break; // FFI v2: handle opaco (compat)
+          case SBType::Ptr: c->exprType = Type::makePtr(); break; // FFI v2: handle/ponteiro cru
         }
         return c->exprType;
       }
@@ -4726,58 +5478,136 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
     // v0.46: metadados de tipo (spec §40) — exigem `reflect Nome;` e são
     // DOBRADOS em compilação (custo zero no executável final)
     if (ident->name == "SizeOf" || ident->name == "sizeof" ||
+        ident->name == "AlignOf" || ident->name == "alignof" ||
         ident->name == "FieldCount" ||
         ident->name == "HasField" ||
         ident->name == "FieldOffset" || ident->name == "offsetof") {
-      if (c->args.empty() || (c->args[0]->kind != ExprKind::Ident && c->args[0]->kind != ExprKind::Member))
-        error(c->line, ident->name + "() espera o NOME do tipo "
-                       "(ex.: " + ident->name + "(Player))");
-      std::string tname = static_cast<IdentExpr*>(c->args[0].get())->name;
-      std::string canon = canonicalType(tname, c->line);
-      auto cit = classes_.find(canon);
-      if (cit == classes_.end()) {
-        auto sit = simpleClasses_.find(tname);
-        if (sit != simpleClasses_.end() && !sit->second.empty()) {
-          cit = classes_.find(sit->second[0]);
+      long long val = 0;
+      bool handled = false;
+      if (ident->name == "SizeOf" || ident->name == "sizeof" ||
+          ident->name == "AlignOf" || ident->name == "alignof") {
+        if (!c->genericArgs.empty()) {
+          Type t = resolveType(c->genericArgs[0], c->line);
+          if (t.kind == Type::Kind::Class) {
+            auto cit2 = classes_.find(t.name);
+            if (cit2 != classes_.end()) {
+              if (!cit2->second.decl->reflected && !cit2->second.decl->isLayoutC && !cit2->second.decl->isStruct)
+                error(c->line, "'" + t.name + "' não está refletido — use 'reflect " +
+                                   t.name + ";' para habilitar metadados");
+              layoutClass(cit2->second);
+              if (ident->name == "SizeOf" || ident->name == "sizeof") {
+                val = cit2->second.size;
+              } else {
+                if (cit2->second.decl && cit2->second.decl->isPacked) {
+                  val = 1;
+                } else if (cit2->second.decl && cit2->second.decl->customAlign > 0) {
+                  val = cit2->second.decl->customAlign;
+                } else {
+                  int ma = 1;
+                  for (const auto& f : cit2->second.fields) {
+                    int fa = typeAlignC(f.second.first);
+                    if (fa > ma) ma = fa;
+                  }
+                  val = ma;
+                }
+              }
+              handled = true;
+            }
+          } else {
+            val = (ident->name == "SizeOf" || ident->name == "sizeof") ? typeSizeC(t) : typeAlignC(t);
+            handled = true;
+          }
         }
       }
-      if (cit == classes_.end())
-        error(c->line, "'" + tname + "' não é classe/struct conhecida");
-      if (!cit->second.decl->reflected && !cit->second.decl->isLayoutC && !cit->second.decl->isStruct)
-        error(c->line, "'" + tname + "' não está refletido — use 'reflect " +
-                           tname + ";' para habilitar metadados");
-      ClassInfo& rc = cit->second;
-      layoutClass(rc);
-      long long val = 0;
-      if (ident->name == "SizeOf" || ident->name == "sizeof") {
-        if (rc.isTemplate) error(c->line, "'specialize'/'uso concreto' antes: " +
-                                              tname + " é genérica");
-        val = rc.size;
-      } else if (ident->name == "FieldCount") {
-        val = (long long)rc.fields.size();
-      } else {
-        // HasField / FieldOffset / offsetof: 2º arg = nome do campo (string ou ident)
-        std::string fname;
-        if (c->args.size() == 2 && c->args[1]->kind == ExprKind::StringLit) {
-          fname = static_cast<StringLitExpr*>(c->args[1].get())->value;
-        } else if (c->args.size() == 2 && c->args[1]->kind == ExprKind::Ident) {
-          fname = static_cast<IdentExpr*>(c->args[1].get())->name;
+      if (!handled) {
+        if (c->args.empty() || (c->args[0]->kind != ExprKind::Ident && c->args[0]->kind != ExprKind::Member))
+          error(c->line, ident->name + "() espera o NOME do tipo "
+                         "(ex.: " + ident->name + "(Player))");
+        std::string tname = static_cast<IdentExpr*>(c->args[0].get())->name;
+        if (auto sc = resolveContextualScalarType(tname)) {
+          if (ident->name == "SizeOf" || ident->name == "sizeof") val = typeSizeC(*sc);
+          else if (ident->name == "AlignOf" || ident->name == "alignof") val = typeAlignC(*sc);
+          else error(c->line, ident->name + "() não é suportado para tipo primitivo '" + tname + "'");
+          handled = true;
         } else {
-          error(c->line, ident->name + "() espera (" + tname +
-                             ", \"nomeDoCampo\") ou (" + tname + ", campo)");
-        }
-        ClassInfo* fo = findFieldOwner(rc, fname);
-        if (!fo) {
-          if (ident->name == "HasField") {
-            val = 0;
-          } else {
-            error(c->line, "campo '" + fname + "' não existe em '" +
-                               tname + "'");
+          std::string canon = canonicalType(tname, c->line);
+          auto cit = classes_.find(canon);
+          if (cit == classes_.end()) {
+            auto sit = simpleClasses_.find(tname);
+            if (sit != simpleClasses_.end() && !sit->second.empty()) {
+              cit = classes_.find(sit->second[0]);
+            }
           }
-        } else {
-          val = ident->name == "HasField"
-                    ? 1
-                    : (long long)fo->fields.at(fname).second;
+          if (cit == classes_.end()) {
+            auto eit = enums_.find(canon);
+            if (eit == enums_.end()) {
+              auto seit = simpleEnums_.find(tname);
+              if (seit != simpleEnums_.end() && !seit->second.empty()) {
+                eit = enums_.find(seit->second[0]);
+              }
+            }
+            if (eit != enums_.end()) {
+              Type et = Type::makeEnum(eit->second->name);
+              et.bits = eit->second->hasExplicitBase ? eit->second->baseType.bits : 32;
+              if (ident->name == "SizeOf" || ident->name == "sizeof") val = typeSizeC(et);
+              else if (ident->name == "AlignOf" || ident->name == "alignof") val = typeAlignC(et);
+              else error(c->line, ident->name + "() não é suportado para enum '" + tname + "'");
+              handled = true;
+            } else {
+              error(c->line, "'" + tname + "' não é classe/struct/tipo conhecido");
+            }
+          } else {
+            if (!cit->second.decl->reflected && !cit->second.decl->isLayoutC && !cit->second.decl->isStruct)
+              error(c->line, "'" + tname + "' não está refletido — use 'reflect " +
+                                 tname + ";' para habilitar metadados");
+            ClassInfo& rc = cit->second;
+            layoutClass(rc);
+            if (ident->name == "SizeOf" || ident->name == "sizeof") {
+              if (rc.isTemplate) error(c->line, "'specialize'/'uso concreto' antes: " +
+                                                    tname + " é genérica");
+              val = rc.size;
+            } else if (ident->name == "AlignOf" || ident->name == "alignof") {
+              if (rc.decl && rc.decl->isPacked) {
+                val = 1;
+              } else if (rc.decl && rc.decl->customAlign > 0) {
+                val = rc.decl->customAlign;
+              } else {
+                int ma = 1;
+                for (const auto& f : rc.fields) {
+                  int fa = typeAlignC(f.second.first);
+                  if (fa > ma) ma = fa;
+                }
+                val = ma;
+              }
+            } else if (ident->name == "FieldCount") {
+              val = (long long)rc.fields.size();
+            } else {
+              // HasField / FieldOffset / offsetof: 2º arg = nome do campo (string ou ident)
+              std::string fname;
+              if (c->args.size() == 2 && c->args[1]->kind == ExprKind::StringLit) {
+                fname = static_cast<StringLitExpr*>(c->args[1].get())->value;
+              } else if (c->args.size() == 2 && c->args[1]->kind == ExprKind::Ident) {
+                fname = static_cast<IdentExpr*>(c->args[1].get())->name;
+              } else {
+                error(c->line, ident->name + "() espera (" + tname +
+                                   ", \"nomeDoCampo\") ou (" + tname + ", campo)");
+              }
+              ClassInfo* fo = findFieldOwner(rc, fname);
+              if (!fo) {
+                if (ident->name == "HasField") {
+                  val = 0;
+                } else {
+                  error(c->line, "campo '" + fname + "' não existe em '" +
+                                     tname + "'");
+                }
+              } else {
+                val = ident->name == "HasField"
+                          ? 1
+                          : (long long)fo->fields.at(fname).second;
+              }
+            }
+            handled = true;
+          }
         }
       }
       c->folded = true;
@@ -4830,20 +5660,35 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
     }
     if (!fn) error(c->line, "função desconhecida '" + ident->name + "'");
     c->resolved = fn;
+    if (currentFunction_ && currentFunction_->isNoGc) {
+      if (fn && !fn->isNoGc && !fn->isExtern && !fn->isSynthetic) {
+        error(c->line, "chamada à função '" + fn->name + "' sem atributo [[no_gc]] não permitida em função [[no_gc]]");
+      }
+    }
     if (fn->isDeprecated && !isDeprecationSuppressed()) {
       std::string msg = "'" + fn->name + "' is deprecated";
       if (!fn->deprecatedReason.empty()) msg += ": " + fn->deprecatedReason;
       warn(c->line, msg);
     }
     for (size_t i = 0; i < c->args.size(); i++) {
+      if (fn->isVarargs && i >= fn->params.size()) {
+        checkExpr(c->args[i].get());
+        continue;
+      }
       // expected = tipo do parâmetro (permite inferir Some/Ok sem declarar o tipo)
       Type pt = resolveType(fn->params[i]->type, fn->params[i]->line);
       // argumento `out` é ESCRITA (não lê): o Ident do parâmetro 'out' direto
       // não precisa estar atribuído e passa a estar depois da chamada
       std::string outArg = fn->params[i]->byOut ? outDirectName(c->args[i].get()) : "";
       outWriteName_ = outArg;
+      bool prevUninitSupp = uninitWriteSuppress_;
+      if (fn->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
       Type at = checkExpr(c->args[i].get(), pt);
+      uninitWriteSuppress_ = prevUninitSupp;
       outWriteName_.clear();
+      if (fn->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) {
+        uninitMarkAssigned(static_cast<IdentExpr*>(c->args[i].get())->name);
+      }
       if (fn->params[i]->byOut) {
         if (!isAssignable(at, pt)) {
           error(c->args[i]->line, "incompatibilidade de tipos no argumento 'out' " + std::to_string(i + 1) +
@@ -4871,24 +5716,45 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       }
     }
     c->exprType = resolveType(fn->returnType, c->line);
-    // v0.46: função `compiletime` com argumentos literais inteiros → dobra
-    if (fn->isCompiletime) {
-      std::vector<long long> ctArgs;
+    // v0.46 / v2 LANG-V2-003: função `compiletime`/`const` com argumentos constantes → dobra
+    if (fn->isCompiletime && !checkingCompiletimeFns_.count(fn) &&
+        fn->params.size() == c->args.size()) {
+      CtEnv ctEnv(1);
+      collectConstCtEnv(ctEnv[0]);
+      CtState ctSt;
+      std::vector<CtVal> ctArgs;
       bool allConst = true;
-      for (auto& a : c->args) {
-        if (a->kind == ExprKind::IntLit)
-          ctArgs.push_back(static_cast<IntLitExpr*>(a.get())->value);
-        else {
-          allConst = false;
-          break;
-        }
+      for (size_t i = 0; i < c->args.size(); i++) {
+        auto av = evalCtExprV(c->args[i].get(), ctEnv, nullptr, 0, ctSt);
+        if (!av) { allConst = false; break; }
+        ctArgs.push_back(coerceCtVal(*av, fn->params[i]->type));
       }
-      if (allConst && fn->returnType.kind == Type::Kind::Int &&
-          fn->params.size() == ctArgs.size()) {
-        auto v = evalCompiletime(fn, ctArgs, 0);
+      if (allConst) {
+        ensureCompiletimeChecked(fn);
+        CtState callSt;
+        auto v = evalCompiletimeV(fn, ctArgs, 0, callSt);
+        if (callSt.fuelExceeded) {
+          error(c->line, "função const '" + fn->name +
+                         "' excedeu o limite de passos em tempo de compilação (possível loop infinito)");
+        }
         if (v) {
-          c->folded = true;
-          c->foldValue = *v;
+          CtVal coerced = coerceCtVal(*v, c->exprType);
+          if (coerced.kind == CtVal::Kind::Float) {
+            c->folded = true;
+            c->foldIsFloat = true;
+            c->foldFloat = coerced.d;
+          } else if (coerced.kind == CtVal::Kind::Str) {
+            c->folded = true;
+            c->foldIsStr = true;
+            c->foldStr = coerced.s;
+          } else if (coerced.kind == CtVal::Kind::Int ||
+                     coerced.kind == CtVal::Kind::Bool) {
+            c->folded = true;
+            c->foldValue = coerced.i;
+          } else if (coerced.kind == CtVal::Kind::UInt) {
+            c->folded = true;
+            c->foldValue = (long long)coerced.u;
+          }
         }
       }
     }
@@ -4935,8 +5801,14 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       Type pt = resolveType(m->params[i]->type, m->params[i]->line);
       std::string outArg = m->params[i]->byOut ? outDirectName(c->args[i].get()) : "";
       outWriteName_ = outArg;
+      bool prevUninitSupp = uninitWriteSuppress_;
+      if (m->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
       checkExpr(c->args[i].get(), pt);
+      uninitWriteSuppress_ = prevUninitSupp;
       outWriteName_.clear();
+      if (m->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) {
+        uninitMarkAssigned(static_cast<IdentExpr*>(c->args[i].get())->name);
+      }
       if (m->params[i]->byRef || m->params[i]->byOut)
         requireLvalue(c->args[i].get(),
                       std::string(m->params[i]->byOut ? "'out'" : "'ref'"));
@@ -4990,6 +5862,16 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
                              ")");
       }
       c->resolved = m;
+    if (currentFunction_ && currentFunction_->isNoGc) {
+      if (m && !m->isNoGc && !m->isExtern && !m->isSynthetic) {
+        error(c->line, "chamada ao método '" + m->name + "' sem atributo [[no_gc]] não permitida em função [[no_gc]]");
+      }
+    }
+      if (currentFunction_ && currentFunction_->isNoGc) {
+        if (m && !m->isNoGc && !m->isExtern && !m->isSynthetic) {
+          error(c->line, "chamada ao método '" + m->name + "' sem atributo [[no_gc]] não permitida em função [[no_gc]]");
+        }
+      }
       if (m->isDeprecated && !isDeprecationSuppressed()) {
         std::string msg = "'" + m->name + "' is deprecated";
         if (!m->deprecatedReason.empty()) msg += ": " + m->deprecatedReason;
@@ -5036,7 +5918,7 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
               case SBType::List: c->exprType = Type::makeList(Type::makeString()); break;
               case SBType::ListInt: c->exprType = Type::makeList(Type::makeInt(32)); break;
               case SBType::Void: break;
-              case SBType::Ptr: c->exprType = Type::makeInt(64); break;
+              case SBType::Ptr: c->exprType = Type::makePtr(); break;
             }
             return c->exprType;
           }
@@ -5052,11 +5934,21 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       }
       c->isModuleCall = true;
       for (size_t i = 0; i < c->args.size(); i++) {
+        if (f->isVarargs && i >= f->params.size()) {
+          checkExpr(c->args[i].get());
+          continue;
+        }
         Type pt = resolveType(f->params[i]->type, f->params[i]->line);
         std::string outArg = f->params[i]->byOut ? outDirectName(c->args[i].get()) : "";
         outWriteName_ = outArg;
+        bool prevUninitSupp = uninitWriteSuppress_;
+        if (f->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
         Type at = checkExpr(c->args[i].get(), pt);
+        uninitWriteSuppress_ = prevUninitSupp;
         outWriteName_.clear();
+        if (f->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) {
+          uninitMarkAssigned(static_cast<IdentExpr*>(c->args[i].get())->name);
+        }
         if (f->params[i]->byOut) {
           if (!isAssignable(at, pt)) {
             error(c->args[i]->line, "incompatibilidade de tipos no argumento 'out' " + std::to_string(i + 1) +
@@ -5212,12 +6104,22 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
     }
     if (objType.kind == Type::Kind::List) {
       if (mem->member == "Add") {
+        if (currentFunction_ && currentFunction_->isNoGc) {
+          error(c->line, "list.Add (pode realocar buffer no heap gerenciado) não permitido em função [[no_gc]]");
+        }
         if (c->args.size() != 1) {
           error(c->line, "list.Add exige 1 argumento (valor)");
         }
         Type et = checkExpr(c->args[0].get(), *objType.elem);
         if (!isAssignable(*objType.elem, et)) {
           error(c->line, "tipo do argumento de Add incompatível com o elemento do list");
+        }
+        // v2 MEM-009: impedir escape de referencia escopada/stack Span em list.Add
+        if (!c->args.empty()) {
+          auto orig = exprScopedOriginForTarget(c->args[0].get(), *objType.elem);
+          if (orig.origin != EscapeOrigin::None) {
+            reportEscapeError(c->line, orig, "armazenamento em list");
+          }
         }
         c->isListAdd = true;
         c->exprType = Type::makeVoid();
@@ -5232,6 +6134,10 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       } else if (mem->member == "Slice") {
         if (c->args.size() != 2) {
           error(c->line, "list.Slice exige 2 argumentos (start, len)");
+        }
+        if ((isStructType(*objType.elem) && !isContiguousStruct(*objType.elem)) ||
+            listElemSizeOf(*objType.elem) != spanElemStrideOf(*objType.elem)) {
+          error(c->line, "fatiamento (Slice) não suportado em list<struct> não-POD (elementos são boxed); use struct POD plano ou copie para array");
         }
         Type t1 = checkExpr(c->args[0].get(), Type::makeInt(32));
         Type t2 = checkExpr(c->args[1].get(), Type::makeInt(32));
@@ -5278,11 +6184,21 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
     }
     if (objType.kind == Type::Kind::Map) {
       if (mem->member == "Put") {
+        if (currentFunction_ && currentFunction_->isNoGc) {
+          error(c->line, "map.Put (pode realocar tabela no heap gerenciado) não permitido em função [[no_gc]]");
+        }
         if (c->args.size() != 2) error(c->line, "map.Put exige 2 argumentos (chave, valor)");
         Type kt = checkExpr(c->args[0].get(), *objType.elem);
         Type vt = checkExpr(c->args[1].get(), *objType.elem2);
         if (!isAssignable(*objType.elem, kt)) error(c->line, "tipo da chave incompatível com o map");
         if (!isAssignable(*objType.elem2, vt)) error(c->line, "tipo do valor incompatível com o map");
+        // v2 MEM-009: impedir escape de referencia escopada/stack Span em map.Put
+        if (c->args.size() >= 2) {
+          auto orig = exprScopedOriginForTarget(c->args[1].get(), *objType.elem2);
+          if (orig.origin != EscapeOrigin::None) {
+            reportEscapeError(c->line, orig, "armazenamento em map");
+          }
+        }
         c->isMapPut = true;
         c->exprType = Type::makeVoid();
         return c->exprType;
@@ -5314,6 +6230,44 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
         return c->exprType;
       } else {
         error(c->line, "map não possui método '" + mem->member + "' (use Put, Get, Contains, Remove, Clear, Length)");
+      }
+    }
+    if (objType.kind == Type::Kind::Set) {
+      if (mem->member == "Add") {
+        if (currentFunction_ && currentFunction_->isNoGc) {
+          error(c->line, "set.Add (pode realocar tabela no heap gerenciado) não permitido em função [[no_gc]]");
+        }
+        if (c->args.size() != 1) error(c->line, "set.Add exige 1 argumento (elemento)");
+        Type et = checkExpr(c->args[0].get(), *objType.elem);
+        if (!isAssignable(*objType.elem, et)) error(c->line, "tipo do elemento incompatível com o set");
+        auto orig = exprScopedOriginForTarget(c->args[0].get(), *objType.elem);
+        if (orig.origin != EscapeOrigin::None) {
+          reportEscapeError(c->line, orig, "armazenamento em set");
+        }
+        c->isSetAdd = true;
+        c->exprType = Type::makeBool();
+        return c->exprType;
+      } else if (mem->member == "Contains") {
+        if (c->args.size() != 1) error(c->line, "set.Contains exige 1 argumento (elemento)");
+        Type et = checkExpr(c->args[0].get(), *objType.elem);
+        if (!isAssignable(*objType.elem, et)) error(c->line, "tipo do elemento incompatível com o set");
+        c->isSetContains = true;
+        c->exprType = Type::makeBool();
+        return c->exprType;
+      } else if (mem->member == "Remove") {
+        if (c->args.size() != 1) error(c->line, "set.Remove exige 1 argumento (elemento)");
+        Type et = checkExpr(c->args[0].get(), *objType.elem);
+        if (!isAssignable(*objType.elem, et)) error(c->line, "tipo do elemento incompatível com o set");
+        c->isSetRemove = true;
+        c->exprType = Type::makeBool();
+        return c->exprType;
+      } else if (mem->member == "Clear") {
+        if (!c->args.empty()) error(c->line, "set.Clear não aceita argumentos");
+        c->isSetClear = true;
+        c->exprType = Type::makeVoid();
+        return c->exprType;
+      } else {
+        error(c->line, "set não possui método '" + mem->member + "' (use Add, Contains, Remove, Clear, Length)");
       }
     }
     if (objType.kind == Type::Kind::Task) {
@@ -5502,7 +6456,108 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
           c->exprType = Type::makeOption(objType);
           return c->exprType;
         }
-        error(c->line, "variante '" + mem->member + "' não existe no enum '" +
+        // `Enum.FromString(s)` — enum simples — Option<Enum> (Some/None)
+        if (mem->member == "FromString" && c->args.size() == 1) {
+          if (isRichEnum(objType.name))
+            error(c->line, "'" + objType.name + ".FromString' não é suportado: " +
+                               "o enum tem variantes com dados e uma string não " +
+                               "basta para construí-las");
+          Type at = checkExpr(c->args[0].get());
+          if (at.kind != Type::Kind::String)
+            error(c->args[0]->line,
+                  "'FromString' exige argumento string (nome da variante)");
+          int line = c->line;
+          c->args[0] = makeEnumFromStringMatch(std::move(c->args[0]), objType, line);
+          c->isEnumName = true;
+          c->exprType = Type::makeOption(objType);
+          return c->exprType;
+        }
+        // `e.Name()` / `e.ToString()` — enum (simples ou rico) — string com nome da variante
+        if ((mem->member == "Name" || mem->member == "ToString") && c->args.empty()) {
+          int line = c->line;
+          auto matchExpr = makeEnumNameMatch(std::move(mem->object), objType, line);
+          c->args.push_back(std::move(matchExpr));
+          c->isEnumName = true;
+          c->exprType = Type::makeString();
+          return c->exprType;
+        }
+        // `Enum.Names()` — enum (simples ou rico) — array de strings com todos os nomes de variantes
+        if (mem->member == "Names" && c->args.empty()) {
+          int line = c->line;
+          auto arr = std::make_unique<ArrayLitExpr>();
+          arr->line = line;
+          for (auto& entry : en->entries) {
+            auto s = std::make_unique<StringLitExpr>();
+            s->line = line;
+            s->value = entry.name;
+            s->exprType = Type::makeString();
+            arr->elements.push_back(std::move(s));
+          }
+          arr->exprType = Type::makeArray(Type::makeString(), (int)en->entries.size());
+          c->exprType = arr->exprType;
+          c->args.push_back(std::move(arr));
+          c->isEnumName = true;
+          return c->exprType;
+        }
+        // v2 LANG-V2-002: métodos de instância e estáticos declarados no corpo do enum
+        {
+          bool isStaticRecv = false;
+          if (mem->object->kind == ExprKind::Ident) {
+            auto* oid = static_cast<IdentExpr*>(mem->object.get());
+            if (oid->symbol.kind == SymbolKind::TypeName) isStaticRecv = true;
+          } else if (mem->object->kind == ExprKind::Member) {
+            auto* om = static_cast<MemberExpr*>(mem->object.get());
+            if (om->isModuleTypeRef) isStaticRecv = true;
+          }
+          FunctionDecl* matched = nullptr;
+          for (auto& em : en->methods) {
+            if (em->name != mem->member) continue;
+            if (em->isStatic != isStaticRecv) continue;
+            size_t userArity = isStaticRecv ? em->params.size()
+                                            : (em->params.size() > 0 ? em->params.size() - 1 : 0);
+            if (userArity == c->args.size()) {
+              matched = em.get();
+              break;
+            }
+          }
+          if (matched) {
+            if (matched->access == Access::Private &&
+                (!currentFunction_ || currentFunction_->ownerEnum != objType.name)) {
+              error(c->line, "método privado '" + matched->name + "' do enum '" +
+                                 en->name + "' não é acessível aqui");
+            }
+            if (!visibleFrom(matched->moduleName, matched->filePath, matched->access)) {
+              error(c->line, "método internal '" + matched->name + "' do enum '" +
+                                 en->name + "' não é visível fora do seu módulo");
+            }
+            if (currentFunction_ && currentFunction_->isNoGc && !matched->isNoGc) {
+              error(c->line, "chamada ao método de enum '" + matched->name +
+                                 "' sem [[no_gc]] não permitida em função [[no_gc]]");
+            }
+            if (matched->isDeprecated && !isDeprecationSuppressed()) {
+              std::string msg = "'" + matched->name + "' is deprecated";
+              if (!matched->deprecatedReason.empty()) msg += ": " + matched->deprecatedReason;
+              warn(c->line, msg);
+            }
+            size_t paramOff = isStaticRecv ? 0 : 1; // params[0] é `this` em métodos de instância
+            for (size_t i = 0; i < c->args.size(); i++) {
+              Type pt = resolveType(matched->params[i + paramOff]->type, matched->params[i + paramOff]->line);
+              Type at = checkExpr(c->args[i].get(), pt);
+              if (!isAssignable(pt, at)) {
+                error(c->args[i]->line,
+                      "incompatibilidade de tipos no argumento " + std::to_string(i + 1) +
+                          " do método de enum '" + matched->name + "': esperado '" +
+                          typeName(pt) + "', recebido '" + typeName(at) + "'");
+              }
+            }
+            c->resolved = matched;
+            if (isStaticRecv) c->isModuleCall = true;
+            else c->isEnumMethodCall = true;
+            c->exprType = resolveType(matched->returnType, c->line);
+            return c->exprType;
+          }
+        }
+        error(c->line, "variante ou método '" + mem->member + "' não existe no enum '" +
                            objType.name + "'");
       }
       auto& entry = en->entries[idx];
@@ -5564,6 +6619,11 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
                            ")");
     }
     c->resolved = m;
+    if (currentFunction_ && currentFunction_->isNoGc) {
+      if (m && !m->isNoGc && !m->isExtern && !m->isSynthetic) {
+        error(c->line, "chamada ao método '" + m->name + "' sem atributo [[no_gc]] não permitida em função [[no_gc]]");
+      }
+    }
     if (m->isDeprecated && !isDeprecationSuppressed()) {
       std::string msg = "'" + m->name + "' is deprecated";
       if (!m->deprecatedReason.empty()) msg += ": " + m->deprecatedReason;
@@ -5584,8 +6644,14 @@ Type Semantic::checkCall(CallExpr* c, const Type& expected) {
       Type pt = resolveType(m->params[i]->type, m->params[i]->line);
       std::string outArg = m->params[i]->byOut ? outDirectName(c->args[i].get()) : "";
       outWriteName_ = outArg;
+      bool prevUninitSupp = uninitWriteSuppress_;
+      if (m->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
       Type at = checkExpr(c->args[i].get(), pt);
+      uninitWriteSuppress_ = prevUninitSupp;
       outWriteName_.clear();
+      if (m->params[i]->byOut && c->args[i]->kind == ExprKind::Ident) {
+        uninitMarkAssigned(static_cast<IdentExpr*>(c->args[i].get())->name);
+      }
       if (m->params[i]->byOut) {
         if (!isAssignable(at, pt)) {
           error(c->args[i]->line, "incompatibilidade de tipos no argumento 'out' " + std::to_string(i + 1) +
@@ -5638,9 +6704,12 @@ Type Semantic::checkAssign(AssignExpr* a) {
   // compostas (`r += v`) e alvos de cadeia (`r.f = v`, `r[i] = v`) leem o
   // alvo/prefixo antes de escrever → nenhuma supressão
   outWriteName_ = (a->op == AssignOp::Plain) ? outDirectName(a->target.get()) : "";
+  bool prevUninitSupp = uninitWriteSuppress_;
+  if (a->op == AssignOp::Plain && a->target->kind == ExprKind::Ident) uninitWriteSuppress_ = true;
   inAssignLhs_ = true;
   Type targetType = checkExpr(a->target.get());
   inAssignLhs_ = false;
+  uninitWriteSuppress_ = prevUninitSupp;
   outWriteName_.clear();
   bool targetAtomic = false;
   if (a->target->kind == ExprKind::Ident)
@@ -5693,6 +6762,27 @@ a->exprType = targetType;
   // ++/--, que antes escapavam da checagem (eram UnOp, não AssignExpr)
   checkGlobalRaceWrite(a->line, a->target.get());
   if (a->op == AssignOp::Plain) {
+    // v2 LANG-V2-001: atribuição via indexador sobrecarregado `s[i] = v`
+    if (a->target->kind == ExprKind::Index) {
+      auto* ix = static_cast<IndexExpr*>(a->target.get());
+      if (ix->object && ix->object->exprType.kind == Type::Kind::Class &&
+          isStructType(ix->object->exprType)) {
+        Type vt = checkExpr(a->value.get());
+        FunctionDecl* setter = findStructOp(ix->object->exprType.name, "__op_idx_set",
+                                            {ix->index->exprType, vt}, a->line);
+        if (!setter) {
+          error(a->line, "struct '" + ix->object->exprType.name +
+                             "' não declara 'operator []=' compatível com (" +
+                             typeName(ix->index->exprType) + ", " + typeName(vt) + ")");
+        }
+        if (currentFunction_ && currentFunction_->isNoGc && !setter->isNoGc) {
+          error(a->line, "chamada a 'operator []=' sem [[no_gc]] não permitida em função [[no_gc]]");
+        }
+        a->opSetMethod = setter;
+        a->exprType = vt;
+        return vt;
+      }
+    }
     Type vt = checkExpr(a->value.get(), targetType);
     // M10.4 Safety (spec §3): MOVE entre referências politizadas — marcado
     // DEPOIS de checar o valor (ler a origem no próprio move é legítimo)
@@ -5709,6 +6799,43 @@ a->exprType = targetType;
     if (a->target->kind == ExprKind::Ident) {
       auto* tgt = static_cast<IdentExpr*>(a->target.get());
       nullNoteAssign(tgt->name, targetType, a->value.get());
+      uninitMarkAssigned(tgt->name);
+    }
+    // v2 MEM-009 (BUG-V2-013): nao-escape estatico em atribuicoes
+    {
+      auto orig = exprScopedOriginForTarget(a->value.get(), targetType);
+      if (orig.origin != EscapeOrigin::None) {
+        if (a->target->kind == ExprKind::Member) {
+          reportEscapeError(a->line, orig, "atribuição a campo de objeto");
+        } else if (a->target->kind == ExprKind::Index) {
+          reportEscapeError(a->line, orig, "armazenamento em container/array");
+        } else if (a->target->kind == ExprKind::Ident) {
+          auto* tgt = static_cast<IdentExpr*>(a->target.get());
+          SymbolInfo tsi;
+          Type tt2;
+          StoragePolicy tpol;
+          size_t tgtScope = 0;
+          if (lookup(tgt->name, tsi, tt2, &tpol, nullptr, &tgtScope)) {
+            if (tsi.kind == SymbolKind::GlobalVar) {
+              reportEscapeError(a->line, orig, "atribuição a variável global '" + tgt->name + "'");
+            } else if (tsi.kind == SymbolKind::Field) {
+              reportEscapeError(a->line, orig, "atribuição a campo '" + tgt->name + "'");
+            } else if (orig.origin == EscapeOrigin::Scratch && (int)tgtScope < orig.scopeDepth) {
+              reportEscapeError(a->line, orig, "atribuição a variável '" + tgt->name + "' fora do bloco scratch");
+            } else {
+              scopedOrigins_[tgt->name] = orig;
+            }
+          }
+        }
+      } else if (a->target->kind == ExprKind::Ident) {
+        auto* tgt = static_cast<IdentExpr*>(a->target.get());
+        auto it = scopedOrigins_.find(tgt->name);
+        if (it != scopedOrigins_.end() &&
+            it->second.origin != EscapeOrigin::Arena &&
+            it->second.origin != EscapeOrigin::Pool) {
+          scopedOrigins_.erase(it);
+        }
+      }
     }
     // B9: cópia de array agora suportada via codegen (loop de elementos)
     /* if (targetType.kind == Type::Kind::Array) {
@@ -5745,13 +6872,46 @@ a->exprType = targetType;
       vectorLiteralOk = true;
     }
     if (!listLiteralOk && !vectorLiteralOk && !isAssignable(targetType, vt)) {
-      error(a->line, "atribuição de tipo incompatível");
+      if (targetType.isSpan() && vt.kind == Type::Kind::List && vt.elem && isStructType(*vt.elem)) {
+        error(a->line, "Span a partir de list<struct> não é suportado (elementos de struct são boxed); use struct[N] ou copie para array");
+      }
+      error(a->line, "atribuição de tipo incompatível (esperado '" +
+                     typeName(targetType) + "', recebido '" + typeName(vt) + "')");
     }
     a->exprType = targetType;
     return targetType;
   }
   // operações compostas
   Type vt = checkExpr(a->value.get());
+  // v2 LANG-V2-001: operadores compostos (`+=`, `-=`, `*=`, `/=`, `%=`) em struct
+  // desaçucaram para `a = a.__op_*(b)`.
+  if (targetType.kind == Type::Kind::Class && isStructType(targetType)) {
+    const char* opName = nullptr;
+    switch (a->op) {
+      case AssignOp::Add: opName = "__op_add"; break;
+      case AssignOp::Sub: opName = "__op_sub"; break;
+      case AssignOp::Mul: opName = "__op_mul"; break;
+      case AssignOp::Div: opName = "__op_div"; break;
+      case AssignOp::Mod: opName = "__op_mod"; break;
+      default: break;
+    }
+    if (opName) {
+      FunctionDecl* om = findStructOp(targetType.name, opName, {vt}, a->line);
+      if (om) {
+        Type rt = resolveType(om->returnType, a->line);
+        if (!isAssignable(targetType, rt)) {
+          error(a->line, "resultado de operador composto incompatível com o tipo '" +
+                             typeName(targetType) + "'");
+        }
+        if (currentFunction_ && currentFunction_->isNoGc && !om->isNoGc) {
+          error(a->line, "operador composto sem [[no_gc]] não permitido em função [[no_gc]]");
+        }
+        a->opCompoundMethod = om;
+        a->exprType = targetType;
+        return targetType;
+      }
+    }
+  }
   if (targetType.isVector()) {
     if (vt.isVector() && targetType.vectorLanes != vt.vectorLanes) {
       error(a->line, "dimensões de vetor incompatíveis na atribuição composta");
@@ -5874,6 +7034,11 @@ static Type primitiveTypeFromName(const std::string& name) {
 void Semantic::checkNew(NewExpr* n) {
   // re-checagem do inicializador (`var x = new ...` é analisado 2x)
   if (n->resolved) return;
+  if (currentFunction_ && currentFunction_->isNoGc) {
+    if (n->className == "list" || n->className == "map" || n->className == "channel" || n->isArrayNew) {
+      error(n->line, "alocação no heap gerenciado ('new " + n->className + "') não permitida em função [[no_gc]]");
+    }
+  }
   if (n->className == "list") {
     // `new list<T>()` / `new list<T>(cap)` — builtin do runtime (bug 1.4)
     n->isList = true;
@@ -5894,16 +7059,35 @@ void Semantic::checkNew(NewExpr* n) {
   }
   if (n->className == "map") {
     // `new map<K,V>()` — builtin do runtime
+    if (currentFunction_ && currentFunction_->isNoGc) {
+      error(n->line, "alocação de 'map' no heap gerenciado não permitida em função [[no_gc]]");
+    }
     n->isList = false;
+    n->isMap = true;
     n->resolved = true;
     if (n->genericArgs.size() != 2) {
       error(n->line, "map<K,V> exige 2 argumentos de tipo (chave e valor)");
       n->exprType = Type::makeMap(Type::makeVoid(), Type::makeVoid());
       return;
     }
-    // idem list<T> acima: canonicaliza chave e valor
-    n->exprType = Type::makeMap(resolveType(n->genericArgs[0], n->line),
-                                resolveType(n->genericArgs[1], n->line));
+    n->exprType = resolveType(Type::makeMap(n->genericArgs[0], n->genericArgs[1]), n->line);
+    for (auto& a : n->args) checkExpr(a.get());
+    return;
+  }
+  if (n->className == "set") {
+    // `new set<T>()` — builtin do runtime (v2 LANG-V2-005)
+    if (currentFunction_ && currentFunction_->isNoGc) {
+      error(n->line, "alocação de 'set' no heap gerenciado não permitida em função [[no_gc]]");
+    }
+    n->isList = false;
+    n->isSet = true;
+    n->resolved = true;
+    if (n->genericArgs.size() != 1) {
+      error(n->line, "set<T> exige 1 argumento de tipo (o tipo do elemento)");
+      n->exprType = Type::makeSet(Type::makeVoid());
+      return;
+    }
+    n->exprType = resolveType(Type::makeSet(n->genericArgs[0]), n->line);
     for (auto& a : n->args) checkExpr(a.get());
     return;
   }
@@ -5998,6 +7182,9 @@ void Semantic::checkNew(NewExpr* n) {
   n->className = t.name; // canônico (instância, quando genérica)
   auto it = classes_.find(n->className);
   ClassInfo& ci = it->second;
+  if (currentFunction_ && currentFunction_->isNoGc && !ci.decl->isStruct) {
+    error(n->line, "alocação de classe no heap gerenciado ('new " + ci.decl->name + "') não permitida em função [[no_gc]]");
+  }
   if (ci.decl->isDeprecated && !isDeprecationSuppressed()) {
     std::string msg = "'" + ci.decl->name + "' is deprecated";
     if (!ci.decl->deprecatedReason.empty()) msg += ": " + ci.decl->deprecatedReason;
@@ -6010,6 +7197,34 @@ void Semantic::checkNew(NewExpr* n) {
   if (ci.isTemplate)
     error(n->line, "'" + ci.decl->name + "' é classe genérica: use 'new " +
                        ci.decl->name + "<Tipo>(...)' com os argumentos de tipo");
+  // v2 LANG-V2-001/003: literal de struct `Vec3 { x: 1.0, y: 2.0, z: 3.0 }`
+  if (n->isStructLit) {
+    if (!ci.decl->isStruct) {
+      error(n->line, "literal '{ campo: valor }' só é suportado para 'struct' (não '" +
+                         ci.decl->name + "')");
+    }
+    std::set<std::string> seen;
+    for (size_t i = 0; i < n->args.size(); i++) {
+      const std::string& fnm = n->argNames[i];
+      if (!seen.insert(fnm).second) {
+        error(n->line, "campo '" + fnm + "' repetido no literal de struct '" + ci.decl->name + "'");
+      }
+      auto fit = ci.fields.find(fnm);
+      if (fit == ci.fields.end()) {
+        error(n->line, "struct '" + ci.decl->name + "' não possui campo '" + fnm + "'");
+      }
+      const Type& ftype = fit->second.first;
+      Type at = checkExpr(n->args[i].get(), ftype);
+      if (!isAssignable(ftype, at)) {
+        error(n->args[i]->line, "tipo incompatível para o campo '" + fnm + "' de '" +
+                                    ci.decl->name + "': esperado '" + typeName(ftype) +
+                                    "', recebido '" + typeName(at) + "'");
+      }
+    }
+    n->exprType = Type::makeClass(n->className);
+    n->resolved = true;
+    return;
+  }
   // construtores de instância genérica: instancia cada ctor do template
   if (ci.ctors.empty() && ci.isInstance) {
     auto& tci = classes_[ci.templateFrom];
@@ -6378,6 +7593,56 @@ std::unique_ptr<Expr> Semantic::makeEnumNameMatch(std::unique_ptr<Expr> subject,
   return m;
 }
 
+std::unique_ptr<Expr> Semantic::makeEnumFromStringMatch(std::unique_ptr<Expr> subject,
+                                                        const Type& enumType, int line) {
+  auto m = std::make_unique<MatchExpr>();
+  m->line = line;
+  m->subject = std::move(subject);
+  EnumDecl* en = enums_[enumType.name];
+  Type optType = Type::makeOption(enumType);
+  std::set<std::string> seenNames;
+  for (auto& entry : en->entries) {
+    if (!seenNames.insert(entry.name).second) continue;
+    MatchArm arm;
+    arm.line = line;
+    auto p = std::make_unique<Pattern>();
+    p->kind = Pattern::K::StrConst;
+    p->strValue = entry.name;
+    arm.pattern = std::move(p);
+
+    auto someCtor = std::make_unique<OptCtorExpr>();
+    someCtor->line = line;
+    someCtor->variant = "Some";
+    someCtor->exprType = optType;
+
+    auto val = std::make_unique<MemberExpr>();
+    val->line = line;
+    val->isEnumConst = true;
+    val->enumValue = entry.value;
+    val->exprType = enumType;
+    val->member = entry.name;
+    someCtor->arg = std::move(val);
+
+    arm.yield = std::move(someCtor);
+    m->arms.push_back(std::move(arm));
+  }
+  // Braço curinga: _ => None
+  MatchArm wildArm;
+  wildArm.line = line;
+  auto wildPat = std::make_unique<Pattern>();
+  wildPat->kind = Pattern::K::Wildcard;
+  wildArm.pattern = std::move(wildPat);
+  auto noneCtor = std::make_unique<OptCtorExpr>();
+  noneCtor->line = line;
+  noneCtor->variant = "None";
+  noneCtor->exprType = optType;
+  wildArm.yield = std::move(noneCtor);
+  m->arms.push_back(std::move(wildArm));
+
+  checkMatch(m.get(), optType, true);
+  return m;
+}
+
 Type Semantic::checkMatch(MatchExpr* m, const Type& expected, bool subjectChecked) {
   Type st = subjectChecked ? m->subject->exprType : checkExpr(m->subject.get());
   bool isStructSubj = st.kind == Type::Kind::Class && classes_[st.name].decl->isStruct;
@@ -6394,17 +7659,540 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected, bool subjectChecke
   bool isRes = st.isResult();
   EnumDecl* en = isEnum ? enums_[st.name] : nullptr;
 
-  std::set<long long> covered;      // tags cobertas (Const/Variant)
-  std::set<long long> coveredPlain; // tags cobertas por braço SEM guarda
-  bool hasWildcard = false;
-  bool hasListAll = false;          // braço que casa QUALQUER list (wildcard ou `[..r]`)
-  bool hasListRest = false;         // algum braço de list com `..resto`
-  bool hasListEmpty = false;        // braço `[]`
-  bool hasArrayAll = false;         // braço que casa o array inteiro (tamanho exato ou `_`)
+  // v2 EDGE-001 (BUG-V2-009): Algoritmo de Matriz de Utilidade de Maranget
+  // (referência: rustc_pattern_analysis/src/usefulness.rs).
+  // Decompõe construtores recursivamente para garantir exaustividade real com
+  // testemunha concreta e detecção de braços duplicados/inalcançáveis.
+  struct PatCell {
+    enum class Kind { Any, Ctor, IntRange, Str } kind = Kind::Any;
+    long long tag = 0;       // variante / bool / struct(0) / array(0) / list len
+    bool isListRest = false; // list [p0..pk-1, ..rest] (casa qualquer len >= k)
+    long long lo = 0;        // IntRange inclusivo [lo, hi]
+    long long hi = 0;
+    std::string strVal;
+    std::vector<PatCell> subs;
+
+    static PatCell makeAny() { return PatCell{}; }
+  };
+
+  struct CtorDesc {
+    long long tag = 0;
+    std::string label;
+    bool isTupleStyle = false;  // Variant(sub0, sub1)
+    bool isStructStyle = false; // Struct { ... }
+    bool isListStyle = false;   // [sub0, ...]
+    bool listOpenTail = false;  // [..., ..]
+    std::vector<Type> subTypes;
+  };
+
+  auto scalarDomain = [](const Type& t, long long& loOut, long long& hiOut) -> bool {
+    if (t.kind == Type::Kind::Char) { loOut = 0; hiOut = 255; return true; }
+    if (t.kind == Type::Kind::Int) {
+      int w = t.bits > 0 ? t.bits : 64;
+      if (w >= 64) { loOut = LLONG_MIN; hiOut = LLONG_MAX; }
+      else { loOut = -(1LL << (w - 1)); hiOut = (1LL << (w - 1)) - 1; }
+      return true;
+    }
+    if (t.kind == Type::Kind::UInt) {
+      int w = t.bits > 0 ? t.bits : 64;
+      if (w >= 64) return false; // u64 excede LLONG_MAX; tratado como domínio aberto
+      loOut = 0;
+      hiOut = (1LL << w) - 1;
+      return true;
+    }
+    return false;
+  };
+
+  auto structFieldsOf = [&](const Type& t) -> std::vector<std::pair<std::string, Type>> {
+    std::vector<std::pair<std::string, Type>> res;
+    if (t.kind != Type::Kind::Class) return res;
+    auto it = classes_.find(t.name);
+    if (it == classes_.end() || !it->second.decl || !it->second.decl->isStruct) return res;
+    for (auto& f : it->second.decl->fields) {
+      Type ft = typeOfMember(it->second, f->name, nullptr);
+      res.emplace_back(f->name, ft);
+    }
+    return res;
+  };
+
+  std::function<PatCell(const Pattern*, const Type&)> toPatCell =
+      [&](const Pattern* p, const Type& t) -> PatCell {
+    if (!p) return PatCell::makeAny();
+    switch (p->kind) {
+      case Pattern::K::Wildcard:
+      case Pattern::K::Bind:
+        return PatCell::makeAny();
+      case Pattern::K::Const: {
+        if (t.kind == Type::Kind::Enum || t.isOption() || t.isResult() ||
+            t.kind == Type::Kind::Bool) {
+          PatCell c;
+          c.kind = PatCell::Kind::Ctor;
+          c.tag = p->constValue;
+          return c;
+        }
+        PatCell c;
+        c.kind = PatCell::Kind::IntRange;
+        c.lo = p->constValue;
+        c.hi = p->constValue;
+        return c;
+      }
+      case Pattern::K::Range: {
+        PatCell c;
+        c.kind = PatCell::Kind::IntRange;
+        c.lo = p->rangeLo;
+        c.hi = p->rangeHi;
+        return c;
+      }
+      case Pattern::K::StrConst: {
+        PatCell c;
+        c.kind = PatCell::Kind::Str;
+        c.strVal = p->strValue;
+        return c;
+      }
+      case Pattern::K::Variant: {
+        PatCell c;
+        c.kind = PatCell::Kind::Ctor;
+        c.tag = p->constValue;
+        if (t.kind == Type::Kind::Enum) {
+          auto* ed = enums_[t.name];
+          int eidx = p->entryIndex;
+          if (eidx >= 0 && (size_t)eidx < ed->entries.size()) {
+            const auto& ent = ed->entries[eidx];
+            for (size_t i = 0; i < p->subs.size() && i < ent.params.size(); i++)
+              c.subs.push_back(toPatCell(p->subs[i].get(), ent.params[i].type));
+          }
+        } else if (t.isOption()) {
+          if (p->constValue == 1 && !p->subs.empty() && t.elem)
+            c.subs.push_back(toPatCell(p->subs[0].get(), *t.elem));
+        } else if (t.isResult()) {
+          const Type* pay = (p->constValue == 0) ? t.elem.get() : t.elem2.get();
+          if (pay && pay->kind != Type::Kind::Void && !p->subs.empty())
+            c.subs.push_back(toPatCell(p->subs[0].get(), *pay));
+        }
+        return c;
+      }
+      case Pattern::K::Struct: {
+        PatCell c;
+        c.kind = PatCell::Kind::Ctor;
+        c.tag = 0;
+        auto fields = structFieldsOf(t);
+        c.subs.assign(fields.size(), PatCell::makeAny());
+        for (size_t i = 0; i < p->subNames.size() && i < p->subs.size(); i++) {
+          for (size_t fi = 0; fi < fields.size(); fi++) {
+            if (fields[fi].first == p->subNames[i]) {
+              c.subs[fi] = toPatCell(p->subs[i].get(), fields[fi].second);
+              break;
+            }
+          }
+        }
+        return c;
+      }
+      case Pattern::K::List: {
+        PatCell c;
+        c.kind = PatCell::Kind::Ctor;
+        c.isListRest = (t.kind == Type::Kind::List && p->hasRest);
+        c.tag = (t.kind == Type::Kind::Array) ? 0 : (long long)p->subs.size();
+        Type elemT = t.elem ? *t.elem : Type::makeVoid();
+        for (auto& sub : p->subs) c.subs.push_back(toPatCell(sub.get(), elemT));
+        return c;
+      }
+    }
+    return PatCell::makeAny();
+  };
+
+  auto finiteCtorsOf = [&](const Type& t, std::vector<CtorDesc>& out) -> bool {
+    out.clear();
+    if (t.kind == Type::Kind::Enum) {
+      auto* ed = enums_[t.name];
+      std::set<long long> seenTags;
+      for (auto& ent : ed->entries) {
+        if (!seenTags.insert(ent.value).second) continue;
+        CtorDesc d;
+        d.tag = ent.value;
+        d.label = ent.name;
+        d.isTupleStyle = ent.hasPayload;
+        if (ent.hasPayload) {
+          for (auto& pm : ent.params) d.subTypes.push_back(pm.type);
+        }
+        out.push_back(std::move(d));
+      }
+      return true;
+    }
+    if (t.isOption()) {
+      CtorDesc n; n.tag = 0; n.label = "None";
+      CtorDesc s; s.tag = 1; s.label = "Some"; s.isTupleStyle = true;
+      if (t.elem) s.subTypes.push_back(*t.elem);
+      out.push_back(std::move(n));
+      out.push_back(std::move(s));
+      return true;
+    }
+    if (t.isResult()) {
+      CtorDesc ok; ok.tag = 0; ok.label = "Ok";
+      if (t.elem && t.elem->kind != Type::Kind::Void) {
+        ok.isTupleStyle = true;
+        ok.subTypes.push_back(*t.elem);
+      }
+      CtorDesc er; er.tag = 1; er.label = "Err";
+      if (t.elem2 && t.elem2->kind != Type::Kind::Void) {
+        er.isTupleStyle = true;
+        er.subTypes.push_back(*t.elem2);
+      }
+      out.push_back(std::move(ok));
+      out.push_back(std::move(er));
+      return true;
+    }
+    if (t.kind == Type::Kind::Bool) {
+      CtorDesc f; f.tag = 0; f.label = "false";
+      CtorDesc tr; tr.tag = 1; tr.label = "true";
+      out.push_back(std::move(f));
+      out.push_back(std::move(tr));
+      return true;
+    }
+    if (t.kind == Type::Kind::Class && classes_.count(t.name) &&
+        classes_[t.name].decl && classes_[t.name].decl->isStruct) {
+      CtorDesc d;
+      d.tag = 0;
+      d.label = classes_[t.name].decl->name;
+      d.isStructStyle = true;
+      auto fields = structFieldsOf(t);
+      for (auto& f : fields) d.subTypes.push_back(f.second);
+      out.push_back(std::move(d));
+      return true;
+    }
+    if (t.kind == Type::Kind::Array && t.elem && t.arraySize >= 0) {
+      CtorDesc d;
+      d.tag = 0;
+      d.isListStyle = true;
+      for (int k = 0; k < t.arraySize; k++) d.subTypes.push_back(*t.elem);
+      out.push_back(std::move(d));
+      return true;
+    }
+    return false;
+  };
+
+  auto specializeMatCtor = [](const std::vector<std::vector<PatCell>>& mat,
+                              const Type& colT, long long tag, size_t arity)
+      -> std::vector<std::vector<PatCell>> {
+    std::vector<std::vector<PatCell>> res;
+    bool isDynList = (colT.kind == Type::Kind::List);
+    for (const auto& row : mat) {
+      if (row.empty()) continue;
+      const PatCell& h = row[0];
+      if (h.kind == PatCell::Kind::Any) {
+        std::vector<PatCell> nr;
+        nr.reserve(arity + row.size() - 1);
+        for (size_t k = 0; k < arity; k++) nr.push_back(PatCell::makeAny());
+        nr.insert(nr.end(), row.begin() + 1, row.end());
+        res.push_back(std::move(nr));
+      } else if (h.kind == PatCell::Kind::Ctor) {
+        bool matches = false;
+        if (isDynList) {
+          matches = h.isListRest ? (h.subs.size() <= arity) : (h.tag == tag && h.subs.size() == arity);
+        } else {
+          matches = (h.tag == tag && h.subs.size() == arity);
+        }
+        if (matches) {
+          std::vector<PatCell> nr;
+          nr.reserve(arity + row.size() - 1);
+          for (size_t k = 0; k < h.subs.size(); k++) nr.push_back(h.subs[k]);
+          for (size_t k = h.subs.size(); k < arity; k++) nr.push_back(PatCell::makeAny());
+          nr.insert(nr.end(), row.begin() + 1, row.end());
+          res.push_back(std::move(nr));
+        }
+      }
+    }
+    return res;
+  };
+
+  auto formatCtorWitness = [](const CtorDesc& d, const std::vector<std::string>& subWits) -> std::string {
+    if (d.isListStyle) {
+      std::string s = "[";
+      for (size_t i = 0; i < subWits.size(); i++) {
+        if (i > 0) s += ", ";
+        s += subWits[i];
+      }
+      if (d.listOpenTail) {
+        if (!subWits.empty()) s += ", ";
+        s += "..";
+      }
+      s += "]";
+      return s;
+    }
+    if (d.isStructStyle) {
+      std::string s = d.label + "(";
+      for (size_t i = 0; i < subWits.size(); i++) {
+        if (i > 0) s += ", ";
+        s += subWits[i];
+      }
+      s += ")";
+      return s;
+    }
+    if (d.isTupleStyle) {
+      std::string s = d.label + "(";
+      for (size_t i = 0; i < subWits.size(); i++) {
+        if (i > 0) s += ", ";
+        s += subWits[i];
+      }
+      s += ")";
+      return s;
+    }
+    return d.label;
+  };
+
+  // Retorna true se `vec` é útil (não completamente coberto por `mat`).
+  // Se `witsOut` != nullptr, preenche com um vetor de testemunhas (mesmo tamanho de `vec`).
+  std::function<bool(const std::vector<std::vector<PatCell>>&,
+                     const std::vector<PatCell>&,
+                     const std::vector<Type>&,
+                     std::vector<std::string>*)> patUseful =
+      [&](const std::vector<std::vector<PatCell>>& mat,
+          const std::vector<PatCell>& vec,
+          const std::vector<Type>& colTypes,
+          std::vector<std::string>* witsOut) -> bool {
+    if (vec.empty()) {
+      if (mat.empty()) {
+        if (witsOut) witsOut->clear();
+        return true;
+      }
+      return false;
+    }
+    const Type& ct = colTypes[0];
+    const PatCell& p0 = vec[0];
+    std::vector<Type> tailTypes(colTypes.begin() + 1, colTypes.end());
+    std::vector<PatCell> tailVec(vec.begin() + 1, vec.end());
+
+    // Caso 1: p0 é construtor específico
+    if (p0.kind == PatCell::Kind::Ctor) {
+      if (ct.kind == Type::Kind::List && p0.isListRest) {
+        size_t maxP = p0.subs.size();
+        for (const auto& r : mat) {
+          if (!r.empty() && r[0].kind == PatCell::Kind::Ctor && r[0].subs.size() > maxP)
+            maxP = r[0].subs.size();
+        }
+        Type elemT = ct.elem ? *ct.elem : Type::makeVoid();
+        for (size_t len = p0.subs.size(); len <= maxP + 1; len++) {
+          auto smat = specializeMatCtor(mat, ct, (long long)len, len);
+          std::vector<PatCell> svec = p0.subs;
+          while (svec.size() < len) svec.push_back(PatCell::makeAny());
+          svec.insert(svec.end(), tailVec.begin(), tailVec.end());
+          std::vector<Type> stypes(len, elemT);
+          stypes.insert(stypes.end(), tailTypes.begin(), tailTypes.end());
+          if (patUseful(smat, svec, stypes, nullptr)) return true;
+        }
+        return false;
+      }
+      // Construtor fixo (Enum/Option/Result/Bool/Struct/Array/List de tamanho exato)
+      std::vector<Type> subTypes;
+      if (ct.kind == Type::Kind::List) {
+        subTypes.assign(p0.subs.size(), ct.elem ? *ct.elem : Type::makeVoid());
+      } else {
+        std::vector<CtorDesc> ctors;
+        if (finiteCtorsOf(ct, ctors)) {
+          for (auto& cd : ctors) {
+            if (cd.tag == p0.tag) { subTypes = cd.subTypes; break; }
+          }
+        }
+      }
+      size_t arity = p0.subs.size();
+      if (subTypes.size() < arity) subTypes.resize(arity, Type::makeInt(64));
+      auto smat = specializeMatCtor(mat, ct, p0.tag, arity);
+      std::vector<PatCell> svec = p0.subs;
+      svec.insert(svec.end(), tailVec.begin(), tailVec.end());
+      std::vector<Type> stypes(subTypes.begin(), subTypes.begin() + arity);
+      stypes.insert(stypes.end(), tailTypes.begin(), tailTypes.end());
+      return patUseful(smat, svec, stypes, nullptr);
+    }
+
+    // Caso 2: p0 é intervalo/constante inteira ou char
+    if (p0.kind == PatCell::Kind::IntRange) {
+      if (p0.lo > p0.hi) return false;
+      // Particiona [p0.lo, p0.hi] nos pontos de fronteira das faixas de mat[:,0]
+      std::vector<long long> cuts;
+      cuts.push_back(p0.lo);
+      for (const auto& r : mat) {
+        if (!r.empty() && r[0].kind == PatCell::Kind::IntRange && r[0].lo <= r[0].hi) {
+          long long a = std::max(p0.lo, r[0].lo);
+          long long b = std::min(p0.hi, r[0].hi);
+          if (a <= b) {
+            cuts.push_back(a);
+            if (b < p0.hi) cuts.push_back(b + 1);
+          }
+        }
+      }
+      std::sort(cuts.begin(), cuts.end());
+      cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+      for (size_t ci = 0; ci < cuts.size(); ci++) {
+        long long segLo = cuts[ci];
+        long long segHi = (ci + 1 < cuts.size()) ? (cuts[ci + 1] - 1) : p0.hi;
+        if (segLo > segHi) continue;
+        std::vector<std::vector<PatCell>> smat;
+        for (const auto& r : mat) {
+          if (r.empty()) continue;
+          bool ok = (r[0].kind == PatCell::Kind::Any) ||
+                    (r[0].kind == PatCell::Kind::IntRange && r[0].lo <= segLo && r[0].hi >= segHi);
+          if (ok) smat.emplace_back(r.begin() + 1, r.end());
+        }
+        if (patUseful(smat, tailVec, tailTypes, nullptr)) return true;
+      }
+      return false;
+    }
+
+    // Caso 3: p0 é constante string
+    if (p0.kind == PatCell::Kind::Str) {
+      std::vector<std::vector<PatCell>> smat;
+      for (const auto& r : mat) {
+        if (r.empty()) continue;
+        if (r[0].kind == PatCell::Kind::Any ||
+            (r[0].kind == PatCell::Kind::Str && r[0].strVal == p0.strVal)) {
+          smat.emplace_back(r.begin() + 1, r.end());
+        }
+      }
+      return patUseful(smat, tailVec, tailTypes, nullptr);
+    }
+
+    // Caso 4: p0 é Any (wildcard / bind) — decomposição de exaustividade
+    std::vector<CtorDesc> ctors;
+    if (finiteCtorsOf(ct, ctors)) {
+      for (const auto& cd : ctors) {
+        size_t arity = cd.subTypes.size();
+        auto smat = specializeMatCtor(mat, ct, cd.tag, arity);
+        std::vector<PatCell> svec(arity, PatCell::makeAny());
+        svec.insert(svec.end(), tailVec.begin(), tailVec.end());
+        std::vector<Type> stypes = cd.subTypes;
+        stypes.insert(stypes.end(), tailTypes.begin(), tailTypes.end());
+        std::vector<std::string> subRes;
+        if (patUseful(smat, svec, stypes, witsOut ? &subRes : nullptr)) {
+          if (witsOut) {
+            std::vector<std::string> subW(subRes.begin(), subRes.begin() + arity);
+            witsOut->clear();
+            witsOut->push_back(formatCtorWitness(cd, subW));
+            witsOut->insert(witsOut->end(), subRes.begin() + arity, subRes.end());
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (ct.kind == Type::Kind::List) {
+      size_t maxP = 0;
+      for (const auto& r : mat) {
+        if (!r.empty() && r[0].kind == PatCell::Kind::Ctor && r[0].subs.size() > maxP)
+          maxP = r[0].subs.size();
+      }
+      Type elemT = ct.elem ? *ct.elem : Type::makeVoid();
+      for (size_t len = 0; len <= maxP + 1; len++) {
+        auto smat = specializeMatCtor(mat, ct, (long long)len, len);
+        std::vector<PatCell> svec(len, PatCell::makeAny());
+        svec.insert(svec.end(), tailVec.begin(), tailVec.end());
+        std::vector<Type> stypes(len, elemT);
+        stypes.insert(stypes.end(), tailTypes.begin(), tailTypes.end());
+        std::vector<std::string> subRes;
+        if (patUseful(smat, svec, stypes, witsOut ? &subRes : nullptr)) {
+          if (witsOut) {
+            CtorDesc cd;
+            cd.isListStyle = true;
+            cd.listOpenTail = (len == maxP + 1);
+            size_t showN = cd.listOpenTail ? maxP : len;
+            std::vector<std::string> subW(subRes.begin(), subRes.begin() + showN);
+            witsOut->clear();
+            witsOut->push_back(formatCtorWitness(cd, subW));
+            witsOut->insert(witsOut->end(), subRes.begin() + len, subRes.end());
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Int/UInt/Char finito: verifica cobertura total de intervalos em [domLo, domHi]
+    long long domLo = 0, domHi = 0;
+    if (scalarDomain(ct, domLo, domHi)) {
+      std::vector<std::pair<long long, long long>> spans;
+      for (const auto& r : mat) {
+        if (!r.empty() && r[0].kind == PatCell::Kind::IntRange && r[0].lo <= r[0].hi) {
+          long long a = std::max(domLo, r[0].lo);
+          long long b = std::min(domHi, r[0].hi);
+          if (a <= b) spans.emplace_back(a, b);
+        }
+      }
+      std::sort(spans.begin(), spans.end());
+      bool complete = false;
+      if (!spans.empty() && spans[0].first == domLo) {
+        long long curHi = spans[0].second;
+        for (size_t i = 1; i < spans.size(); i++) {
+          if (curHi == LLONG_MAX || spans[i].first <= curHi + 1) {
+            if (spans[i].second > curHi) curHi = spans[i].second;
+          } else {
+            break;
+          }
+        }
+        if (curHi >= domHi) complete = true;
+      }
+      if (complete) {
+        // Domínio inteiro coberto: testa cada segmento elementar com linhas relevantes
+        std::vector<long long> cuts;
+        cuts.push_back(domLo);
+        for (const auto& sp : spans) {
+          cuts.push_back(sp.first);
+          if (sp.second < domHi) cuts.push_back(sp.second + 1);
+        }
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        for (size_t ci = 0; ci < cuts.size(); ci++) {
+          long long segLo = cuts[ci];
+          long long segHi = (ci + 1 < cuts.size()) ? (cuts[ci + 1] - 1) : domHi;
+          if (segLo > segHi) continue;
+          std::vector<std::vector<PatCell>> smat;
+          for (const auto& r : mat) {
+            if (r.empty()) continue;
+            bool ok = (r[0].kind == PatCell::Kind::Any) ||
+                      (r[0].kind == PatCell::Kind::IntRange && r[0].lo <= segLo && r[0].hi >= segHi);
+            if (ok) smat.emplace_back(r.begin() + 1, r.end());
+          }
+          std::vector<std::string> subRes;
+          if (patUseful(smat, tailVec, tailTypes, witsOut ? &subRes : nullptr)) {
+            if (witsOut) {
+              witsOut->clear();
+              witsOut->push_back(std::to_string(segLo));
+              witsOut->insert(witsOut->end(), subRes.begin(), subRes.end());
+            }
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+
+    // Domínio aberto (string / u64 / int com lacunas): matriz padrão (linhas Any)
+    std::vector<std::vector<PatCell>> defMat;
+    for (const auto& r : mat) {
+      if (!r.empty() && r[0].kind == PatCell::Kind::Any) {
+        defMat.emplace_back(r.begin() + 1, r.end());
+      }
+    }
+    std::vector<std::string> subRes;
+    if (patUseful(defMat, tailVec, tailTypes, witsOut ? &subRes : nullptr)) {
+      if (witsOut) {
+        witsOut->clear();
+        witsOut->push_back("_");
+        witsOut->insert(witsOut->end(), subRes.begin(), subRes.end());
+      }
+      return true;
+    }
+    return false;
+  };
+
+  std::vector<std::vector<PatCell>> seenMatrix; // apenas braços SEM guarda
+  std::set<long long> coveredPlain;             // variantes unitárias sem guarda (erro p/ duplicata)
   bool anyYield = false, anyBlock = false;
   Type yieldType;
+  auto uninitBeforeMatch = uninitLocals_;
+  std::set<std::pair<size_t, std::string>> uninitAfterMatch;
+  bool anyNonTermArm = false;
 
   for (auto& arm : m->arms) {
+    uninitLocals_ = uninitBeforeMatch;
     pushScope();
     // binding do sujeito: `x @ padrão`
     if (arm.hasSubjectBind) {
@@ -6417,41 +8205,27 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected, bool subjectChecke
     }
     Pattern* p = arm.pattern.get();
     checkNestedPattern(p, st, arm.line);
-    // Exaustividade: SÓ conta braço SEM guarda. Uma guarda pode falhar em
-    // runtime, então `A when cond => ...` não garante que `A` case. Antes,
-    // `covered.insert`, `hasWildcard` e os flags de list rodavam mesmo com
-    // guarda — o match passava na checagem e panicava em runtime.
-    if (p->kind == Pattern::K::Wildcard) {
-      if (!arm.guard) {
-        hasWildcard = true;
-        if (isListSubj) hasListAll = true;
-        if (isArraySubj) hasArrayAll = true;
+
+    // Exaustividade e redundância (Maranget): checa utilidade do padrão contra
+    // braços anteriores SEM guarda.
+    PatCell cell = toPatCell(p, st);
+    bool useful = patUseful(seenMatrix, {cell}, {st}, nullptr);
+    if (!useful) {
+      if (!arm.guard && (isEnum || isOpt || isRes) &&
+          (p->kind == Pattern::K::Const || p->kind == Pattern::K::Variant) &&
+          p->subs.empty() && coveredPlain.count(p->constValue)) {
+        error(arm.line, "padrão duplicado no match (braço anterior sem guarda)");
+      } else {
+        warn(arm.line, "braço inalcançável/redundante no match (já coberto por braço anterior sem guarda)");
       }
-    } else if (p->kind == Pattern::K::Const || p->kind == Pattern::K::Variant) {
-      if ((isEnum || isOpt || isRes) && !arm.guard) {
-        covered.insert(p->constValue);
-        // duplicidade só conta para variantes sem sub-patterns (ex. `None`,
-        // `Dia.TERCA`); `Some(...)` difere pelo payload
-        if (p->subs.empty() && coveredPlain.count(p->constValue))
-          error(arm.line,
-                "padrão duplicado no match (braço anterior sem guarda)");
+    }
+    if (!arm.guard) {
+      seenMatrix.push_back({cell});
+      if ((isEnum || isOpt || isRes) &&
+          (p->kind == Pattern::K::Const || p->kind == Pattern::K::Variant) &&
+          p->subs.empty()) {
         coveredPlain.insert(p->constValue);
       }
-    } else if (p->kind == Pattern::K::List) {
-      if (isListSubj) {
-        if (p->hasRest) {
-          if (p->subs.empty() && !arm.guard) hasListAll = true;
-          // `hasListRest` = "casa QUALQUER lista não-vazia": `[..r]` e
-          // `[a, ..r]` casam (len >= 0/1), mas `[a, b, ..r]` exige len >= 2
-          // e NÃO cobre uma lista de 1 elemento (ver hir.cpp:1137).
-          if (!arm.guard && p->subs.size() <= 1) hasListRest = true;
-        } else if (p->subs.empty() && !arm.guard) {
-          hasListEmpty = true;
-        }
-      }
-      if (isArraySubj && !p->hasRest &&
-          p->subs.size() == (size_t)st.arraySize && !arm.guard)
-        hasArrayAll = true;
     }
 
     // guarda: `when <cond>`
@@ -6472,60 +8246,33 @@ Type Semantic::checkMatch(MatchExpr* m, const Type& expected, bool subjectChecke
         error(arm.yield->line, "tipos dos braços do match diferem");
       if (yieldType.isUnknown()) yieldType = yt;
       arm.yieldType = yieldType;
+      uninitAfterMatch.insert(uninitLocals_.begin(), uninitLocals_.end());
+      anyNonTermArm = true;
     } else {
       anyBlock = true;
-      // Braços de bloco são statements, mas um `return` dentro deles
-      // pertence à FUNÇÃO que contém o match — não ao match. Passar void
-      // aqui fazia `match (q) { Q.A => { return 1; } ... }` falhar com
-      // "função sem retorno não pode retornar valor" em código válido.
-      // Lambdas/spawn já desviam antes de olhar o returnType (inLambdaDepth_,
-      // inSpawnExpr_), então o tipo da função corrente é o correto.
       Type armReturn =
           currentFunction_ ? currentFunction_->returnType : Type::makeVoid();
       for (auto& s : arm.body) checkStatement(s.get(), armReturn);
+      if (!stmtListAlwaysReturns(arm.body)) {
+        uninitAfterMatch.insert(uninitLocals_.begin(), uninitLocals_.end());
+        anyNonTermArm = true;
+      }
     }
     popScope();
   }
+  uninitLocals_ = anyNonTermArm ? uninitAfterMatch : uninitBeforeMatch;
 
   if (anyYield && anyBlock)
     error(m->line, "braços do match misturam '=> expr' e bloco '{ ... }'");
 
-  // exaustividade
-  if (isEnum) {
-    for (auto& e : en->entries)
-      if (!covered.count(e.value) && !hasWildcard)
-        error(m->line, "match não exaustivo: variante '" + e.name +
-                           "' não coberta (adicione '_')");
-  } else if (isOpt || isRes) {
-    // Option: None(0) + Some(1); Result: Ok(0) + Err(1)
-    const char* names[2] = {};
-    if (isOpt) { names[0] = "None"; names[1] = "Some"; }
-    else { names[0] = "Ok"; names[1] = "Err"; }
-    for (int tag = 0; tag <= 1; tag++)
-      if (!covered.count(tag) && !hasWildcard)
-        error(m->line, "match não exaustivo: '" + std::string(names[tag]) +
-                           "' não coberto (adicione '_')");
-  } else if (isListSubj) {
-    // `[]` + braço com `..resto` cobre 0 e o prefixo; `_` ou `[..r]` cobre tudo
-    if (!hasWildcard && !hasListAll && !(hasListEmpty && hasListRest))
-      error(m->line, "match sobre list exige '_'/'[..resto]' ou '[]' + braço "
-                     "'..resto' (todos sem guarda)");
-  } else if (isArraySubj) {
-    if (!hasWildcard && !hasArrayAll)
-      error(m->line, "match sobre array exige um padrão do tamanho exato ou '_' "
-                     "(sem guarda)");
-  } else if (st.kind == Type::Kind::String) {
-    // strings: cobertura total nao e verificavel — exige '_' final
-    if (!hasWildcard)
-      error(m->line, "match sobre string exige um padrao '_' final sem guarda");
-  } else if (st.kind == Type::Kind::Char) {
-    if (!hasWildcard)
-      error(m->line, "match sobre char exige um padrão '_' final sem guarda");
-  } else {
-    if (!hasWildcard)
-      error(m->line, "match sobre inteiro exige um padrão '_' final sem guarda");
+  // Exaustividade via matriz de utilidade de Maranget: isUseful(seenMatrix, [_])
+  std::vector<std::string> missingWitness;
+  if (patUseful(seenMatrix, {PatCell::makeAny()}, {st}, &missingWitness)) {
+    std::string wit = missingWitness.empty() ? "_" : missingWitness[0];
+    error(m->line, "match não exaustivo: falta cobrir '" + wit + "' (adicione '_')");
   }
 
+  (void)en;
   m->exprType = anyYield ? yieldType : Type::makeVoid();
   return m->exprType;
 }
@@ -6627,13 +8374,12 @@ Type Semantic::checkTry(TryExpr* t) {
   if (ot.isOption()) {
     if (!ret.isOption())
       error(t->line, "'?' sobre Option exige função que retorna Option");
-    if (!isAssignable(*ret.elem, *ot.elem))
-      error(t->line, "Option interna diverge do retorno: '" + ret.name + "'");
   } else {
     if (!ret.isResult())
       error(t->line, "'?' sobre Result exige função que retorna Result");
-    if (!isAssignable(*ret.elem, *ot.elem) || !isAssignable(*ret.elem2, *ot.elem2))
-      error(t->line, "Result diverge do retorno da função");
+    if (!isAssignable(*ret.elem2, *ot.elem2))
+      error(t->line, "tipo de erro do Result incompatível com o retorno da função ('" +
+                     typeName(*ot.elem2) + "' vs '" + typeName(*ret.elem2) + "')");
   }
   t->exprType = *ot.elem;
   return t->exprType;
@@ -6661,6 +8407,7 @@ Type Semantic::checkCoalesce(CoalesceExpr* c) {
   // — o `??` também desambigua ponteiros nuláveis, não só Option<T>.
   bool nullableRef = lt.kind == Type::Kind::Class || lt.kind == Type::Kind::String ||
                      lt.kind == Type::Kind::List || lt.kind == Type::Kind::Map ||
+                     lt.kind == Type::Kind::Set ||
                      lt.kind == Type::Kind::Task || lt.kind == Type::Kind::Channel;
   if (nullableRef) {
     if (!isAssignable(lt, rt))
@@ -6754,7 +8501,7 @@ bool Semantic::isRefPolicyLocal(const std::string& name) {
       pol != StoragePolicy::Pool && pol != StoragePolicy::Shared)
     return false;
   return t.kind == Type::Kind::Class || t.kind == Type::Kind::List ||
-         t.kind == Type::Kind::Map || t.kind == Type::Kind::Array;
+         t.kind == Type::Kind::Map || t.kind == Type::Kind::Set || t.kind == Type::Kind::Array;
 }
 
 // Classe onde o campo foi DECLARADO (percorre a cadeia de bases).
@@ -6837,234 +8584,1090 @@ bool Semantic::canAccessMember(const ClassInfo& ownerCi, Access acc) {
 }
 
 // ---------------------------------------------------------------------------
-// M10.1c (v0.46): funções `compiletime` (spec §32) — interpretador mínimo do
-// subconjunto puro: locais int, aritmética/comparação/bitwise, unários,
-// ternário, if/else, atribuição simples/composta e chamadas aninhadas a
-// compiletime. Fora do subconjunto → nullopt (a chamada vira código normal).
+// M10.1c (v0.46) / v2 LANG-V2-003: motor CTFE determinístico para `const`/`compiletime`
+// Suporta: Int/UInt (com wraparound exato de largura), Float/double, Bool, Char,
+// String (.Length, [i], +, ==, !=), Arrays constantes ([i], .Length), Structs
+// literais (.campo), if/else-if/else, while/do-while/for, break/continue, switch,
+// match, atribuições simples/compostas, ++/--, chamadas aninhadas const e fuel cap.
 // ---------------------------------------------------------------------------
 
-std::optional<long long>
-Semantic::evalCtExpr(Expr* e, std::map<std::string, long long>& env,
-                     FunctionDecl* fn, int depth) {
+void Semantic::collectConstCtEnv(std::map<std::string, CtVal>& env) {
+  for (auto& scope : scopes_) {
+    for (auto& kv : scope.constVals) {
+      CtVal cv;
+      cv.kind = CtVal::Kind::Int;
+      cv.i = kv.second;
+      cv.bits = 64;
+      auto vit = scope.varTypes.find(kv.first);
+      if (vit != scope.varTypes.end()) cv = coerceCtVal(cv, vit->second);
+      env[kv.first] = std::move(cv);
+    }
+    for (auto& kv : scope.constStrVals) {
+      CtVal cv;
+      cv.kind = CtVal::Kind::Str;
+      cv.s = kv.second;
+      env[kv.first] = std::move(cv);
+    }
+    for (auto& kv : scope.constCtVals) {
+      env[kv.first] = kv.second;
+    }
+  }
+}
+
+Semantic::CtVal Semantic::coerceCtVal(const CtVal& v, const Type& t) const {
+  CtVal r = v;
+  switch (t.kind) {
+    case Type::Kind::Int: {
+      int bits = t.bits > 0 ? t.bits : 64;
+      unsigned long long raw = v.asUnsigned();
+      if (bits < 64) {
+        unsigned long long mask = (1ULL << bits) - 1ULL;
+        raw &= mask;
+        if (raw & (1ULL << (bits - 1))) raw |= ~mask;
+      }
+      r.kind = CtVal::Kind::Int;
+      r.i = (long long)raw;
+      r.bits = bits;
+      break;
+    }
+    case Type::Kind::UInt: {
+      int bits = t.bits > 0 ? t.bits : 64;
+      unsigned long long raw = v.asUnsigned();
+      if (bits < 64) raw &= ((1ULL << bits) - 1ULL);
+      r.kind = CtVal::Kind::UInt;
+      r.u = raw;
+      r.bits = bits;
+      break;
+    }
+    case Type::Kind::Float: {
+      int bits = t.bits > 0 ? t.bits : 64;
+      double d = v.asFloat();
+      if (bits <= 32) d = (double)(float)d;
+      r.kind = CtVal::Kind::Float;
+      r.d = d;
+      r.bits = bits;
+      break;
+    }
+    case Type::Kind::Bool:
+      r.kind = CtVal::Kind::Bool;
+      r.i = v.isZero() ? 0 : 1;
+      r.bits = 8;
+      break;
+    case Type::Kind::Char:
+      r.kind = CtVal::Kind::Int;
+      r.i = (long long)(unsigned char)(v.asUnsigned() & 0xFFULL);
+      r.bits = 8;
+      break;
+    case Type::Kind::Enum:
+      r.kind = CtVal::Kind::Int;
+      r.i = v.asSigned();
+      r.bits = 64;
+      break;
+    case Type::Kind::Array:
+      if (r.kind == CtVal::Kind::Array && t.elem) {
+        for (auto& el : r.elems) el = coerceCtVal(el, *t.elem);
+      }
+      break;
+    case Type::Kind::Class:
+      if (r.kind == CtVal::Kind::Struct) {
+        auto cit = classes_.find(t.name);
+        if (cit != classes_.end()) {
+          r.typeName = t.name;
+          for (auto& [fn, fm] : cit->second.fields) {
+            auto fit = r.fields.find(fn);
+            if (fit != r.fields.end()) fit->second = coerceCtVal(fit->second, fm.first);
+          }
+        }
+      }
+      break;
+    default:
+      break;
+  }
+  return r;
+}
+
+std::unique_ptr<Expr> Semantic::ctValToExpr(const CtVal& v, const Type& t, int line) {
+  switch (t.kind) {
+    case Type::Kind::Int:
+    case Type::Kind::UInt:
+    case Type::Kind::Enum: {
+      auto lit = std::make_unique<IntLitExpr>();
+      lit->line = line;
+      lit->exprType = t;
+      lit->value = (v.kind == CtVal::Kind::UInt) ? (long long)v.u : v.asSigned();
+      lit->isUnsigned = (t.kind == Type::Kind::UInt);
+      return lit;
+    }
+    case Type::Kind::Bool: {
+      auto lit = std::make_unique<BoolLitExpr>();
+      lit->line = line;
+      lit->exprType = t;
+      lit->value = !v.isZero();
+      return lit;
+    }
+    case Type::Kind::Char: {
+      auto lit = std::make_unique<CharLitExpr>();
+      lit->line = line;
+      lit->exprType = t;
+      lit->value = (char)(v.asUnsigned() & 0xFFULL);
+      return lit;
+    }
+    case Type::Kind::Float: {
+      auto lit = std::make_unique<FloatLitExpr>();
+      lit->line = line;
+      lit->exprType = t;
+      lit->value = v.asFloat();
+      lit->explicitBits = t.bits;
+      return lit;
+    }
+    case Type::Kind::String: {
+      if (v.kind != CtVal::Kind::Str) return nullptr;
+      auto lit = std::make_unique<StringLitExpr>();
+      lit->line = line;
+      lit->exprType = t;
+      lit->value = v.s;
+      return lit;
+    }
+    case Type::Kind::Array: {
+      if (v.kind != CtVal::Kind::Array || !t.elem) return nullptr;
+      auto al = std::make_unique<ArrayLitExpr>();
+      al->line = line;
+      al->exprType = t;
+      for (const auto& el : v.elems) {
+        auto ee = ctValToExpr(el, *t.elem, line);
+        if (!ee) return nullptr;
+        al->elements.push_back(std::move(ee));
+      }
+      return al;
+    }
+    case Type::Kind::Class: {
+      if (v.kind != CtVal::Kind::Struct) return nullptr;
+      auto cit = classes_.find(t.name);
+      if (cit == classes_.end() || !cit->second.decl || !cit->second.decl->isStruct)
+        return nullptr;
+      auto ne = std::make_unique<NewExpr>();
+      ne->line = line;
+      ne->exprType = t;
+      ne->className = t.name;
+      ne->isStructLit = true;
+      ne->resolved = true;
+      for (const auto& [fname, fmeta] : cit->second.fields) {
+        auto fit = v.fields.find(fname);
+        if (fit == v.fields.end()) continue;
+        auto fe = ctValToExpr(fit->second, fmeta.first, line);
+        if (!fe) return nullptr;
+        ne->argNames.push_back(fname);
+        ne->args.push_back(std::move(fe));
+      }
+      return ne;
+    }
+    default:
+      return nullptr;
+  }
+}
+
+std::optional<Semantic::CtVal>
+Semantic::evalCtExprV(Expr* e, CtEnv& env, FunctionDecl* fn, int depth, CtState& st) {
+  auto ctLookupMut = [](CtEnv& eenv, const std::string& name) -> CtVal* {
+    for (auto it = eenv.rbegin(); it != eenv.rend(); ++it) {
+      auto found = it->find(name);
+      if (found != it->end()) return &found->second;
+    }
+    return nullptr;
+  };
+  std::function<CtVal(const Type&)> ctDefaultVal = [&](const Type& t) -> CtVal {
+    CtVal v;
+    switch (t.kind) {
+      case Type::Kind::Int: v.kind = CtVal::Kind::Int; v.i = 0; v.bits = t.bits ? t.bits : 64; break;
+      case Type::Kind::UInt: v.kind = CtVal::Kind::UInt; v.u = 0; v.bits = t.bits ? t.bits : 64; break;
+      case Type::Kind::Float: v.kind = CtVal::Kind::Float; v.d = 0.0; v.bits = t.bits ? t.bits : 64; break;
+      case Type::Kind::Bool: v.kind = CtVal::Kind::Bool; v.i = 0; v.bits = 8; break;
+      case Type::Kind::Char: v.kind = CtVal::Kind::Int; v.i = 0; v.bits = 8; break;
+      case Type::Kind::String: v.kind = CtVal::Kind::Str; v.s = ""; break;
+      case Type::Kind::Array:
+        v.kind = CtVal::Kind::Array;
+        if (t.elem && t.arraySize > 0 && t.arraySize <= 65536) {
+          v.elems.assign((size_t)t.arraySize, ctDefaultVal(*t.elem));
+        }
+        break;
+      case Type::Kind::Class: {
+        auto cit = classes_.find(t.name);
+        if (cit != classes_.end() && cit->second.decl && cit->second.decl->isStruct) {
+          v.kind = CtVal::Kind::Struct;
+          v.typeName = t.name;
+          for (const auto& [fname, fmeta] : cit->second.fields) {
+            v.fields[fname] = ctDefaultVal(fmeta.first);
+          }
+        }
+        break;
+      }
+      default: break;
+    }
+    return v;
+  };
+  if (!e) return std::nullopt;
+  if (--st.fuel <= 0) {
+    st.fuelExceeded = true;
+    st.errorMsg = "limite de passos em compile-time excedido";
+    return std::nullopt;
+  }
   switch (e->kind) {
-    case ExprKind::IntLit:
-      return static_cast<IntLitExpr*>(e)->value;
-    case ExprKind::CharLit:
-      return (long long)static_cast<CharLitExpr*>(e)->value;
-    case ExprKind::BoolLit:
-      return (long long)(static_cast<BoolLitExpr*>(e)->value ? 1 : 0);
+    case ExprKind::IntLit: {
+      auto* il = static_cast<IntLitExpr*>(e);
+      CtVal v;
+      if (il->isUnsigned || e->exprType.kind == Type::Kind::UInt) {
+        v.kind = CtVal::Kind::UInt;
+        v.u = (unsigned long long)il->value;
+        v.bits = e->exprType.bits > 0 ? e->exprType.bits : 64;
+      } else {
+        v.kind = CtVal::Kind::Int;
+        v.i = il->value;
+        v.bits = e->exprType.bits > 0 ? e->exprType.bits : 64;
+      }
+      return v;
+    }
+    case ExprKind::FloatLit: {
+      auto* fl = static_cast<FloatLitExpr*>(e);
+      CtVal v;
+      v.kind = CtVal::Kind::Float;
+      v.bits = (e->exprType.bits > 0) ? e->exprType.bits : (fl->explicitBits > 0 ? fl->explicitBits : 64);
+      v.d = (v.bits <= 32) ? (double)(float)fl->value : fl->value;
+      return v;
+    }
+    case ExprKind::CharLit: {
+      CtVal v;
+      v.kind = CtVal::Kind::Int;
+      v.i = (long long)(unsigned char)static_cast<CharLitExpr*>(e)->value;
+      v.bits = 8;
+      return v;
+    }
+    case ExprKind::BoolLit: {
+      CtVal v;
+      v.kind = CtVal::Kind::Bool;
+      v.i = static_cast<BoolLitExpr*>(e)->value ? 1 : 0;
+      v.bits = 8;
+      return v;
+    }
+    case ExprKind::StringLit: {
+      CtVal v;
+      v.kind = CtVal::Kind::Str;
+      v.s = static_cast<StringLitExpr*>(e)->value;
+      return v;
+    }
+    case ExprKind::ArrayLit: {
+      auto* al = static_cast<ArrayLitExpr*>(e);
+      CtVal v;
+      v.kind = CtVal::Kind::Array;
+      for (auto& el : al->elements) {
+        auto ev = evalCtExprV(el.get(), env, fn, depth, st);
+        if (!ev) return std::nullopt;
+        if (e->exprType.kind == Type::Kind::Array && e->exprType.elem)
+          v.elems.push_back(coerceCtVal(*ev, *e->exprType.elem));
+        else
+          v.elems.push_back(std::move(*ev));
+      }
+      return v;
+    }
+    case ExprKind::New: {
+      auto* ne = static_cast<NewExpr*>(e);
+      if (!ne->isStructLit) return std::nullopt;
+      std::string cname = ne->exprType.kind == Type::Kind::Class ? ne->exprType.name : ne->className;
+      auto cit = classes_.find(cname);
+      if (cit == classes_.end() || !cit->second.decl || !cit->second.decl->isStruct)
+        return std::nullopt;
+      CtVal v = ctDefaultVal(ne->exprType.kind == Type::Kind::Class ? ne->exprType : Type::makeClass(cname));
+      for (size_t i = 0; i < ne->args.size(); i++) {
+        auto fv = evalCtExprV(ne->args[i].get(), env, fn, depth, st);
+        if (!fv) return std::nullopt;
+        if (i < ne->argNames.size() && !ne->argNames[i].empty()) {
+          auto fit = cit->second.fields.find(ne->argNames[i]);
+          if (fit != cit->second.fields.end())
+            v.fields[ne->argNames[i]] = coerceCtVal(*fv, fit->second.first);
+          else
+            v.fields[ne->argNames[i]] = std::move(*fv);
+        }
+      }
+      return v;
+    }
     case ExprKind::Ident: {
-      auto it = env.find(static_cast<IdentExpr*>(e)->name);
-      if (it != env.end()) return it->second;
+      const std::string& nm = static_cast<IdentExpr*>(e)->name;
+      if (auto* p = ctLookupMut(env, nm)) return *p;
+      // Busca constantes nos escopos ativos (de dentro para fora)
+      for (auto sit = scopes_.rbegin(); sit != scopes_.rend(); ++sit) {
+        auto it = sit->constCtVals.find(nm);
+        if (it != sit->constCtVals.end()) return it->second;
+        auto it2 = sit->constVals.find(nm);
+        if (it2 != sit->constVals.end()) {
+          CtVal cv;
+          cv.kind = CtVal::Kind::Int;
+          cv.i = it2->second;
+          auto vit = sit->varTypes.find(nm);
+          if (vit != sit->varTypes.end()) cv = coerceCtVal(cv, vit->second);
+          return cv;
+        }
+        auto it3 = sit->constStrVals.find(nm);
+        if (it3 != sit->constStrVals.end()) {
+          CtVal cv;
+          cv.kind = CtVal::Kind::Str;
+          cv.s = it3->second;
+          return cv;
+        }
+      }
+      return std::nullopt;
+    }
+    case ExprKind::Member: {
+      auto* m = static_cast<MemberExpr*>(e);
+      if (m->isEnumConst || m->isArrayLength) {
+        CtVal v;
+        v.kind = CtVal::Kind::Int;
+        v.i = m->enumValue;
+        v.bits = 64;
+        return v;
+      }
+      if (m->isGlobalRef && m->resolvedGlobal) {
+        if (!m->resolvedGlobal->isConst) {
+          st.errorMsg = "'" + m->resolvedGlobal->name + "' não é constante";
+          return std::nullopt;
+        }
+        if (m->resolvedGlobal->init) {
+          auto it = scopes_.empty() ? std::map<std::string, CtVal>::iterator{} : scopes_[0].constCtVals.find(m->resolvedGlobal->name);
+          if (!scopes_.empty() && it != scopes_[0].constCtVals.end()) return it->second;
+          return evalCtExprV(m->resolvedGlobal->init.get(), env, fn, depth, st);
+        }
+        return std::nullopt;
+      }
+      if (m->object) {
+        auto ov = evalCtExprV(m->object.get(), env, fn, depth, st);
+        if (!ov) return std::nullopt;
+        if ((m->isStringLength || m->member == "Length") && ov->kind == CtVal::Kind::Str) {
+          CtVal v;
+          v.kind = CtVal::Kind::Int;
+          v.i = (long long)ov->s.size();
+          v.bits = 32;
+          return v;
+        }
+        if (m->member == "Length" && ov->kind == CtVal::Kind::Array) {
+          CtVal v;
+          v.kind = CtVal::Kind::Int;
+          v.i = (long long)ov->elems.size();
+          v.bits = 32;
+          return v;
+        }
+        if (ov->kind == CtVal::Kind::Struct) {
+          auto fit = ov->fields.find(m->member);
+          if (fit != ov->fields.end()) return fit->second;
+        }
+      }
+      return std::nullopt;
+    }
+    case ExprKind::Index: {
+      auto* ix = static_cast<IndexExpr*>(e);
+      if (ix->isRange) return std::nullopt;
+      auto ov = evalCtExprV(ix->object.get(), env, fn, depth, st);
+      auto iv = evalCtExprV(ix->index.get(), env, fn, depth, st);
+      if (!ov || !iv) return std::nullopt;
+      long long idx = iv->asSigned();
+      if (ov->kind == CtVal::Kind::Str) {
+        if (idx < 0 || (size_t)idx >= ov->s.size()) {
+          st.errorMsg = "índice fora dos limites de string em compile-time";
+          return std::nullopt;
+        }
+        CtVal v;
+        v.kind = CtVal::Kind::Int;
+        v.i = (long long)(unsigned char)ov->s[(size_t)idx];
+        v.bits = 8;
+        return v;
+      }
+      if (ov->kind == CtVal::Kind::Array) {
+        if (idx < 0 || (size_t)idx >= ov->elems.size()) {
+          st.errorMsg = "índice fora dos limites de array em compile-time";
+          return std::nullopt;
+        }
+        return ov->elems[(size_t)idx];
+      }
       return std::nullopt;
     }
     case ExprKind::Binary: {
       auto* b = static_cast<BinaryExpr*>(e);
-      auto l = evalCtExpr(b->lhs.get(), env, fn, depth);
-      auto r = evalCtExpr(b->rhs.get(), env, fn, depth);
-      if (!l || !r) return std::nullopt;
-      switch (b->op) {
-        case BinOp::Add: return *l + *r;
-        case BinOp::Sub: return *l - *r;
-        case BinOp::Mul: return *l * *r;
-        case BinOp::MatMul: return std::nullopt;
-        case BinOp::Div:
-          if (*r == 0) return std::nullopt;
-          return *l / *r;
-        case BinOp::Mod:
-          if (*r == 0) return std::nullopt;
-          return *l % *r;
-        case BinOp::Eq: return (long long)(*l == *r);
-        case BinOp::Ne: return (long long)(*l != *r);
-        case BinOp::Lt: return (long long)(*l < *r);
-        case BinOp::Gt: return (long long)(*l > *r);
-        case BinOp::Le: return (long long)(*l <= *r);
-        case BinOp::Ge: return (long long)(*l >= *r);
-        case BinOp::And: return (long long)(*l != 0 && *r != 0);
-        case BinOp::Or: return (long long)(*l != 0 || *r != 0);
-        case BinOp::BitAnd: return *l & *r;
-        case BinOp::BitOr: return *l | *r;
-        case BinOp::BitXor: return *l ^ *r;
-        case BinOp::Shl: return *l << *r;
-        case BinOp::Shr: return *l >> *r;
+      // curto-circuito para && e ||
+      if (b->op == BinOp::And) {
+        auto l = evalCtExprV(b->lhs.get(), env, fn, depth, st);
+        if (!l) return std::nullopt;
+        if (l->isZero()) {
+          CtVal res; res.kind = CtVal::Kind::Bool; res.i = 0; res.bits = 8;
+          return res;
+        }
+        auto r = evalCtExprV(b->rhs.get(), env, fn, depth, st);
+        if (!r) return std::nullopt;
+        CtVal res; res.kind = CtVal::Kind::Bool; res.i = r->isZero() ? 0 : 1; res.bits = 8;
+        return res;
       }
-      return std::nullopt;
+      if (b->op == BinOp::Or) {
+        auto l = evalCtExprV(b->lhs.get(), env, fn, depth, st);
+        if (!l) return std::nullopt;
+        if (!l->isZero()) {
+          CtVal res; res.kind = CtVal::Kind::Bool; res.i = 1; res.bits = 8;
+          return res;
+        }
+        auto r = evalCtExprV(b->rhs.get(), env, fn, depth, st);
+        if (!r) return std::nullopt;
+        CtVal res; res.kind = CtVal::Kind::Bool; res.i = r->isZero() ? 0 : 1; res.bits = 8;
+        return res;
+      }
+      auto l = evalCtExprV(b->lhs.get(), env, fn, depth, st);
+      auto r = evalCtExprV(b->rhs.get(), env, fn, depth, st);
+      if (!l || !r) return std::nullopt;
+      if (b->op == BinOp::MatMul) return std::nullopt;
+
+      // Strings: +, ==, !=
+      if (l->kind == CtVal::Kind::Str && r->kind == CtVal::Kind::Str) {
+        if (b->op == BinOp::Add) {
+          CtVal res; res.kind = CtVal::Kind::Str; res.s = l->s + r->s;
+          return res;
+        }
+        if (b->op == BinOp::Eq || b->op == BinOp::Ne) {
+          bool eq = (l->s == r->s);
+          CtVal res; res.kind = CtVal::Kind::Bool; res.i = (b->op == BinOp::Eq ? eq : !eq) ? 1 : 0; res.bits = 8;
+          return res;
+        }
+        return std::nullopt;
+      }
+
+      // Float
+      if (l->kind == CtVal::Kind::Float || r->kind == CtVal::Kind::Float ||
+          b->exprType.kind == Type::Kind::Float) {
+        double ld = l->asFloat(), rd = r->asFloat();
+        CtVal res;
+        switch (b->op) {
+          case BinOp::Add: res.kind = CtVal::Kind::Float; res.d = ld + rd; break;
+          case BinOp::Sub: res.kind = CtVal::Kind::Float; res.d = ld - rd; break;
+          case BinOp::Mul: res.kind = CtVal::Kind::Float; res.d = ld * rd; break;
+          case BinOp::Div:
+            if (rd == 0.0) { st.errorMsg = "divisão por zero em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::Float; res.d = ld / rd; break;
+          case BinOp::Eq: res.kind = CtVal::Kind::Bool; res.i = (ld == rd) ? 1 : 0; return res;
+          case BinOp::Ne: res.kind = CtVal::Kind::Bool; res.i = (ld != rd) ? 1 : 0; return res;
+          case BinOp::Lt: res.kind = CtVal::Kind::Bool; res.i = (ld < rd) ? 1 : 0; return res;
+          case BinOp::Gt: res.kind = CtVal::Kind::Bool; res.i = (ld > rd) ? 1 : 0; return res;
+          case BinOp::Le: res.kind = CtVal::Kind::Bool; res.i = (ld <= rd) ? 1 : 0; return res;
+          case BinOp::Ge: res.kind = CtVal::Kind::Bool; res.i = (ld >= rd) ? 1 : 0; return res;
+          default: return std::nullopt;
+        }
+        if (b->exprType.kind == Type::Kind::Float) res = coerceCtVal(res, b->exprType);
+        return res;
+      }
+
+      // Int / UInt / Bool / Char
+      bool isUnsigned = (b->exprType.kind == Type::Kind::UInt) ||
+                        (l->kind == CtVal::Kind::UInt) ||
+                        (r->kind == CtVal::Kind::UInt) ||
+                        (b->lhs->exprType.kind == Type::Kind::UInt) ||
+                        (b->rhs->exprType.kind == Type::Kind::UInt);
+      int bits = (b->exprType.isInteger() && b->exprType.bits > 0) ? b->exprType.bits : 64;
+
+      if (isUnsigned) {
+        unsigned long long ul = l->asUnsigned(), ur = r->asUnsigned();
+        CtVal res;
+        switch (b->op) {
+          case BinOp::Add: res.kind = CtVal::Kind::UInt; res.u = ul + ur; break;
+          case BinOp::Sub: res.kind = CtVal::Kind::UInt; res.u = ul - ur; break;
+          case BinOp::Mul: res.kind = CtVal::Kind::UInt; res.u = ul * ur; break;
+          case BinOp::Div:
+            if (ur == 0) { st.errorMsg = "divisão por zero em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::UInt; res.u = ul / ur; break;
+          case BinOp::Mod:
+            if (ur == 0) { st.errorMsg = "módulo por zero em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::UInt; res.u = ul % ur; break;
+          case BinOp::BitAnd: res.kind = CtVal::Kind::UInt; res.u = ul & ur; break;
+          case BinOp::BitOr:  res.kind = CtVal::Kind::UInt; res.u = ul | ur; break;
+          case BinOp::BitXor: res.kind = CtVal::Kind::UInt; res.u = ul ^ ur; break;
+          case BinOp::Shl:
+            if (ur >= (unsigned long long)bits) { st.errorMsg = "shift fora dos limites em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::UInt; res.u = ul << ur; break;
+          case BinOp::Shr:
+            if (ur >= (unsigned long long)bits) { st.errorMsg = "shift fora dos limites em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::UInt; res.u = ul >> ur; break;
+          case BinOp::Eq: res.kind = CtVal::Kind::Bool; res.i = (ul == ur) ? 1 : 0; return res;
+          case BinOp::Ne: res.kind = CtVal::Kind::Bool; res.i = (ul != ur) ? 1 : 0; return res;
+          case BinOp::Lt: res.kind = CtVal::Kind::Bool; res.i = (ul < ur) ? 1 : 0; return res;
+          case BinOp::Gt: res.kind = CtVal::Kind::Bool; res.i = (ul > ur) ? 1 : 0; return res;
+          case BinOp::Le: res.kind = CtVal::Kind::Bool; res.i = (ul <= ur) ? 1 : 0; return res;
+          case BinOp::Ge: res.kind = CtVal::Kind::Bool; res.i = (ul >= ur) ? 1 : 0; return res;
+          default: return std::nullopt;
+        }
+        res.bits = bits;
+        if (b->exprType.isInteger()) res = coerceCtVal(res, b->exprType);
+        return res;
+      } else {
+        long long sl = l->asSigned(), sr = r->asSigned();
+        unsigned long long ul = (unsigned long long)sl, ur = (unsigned long long)sr;
+        CtVal res;
+        switch (b->op) {
+          case BinOp::Add: res.kind = CtVal::Kind::Int; res.i = (long long)(ul + ur); break;
+          case BinOp::Sub: res.kind = CtVal::Kind::Int; res.i = (long long)(ul - ur); break;
+          case BinOp::Mul: res.kind = CtVal::Kind::Int; res.i = (long long)(ul * ur); break;
+          case BinOp::Div:
+            if (sr == 0 || (sl == LLONG_MIN && sr == -1)) {
+              st.errorMsg = "divisão inválida em compile-time";
+              return std::nullopt;
+            }
+            res.kind = CtVal::Kind::Int; res.i = sl / sr; break;
+          case BinOp::Mod:
+            if (sr == 0 || (sl == LLONG_MIN && sr == -1)) {
+              st.errorMsg = "módulo inválido em compile-time";
+              return std::nullopt;
+            }
+            res.kind = CtVal::Kind::Int; res.i = sl % sr; break;
+          case BinOp::BitAnd: res.kind = CtVal::Kind::Int; res.i = sl & sr; break;
+          case BinOp::BitOr:  res.kind = CtVal::Kind::Int; res.i = sl | sr; break;
+          case BinOp::BitXor: res.kind = CtVal::Kind::Int; res.i = sl ^ sr; break;
+          case BinOp::Shl:
+            if (sr < 0 || sr >= bits) { st.errorMsg = "shift fora dos limites em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::Int; res.i = (long long)(ul << sr); break;
+          case BinOp::Shr:
+            if (sr < 0 || sr >= bits) { st.errorMsg = "shift fora dos limites em compile-time"; return std::nullopt; }
+            res.kind = CtVal::Kind::Int; res.i = sl >> sr; break;
+          case BinOp::Eq: res.kind = CtVal::Kind::Bool; res.i = (sl == sr) ? 1 : 0; return res;
+          case BinOp::Ne: res.kind = CtVal::Kind::Bool; res.i = (sl != sr) ? 1 : 0; return res;
+          case BinOp::Lt: res.kind = CtVal::Kind::Bool; res.i = (sl < sr) ? 1 : 0; return res;
+          case BinOp::Gt: res.kind = CtVal::Kind::Bool; res.i = (sl > sr) ? 1 : 0; return res;
+          case BinOp::Le: res.kind = CtVal::Kind::Bool; res.i = (sl <= sr) ? 1 : 0; return res;
+          case BinOp::Ge: res.kind = CtVal::Kind::Bool; res.i = (sl >= sr) ? 1 : 0; return res;
+          default: return std::nullopt;
+        }
+        res.bits = bits;
+        if (b->exprType.isInteger() && b->exprType.bits > 0) res = coerceCtVal(res, b->exprType);
+        return res;
+      }
     }
     case ExprKind::Unary: {
       auto* u = static_cast<UnaryExpr*>(e);
       switch (u->op) {
         case UnOp::Neg: {
-          auto v = evalCtExpr(u->operand.get(), env, fn, depth);
+          auto v = evalCtExprV(u->operand.get(), env, fn, depth, st);
           if (!v) return std::nullopt;
-          return -*v;
+          if (v->kind == CtVal::Kind::Float) {
+            CtVal r = *v; r.d = -r.d; return r;
+          }
+          CtVal r;
+          r.kind = CtVal::Kind::Int;
+          r.i = (long long)(0ULL - v->asUnsigned());
+          r.bits = v->bits;
+          return r;
         }
         case UnOp::Not: {
-          auto v = evalCtExpr(u->operand.get(), env, fn, depth);
+          auto v = evalCtExprV(u->operand.get(), env, fn, depth, st);
           if (!v) return std::nullopt;
-          return (long long)(*v == 0);
+          CtVal r; r.kind = CtVal::Kind::Bool; r.i = v->isZero() ? 1 : 0; r.bits = 8;
+          return r;
         }
         case UnOp::BitNot: {
-          auto v = evalCtExpr(u->operand.get(), env, fn, depth);
+          auto v = evalCtExprV(u->operand.get(), env, fn, depth, st);
           if (!v) return std::nullopt;
-          return ~*v;
+          if (v->kind == CtVal::Kind::UInt) {
+            CtVal r = *v;
+            r.u = ~r.u;
+            if (r.bits < 64) r.u &= ((1ULL << r.bits) - 1ULL);
+            return r;
+          }
+          CtVal r = *v;
+          r.kind = CtVal::Kind::Int;
+          r.i = ~v->asSigned();
+          return r;
         }
-        default:
-          return std::nullopt; // ++/-- têm efeito; não dobramos
+        case UnOp::PreInc:
+        case UnOp::PreDec:
+        case UnOp::PostInc:
+        case UnOp::PostDec: {
+          if (u->operand->kind != ExprKind::Ident) return std::nullopt;
+          auto* slot = ctLookupMut(env, static_cast<IdentExpr*>(u->operand.get())->name);
+          if (!slot) return std::nullopt;
+          CtVal old = *slot;
+          long long delta = (u->op == UnOp::PreInc || u->op == UnOp::PostInc) ? 1 : -1;
+          if (slot->kind == CtVal::Kind::UInt) {
+            slot->u = (unsigned long long)(slot->u + (unsigned long long)delta);
+            if (slot->bits < 64) slot->u &= ((1ULL << slot->bits) - 1ULL);
+          } else if (slot->kind == CtVal::Kind::Float) {
+            slot->d += (double)delta;
+          } else {
+            slot->i = (long long)((unsigned long long)slot->i + (unsigned long long)delta);
+          }
+          return (u->op == UnOp::PreInc || u->op == UnOp::PreDec) ? *slot : old;
+        }
       }
+      return std::nullopt;
+    }
+    case ExprKind::Assign: {
+      auto* a = static_cast<AssignExpr*>(e);
+      auto rhs = evalCtExprV(a->value.get(), env, fn, depth, st);
+      if (!rhs) return std::nullopt;
+      CtVal* slot = nullptr;
+      Type targetTy = a->target->exprType;
+      if (a->target->kind == ExprKind::Ident) {
+        slot = ctLookupMut(env, static_cast<IdentExpr*>(a->target.get())->name);
+      } else if (a->target->kind == ExprKind::Member) {
+        auto* m = static_cast<MemberExpr*>(a->target.get());
+        if (m->object && m->object->kind == ExprKind::Ident) {
+          if (auto* obj = ctLookupMut(env, static_cast<IdentExpr*>(m->object.get())->name)) {
+            if (obj->kind == CtVal::Kind::Struct) slot = &obj->fields[m->member];
+          }
+        }
+      } else if (a->target->kind == ExprKind::Index) {
+        auto* ix = static_cast<IndexExpr*>(a->target.get());
+        if (ix->object && ix->object->kind == ExprKind::Ident) {
+          if (auto* obj = ctLookupMut(env, static_cast<IdentExpr*>(ix->object.get())->name)) {
+            auto iv = evalCtExprV(ix->index.get(), env, fn, depth, st);
+            if (!iv) return std::nullopt;
+            long long idx = iv->asSigned();
+            if (obj->kind == CtVal::Kind::Array && idx >= 0 && (size_t)idx < obj->elems.size())
+              slot = &obj->elems[(size_t)idx];
+          }
+        }
+      }
+      if (!slot) return std::nullopt;
+      CtVal newVal = *rhs;
+      if (a->op != AssignOp::Plain) {
+        if (slot->kind == CtVal::Kind::Float || rhs->kind == CtVal::Kind::Float) {
+          double lv = slot->asFloat(), rv = rhs->asFloat();
+          newVal.kind = CtVal::Kind::Float;
+          switch (a->op) {
+            case AssignOp::Add: newVal.d = lv + rv; break;
+            case AssignOp::Sub: newVal.d = lv - rv; break;
+            case AssignOp::Mul: newVal.d = lv * rv; break;
+            case AssignOp::Div: if (rv == 0.0) return std::nullopt; newVal.d = lv / rv; break;
+            default: return std::nullopt;
+          }
+        } else if (slot->kind == CtVal::Kind::Str && rhs->kind == CtVal::Kind::Str && a->op == AssignOp::Add) {
+          newVal.kind = CtVal::Kind::Str;
+          newVal.s = slot->s + rhs->s;
+        } else if (slot->kind == CtVal::Kind::UInt) {
+          unsigned long long lv = slot->u, rv = rhs->asUnsigned();
+          newVal.kind = CtVal::Kind::UInt;
+          newVal.bits = slot->bits;
+          switch (a->op) {
+            case AssignOp::Add: newVal.u = lv + rv; break;
+            case AssignOp::Sub: newVal.u = lv - rv; break;
+            case AssignOp::Mul: newVal.u = lv * rv; break;
+            case AssignOp::Div: if (rv == 0) return std::nullopt; newVal.u = lv / rv; break;
+            case AssignOp::Mod: if (rv == 0) return std::nullopt; newVal.u = lv % rv; break;
+            default: return std::nullopt;
+          }
+        } else {
+          long long lv = slot->asSigned(), rv = rhs->asSigned();
+          unsigned long long ul = (unsigned long long)lv, ur = (unsigned long long)rv;
+          newVal.kind = CtVal::Kind::Int;
+          newVal.bits = slot->bits;
+          switch (a->op) {
+            case AssignOp::Add: newVal.i = (long long)(ul + ur); break;
+            case AssignOp::Sub: newVal.i = (long long)(ul - ur); break;
+            case AssignOp::Mul: newVal.i = (long long)(ul * ur); break;
+            case AssignOp::Div: if (rv == 0 || (lv == LLONG_MIN && rv == -1)) return std::nullopt; newVal.i = lv / rv; break;
+            case AssignOp::Mod: if (rv == 0 || (lv == LLONG_MIN && rv == -1)) return std::nullopt; newVal.i = lv % rv; break;
+            default: return std::nullopt;
+          }
+        }
+      }
+      if (targetTy.kind != Type::Kind::Unknown && targetTy.kind != Type::Kind::Void)
+        newVal = coerceCtVal(newVal, targetTy);
+      *slot = newVal;
+      return *slot;
     }
     case ExprKind::Ternary: {
       auto* t = static_cast<TernaryExpr*>(e);
-      auto c = evalCtExpr(t->cond.get(), env, fn, depth);
+      auto c = evalCtExprV(t->cond.get(), env, fn, depth, st);
       if (!c) return std::nullopt;
-      return evalCtExpr((*c != 0 ? t->thenExpr : t->elseExpr).get(), env, fn,
-                        depth);
-    }
-    case ExprKind::Call: {
-      auto* c = static_cast<CallExpr*>(e);
-      if (c->folded) return c->foldValue;
-      if (!c->resolved || !c->resolved->isCompiletime) return std::nullopt;
-      std::vector<long long> args;
-      for (auto& a : c->args) {
-        auto v = evalCtExpr(a.get(), env, fn, depth);
-        if (!v) return std::nullopt;
-        args.push_back(*v);
-      }
-      return evalCompiletime(c->resolved, args, depth + 1);
-    }
-    case ExprKind::Member: {
-      auto* m = static_cast<MemberExpr*>(e);
-      if (m->isEnumConst) return m->enumValue;
-      if (m->isArrayLength) return m->enumValue;
-      return std::nullopt;
+      return evalCtExprV((!c->isZero() ? t->thenExpr : t->elseExpr).get(), env, fn, depth, st);
     }
     case ExprKind::Cast: {
       auto* cs = static_cast<CastExpr*>(e);
-      return evalCtExpr(cs->operand.get(), env, fn, depth);
+      auto v = evalCtExprV(cs->operand.get(), env, fn, depth, st);
+      if (!v) return std::nullopt;
+      Type target = (cs->exprType.kind != Type::Kind::Unknown) ? cs->exprType : cs->target;
+      return coerceCtVal(*v, target);
     }
     case ExprKind::Comptime: {
       auto* ct = static_cast<ComptimeExpr*>(e);
-      if (ct->isEvaluated) return ct->intVal;
-      return evalCtExpr(ct->expr.get(), env, fn, depth);
+      if (ct->isEvaluated) {
+        if (ct->expr && (ct->expr->kind == ExprKind::ArrayLit || ct->expr->kind == ExprKind::New))
+          return evalCtExprV(ct->expr.get(), env, fn, depth, st);
+        CtVal v;
+        if (ct->exprType.kind == Type::Kind::Float) {
+          v.kind = CtVal::Kind::Float; v.d = ct->floatVal; v.bits = ct->exprType.bits ? ct->exprType.bits : 64;
+        } else if (ct->exprType.kind == Type::Kind::String) {
+          v.kind = CtVal::Kind::Str; v.s = ct->strVal;
+        } else if (ct->exprType.kind == Type::Kind::Bool) {
+          v.kind = CtVal::Kind::Bool; v.i = (ct->boolVal || ct->intVal != 0) ? 1 : 0; v.bits = 8;
+        } else if (ct->exprType.kind == Type::Kind::UInt) {
+          v.kind = CtVal::Kind::UInt; v.u = (unsigned long long)ct->intVal; v.bits = ct->exprType.bits ? ct->exprType.bits : 64;
+        } else {
+          v.kind = CtVal::Kind::Int; v.i = ct->intVal; v.bits = ct->exprType.bits ? ct->exprType.bits : 64;
+        }
+        return v;
+      }
+      return evalCtExprV(ct->expr.get(), env, fn, depth, st);
+    }
+    case ExprKind::Call: {
+      auto* c = static_cast<CallExpr*>(e);
+      if (c->folded) {
+        CtVal v;
+        if (c->foldIsFloat) {
+          v.kind = CtVal::Kind::Float; v.d = c->foldFloat; v.bits = c->exprType.bits ? c->exprType.bits : 64;
+        } else if (c->foldIsStr) {
+          v.kind = CtVal::Kind::Str; v.s = c->foldStr;
+        } else if (c->exprType.kind == Type::Kind::Bool) {
+          v.kind = CtVal::Kind::Bool; v.i = c->foldValue != 0 ? 1 : 0; v.bits = 8;
+        } else if (c->exprType.kind == Type::Kind::UInt) {
+          v.kind = CtVal::Kind::UInt; v.u = (unsigned long long)c->foldValue; v.bits = c->exprType.bits ? c->exprType.bits : 64;
+        } else {
+          v.kind = CtVal::Kind::Int; v.i = c->foldValue; v.bits = c->exprType.bits ? c->exprType.bits : 64;
+        }
+        return v;
+      }
+      if (!c->resolved) return std::nullopt;
+      if (!c->resolved->isCompiletime) {
+        st.errorMsg = "chamada à função não-const '" + c->resolved->name + "' em contexto constante";
+        return std::nullopt;
+      }
+      ensureCompiletimeChecked(c->resolved);
+      std::vector<CtVal> args;
+      for (size_t i = 0; i < c->args.size(); i++) {
+        auto av = evalCtExprV(c->args[i].get(), env, fn, depth, st);
+        if (!av) return std::nullopt;
+        if (i < c->resolved->params.size())
+          args.push_back(coerceCtVal(*av, c->resolved->params[i]->type));
+        else
+          args.push_back(std::move(*av));
+      }
+      return evalCompiletimeV(c->resolved, args, depth + 1, st);
+    }
+    case ExprKind::Match: {
+      auto* m = static_cast<MatchExpr*>(e);
+      auto sv = evalCtExprV(m->subject.get(), env, fn, depth, st);
+      if (!sv) return std::nullopt;
+      std::function<bool(const Pattern*, const CtVal&, std::map<std::string, CtVal>&)> matchPat =
+          [&](const Pattern* p, const CtVal& val, std::map<std::string, CtVal>& binds) -> bool {
+        if (!p) return false;
+        switch (p->kind) {
+          case Pattern::K::Wildcard: return true;
+          case Pattern::K::Bind:
+            binds[p->bindName] = val;
+            return true;
+          case Pattern::K::Const:
+            return val.asSigned() == p->constValue;
+          case Pattern::K::StrConst:
+            return val.kind == CtVal::Kind::Str && val.s == p->strValue;
+          case Pattern::K::Range: {
+            long long n = val.asSigned();
+            return n >= p->rangeLo && n <= p->rangeHi;
+          }
+          case Pattern::K::Struct: {
+            if (val.kind != CtVal::Kind::Struct) return false;
+            for (size_t k = 0; k < p->subNames.size() && k < p->subs.size(); k++) {
+              auto fit = val.fields.find(p->subNames[k]);
+              if (fit == val.fields.end()) return false;
+              if (!matchPat(p->subs[k].get(), fit->second, binds)) return false;
+            }
+            return true;
+          }
+          default:
+            return false;
+        }
+      };
+      for (auto& arm : m->arms) {
+        std::map<std::string, CtVal> binds;
+        if (!matchPat(arm.pattern.get(), *sv, binds)) continue;
+        if (arm.hasSubjectBind) binds[arm.subjectBind] = *sv;
+        env.push_back(std::move(binds));
+        bool guardOk = true;
+        if (arm.guard) {
+          auto gv = evalCtExprV(arm.guard.get(), env, fn, depth, st);
+          if (!gv) { env.pop_back(); return std::nullopt; }
+          guardOk = !gv->isZero();
+        }
+        if (!guardOk) { env.pop_back(); continue; }
+        if (arm.yield) {
+          auto yv = evalCtExprV(arm.yield.get(), env, fn, depth, st);
+          env.pop_back();
+          return yv;
+        }
+        env.pop_back();
+        return std::nullopt;
+      }
+      return std::nullopt;
     }
     default:
       return std::nullopt;
   }
 }
 
+bool Semantic::evalCtStmtV(Stmt* s, CtEnv& env, FunctionDecl* fn, int depth, CtState& st) {
+  if (!s) return true;
+  if (--st.fuel <= 0) {
+    st.fuelExceeded = true;
+    st.errorMsg = "limite de passos em compile-time excedido";
+    return false;
+  }
+  switch (s->kind) {
+    case StmtKind::Block:
+      return evalCtBlockV(static_cast<BlockStmt*>(s), env, fn, depth, st, true);
+    case StmtKind::VarDecl: {
+      auto* vd = static_cast<StmtVarDecl*>(s);
+      for (auto& dcl : vd->decls) {
+        CtVal val;
+        if (dcl->init) {
+          auto ev = evalCtExprV(dcl->init.get(), env, fn, depth, st);
+          if (!ev) return false;
+          val = coerceCtVal(*ev, dcl->type);
+        } else {
+          std::function<CtVal(const Type&)> mkDef = [&](const Type& t) -> CtVal {
+            CtVal v;
+            switch (t.kind) {
+              case Type::Kind::Int: v.kind = CtVal::Kind::Int; v.i = 0; v.bits = t.bits ? t.bits : 64; break;
+              case Type::Kind::UInt: v.kind = CtVal::Kind::UInt; v.u = 0; v.bits = t.bits ? t.bits : 64; break;
+              case Type::Kind::Float: v.kind = CtVal::Kind::Float; v.d = 0.0; v.bits = t.bits ? t.bits : 64; break;
+              case Type::Kind::Bool: v.kind = CtVal::Kind::Bool; v.i = 0; v.bits = 8; break;
+              case Type::Kind::Char: v.kind = CtVal::Kind::Int; v.i = 0; v.bits = 8; break;
+              case Type::Kind::String: v.kind = CtVal::Kind::Str; v.s = ""; break;
+              case Type::Kind::Array:
+                v.kind = CtVal::Kind::Array;
+                if (t.elem && t.arraySize > 0 && t.arraySize <= 65536)
+                  v.elems.assign((size_t)t.arraySize, mkDef(*t.elem));
+                break;
+              case Type::Kind::Class: {
+                auto cit = classes_.find(t.name);
+                if (cit != classes_.end() && cit->second.decl && cit->second.decl->isStruct) {
+                  v.kind = CtVal::Kind::Struct;
+                  v.typeName = t.name;
+                  for (const auto& [fname, fmeta] : cit->second.fields)
+                    v.fields[fname] = mkDef(fmeta.first);
+                }
+                break;
+              }
+              default: break;
+            }
+            return v;
+          };
+          val = mkDef(dcl->type);
+        }
+        env.back()[dcl->name] = std::move(val);
+      }
+      return true;
+    }
+    case StmtKind::Return: {
+      auto* r = static_cast<ReturnStmt*>(s);
+      if (!r->value) {
+        CtVal z; z.kind = CtVal::Kind::Int; z.i = 0;
+        st.returnVal = z;
+      } else {
+        auto ev = evalCtExprV(r->value.get(), env, fn, depth, st);
+        if (!ev) return false;
+        st.returnVal = (fn && fn->hasReturnType) ? coerceCtVal(*ev, fn->returnType) : *ev;
+      }
+      st.flow = CtState::Flow::Return;
+      return true;
+    }
+    case StmtKind::Break:
+      st.flow = CtState::Flow::Break;
+      return true;
+    case StmtKind::Continue:
+      st.flow = CtState::Flow::Continue;
+      return true;
+    case StmtKind::If: {
+      auto* i = static_cast<IfStmt*>(s);
+      auto c = evalCtExprV(i->cond.get(), env, fn, depth, st);
+      if (!c) return false;
+      if (!c->isZero()) {
+        return evalCtStmtV(i->thenBranch.get(), env, fn, depth, st);
+      } else if (i->elseBranch) {
+        return evalCtStmtV(i->elseBranch.get(), env, fn, depth, st);
+      }
+      return true;
+    }
+    case StmtKind::While: {
+      auto* w = static_cast<WhileStmt*>(s);
+      while (true) {
+        if (--st.fuel <= 0) {
+          st.fuelExceeded = true;
+          st.errorMsg = "limite de passos em loop compile-time excedido";
+          return false;
+        }
+        auto c = evalCtExprV(w->cond.get(), env, fn, depth, st);
+        if (!c) return false;
+        if (c->isZero()) break;
+        if (!evalCtStmtV(w->body.get(), env, fn, depth, st)) return false;
+        if (st.flow == CtState::Flow::Return) return true;
+        if (st.flow == CtState::Flow::Break) { st.flow = CtState::Flow::Normal; break; }
+        if (st.flow == CtState::Flow::Continue) { st.flow = CtState::Flow::Normal; continue; }
+      }
+      return true;
+    }
+    case StmtKind::DoWhile: {
+      auto* dw = static_cast<DoWhileStmt*>(s);
+      while (true) {
+        if (--st.fuel <= 0) {
+          st.fuelExceeded = true;
+          st.errorMsg = "limite de passos em loop compile-time excedido";
+          return false;
+        }
+        if (!evalCtStmtV(dw->body.get(), env, fn, depth, st)) return false;
+        if (st.flow == CtState::Flow::Return) return true;
+        if (st.flow == CtState::Flow::Break) { st.flow = CtState::Flow::Normal; break; }
+        if (st.flow == CtState::Flow::Continue) { st.flow = CtState::Flow::Normal; }
+        auto c = evalCtExprV(dw->cond.get(), env, fn, depth, st);
+        if (!c) return false;
+        if (c->isZero()) break;
+      }
+      return true;
+    }
+    case StmtKind::For: {
+      auto* f = static_cast<ForStmt*>(s);
+      env.emplace_back();
+      if (f->init && !evalCtStmtV(f->init.get(), env, fn, depth, st)) {
+        env.pop_back();
+        return false;
+      }
+      while (true) {
+        if (--st.fuel <= 0) {
+          env.pop_back();
+          st.fuelExceeded = true;
+          st.errorMsg = "limite de passos em loop compile-time excedido";
+          return false;
+        }
+        if (f->cond) {
+          auto c = evalCtExprV(f->cond.get(), env, fn, depth, st);
+          if (!c) { env.pop_back(); return false; }
+          if (c->isZero()) break;
+        }
+        if (!evalCtStmtV(f->body.get(), env, fn, depth, st)) {
+          env.pop_back();
+          return false;
+        }
+        if (st.flow == CtState::Flow::Return) { env.pop_back(); return true; }
+        if (st.flow == CtState::Flow::Break) { st.flow = CtState::Flow::Normal; break; }
+        if (st.flow == CtState::Flow::Continue) { st.flow = CtState::Flow::Normal; }
+        if (f->step) {
+          if (!evalCtExprV(f->step.get(), env, fn, depth, st)) {
+            env.pop_back();
+            return false;
+          }
+        }
+      }
+      env.pop_back();
+      return true;
+    }
+    case StmtKind::Switch: {
+      auto* sw = static_cast<SwitchStmt*>(s);
+      auto sv = evalCtExprV(sw->subject.get(), env, fn, depth, st);
+      if (!sv) return false;
+      long long key = sv->asSigned();
+      const std::vector<std::unique_ptr<Stmt>>* chosen = nullptr;
+      for (const auto& c : sw->cases) {
+        if (c.value == key) { chosen = &c.body; break; }
+      }
+      if (!chosen && !sw->defaultBody.empty()) chosen = &sw->defaultBody;
+      if (chosen) {
+        env.emplace_back();
+        for (const auto& cs : *chosen) {
+          if (!evalCtStmtV(cs.get(), env, fn, depth, st)) { env.pop_back(); return false; }
+          if (st.flow == CtState::Flow::Return) { env.pop_back(); return true; }
+          if (st.flow == CtState::Flow::Break) { st.flow = CtState::Flow::Normal; break; }
+        }
+        env.pop_back();
+      }
+      return true;
+    }
+    case StmtKind::ExprStmt: {
+      auto* es = static_cast<ExprStmt*>(s);
+      if (!evalCtExprV(es->expr.get(), env, fn, depth, st)) return false;
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+bool Semantic::evalCtBlockV(BlockStmt* b, CtEnv& env, FunctionDecl* fn, int depth,
+                            CtState& st, bool pushScope) {
+  if (!b) return true;
+  if (pushScope) env.emplace_back();
+  for (auto& s : b->stmts) {
+    if (!evalCtStmtV(s.get(), env, fn, depth, st)) {
+      if (pushScope) env.pop_back();
+      return false;
+    }
+    if (st.flow != CtState::Flow::Normal) break;
+  }
+  if (pushScope) env.pop_back();
+  return true;
+}
+
+std::optional<Semantic::CtVal> Semantic::evalCompiletimeV(
+    FunctionDecl* fn, const std::vector<CtVal>& args, int depth, CtState& st) {
+  if (depth > 64 || !fn || !fn->body) {
+    if (depth > 64) st.errorMsg = "profundidade máxima de recursão compile-time excedida";
+    return std::nullopt;
+  }
+  CtEnv env(1);
+  collectConstCtEnv(env[0]);
+  env.emplace_back();
+  for (size_t i = 0; i < fn->params.size() && i < args.size(); i++)
+    env.back()[fn->params[i]->name] = coerceCtVal(args[i], fn->params[i]->type);
+  CtState::Flow savedFlow = st.flow;
+  auto savedRet = st.returnVal;
+  st.flow = CtState::Flow::Normal;
+  st.returnVal.reset();
+  bool ok = evalCtBlockV(fn->body.get(), env, fn, depth, st, false);
+  auto res = st.returnVal;
+  st.flow = savedFlow;
+  st.returnVal = savedRet;
+  if (!ok || !res) return std::nullopt;
+  return res;
+}
+
+// Wrappers legados (compatibilidade com chamadores existentes)
+std::optional<long long>
+Semantic::evalCtExpr(Expr* e, std::map<std::string, long long>& env,
+                     FunctionDecl* fn, int depth) {
+  CtEnv cenv(1);
+  collectConstCtEnv(cenv[0]);
+  for (auto& kv : env) {
+    CtVal cv; cv.kind = CtVal::Kind::Int; cv.i = kv.second; cv.bits = 64;
+    cenv[0][kv.first] = cv;
+  }
+  CtState st;
+  auto r = evalCtExprV(e, cenv, fn, depth, st);
+  if (!r) return std::nullopt;
+  if (r->kind == CtVal::Kind::Int || r->kind == CtVal::Kind::Bool) return r->i;
+  if (r->kind == CtVal::Kind::UInt) return (long long)r->u;
+  return std::nullopt;
+}
+
 bool Semantic::evalCtBlock(BlockStmt* b, std::map<std::string, long long>& env,
                            std::optional<long long>* result, FunctionDecl* fn,
                            int depth) {
-  for (auto& s : b->stmts) {
-    switch (s->kind) {
-      case StmtKind::VarDecl: {
-        auto* vd = static_cast<StmtVarDecl*>(s.get());
-        for (auto& dcl : vd->decls) {
-          if (!dcl->init) return false; // sem inicializador não avaliamos
-          auto v = evalCtExpr(dcl->init.get(), env, fn, depth);
-          if (!v) return false;
-          env[dcl->name] = *v;
-        }
-        break;
-      }
-      case StmtKind::Return: {
-        auto* r = static_cast<ReturnStmt*>(s.get());
-        if (!r->value) {
-          *result = 0;
-          return true;
-        }
-        auto v = evalCtExpr(r->value.get(), env, fn, depth);
-        if (!v) return false;
-        *result = *v;
-        return true;
-      }
-      case StmtKind::If: {
-        auto* i = static_cast<IfStmt*>(s.get());
-        auto c = evalCtExpr(i->cond.get(), env, fn, depth);
-        if (!c) return false;
-        if (*c != 0) {
-          if (i->thenBranch->kind == StmtKind::Block) {
-            if (!evalCtBlock(static_cast<BlockStmt*>(i->thenBranch.get()), env,
-                             result, fn, depth))
-              return false;
-            // v0.46: o bloco interno pode ter retornado — não continuar
-            if (result->has_value()) return true;
-          } else if (i->thenBranch->kind == StmtKind::Return) {
-            auto* r = static_cast<ReturnStmt*>(i->thenBranch.get());
-            auto v = r->value ? evalCtExpr(r->value.get(), env, fn, depth)
-                              : std::optional<long long>(0);
-            if (!v) return false;
-            *result = *v;
-            return true;
-          } else {
-            return false;
-          }
-        } else if (i->elseBranch) {
-          if (i->elseBranch->kind == StmtKind::Block) {
-            if (!evalCtBlock(static_cast<BlockStmt*>(i->elseBranch.get()), env,
-                             result, fn, depth))
-              return false;
-            if (result->has_value()) return true;
-          } else if (i->elseBranch->kind == StmtKind::Return) {
-            auto* r = static_cast<ReturnStmt*>(i->elseBranch.get());
-            auto v = r->value ? evalCtExpr(r->value.get(), env, fn, depth)
-                              : std::optional<long long>(0);
-            if (!v) return false;
-            *result = *v;
-            return true;
-          } else {
-            return false;
-          }
-        }
-        break;
-      }
-      case StmtKind::ExprStmt: {
-        auto* es = static_cast<ExprStmt*>(s.get());
-        if (es->expr->kind != ExprKind::Assign) return false;
-        auto* a = static_cast<AssignExpr*>(es->expr.get());
-        if (a->target->kind != ExprKind::Ident) return false;
-        auto v = evalCtExpr(a->value.get(), env, fn, depth);
-        if (!v) return false;
-        auto it = env.find(static_cast<IdentExpr*>(a->target.get())->name);
-        if (it == env.end()) return false;
-        switch (a->op) {
-          case AssignOp::Plain: it->second = *v; break;
-          case AssignOp::Add: it->second += *v; break;
-          case AssignOp::Sub: it->second -= *v; break;
-          case AssignOp::Mul: it->second *= *v; break;
-          case AssignOp::Div:
-            if (*v == 0) return false;
-            it->second /= *v;
-            break;
-          case AssignOp::Mod:
-            if (*v == 0) return false;
-            it->second %= *v;
-            break;
-        }
-        break;
-      }
-      case StmtKind::Block:
-        if (!evalCtBlock(static_cast<BlockStmt*>(s.get()), env, result, fn,
-                         depth))
-          return false;
-        if (result->has_value()) return true; // return dentro do bloco aninhado
-        break;
-      default:
-        return false; // laços/match/try fora do MVP de compilação
-    }
+  CtEnv cenv(1);
+  collectConstCtEnv(cenv[0]);
+  for (auto& kv : env) {
+    CtVal cv; cv.kind = CtVal::Kind::Int; cv.i = kv.second; cv.bits = 64;
+    cenv[0][kv.first] = cv;
   }
-  return true; // fim do bloco sem return
+  CtState st;
+  if (!evalCtBlockV(b, cenv, fn, depth, st, false)) return false;
+  if (st.returnVal) *result = st.returnVal->asSigned();
+  return true;
 }
 
 std::optional<long long> Semantic::evalCompiletime(
     FunctionDecl* fn, const std::vector<long long>& args, int depth) {
-  if (depth > 64 || !fn->body) return std::nullopt; // recursão demais/sem corpo
-  std::map<std::string, long long> env;
-  for (size_t i = 0; i < fn->params.size() && i < args.size(); i++)
-    env[fn->params[i]->name] = args[i];
-  std::optional<long long> res;
-  if (!evalCtBlock(fn->body.get(), env, &res, fn, depth)) return std::nullopt;
-  if (!res) return std::nullopt; // terminou sem return
-  return res;
+  std::vector<CtVal> cargs;
+  for (auto a : args) {
+    CtVal cv; cv.kind = CtVal::Kind::Int; cv.i = a; cv.bits = 64;
+    cargs.push_back(cv);
+  }
+  CtState st;
+  auto r = evalCompiletimeV(fn, cargs, depth, st);
+  if (!r) return std::nullopt;
+  return r->asSigned();
 }
 
 void Semantic::validateAtomicDecl(int line, const Type& t, bool atomic) {
@@ -7249,7 +9852,7 @@ FunctionDecl* Semantic::findFuncByNameAnyArity(const std::string& name, int line
   std::vector<FunctionDecl*> cands;
   for (auto& fi : functions_) {
     auto* fn = fi.decl;
-    if (fn->name == name && !fn->isMethod) cands.push_back(fn);
+    if (fn->name == name && !fn->isMethod && !fn->isEnumMethod) cands.push_back(fn);
   }
   std::vector<FunctionDecl*> vis;
   for (auto* fn : cands)
@@ -7261,11 +9864,32 @@ FunctionDecl* Semantic::findFuncByNameAnyArity(const std::string& name, int line
   return vis[0];
 }
 
+FunctionDecl* Semantic::findStructOp(const std::string& clsCanon, const std::string& opName,
+                                     const std::vector<Type>& argTypes, int line) {
+  auto it = classes_.find(clsCanon);
+  if (it == classes_.end()) return nullptr;
+  FunctionDecl* assignableMatch = nullptr;
+  for (auto* m : it->second.methods) {
+    if (!m->isOperator || m->name != opName) continue;
+    if (m->params.size() != argTypes.size()) continue;
+    bool exact = true;
+    bool assign = true;
+    for (size_t i = 0; i < argTypes.size(); i++) {
+      Type pt = resolveType(m->params[i]->type, line ? line : m->params[i]->line);
+      if (!(pt == argTypes[i])) exact = false;
+      if (!isAssignable(pt, argTypes[i])) { assign = false; break; }
+    }
+    if (exact) return m;
+    if (assign && !assignableMatch) assignableMatch = m;
+  }
+  return assignableMatch;
+}
+
 FunctionDecl* Semantic::findFunction(const std::string& name, size_t argc, int line) {
   std::vector<FunctionDecl*> cands;
   for (auto& fi : functions_) {
     auto* fn = fi.decl;
-    if (fn->name == name && !fn->isMethod && arityMatches(fn, argc))
+    if (fn->name == name && !fn->isMethod && !fn->isEnumMethod && arityMatches(fn, argc))
       cands.push_back(fn);
   }
   std::vector<FunctionDecl*> vis;
@@ -7287,6 +9911,13 @@ FunctionDecl* Semantic::findFunction(const std::string& name, size_t argc, int l
 }
 
 bool Semantic::arityMatches(const FunctionDecl* fn, size_t argc) const {
+  if (fn->isVarargs) {
+    size_t required = fn->params.size();
+    for (size_t i = 0; i < fn->params.size(); i++) {
+      if (fn->params[i]->defaultVal) { required = i; break; }
+    }
+    return argc >= required;
+  }
   if (argc > fn->params.size()) return false;
   size_t required = fn->params.size();
   for (size_t i = 0; i < fn->params.size(); i++) {
@@ -7377,6 +10008,231 @@ std::set<std::string> Semantic::outIntersect(const std::set<std::string>& a,
   return r;
 }
 
+void Semantic::uninitMarkAssigned(const std::string& name) {
+  SymbolInfo si;
+  Type t;
+  size_t foundScope = 0;
+  if (lookup(name, si, t, nullptr, nullptr, &foundScope) &&
+      si.kind == SymbolKind::LocalVar) {
+    uninitLocals_.erase({foundScope, name});
+  }
+}
+
+bool Semantic::stmtHasTopLevelBreak(const Stmt* s) const {
+  if (!s) return false;
+  switch (s->kind) {
+    case StmtKind::Break:
+      return true;
+    case StmtKind::Block: {
+      for (const auto& sub : static_cast<const BlockStmt*>(s)->stmts)
+        if (stmtHasTopLevelBreak(sub.get())) return true;
+      return false;
+    }
+    case StmtKind::If: {
+      auto* i = static_cast<const IfStmt*>(s);
+      return stmtHasTopLevelBreak(i->thenBranch.get()) ||
+             stmtHasTopLevelBreak(i->elseBranch.get());
+    }
+    case StmtKind::Try: {
+      auto* t = static_cast<const TryStmt*>(s);
+      return stmtHasTopLevelBreak(t->body.get()) ||
+             stmtHasTopLevelBreak(t->catchBody.get());
+    }
+    case StmtKind::Lock:
+      return stmtHasTopLevelBreak(static_cast<const LockStmt*>(s)->body.get());
+    case StmtKind::Scratch:
+      return stmtHasTopLevelBreak(static_cast<const ScratchBlockStmt*>(s)->block.get());
+    case StmtKind::ExprStmt: {
+      auto* e = static_cast<const ExprStmt*>(s)->expr.get();
+      if (e && e->kind == ExprKind::Match) {
+        for (const auto& arm : static_cast<const MatchExpr*>(e)->arms) {
+          for (const auto& st : arm.body)
+            if (stmtHasTopLevelBreak(st.get())) return true;
+        }
+      }
+      return false;
+    }
+    default:
+      // loops e switch internos capturam o próprio break
+      return false;
+  }
+}
+
+bool Semantic::stmtListAlwaysReturns(const std::vector<std::unique_ptr<Stmt>>& stmts,
+                                     bool includeLoopJumps) const {
+  for (const auto& st : stmts) {
+    if (alwaysReturns(st.get(), includeLoopJumps)) return true;
+  }
+  return false;
+}
+
+bool Semantic::alwaysReturns(const Stmt* s, bool includeLoopJumps) const {
+  if (!s) return false;
+  switch (s->kind) {
+    case StmtKind::Return:
+    case StmtKind::Throw:
+    case StmtKind::Panic:
+      return true;
+    case StmtKind::Break:
+    case StmtKind::Continue:
+      return includeLoopJumps;
+    case StmtKind::Block:
+      return stmtListAlwaysReturns(static_cast<const BlockStmt*>(s)->stmts, includeLoopJumps);
+    case StmtKind::If: {
+      auto* i = static_cast<const IfStmt*>(s);
+      return i->elseBranch && alwaysReturns(i->thenBranch.get(), includeLoopJumps) &&
+             alwaysReturns(i->elseBranch.get(), includeLoopJumps);
+    }
+    case StmtKind::Switch: {
+      auto* sw = static_cast<const SwitchStmt*>(s);
+      if (sw->defaultBody.empty() || !stmtListAlwaysReturns(sw->defaultBody, false)) return false;
+      for (const auto& c : sw->cases) {
+        if (!stmtListAlwaysReturns(c.body, false)) return false;
+      }
+      return true;
+    }
+    case StmtKind::While: {
+      auto* w = static_cast<const WhileStmt*>(s);
+      if (w->cond && w->cond->kind == ExprKind::BoolLit &&
+          static_cast<const BoolLitExpr*>(w->cond.get())->value &&
+          !stmtHasTopLevelBreak(w->body.get())) {
+        return true;
+      }
+      return false;
+    }
+    case StmtKind::For: {
+      auto* f = static_cast<const ForStmt*>(s);
+      bool infCond = (!f->cond) ||
+                     (f->cond->kind == ExprKind::BoolLit &&
+                      static_cast<const BoolLitExpr*>(f->cond.get())->value);
+      return infCond && !stmtHasTopLevelBreak(f->body.get());
+    }
+    case StmtKind::DoWhile: {
+      auto* dw = static_cast<const DoWhileStmt*>(s);
+      if (alwaysReturns(dw->body.get(), false)) return true;
+      if (dw->cond && dw->cond->kind == ExprKind::BoolLit &&
+          static_cast<const BoolLitExpr*>(dw->cond.get())->value &&
+          !stmtHasTopLevelBreak(dw->body.get())) {
+        return true;
+      }
+      return false;
+    }
+    case StmtKind::Try: {
+      auto* t = static_cast<const TryStmt*>(s);
+      if (!alwaysReturns(t->body.get(), includeLoopJumps)) return false;
+      if (t->hasCatch) return t->catchBody && alwaysReturns(t->catchBody.get(), includeLoopJumps);
+      return true;
+    }
+    case StmtKind::Lock:
+      return alwaysReturns(static_cast<const LockStmt*>(s)->body.get(), includeLoopJumps);
+    case StmtKind::Scratch:
+      return alwaysReturns(static_cast<const ScratchBlockStmt*>(s)->block.get(), includeLoopJumps);
+    case StmtKind::ExprStmt: {
+      auto* e = static_cast<const ExprStmt*>(s)->expr.get();
+      if (!e) return false;
+      if (e->kind == ExprKind::Call) {
+        auto* c = static_cast<const CallExpr*>(e);
+        if (c->resolved && c->resolved->isNoReturn) return true;
+      }
+      if (e->kind == ExprKind::Match) {
+        auto* m = static_cast<const MatchExpr*>(e);
+        if (m->arms.empty()) return false;
+        for (const auto& arm : m->arms) {
+          if (arm.yield) return false;
+          if (!stmtListAlwaysReturns(arm.body, includeLoopJumps)) return false;
+        }
+        return true;
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+bool Semantic::isStructType(const Type& t) const {
+  if (t.kind == Type::Kind::Class) {
+    auto it = classes_.find(t.name);
+    return it != classes_.end() && it->second.decl && it->second.decl->isStruct;
+  }
+  return false;
+}
+
+bool Semantic::isContiguousStruct(const Type& t) const {
+  if (t.kind != Type::Kind::Class) return false;
+  auto it = classes_.find(t.name);
+  if (it == classes_.end()) {
+    auto sit = simpleClasses_.find(t.name);
+    if (sit != simpleClasses_.end() && sit->second.size() == 1)
+      it = classes_.find(sit->second[0]);
+  }
+  if (it == classes_.end()) return false;
+  const ClassInfo& ci = it->second;
+  if (!ci.decl || !ci.decl->isStruct || ci.decl->isInterface || ci.decl->isUnion)
+    return false;
+  if (ci.size <= 0) return false;
+  std::string cur = it->first;
+  int depth = 0;
+  auto isPodLeaf = [&](const Type& leaf) -> bool {
+    switch (leaf.kind) {
+      case Type::Kind::Int:
+      case Type::Kind::UInt:
+      case Type::Kind::Float:
+      case Type::Kind::Bool:
+      case Type::Kind::Char:
+      case Type::Kind::Ptr:
+      case Type::Kind::Handle:
+        return true;
+      case Type::Kind::Enum:
+        return !isRichEnum(leaf.name);
+      default:
+        return false;
+    }
+  };
+  while (!cur.empty() && depth++ < 16) {
+    auto cit = classes_.find(cur);
+    if (cit == classes_.end()) return false;
+    for (const auto& kv : cit->second.fields) {
+      const Type& ft = kv.second.first;
+      if (ft.kind == Type::Kind::Array) {
+        if (!ft.isFixed || !ft.elem || !isPodLeaf(*ft.elem)) return false;
+      } else if (!isPodLeaf(ft)) {
+        return false;
+      }
+    }
+    cur = cit->second.base;
+  }
+  return true;
+}
+
+int Semantic::contiguousStructSize(const Type& t) const {
+  if (!isContiguousStruct(t)) return 0;
+  auto it = classes_.find(t.name);
+  if (it == classes_.end()) {
+    auto sit = simpleClasses_.find(t.name);
+    if (sit != simpleClasses_.end() && sit->second.size() == 1)
+      it = classes_.find(sit->second[0]);
+  }
+  return (it != classes_.end() && it->second.size > 0) ? it->second.size : 0;
+}
+
+int Semantic::listElemSizeOf(const Type& elem) const {
+  int sz = contiguousStructSize(elem);
+  if (sz > 0) return sz;
+  return listElemSize(elem);
+}
+
+bool Semantic::listScanOf(const Type& elem) const {
+  if (isContiguousStruct(elem)) return false;
+  return listScan(elem);
+}
+
+int Semantic::spanElemStrideOf(const Type& elem) const {
+  int sz = contiguousStructSize(elem);
+  if (sz > 0) return sz;
+  return spanElementStride(elem);
+}
+
 bool Semantic::isAssignable(const Type& target, const Type& value) const {
   if (target.kind == Type::Kind::Void && value.kind == Type::Kind::Void)
     return true; // Result<void, E>: payload interno de Ok é void
@@ -7386,6 +10242,7 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
     if (target.kind == Type::Kind::Ptr && !target.elem) return true;
     return target.isPointer() || target.kind == Type::Kind::String ||
            target.kind == Type::Kind::List || target.kind == Type::Kind::Map ||
+           target.kind == Type::Kind::Set ||
            target.kind == Type::Kind::Task || target.kind == Type::Kind::Channel;
   }
   if (target == value) return true;
@@ -7400,26 +10257,40 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
       return target.elem && value.elem ? isAssignable(*target.elem, *value.elem) : true;
     if (target.elem && isAssignable(*target.elem, value)) return true;
   }
-  // Span: span<T> aceita span<T>, T[N] estático, list<T> dinâmico ou ptr<T>
+  // v2 EDGE-003 (BUG-V2-011): containers mutáveis (Span<T>, list<T>, map<K,V>) são
+  // INVARIANTES em seus argumentos de tipo — impede corrupção de heap (list<Dog> ->
+  // list<Animal>) e corrupção de stride físico (list<i64> -> list<i32>, 8B vs 4B).
   if (target.isSpan()) {
     if (value.isSpan() && target.elem && value.elem) {
-      return isAssignable(*target.elem, *value.elem);
+      return *target.elem == *value.elem;
     }
     if (value.kind == Type::Kind::Array && target.elem && value.elem) {
-      return isAssignable(*target.elem, *value.elem);
+      return *target.elem == *value.elem;
     }
     if (value.kind == Type::Kind::List && target.elem && value.elem) {
-      return isAssignable(*target.elem, *value.elem);
+      if ((isStructType(*value.elem) && !isContiguousStruct(*value.elem)) ||
+          listElemSizeOf(*value.elem) != spanElemStrideOf(*value.elem))
+        return false;
+      return *target.elem == *value.elem;
     }
     if (value.isTypedPtr() && target.elem && value.elem) {
-      return isAssignable(*target.elem, *value.elem);
+      return *target.elem == *value.elem;
     }
     return false;
   }
   if (target.kind == Type::Kind::List && value.kind == Type::Kind::List) {
     if (!target.elem && !value.elem) return true;
     if (!target.elem || !value.elem) return false;
-    return isAssignable(*target.elem, *value.elem);
+    return *target.elem == *value.elem;
+  }
+  if (target.kind == Type::Kind::Set && value.kind == Type::Kind::Set) {
+    if (!target.elem && !value.elem) return true;
+    if (!target.elem || !value.elem) return false;
+    return *target.elem == *value.elem;
+  }
+  if (target.kind == Type::Kind::Map && value.kind == Type::Kind::Map) {
+    if (!target.elem || !value.elem || !target.elem2 || !value.elem2) return false;
+    return *target.elem == *value.elem && *target.elem2 == *value.elem2;
   }
   // M10 (v0.44): subsumption — derivada é atribuível à base (referência)
   if (target.kind == Type::Kind::Class && value.kind == Type::Kind::Class &&
@@ -7511,13 +10382,35 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
         return false;
     return true;
   }
-  // literais inteiros (bits == 0) cabem em qualquer alvo numérico
-  // FFI v2: literal 0 também cabe em `ptr` (NULL estilo C)
-  //
-  // v2 (D1): enum NÃO está nesta lista. `Dia d = 0;` precisa de cast
-  // explícito `(Dia)0` (ou de `Dia.FromInt(0)`, que devolve Option<Dia>).
+  // v2 EDGE-004 (BUG-V2-012): literais inteiros não-tipados (bits == 0):
+  // - para `ptr`, aceita APENAS o literal constante 0 (NULL estilo C); qualquer
+  //   outro endereço inteiro exige cast explícito `(ptr)addr`.
+  // - para inteiros tipados, valida que o valor literal cabe na faixa exata do
+  //   tipo alvo (`u8 b = 255` ok, `u8 b = 256` ou `u8 b = -1` erro!).
+  // - `enum` NÃO está nesta lista (exige cast `(Dia)0` ou `Dia.FromInt(0)`).
   if (value.kind == Type::Kind::Int && value.bits == 0) {
-    return target.isNumeric() || target.kind == Type::Kind::Ptr;
+    if (target.kind == Type::Kind::Ptr) {
+      return value.hasConstIntVal && value.constIntVal == 0;
+    }
+    if (target.isVector()) return false;
+    if (target.kind == Type::Kind::Float) return true;
+    if (target.kind == Type::Kind::Int) {
+      if (!value.hasConstIntVal || target.bits <= 0 || target.bits >= 64) return true;
+      long long lo = -(1LL << (target.bits - 1));
+      long long hi = (target.bits < 8 || target.policy == OverflowPolicy::Saturate ||
+                      target.policy == OverflowPolicy::Wrap)
+                         ? ((1LL << target.bits) - 1)
+                         : ((1LL << (target.bits - 1)) - 1);
+      return value.constIntVal >= lo && value.constIntVal <= hi;
+    }
+    if (target.kind == Type::Kind::UInt) {
+      if (!value.hasConstIntVal) return true;
+      if (value.constIntVal < 0) return false;
+      if (target.bits <= 0 || target.bits >= 64) return true;
+      unsigned long long hi = (1ULL << target.bits) - 1;
+      return (unsigned long long)value.constIntVal <= hi;
+    }
+    return false;
   }
   // numérico �?? numérico (M1: ampliações permitidas, casting explícito para estreitar)
   if (target.isNumeric() && value.isNumeric()) {
@@ -7526,7 +10419,15 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
       if (target.kind != value.kind || target.bits != value.bits) return false;
       return true;
     }
-    if (target.isInteger() && value.isInteger()) return true;
+    if (target.isInteger() && value.isInteger()) {
+      if (target.kind == value.kind) return target.bits >= value.bits;
+      // u8 -> i16/i32/i64, u16 -> i32/i64, u32 -> i64 são ampliações sem perda
+      if (target.kind == Type::Kind::Int && value.kind == Type::Kind::UInt) {
+        return target.bits > value.bits;
+      }
+      // signed -> unsigned ou narrowing sem cast explícito: rejeitado!
+      return false;
+    }
     if (target.kind == Type::Kind::Float && value.kind != Type::Kind::Float) return true;
     if (target.kind == Type::Kind::Float && value.kind == Type::Kind::Float) {
       return target.bits >= value.bits;
@@ -7549,16 +10450,14 @@ bool Semantic::isAssignable(const Type& target, const Type& value) const {
 
   // - Ponteiros:
   if (target.kind == Type::Kind::Ptr) {
-    // Literal 0 cabe em qualquer ptr (NULL estilo C)
-    if (value.kind == Type::Kind::Int && value.bits == 0) return true;
+    // Literal constante 0 já tratado acima; aqui só ptr compatível ou string -> ptr cru
     if (value.kind == Type::Kind::Ptr) {
       if (!target.elem) return true; // ptr cru aceita qualquer ptr
       if (!value.elem) return false; // ptr cru não pode ir para ptr<T> sem cast
       return isAssignable(*target.elem, *value.elem);
     }
-    // ptr cru aceita string e inteiros (endereços diretos como em ffi_conv.hphl)
+    // ptr cru aceita string (const char* para interop C)
     if (!target.elem && value.kind == Type::Kind::String) return true;
-    if (!target.elem && value.isInteger()) return true;
     return false;
   }
   // Inteiro 64-bit aceita ptr cru (para guardar endereço / impressão)
@@ -7654,6 +10553,8 @@ std::string Semantic::typeKey(const Type& t) const {
     }
     case Type::Kind::Array: return "[" + typeKey(*t.elem) + "x" + std::to_string(t.arraySize) + "]";
     case Type::Kind::List: return "l(" + typeKey(*t.elem) + ")";
+    case Type::Kind::Set: return "s(" + (t.elem ? typeKey(*t.elem) : "?") + ")";
+    case Type::Kind::Map: return "m(" + (t.elem ? typeKey(*t.elem) : "?") + "," + (t.elem2 ? typeKey(*t.elem2) : "?") + ")";
     case Type::Kind::Option: return "o(" + typeKey(*t.elem) + ")";
     case Type::Kind::Task: return "k(" + (t.elem ? typeKey(*t.elem) : std::string("v")) + ")";
     case Type::Kind::Channel: return "ch(" + (t.elem ? typeKey(*t.elem) : std::string("v")) + ")";
@@ -7693,9 +10594,16 @@ std::string Semantic::typeName(const Type& t) const {
   }
   switch (t.kind) {
     case Type::Kind::Void: return "void";
-    case Type::Kind::Int: return t.bits == 32 ? "int" : "int<" + std::to_string(t.bits) + ">";
+    case Type::Kind::Int:
+      if (t.bits == 0) {
+        return t.hasConstIntVal ? ("literal inteiro " + std::to_string(t.constIntVal))
+                                : "literal inteiro";
+      }
+      return t.bits == 32 ? "int" : "int<" + std::to_string(t.bits) + ">";
     case Type::Kind::UInt: return t.bits == 32 ? "uint" : "uint<" + std::to_string(t.bits) + ">";
-    case Type::Kind::Float: return t.bits == 64 ? "double" : "float";
+    case Type::Kind::Float:
+      if (t.bits == 0) return "literal float";
+      return t.bits == 64 ? "double" : "float";
     case Type::Kind::Bool: return "bool";
     case Type::Kind::Char: return "char";
     case Type::Kind::String: return "string";
@@ -7705,6 +10613,8 @@ std::string Semantic::typeName(const Type& t) const {
     case Type::Kind::Enum: return t.name;
     case Type::Kind::Array: return (t.elem ? typeName(*t.elem) : "?") + "[" + std::to_string(t.arraySize) + "]";
     case Type::Kind::List: return "list<" + (t.elem ? typeName(*t.elem) : "?") + ">";
+    case Type::Kind::Set: return "set<" + (t.elem ? typeName(*t.elem) : "?") + ">";
+    case Type::Kind::Map: return "map<" + (t.elem ? typeName(*t.elem) : "?") + ", " + (t.elem2 ? typeName(*t.elem2) : "?") + ">";
     case Type::Kind::Span: return "span<" + (t.elem ? typeName(*t.elem) : "?") + ">";
     case Type::Kind::Option: return (t.elem ? typeName(*t.elem) : "?") + "?";
     case Type::Kind::Task: return "task<" + (t.elem ? typeName(*t.elem) : "void") + ">";
@@ -8101,7 +11011,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       auto fit = ci.fields.find(f->name);
       if (fit == ci.fields.end()) continue;
       auto as = std::make_unique<AssignExpr>();
-      as->op = AssignOp::Plain;
+      as->line = line; as->op = AssignOp::Plain;
       as->target = memb(ident("n"), f->name);
       as->value = memb(ident("a"), f->name);
       body.push_back(exst(std::move(as)));
@@ -8159,7 +11069,10 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       vd->type = Type::makeList(elem);
       auto ne = std::make_unique<NewExpr>();
       ne->className = "list";
-      ne->genericArgs.push_back(std::move(elem));
+      ne->genericArgs.push_back(elem);
+      ne->isList = true;
+      ne->exprType = Type::makeList(elem);
+      ne->resolved = true;
       vd->init = std::move(ne);
       auto svd = std::make_unique<StmtVarDecl>();
       svd->decls.push_back(std::move(vd));
@@ -8180,11 +11093,11 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
     // VarKinds() -> list<int> (0 = double, 1 = bool)
     {
       std::vector<std::unique_ptr<Stmt>> body;
-      body.push_back(listNew(Type::makeInt(64)));
+      body.push_back(listNew(Type::makeInt(32)));
       for (int k : reflKinds)
         body.push_back(exst(call(memb(ident("v"), "Add"), evec1(ilit(k)))));
       body.push_back(ret(ident("v")));
-      auto fn = mkFn("VarKinds", Type::makeList(Type::makeInt(64)));
+      auto fn = mkFn("VarKinds", Type::makeList(Type::makeInt(32)));
       fn->body = block(std::move(body));
       ci.methods.push_back(regMethod(std::move(fn)));
     }
@@ -8206,7 +11119,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       for (size_t idx = 0; idx < refl.size(); idx++)
         if (reflKinds[idx] == 0) {
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = ident("v");
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8237,7 +11150,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       for (size_t idx = 0; idx < refl.size(); idx++)
         if (reflKinds[idx] == 1) {
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = ident("v");
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8270,7 +11183,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
           auto fit = ci.fields.find(refl[idx]->name);
           Type ft = fit != ci.fields.end() ? fit->second.first : Type::makeInt(32);
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = castTo(ft, ident("v"));
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8308,7 +11221,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
       for (size_t idx = 0; idx < refl.size(); idx++) {
         if (reflKinds[idx] == 3) {
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = ident("v");
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8320,7 +11233,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
           ne->className = erType;
           ne->args.push_back(ident("v"));
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = std::move(ne);
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8332,7 +11245,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
           ne->className = arType;
           ne->args.push_back(ident("v"));
           auto as = std::make_unique<AssignExpr>();
-          as->op = AssignOp::Plain;
+          as->line = line; as->op = AssignOp::Plain;
           as->target = memb(this_(), refl[idx]->name);
           as->value = std::move(ne);
           setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8375,7 +11288,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
         for (size_t idx = 0; idx < refl.size(); idx++)
           if (reflKinds[idx] == 4) {
             auto as = std::make_unique<AssignExpr>();
-            as->op = AssignOp::Plain;
+            as->line = line; as->op = AssignOp::Plain;
             as->target = memb(this_(), refl[idx]->name);
             as->value = ident("v");
             setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8419,7 +11332,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
         for (size_t idx = 0; idx < refl.size(); idx++)
           if (reflKinds[idx] == 5) {
             auto as = std::make_unique<AssignExpr>();
-            as->op = AssignOp::Plain;
+            as->line = line; as->op = AssignOp::Plain;
             as->target = memb(this_(), refl[idx]->name);
             as->value = ident("v");
             setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8460,7 +11373,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
         for (size_t idx = 0; idx < refl.size(); idx++)
           if (reflKinds[idx] == 6) {
             auto as = std::make_unique<AssignExpr>();
-            as->op = AssignOp::Plain;
+            as->line = line; as->op = AssignOp::Plain;
             as->target = memb(this_(), refl[idx]->name);
             as->value = ident("v");
             setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8501,7 +11414,7 @@ void Semantic::synthDerivedHelpers(ClassInfo& ci, bool toInstances) {
         for (size_t idx = 0; idx < refl.size(); idx++)
           if (reflKinds[idx] == 7) {
             auto as = std::make_unique<AssignExpr>();
-            as->op = AssignOp::Plain;
+            as->line = line; as->op = AssignOp::Plain;
             as->target = memb(this_(), refl[idx]->name);
             as->value = ident("v");
             setBody.push_back(ifs(bin(BinOp::Eq, ident("i"), ilit((long long)idx)),
@@ -8743,6 +11656,161 @@ FunctionDecl* Semantic::findOverrideIn(const std::string& startCanon, int slot) 
   return nullptr;
 }
 
+std::vector<FunctionDecl*> Semantic::buildVtable(const std::string& startCanon) const {
+  std::vector<FunctionDecl*> vt(vslots_.size(), nullptr);
+  if (vt.empty()) return vt;
+  std::string cur = startCanon;
+  for (int guard = 0; guard < 64; guard++) {
+    auto it = classes_.find(cur);
+    if (it == classes_.end()) break;
+    for (auto* m : it->second.methods) {
+      if (!m || m->isConstructor || m->isStatic || m->isAbstract || !m->body) continue;
+      auto sit = vslots_.find(m->name + "/" + std::to_string(m->params.size()));
+      if (sit != vslots_.end()) {
+        int slot = sit->second;
+        if (slot >= 0 && slot < (int)vt.size() && vt[slot] == nullptr) {
+          vt[slot] = m;
+        }
+      }
+    }
+    if (it->second.base.empty()) break;
+    cur = it->second.base;
+  }
+  return vt;
+}
+
+// v2 / derive Equatable: sintetiza função livre equ_<canon>(a, b) -> bool para
+// enums com dados (rich enums) que possuem `derive Equatable`. Usa match aninhado
+// com checagem estrutural exaustiva de tag e payloads.
+void Semantic::synthEnumDerivedHelpers(EnumDecl* en) {
+  if (!en) return;
+  bool hasEqu = false;
+  for (const auto& d : en->derives) {
+    if (d == "Equatable") hasEqu = true;
+  }
+  if (!hasEqu || !en->anyPayload) return;
+
+  const int line = en->line;
+  const std::string canon = en->name;
+  Type enumT = Type::makeEnum(en->name);
+
+  auto mkParamT = [line](std::string n, Type t) {
+    auto p = std::make_unique<Param>(); p->name = std::move(n);
+    p->line = line; p->type = std::move(t); return p; };
+  auto mkFn = [&](std::string name, Type rt) {
+    auto fn = std::make_unique<FunctionDecl>();
+    fn->name = std::move(name);
+    fn->returnType = std::move(rt);
+    fn->hasReturnType = true;
+    fn->isSynthetic = true;
+    fn->moduleName = en->moduleName;
+    fn->filePath = en->filePath;
+    fn->line = line;
+    return fn; };
+  auto reg = [&](std::unique_ptr<FunctionDecl> fn) {
+    FunctionInfo fi; fi.decl = fn.get(); fi.moduleName = en->moduleName;
+    functions_.push_back(fi);
+    return fn.release(); };
+  auto ident = [line](std::string n) {
+    auto e = std::make_unique<IdentExpr>(); e->name = std::move(n); e->line = line; return e; };
+  auto blit = [line](bool v) {
+    auto e = std::make_unique<BoolLitExpr>(); e->value = v; e->line = line; return e; };
+  auto bin = [line](BinOp op, std::unique_ptr<Expr> l, std::unique_ptr<Expr> r) {
+    auto e = std::make_unique<BinaryExpr>(); e->op = op; e->lhs = std::move(l);
+    e->rhs = std::move(r); e->line = line; return e; };
+  auto ret = [line](std::unique_ptr<Expr> v) {
+    auto s = std::make_unique<ReturnStmt>(); s->value = std::move(v); s->line = line; return s; };
+  auto block = [line](std::vector<std::unique_ptr<Stmt>> ss) {
+    auto b = std::make_unique<BlockStmt>(); b->line = line;
+    for (auto& s : ss) b->stmts.push_back(std::move(s));
+    return b; };
+
+  auto outerMatch = std::make_unique<MatchExpr>();
+  outerMatch->line = line;
+  outerMatch->subject = ident("a");
+
+  int entryIdx = 0;
+  for (const auto& entry : en->entries) {
+    MatchArm arm;
+    arm.line = line;
+    auto p = std::make_unique<Pattern>();
+    p->path = en->name + "." + entry.name;
+    if (entry.hasPayload) {
+      p->kind = Pattern::K::Variant;
+      for (size_t i = 0; i < entry.params.size(); i++) {
+        auto subP = std::make_unique<Pattern>();
+        subP->kind = Pattern::K::Bind;
+        subP->bindName = "a_" + std::to_string(entryIdx) + "_" + std::to_string(i);
+        p->add(std::move(subP));
+      }
+    } else {
+      p->kind = Pattern::K::Const;
+    }
+    arm.pattern = std::move(p);
+
+    auto innerMatch = std::make_unique<MatchExpr>();
+    innerMatch->line = line;
+    innerMatch->subject = ident("b");
+
+    MatchArm innerArm;
+    innerArm.line = line;
+    auto ip = std::make_unique<Pattern>();
+    ip->path = en->name + "." + entry.name;
+    if (entry.hasPayload) {
+      ip->kind = Pattern::K::Variant;
+      for (size_t i = 0; i < entry.params.size(); i++) {
+        auto subP = std::make_unique<Pattern>();
+        subP->kind = Pattern::K::Bind;
+        subP->bindName = "b_" + std::to_string(entryIdx) + "_" + std::to_string(i);
+        ip->add(std::move(subP));
+      }
+    } else {
+      ip->kind = Pattern::K::Const;
+    }
+    innerArm.pattern = std::move(ip);
+
+    if (!entry.hasPayload || entry.params.empty()) {
+      innerArm.yield = blit(true);
+    } else {
+      std::unique_ptr<Expr> comp;
+      for (size_t i = 0; i < entry.params.size(); i++) {
+        auto eq = bin(BinOp::Eq,
+                      ident("a_" + std::to_string(entryIdx) + "_" + std::to_string(i)),
+                      ident("b_" + std::to_string(entryIdx) + "_" + std::to_string(i)));
+        if (!comp) {
+          comp = std::move(eq);
+        } else {
+          comp = bin(BinOp::And, std::move(comp), std::move(eq));
+        }
+      }
+      innerArm.yield = std::move(comp);
+    }
+    innerMatch->arms.push_back(std::move(innerArm));
+
+    MatchArm innerWild;
+    innerWild.line = line;
+    auto wildP = std::make_unique<Pattern>();
+    wildP->kind = Pattern::K::Wildcard;
+    innerWild.pattern = std::move(wildP);
+    innerWild.yield = blit(false);
+    innerMatch->arms.push_back(std::move(innerWild));
+
+    arm.yield = std::move(innerMatch);
+    outerMatch->arms.push_back(std::move(arm));
+    entryIdx++;
+  }
+
+  std::vector<std::unique_ptr<Stmt>> body;
+  body.push_back(ret(std::move(outerMatch)));
+
+  auto fn = mkFn("equ_" + canon, Type::makeBool());
+  fn->params.push_back(mkParamT("a", enumT));
+  fn->params.push_back(mkParamT("b", enumT));
+  fn->body = block(std::move(body));
+
+  en->equFn = reg(std::move(fn));
+}
+
 // M10 (v0.44): layout recursivo — base primeiro (prefixo compatível para
 // subsumption) e vptr como prefixo da raiz (offset 0); registra slots virtuais
 void Semantic::layoutClass(ClassInfo& ci) {
@@ -8754,8 +11822,51 @@ void Semantic::layoutClass(ClassInfo& ci) {
   std::string m0 = curModule_, f0 = curFile_;
   curModule_ = ci.decl->moduleName;
   curFile_ = ci.decl->filePath;
-  int offset = 0;
   ci.hasVptr = !ci.decl->isStruct;
+
+  // ABI-002: Union layout — todos os campos compartilham o offset 0
+  if (ci.decl->isUnion) {
+    int maxAlign = 1;
+    int maxFieldSize = 0;
+    for (auto& f : ci.decl->fields) {
+      Type ft = resolveType(f->type, f->line);
+      f->type = ft;
+      bool isGcFieldType = (ft.kind == Type::Kind::String || ft.kind == Type::Kind::List ||
+                            ft.kind == Type::Kind::Map || ft.kind == Type::Kind::Set ||
+                            ft.kind == Type::Kind::Channel ||
+                            ft.kind == Type::Kind::Task || ft.kind == Type::Kind::Func ||
+                            (ft.kind == Type::Kind::Class && !isStructType(ft)));
+      if (isGcFieldType) {
+        error(f->line, "campo '" + f->name + "' de union não pode ser tipo gerenciado pelo GC");
+      }
+      int size = typeSizeC(ft);
+      int align = ci.decl->isPacked ? 1 : typeAlignC(ft);
+      if (ci.decl->customAlign > 0 && ci.decl->customAlign < align) {
+        align = ci.decl->customAlign;
+      }
+      if (align > maxAlign) maxAlign = align;
+      if (size > maxFieldSize) maxFieldSize = size;
+      if (ci.fields.count(f->name)) error(f->line, "campo '" + f->name + "' duplicado");
+      ci.fields[f->name] = {ft, 0};
+      ci.fieldAtomic[f->name] = f->atomic;
+      ci.fieldMemoryOrder[f->name] = f->memoryOrder;
+      ci.fieldAccess[f->name] = f->access;
+    }
+    if (ci.decl->isPacked) {
+      maxAlign = 1;
+    } else if (ci.decl->customAlign > 0 && ci.decl->customAlign > maxAlign) {
+      maxAlign = ci.decl->customAlign;
+    }
+    int totalSize = (maxFieldSize + maxAlign - 1) & ~(maxAlign - 1);
+    ci.size = totalSize == 0 ? maxAlign : totalSize;
+    ci.layoutDone = true;
+    ci.inLayout = false;
+    curModule_ = m0;
+    curFile_ = f0;
+    return;
+  }
+
+  int offset = 0;
   if (!ci.decl->isStruct) {
     if (!ci.base.empty()) {
       auto bit = classes_.find(ci.base);
@@ -8768,6 +11879,9 @@ void Semantic::layoutClass(ClassInfo& ci) {
     }
   }
   int maxAlign = 1;
+  int bitUnitOffset = -1;
+  int bitOffset = 0;
+  int bitUnitSize = 0;
   for (auto& f : ci.decl->fields) {
     Type ft = resolveType(f->type, f->line);
     // M17: list<T> e map<K,V> como campos de classe agora suportados
@@ -8805,18 +11919,78 @@ void Semantic::layoutClass(ClassInfo& ci) {
       ci.fieldAccess[f->name] = f->access;
       continue;
     }
+    int bitW = f->bitWidth;
+    if (bitW == 0 && (ft.kind == Type::Kind::Int || ft.kind == Type::Kind::UInt) &&
+        ft.bits > 0 && ft.bits < 8 * typeSizeC(ft)) {
+      bitW = ft.bits;
+    }
+    if (ci.decl->isLayoutC && bitW > 0) {
+      int unitSz = typeSizeC(ft);
+      if (unitSz < 1) unitSz = 4;
+      int align = ci.decl->isPacked ? 1 : typeAlignC(ft);
+      if (ci.decl->customAlign > 0 && ci.decl->customAlign < align) {
+        align = ci.decl->customAlign;
+      }
+      if (align > maxAlign) maxAlign = align;
+      if (bitUnitOffset >= 0 && bitUnitSize == unitSz && (bitOffset + bitW) <= (bitUnitSize * 8)) {
+        int bOff = bitOffset;
+        bitOffset += bitW;
+        ci.fieldBitfields[f->name] = {bitUnitOffset, bOff, bitW, bitUnitSize, ft.kind == Type::Kind::Int};
+        ci.fields[f->name] = {ft, bitUnitOffset};
+      } else {
+        if (!ci.decl->isPacked) {
+          offset = (offset + align - 1) & ~(align - 1);
+        }
+        bitUnitOffset = offset;
+        bitUnitSize = unitSz;
+        bitOffset = bitW;
+        ci.fieldBitfields[f->name] = {bitUnitOffset, 0, bitW, bitUnitSize, ft.kind == Type::Kind::Int};
+        ci.fields[f->name] = {ft, bitUnitOffset};
+        offset += bitUnitSize;
+      }
+      ci.fieldAtomic[f->name] = f->atomic;
+      ci.fieldMemoryOrder[f->name] = f->memoryOrder;
+      ci.fieldAccess[f->name] = f->access;
+      continue;
+    } else {
+      bitUnitOffset = -1;
+      bitOffset = 0;
+      bitUnitSize = 0;
+    }
     int size = 0;
     int align = 1;
     if (ci.decl->isLayoutC) {
       size = typeSizeC(ft);
-      align = typeAlignC(ft);
-      if (ci.decl->customAlign > 0 && ci.decl->customAlign < align) {
-        align = ci.decl->customAlign;
+      if (ci.decl->isPacked) {
+        align = 1;
+      } else {
+        align = typeAlignC(ft);
+        if (ci.decl->customAlign > 0 && ci.decl->customAlign < align) {
+          align = ci.decl->customAlign;
+        }
       }
       if (align > maxAlign) maxAlign = align;
       offset = (offset + align - 1) & ~(align - 1);
     } else {
       size = typeSize(ft);
+      if (ft.kind == Type::Kind::Enum) {
+        auto eit = enums_.find(ft.name);
+        if (eit != enums_.end()) {
+          size_t maxArity = 0;
+          bool hasAny = false;
+          bool selfRec = false;
+          for (const auto& en : eit->second->entries) {
+            if (en.hasPayload) hasAny = true;
+            if (en.params.size() > maxArity) maxArity = en.params.size();
+            for (const auto& ep : en.params) {
+              if (ep.type.name == ft.name || ep.type.name == eit->second->name) selfRec = true;
+            }
+          }
+          if (hasAny && maxArity > 0 && maxArity <= 4 && !selfRec) {
+            size = (int)((1 + maxArity) * 8);
+          }
+        }
+      }
     }
     int fieldOff = offset;
     offset += size;
@@ -8827,7 +12001,9 @@ void Semantic::layoutClass(ClassInfo& ci) {
     ci.fieldAccess[f->name] = f->access;
   }
   if (ci.decl->isLayoutC) {
-    if (ci.decl->customAlign > 0 && ci.decl->customAlign > maxAlign) {
+    if (ci.decl->isPacked) {
+      maxAlign = 1;
+    } else if (ci.decl->customAlign > 0 && ci.decl->customAlign > maxAlign) {
       maxAlign = ci.decl->customAlign;
     }
     offset = (offset + maxAlign - 1) & ~(maxAlign - 1);
@@ -8874,8 +12050,8 @@ bool Semantic::isSendableType(const Type& t) {
     }
     return false;
   }
-  if ((t.kind == Type::Kind::List || t.kind == Type::Kind::Map) && t.elem) {
-    // list<T>: elem é o payload; map<K,V>: elem=chave, elem2=valor
+  if ((t.kind == Type::Kind::List || t.kind == Type::Kind::Map || t.kind == Type::Kind::Set) && t.elem) {
+    // list<T>/set<T>: elem é o payload; map<K,V>: elem=chave, elem2=valor
     if (!isSendableType(*t.elem)) return false;
     if (t.kind == Type::Kind::Map)
       return t.elem2 ? isSendableType(*t.elem2) : true;
@@ -8949,6 +12125,55 @@ int Semantic::nullCondPolarity(const Expr* cond, std::string& name) {
   return b->op == BinOp::Ne ? 1 : 2;
 }
 
+void Semantic::collectNullChecks(const Expr* cond,
+                                 std::set<std::string>& nonNullTrue,
+                                 std::set<std::string>& nullTrue,
+                                 std::set<std::string>& nonNullFalse,
+                                 std::set<std::string>& nullFalse) {
+  if (!cond) return;
+  if (cond->kind == ExprKind::Unary) {
+    auto* u = static_cast<const UnaryExpr*>(cond);
+    if (u->op == UnOp::Not) {
+      collectNullChecks(u->operand.get(), nonNullFalse, nullFalse, nonNullTrue, nullTrue);
+    }
+    return;
+  }
+  if (cond->kind != ExprKind::Binary) return;
+  auto* b = static_cast<const BinaryExpr*>(cond);
+  if (b->op == BinOp::Eq || b->op == BinOp::Ne) {
+    std::string nm;
+    int pol = nullCondPolarity(cond, nm);
+    if (pol == 1) {
+      nonNullTrue.insert(nm);
+      nullFalse.insert(nm);
+    } else if (pol == 2) {
+      nullTrue.insert(nm);
+      nonNullFalse.insert(nm);
+    }
+    return;
+  }
+  if (b->op == BinOp::And) {
+    std::set<std::string> aNT, aT, aNF, aF, bNT, bT, bNF, bF;
+    collectNullChecks(b->lhs.get(), aNT, aT, aNF, aF);
+    collectNullChecks(b->rhs.get(), bNT, bT, bNF, bF);
+    nonNullTrue.insert(aNT.begin(), aNT.end());
+    nonNullTrue.insert(bNT.begin(), bNT.end());
+    nullTrue.insert(aT.begin(), aT.end());
+    nullTrue.insert(bT.begin(), bT.end());
+    return;
+  }
+  if (b->op == BinOp::Or) {
+    std::set<std::string> aNT, aT, aNF, aF, bNT, bT, bNF, bF;
+    collectNullChecks(b->lhs.get(), aNT, aT, aNF, aF);
+    collectNullChecks(b->rhs.get(), bNT, bT, bNF, bF);
+    nonNullFalse.insert(aNF.begin(), aNF.end());
+    nonNullFalse.insert(bNF.begin(), bNF.end());
+    nullFalse.insert(aF.begin(), aF.end());
+    nullFalse.insert(bF.begin(), bF.end());
+    return;
+  }
+}
+
 // acesso direto a campo/método em possivelmente-null → erro
 void Semantic::checkNullDeref(const Expr* obj, const Type& objType, int line) {
   if (obj->kind != ExprKind::Ident) return;
@@ -8992,6 +12217,189 @@ void Semantic::checkArenaUaf(const Expr* obj, int line) {
                   "inteiro ficou inválido; declare um novo objeto 'arena'");
 }
 
+static bool isScalarNoEscapeType(const Type& t, const Semantic& sem) {
+  switch (t.kind) {
+    case Type::Kind::Int:
+    case Type::Kind::UInt:
+    case Type::Kind::Float:
+    case Type::Kind::Bool:
+    case Type::Kind::Char:
+    case Type::Kind::Void:
+      return true;
+    case Type::Kind::Enum:
+      return !sem.isRichEnum(t.name);
+    default:
+      return false;
+  }
+}
+
+Semantic::ScopedOriginInfo Semantic::exprScopedOrigin(const Expr* e) const {
+  if (!e) return {};
+  if (e->exprType.kind != Type::Kind::Unknown && isScalarNoEscapeType(e->exprType, *this)) {
+    return {};
+  }
+  switch (e->kind) {
+    case ExprKind::Ident: {
+      auto* id = static_cast<const IdentExpr*>(e);
+      auto sit = scopedOrigins_.find(id->name);
+      if (sit != scopedOrigins_.end() && sit->second.origin != EscapeOrigin::None) {
+        return sit->second;
+      }
+      SymbolInfo si;
+      Type t2;
+      StoragePolicy pol;
+      size_t scopeIdx = 0;
+      if (const_cast<Semantic*>(this)->lookup(id->name, si, t2, &pol, nullptr, &scopeIdx)) {
+        if (pol == StoragePolicy::Arena) return {EscapeOrigin::Arena, (int)scopeIdx, id->name};
+        if (pol == StoragePolicy::Pool) return {EscapeOrigin::Pool, (int)scopeIdx, id->name};
+      }
+      return {};
+    }
+    case ExprKind::Member: {
+      auto* m = static_cast<const MemberExpr*>(e);
+      return exprScopedOrigin(m->object.get());
+    }
+    case ExprKind::Index: {
+      auto* ix = static_cast<const IndexExpr*>(e);
+      if (ix->isRange) {
+        if (ix->object && ix->object->kind == ExprKind::Ident) {
+          auto* id = static_cast<const IdentExpr*>(ix->object.get());
+          SymbolInfo si;
+          Type t2;
+          StoragePolicy pol;
+          size_t scopeIdx = 0;
+          if (const_cast<Semantic*>(this)->lookup(id->name, si, t2, &pol, nullptr, &scopeIdx)) {
+            if (si.kind == SymbolKind::LocalVar && t2.kind == Type::Kind::Array &&
+                (pol == StoragePolicy::Stack || pol == StoragePolicy::Auto)) {
+              return {EscapeOrigin::StackSpan, (int)scopeIdx, id->name};
+            }
+          }
+        }
+        return exprScopedOrigin(ix->object.get());
+      }
+      return {};
+    }
+    case ExprKind::Call: {
+      auto* c = static_cast<const CallExpr*>(e);
+      if (c->isSpanSlice && c->callee && c->callee->kind == ExprKind::Member) {
+        const Expr* recv = static_cast<const MemberExpr*>(c->callee.get())->object.get();
+        if (recv && recv->kind == ExprKind::Ident) {
+          auto* id = static_cast<const IdentExpr*>(recv);
+          SymbolInfo si;
+          Type t2;
+          StoragePolicy pol;
+          size_t scopeIdx = 0;
+          if (const_cast<Semantic*>(this)->lookup(id->name, si, t2, &pol, nullptr, &scopeIdx)) {
+            if (si.kind == SymbolKind::LocalVar && t2.kind == Type::Kind::Array &&
+                (pol == StoragePolicy::Stack || pol == StoragePolicy::Auto)) {
+              return {EscapeOrigin::StackSpan, (int)scopeIdx, id->name};
+            }
+          }
+        }
+        return exprScopedOrigin(recv);
+      }
+      if (c->isSpanNew && !c->args.empty()) {
+        const Expr* src = c->args[0].get();
+        if (src && src->kind == ExprKind::Ident) {
+          auto* id = static_cast<const IdentExpr*>(src);
+          SymbolInfo si;
+          Type t2;
+          StoragePolicy pol;
+          size_t scopeIdx = 0;
+          if (const_cast<Semantic*>(this)->lookup(id->name, si, t2, &pol, nullptr, &scopeIdx)) {
+            if (si.kind == SymbolKind::LocalVar && t2.kind == Type::Kind::Array &&
+                (pol == StoragePolicy::Stack || pol == StoragePolicy::Auto)) {
+              return {EscapeOrigin::StackSpan, (int)scopeIdx, id->name};
+            }
+          }
+        }
+        return exprScopedOrigin(src);
+      }
+      if (c->isEnumCtor) {
+        for (const auto& arg : c->args) {
+          auto o = exprScopedOrigin(arg.get());
+          if (o.origin != EscapeOrigin::None) return o;
+        }
+      }
+      return {};
+    }
+    case ExprKind::OptCtor: {
+      auto* oc = static_cast<const OptCtorExpr*>(e);
+      return exprScopedOrigin(oc->arg.get());
+    }
+    case ExprKind::TupleLit: {
+      auto* tl = static_cast<const TupleLitExpr*>(e);
+      for (const auto& el : tl->elements) {
+        auto o = exprScopedOrigin(el.get());
+        if (o.origin != EscapeOrigin::None) return o;
+      }
+      return {};
+    }
+    case ExprKind::Ternary: {
+      auto* te = static_cast<const TernaryExpr*>(e);
+      auto o = exprScopedOrigin(te->thenExpr.get());
+      if (o.origin != EscapeOrigin::None) return o;
+      return exprScopedOrigin(te->elseExpr.get());
+    }
+    case ExprKind::Cast: {
+      auto* ce = static_cast<const CastExpr*>(e);
+      return exprScopedOrigin(ce->operand.get());
+    }
+    case ExprKind::New: {
+      if (scratchDepth_ > 0 && !isStructType(e->exprType)) {
+        return {EscapeOrigin::Scratch, scratchScopeDepth_, "scratch"};
+      }
+      return {};
+    }
+    default:
+      return {};
+  }
+}
+
+Semantic::ScopedOriginInfo Semantic::exprScopedOriginForTarget(const Expr* e, const Type& targetType) const {
+  if (e && targetType.kind == Type::Kind::Span && e->kind == ExprKind::Ident) {
+    auto* id = static_cast<const IdentExpr*>(e);
+    SymbolInfo si;
+    Type t2;
+    StoragePolicy pol;
+    size_t scopeIdx = 0;
+    if (const_cast<Semantic*>(this)->lookup(id->name, si, t2, &pol, nullptr, &scopeIdx)) {
+      if (si.kind == SymbolKind::LocalVar && t2.kind == Type::Kind::Array &&
+          (pol == StoragePolicy::Stack || pol == StoragePolicy::Auto)) {
+        return {EscapeOrigin::StackSpan, (int)scopeIdx, id->name};
+      }
+    }
+  }
+  return exprScopedOrigin(e);
+}
+
+void Semantic::reportEscapeError(int line, const ScopedOriginInfo& info, const std::string& context) {
+  switch (info.origin) {
+    case EscapeOrigin::Arena:
+      error(line, "ARENA ESCAPE: '" + info.sourceName +
+                      "' vive em arena e escapa via " + context +
+                      " (a arena é destruída no retorno)");
+      break;
+    case EscapeOrigin::Pool:
+      error(line, "POOL ESCAPE: '" + info.sourceName +
+                      "' vive em pool e escapa via " + context +
+                      " (o slot volta ao freelist no retorno)");
+      break;
+    case EscapeOrigin::Scratch:
+      error(line, "SCRATCH ESCAPE: '" + info.sourceName +
+                      "' vive em bloco scratch e escapa via " + context +
+                      " (a memória de scratch é resetada ao sair do bloco)");
+      break;
+    case EscapeOrigin::StackSpan:
+      error(line, "SPAN ESCAPE: Span derivado do array local '" + info.sourceName +
+                      "' não pode escapar via " + context +
+                      " (dangling pointer após o fim do frame)");
+      break;
+    default:
+      break;
+  }
+}
+
 bool Semantic::satisfiesConstraint(const Type& arg, const std::string& constraint) {
   if (constraint == "class") {
     if (arg.kind == Type::Kind::Class) {
@@ -9001,6 +12409,7 @@ bool Semantic::satisfiesConstraint(const Type& arg, const std::string& constrain
     }
     return arg.kind == Type::Kind::String || arg.kind == Type::Kind::Enum ||
            arg.kind == Type::Kind::List || arg.kind == Type::Kind::Map ||
+           arg.kind == Type::Kind::Set ||
            arg.kind == Type::Kind::Func || arg.kind == Type::Kind::Task ||
            arg.kind == Type::Kind::Channel;
   }
@@ -9215,7 +12624,7 @@ void Semantic::analyze() {
     classes_[canon].decl->reflected = true;
   }
 
-  // Zero-Cost Safety: asserções estáticas em compile-time
+  // Zero-Cost Safety / v2 LANG-V2-003: asserções estáticas em compile-time
   for (auto& d : prog_->decls) {
     if (d->kind != DeclKind::StaticAssert) continue;
     auto* sa = static_cast<StaticAssertDecl*>(d.get());
@@ -9223,10 +12632,13 @@ void Semantic::analyze() {
     curModule_ = sa->moduleName;
     curFile_ = sa->filePath;
     checkExpr(sa->cond.get());
-    std::map<std::string, long long> ctEnv;
-    auto val = evalCtExpr(sa->cond.get(), ctEnv, nullptr, 0);
-    if (!val || *val == 0) {
+    CtEnv ctEnv(1);
+    collectConstCtEnv(ctEnv[0]);
+    CtState ctSt;
+    auto val = evalCtExprV(sa->cond.get(), ctEnv, nullptr, 0, ctSt);
+    if (!val || val->isZero()) {
       std::string msg = sa->message.empty() ? "static_assert falhou" : "static_assert falhou: " + sa->message;
+      if (!ctSt.errorMsg.empty()) msg += " (" + ctSt.errorMsg + ")";
       error(sa->line, msg);
     }
     curModule_ = m0;
@@ -9258,7 +12670,7 @@ void Semantic::analyze() {
 }
 
 void Semantic::optimizeHir() {
-  hirOptimize(hirProgram);
+  hirOptimize(hirProgram, this);
 }
 
 } // namespace hphl

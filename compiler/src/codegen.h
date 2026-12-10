@@ -180,7 +180,7 @@ private:
   // arrayType é o tipo do array sendo gravado — o sub-array na recursão)
   void storeArrayLit(const Local& l, const Type& arrayType, ArrayLitExpr* al, long long off);
   // coleta valores constantes de um literal para a seção .data (globais)
-  void collectArrayValues(Expr* el, std::vector<std::string>& vals);
+  void collectArrayValues(Expr* el, const Type& elemType, std::vector<std::string>& vals);
 
   // função: label de uma variável local/global
   Local* findLocal(const std::string& name);

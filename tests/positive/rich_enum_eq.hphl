@@ -10,9 +10,15 @@
 // Igualdade por tag significa que duas variantes de mesmo tag mas payloads
 // diferentes sao iguais; isso esta registrado em docs/known_issues.md.
 
-enum Cursor {
+enum Cursor derive Equatable {
   Live,
   Frozen(int index),
+}
+
+derive Equatable enum ComplexEnum {
+  Empty,
+  Point(int x, int y),
+  Named(string name, int code),
 }
 
 class Holder {
@@ -33,6 +39,8 @@ void Main() {
   Cursor g = Cursor.Frozen(7);
   // construtor inline no RHS: a tag do lhs precisa sobreviver ao calloc
   assert(g == Cursor.Frozen(7));
+  assert(g != Cursor.Frozen(8));
+  assert(!(g == Cursor.Frozen(8)));
   assert(g != Cursor.Live);
   assert(!(g == Cursor.Live));
 
@@ -55,6 +63,26 @@ void Main() {
   assert(r1 == r2);
   assert(r1 != e);
   assert(e == e2);
+
+  // ComplexEnum com múltiplos campos e strings:
+  ComplexEnum c1 = ComplexEnum.Point(10, 20);
+  ComplexEnum c2 = ComplexEnum.Point(10, 20);
+  ComplexEnum c3 = ComplexEnum.Point(10, 21);
+  ComplexEnum c4 = ComplexEnum.Point(11, 20);
+  assert(c1 == c2);
+  assert(c1 != c3);
+  assert(c1 != c4);
+
+  ComplexEnum m1 = ComplexEnum.Named("alice", 42);
+  ComplexEnum m2 = ComplexEnum.Named("alice", 42);
+  ComplexEnum m3 = ComplexEnum.Named("bob", 42);
+  ComplexEnum m4 = ComplexEnum.Named("alice", 43);
+  assert(m1 == m2);
+  assert(m1 != m3);
+  assert(m1 != m4);
+  assert(m1 != c1);
+  assert(c1 != ComplexEnum.Empty);
+  assert(ComplexEnum.Empty == ComplexEnum.Empty);
 
   print("ok\n");
 }

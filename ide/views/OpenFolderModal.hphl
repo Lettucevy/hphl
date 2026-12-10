@@ -23,23 +23,19 @@ public class OpenFolderModal {
         closeFolder = true;
       }
 
-      ImGuiPushTextColor(0.4, 0.8, 1.0, 1.0);
-      ImGuiText(vm.iconFolder + " " + vm.i18n.T("modal_open_folder"));
-      ImGuiPopTextColor();
+      ImGuiSectionHeader(vm.iconFolder + "  " + vm.i18n.T("modal_open_folder"), 0.94, 0.94, 0.94);
       ImGuiTextDisabled(vm.i18n.T("lbl_pick_folder_desc"));
       ImGuiSeparator();
 
       // Botão nativo do Windows Explorer para escolher pasta com 1 clique
-      ImGuiPushTextColor(0.3, 0.9, 0.4, 1.0);
-      if (ImGuiButton(vm.iconFolder + " " + vm.i18n.T("btn_pick_folder"), 360.0, 32.0)) {
+      if (ImGuiAccentButton(vm.iconFolder + " " + vm.i18n.T("btn_pick_folder"), 360.0, 32.0, 0.94, 0.94, 0.94)) {
         string sel = ImGuiOpenFolderDialog();
         if (str_len(sel) > 0) {
           vm.SetProjectRoot(sel);
           closeFolder = true;
         }
       }
-      ImGuiPopTextColor();
-      ImGuiSetTooltip(vm.i18n.T("tip_pick_folder"));
+      ImGuiSetItemTooltip(vm.i18n.T("tip_pick_folder"));
 
       ImGuiSeparator();
       ImGuiText(vm.i18n.T("lbl_folder_path"));

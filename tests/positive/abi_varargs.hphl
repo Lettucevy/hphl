@@ -1,0 +1,37 @@
+// tests/positive/abi_varargs.hphl
+// Valida chamadas a funções C variádicas (ABI-004)
+
+extern "msvcrt" int snprintf(ptr buf, usize count, string fmt, ...);
+extern "msvcrt" int sprintf(ptr buf, string fmt, ...);
+
+void Main() {
+    u8[128] buf;
+
+    ptr pbuf = addr_of(buf[0]);
+
+    // 1. Mistura de tipos: int, string, float (double), hex
+    int n1 = snprintf(pbuf, 128, "int=%d str=%s flt=%.2f hex=0x%x", 42, "vararg", 3.14, 255);
+    assert(n1 > 0);
+    string s1 = mem_peek_str(pbuf, 0);
+    assert(s1 == "int=42 str=vararg flt=3.14 hex=0xff");
+
+    // 2. Mais de 4 argumentos (passagem pela pilha)
+    int n2 = snprintf(pbuf, 128, "%d %d %d %d %d %d", 10, 20, 30, 40, 50, 60);
+    assert(n2 > 0);
+    string s2 = mem_peek_str(pbuf, 0);
+    assert(s2 == "10 20 30 40 50 60");
+
+    // 3. Múltiplos floats (valida duplicidade XMM + reg inteiro no Windows x64)
+    int n3 = snprintf(pbuf, 128, "%.1f %.1f %.1f", 1.5, 2.5, 3.5);
+    assert(n3 > 0);
+    string s3 = mem_peek_str(pbuf, 0);
+    assert(s3 == "1.5 2.5 3.5");
+
+    // 4. sprintf com argumentos variádicos
+    int n4 = sprintf(pbuf, "ans=%d", 100);
+    assert(n4 > 0);
+    string s4 = mem_peek_str(pbuf, 0);
+    assert(s4 == "ans=100");
+
+    print("abi_varargs ok\n");
+}

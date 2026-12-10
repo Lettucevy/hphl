@@ -98,6 +98,7 @@ extern "vulkan-1" int vkCmdPushConstants(ptr cmdBuffer, ptr layout, int stageFla
 // buffer faz o driver ler o ponteiro da region como VkBuffer e o buffer como
 // regionCount, o que trava a chamada.
 extern "vulkan-1" void vkCmdCopyImageToBuffer(ptr cmdBuffer, ptr srcImage, int srcImageLayout, ptr dstBuffer, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdCopyImage(ptr cmdBuffer, ptr srcImage, int srcImageLayout, ptr dstImage, int dstImageLayout, int regionCount, ptr pRegions);
 // Transicao de layout sem render pass (ex: PRESENT_SRC -> TRANSFER_SRC para
 // readback da swapchain apresentada). Ordem C real:
 // (cmd, srcStage, dstStage, depFlags, memCount, pMem, bufCount, pBuf,

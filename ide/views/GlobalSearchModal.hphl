@@ -24,24 +24,23 @@ public class GlobalSearchModal {
         closeSearch = true;
       }
 
-      ImGuiText(vm.i18n.T("act_global_find"));
-      ImGuiSeparator();
+      ImGuiSectionHeader(vm.i18n.T("act_global_find"), 0.94, 0.94, 0.94);
 
       if (vm.searchFocusNeeded) {
         ImGuiSetKeyboardFocusHere();
         vm.searchFocusNeeded = false;
       }
 
-      ImGuiInputTextWithHint("##GlobalFilter", vm.i18n.T("pal_hint"), 1);
+      ImGuiSearchBox("##GlobalFilter", vm.i18n.T("pal_hint"), 1, 440.0);
       string sq = ImGuiGetInputText(1);
 
       ImGuiSameLine();
-      if (ImGuiButton(vm.i18n.T("btn_search"), 80.0, 24.0) || ImGuiIsKeyPressed(525, false)) {
+      if (ImGuiAccentButton(vm.i18n.T("btn_search"), 90.0, 26.0, 0.94, 0.94, 0.94) || ImGuiIsKeyPressed(525, false)) {
         vm.PerformGlobalSearch(sq);
       }
 
       ImGuiSeparator();
-      ImGuiText(vm.i18n.T("lbl_search_results_a") + toString(vm.searchResults.Length) + vm.i18n.T("lbl_search_results_b"));
+      ImGuiBadge(toString(vm.searchResults.Length) + " " + vm.i18n.T("lbl_search_results_b"), 0.85, 0.85, 0.85);
 
       bool resChild = ImGuiBeginChild("GlobalResultsList", 540.0, 260.0, true);
       if (resChild) {

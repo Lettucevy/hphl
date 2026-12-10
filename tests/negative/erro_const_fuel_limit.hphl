@@ -1,0 +1,14 @@
+// erro_const_fuel_limit.hphl — v2 LANG-V2-003: loop infinito em função const deve falhar pelo limite de fuel
+
+const int InfLoop(int n) {
+    while (n > 0) {
+        n = n + 1;
+    }
+    return n;
+}
+
+const int BAD = InfLoop(1);
+
+void Main() {
+    print(BAD);
+}

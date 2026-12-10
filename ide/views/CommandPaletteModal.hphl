@@ -24,15 +24,14 @@ public class CommandPaletteModal {
         closePalette = true;
       }
 
-      ImGuiText(vm.i18n.T("act_cmd_palette"));
-      ImGuiSeparator();
+      ImGuiSectionHeader(vm.i18n.T("act_cmd_palette"), 0.94, 0.94, 0.94);
 
       if (vm.paletteFocusNeeded) {
         ImGuiSetKeyboardFocusHere();
         vm.paletteFocusNeeded = false;
       }
 
-      ImGuiInputTextWithHint("##CmdFilter", vm.i18n.T("pal_hint"), 0);
+      ImGuiSearchBox("##CmdFilter", vm.i18n.T("pal_hint"), 0, 520.0);
       string q = down_case(ImGuiGetInputText(0));
       ImGuiSeparator();
 

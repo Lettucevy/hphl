@@ -1,0 +1,225 @@
+module math3d.Transform3D;
+
+import math3d.Vec3;
+import math3d.Mat4;
+
+public struct Transform3D {
+  public Vec3 origin;
+  public Vec3 rotation; // Euler em graus: rx (pitch), ry (yaw), rz (roll)
+  public Vec3 scale;
+
+  public Transform3D() {
+    this.origin = new Vec3(0.0, 0.0, 0.0);
+    this.rotation = new Vec3(0.0, 0.0, 0.0);
+    this.scale = new Vec3(1.0, 1.0, 1.0);
+  }
+
+  public Transform3D(Vec3 origin) {
+    this.origin = origin;
+    this.rotation = new Vec3(0.0, 0.0, 0.0);
+    this.scale = new Vec3(1.0, 1.0, 1.0);
+  }
+
+  public Transform3D(Vec3 origin, Vec3 rotation, Vec3 scale) {
+    this.origin = origin;
+    this.rotation = rotation;
+    this.scale = scale;
+  }
+
+  public Transform3D(double px, double py, double pz, double rx, double ry, double rz, double sx, double sy, double sz) {
+    this.origin = new Vec3(px, py, pz);
+    this.rotation = new Vec3(rx, ry, rz);
+    this.scale = new Vec3(sx, sy, sz);
+  }
+
+  public static Transform3D Identity() {
+    return new Transform3D();
+  }
+
+  // --- Posicao e Translacao ---
+  public Vec3 GetPosition() {
+    return this.origin;
+  }
+
+  public void SetPosition(Vec3 p) {
+    this.origin = p;
+  }
+
+  public Transform3D Translated(Vec3 delta) {
+    return new Transform3D(this.origin.Add(delta), this.rotation, this.scale);
+  }
+
+  public Transform3D TranslatedLocal(Vec3 delta) {
+    Vec3 worldDelta = this.XformVector(delta);
+    return new Transform3D(this.origin.Add(worldDelta), this.rotation, this.scale);
+  }
+
+  // --- Distancia e Proximidade ---
+  public double DistanceTo(Vec3 target) {
+    return this.origin.Distance(target);
+  }
+
+  public double Distance(Transform3D other) {
+    return this.origin.Distance(other.origin);
+  }
+
+  public double DistanceSqTo(Vec3 target) {
+    double dx = target.x - this.origin.x;
+    double dy = target.y - this.origin.y;
+    double dz = target.z - this.origin.z;
+    return dx * dx + dy * dy + dz * dz;
+  }
+
+  public double DistanceSq(Transform3D other) {
+    return this.DistanceSqTo(other.origin);
+  }
+
+  public double Dot(Transform3D other) {
+    return this.origin.Dot(other.origin);
+  }
+
+  // --- Vetores Direcionais (Base / Eixos Locais) ---
+  public Vec3 Forward() {
+    double radYaw = this.rotation.y * 0.017453292519943295;
+    double radPitch = this.rotation.x * 0.017453292519943295;
+    double fx = sin(radYaw) * cos(radPitch);
+    double fy = -sin(radPitch);
+    double fz = cos(radYaw) * cos(radPitch);
+    return new Vec3(fx, fy, fz).Normalize();
+  }
+
+  public Vec3 Back() {
+    return this.Forward().Mul(-1.0);
+  }
+
+  public Vec3 Right() {
+    double radYaw = this.rotation.y * 0.017453292519943295;
+    double rx = cos(radYaw);
+    double ry = 0.0;
+    double rz = -sin(radYaw);
+    return new Vec3(rx, ry, rz).Normalize();
+  }
+
+  public Vec3 Left() {
+    return this.Right().Mul(-1.0);
+  }
+
+  public Vec3 Up() {
+    Vec3 f = this.Forward();
+    Vec3 r = this.Right();
+    return f.Cross(r).Normalize();
+  }
+
+  public Vec3 Down() {
+    return this.Up().Mul(-1.0);
+  }
+
+  // --- Rotacao e Orientacao ---
+  public Vec3 GetRotation() {
+    return this.rotation;
+  }
+
+  public void SetRotation(Vec3 r) {
+    this.rotation = r;
+  }
+
+  public Transform3D Rotated(double pitch, double yaw, double roll) {
+    return new Transform3D(
+      this.origin,
+      new Vec3(this.rotation.x + pitch, this.rotation.y + yaw, this.rotation.z + roll),
+      this.scale
+    );
+  }
+
+  public Transform3D RotatedY(double angleDeg) {
+    return new Transform3D(
+      this.origin,
+      new Vec3(this.rotation.x, this.rotation.y + angleDeg, this.rotation.z),
+      this.scale
+    );
+  }
+
+  public Transform3D LookingAt(Vec3 target) {
+    Vec3 diff = target.Sub(this.origin);
+    double len = diff.Length();
+    if (len <= 0.000001) return this;
+
+    Vec3 dir = diff.Div(len);
+    double yaw = atan2(dir.x, dir.z) * 57.29577951308232;
+    double clampedY = dir.y < -1.0 ? -1.0 : (dir.y > 1.0 ? 1.0 : dir.y);
+    double pitch = -asin(clampedY) * 57.29577951308232;
+
+    return new Transform3D(this.origin, new Vec3(pitch, yaw, 0.0), this.scale);
+  }
+
+  // --- Escala ---
+  public Vec3 GetScale() {
+    return this.scale;
+  }
+
+  public void SetScale(Vec3 s) {
+    this.scale = s;
+  }
+
+  public Transform3D Scaled(Vec3 s) {
+    return new Transform3D(
+      this.origin,
+      this.rotation,
+      new Vec3(this.scale.x * s.x, this.scale.y * s.y, this.scale.z * s.z)
+    );
+  }
+
+  // --- Transformacao de Pontos e Vetores ---
+  public Vec3 XformVector(Vec3 v) {
+    Vec3 r = this.Right();
+    Vec3 u = this.Up();
+    Vec3 f = this.Forward();
+    return new Vec3(
+      r.x * v.x * this.scale.x + u.x * v.y * this.scale.y + f.x * v.z * this.scale.z,
+      r.y * v.x * this.scale.x + u.y * v.y * this.scale.y + f.y * v.z * this.scale.z,
+      r.z * v.x * this.scale.x + u.z * v.y * this.scale.y + f.z * v.z * this.scale.z
+    );
+  }
+
+  public Vec3 Xform(Vec3 localPt) {
+    return this.origin.Add(this.XformVector(localPt));
+  }
+
+  public Vec3 XformInv(Vec3 worldPt) {
+    Vec3 diff = worldPt.Sub(this.origin);
+    Vec3 r = this.Right();
+    Vec3 u = this.Up();
+    Vec3 f = this.Forward();
+    double invSx = this.scale.x != 0.0 ? 1.0 / this.scale.x : 1.0;
+    double invSy = this.scale.y != 0.0 ? 1.0 / this.scale.y : 1.0;
+    double invSz = this.scale.z != 0.0 ? 1.0 / this.scale.z : 1.0;
+    return new Vec3(
+      diff.Dot(r) * invSx,
+      diff.Dot(u) * invSy,
+      diff.Dot(f) * invSz
+    );
+  }
+
+  // --- Interpolacao Linear (Lerp) ---
+  public Transform3D Lerp(Transform3D target, double t) {
+    double ct = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+    return new Transform3D(
+      this.origin.Lerp(target.origin, ct),
+      this.rotation.Lerp(target.rotation, ct),
+      this.scale.Lerp(target.scale, ct)
+    );
+  }
+
+  public Transform3D InterpolateWith(Transform3D target, double t) {
+    return this.Lerp(target, t);
+  }
+
+  public Mat4 ToMat4() {
+    Mat4 tr = Mat4.Translation(this.origin);
+    Mat4 rotX = Mat4.RotationX(this.rotation.x * 0.017453292519943295);
+    Mat4 rotY = Mat4.RotationY(this.rotation.y * 0.017453292519943295);
+    Mat4 rotZ = Mat4.RotationZ(this.rotation.z * 0.017453292519943295);
+    Mat4 sc = Mat4.Scaling(this.scale);
+    return tr.Mul(rotY).Mul(rotX).Mul(rotZ).Mul(sc);
+  }
+}

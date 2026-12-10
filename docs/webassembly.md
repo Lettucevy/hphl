@@ -36,11 +36,10 @@ HP-HL imports host browser functions using `extern "env"`:
 module web.app;
 
 // Import utility functions provided by the host JavaScript runtime
-extern "env" {
-    void js_set_inner_text(int elementId, string text);
-    void js_set_element_style(int elementId, string prop, string val);
-    void js_canvas_draw_rect(int x, int y, int w, int h, int hexColor);
-}
+// (declared per function; extern block syntax is not supported by the parser)
+extern "env" void js_set_inner_text(int elementId, string text);
+extern "env" void js_set_element_style(int elementId, string prop, string val);
+extern "env" void js_canvas_draw_rect(int x, int y, int w, int h, int hexColor);
 
 // Exported function called by host JavaScript on each animation frame
 void UpdateSimulation(float deltaTime) {

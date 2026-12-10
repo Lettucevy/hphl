@@ -1,0 +1,10 @@
+// Struct contendo referência gerenciada (string) não pode ser passada em extern C
+struct GcStruct {
+    string name;
+    int id;
+}
+
+extern void test_fn(GcStruct s);
+
+void Main() {
+}

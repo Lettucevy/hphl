@@ -8,12 +8,15 @@
  * shared ï¿½ refcount atï¿½mico: liberado quando chega a zero.
  * --------------------------------------------------------------------------- */
 
+#ifndef HPHL_ARENA_BLOCK_DEFINED
+#define HPHL_ARENA_BLOCK_DEFINED
 typedef struct HphlArenaBlock {
     struct HphlArenaBlock* next;
     size_t used;
     size_t cap;
     size_t pad; /* garante alinhamento de 16 bytes para payloads subsequentes */
 } HphlArenaBlock;
+#endif
 
 void* hphl_arena_alloc(void** arena, size_t n) {
     HphlArenaBlock* b = (HphlArenaBlock*)*arena;
@@ -202,6 +205,8 @@ int hphl_in_scratch(void) {
 }
 
 void* hphl_scratch_mark(void) {
+    hphl_telemetry_scratch_hook = hphl_in_scratch;
+    hphl_scratch_alloc_hook = hphl_llvm_arena_alloc;
     hphl_scratch_depth++;
     return hphl_llvm_arena_save();
 }

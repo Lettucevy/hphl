@@ -1,0 +1,5 @@
+// EDGE-007: divisão inteira por zero constante deve falhar na compilação
+void Main() {
+  int x = 10 / 0;
+  print(x);
+}

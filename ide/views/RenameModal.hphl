@@ -26,8 +26,7 @@ public class RenameModal {
         closeModal = true;
       }
 
-      ImGuiText(vm.i18n.T("rn_current") + vm.renameTarget);
-      ImGuiSeparator();
+      ImGuiSectionHeader(vm.i18n.T("rn_current") + vm.renameTarget, 0.94, 0.94, 0.94);
 
       ImGuiText(vm.i18n.T("rn_new_name"));
       if (vm.renameFocusNeeded) {
@@ -46,7 +45,7 @@ public class RenameModal {
       ImGuiSeparator();
 
       // Botões: renomear (Enter) e cancelar.
-      if (ImGuiButton(vm.i18n.T("rn_rename_btn"), 130.0, 26.0) || enterPressed) {
+      if (ImGuiAccentButton(vm.i18n.T("rn_rename_btn"), 130.0, 26.0, 0.94, 0.94, 0.94) || enterPressed) {
         if (str_len(trim(typed)) == 0) {
           typed = vm.renameTarget;
         }

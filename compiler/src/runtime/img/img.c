@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <zlib.h>
+#include "../runtime_api.h"
 
 static long long img_clamp_ll(long long v, long long lo, long long hi) {
   if (v < lo) return lo;
@@ -26,15 +27,15 @@ static int img_clamp_u8(long long v) {
 
 /* copia os pixels p/ buffer RGB temporário (w*h*3, zero-fill se curto).
  * Devolve NULL se w/h inválidos. */
-static long long* img_fetch(void* px, long long w, long long h) {
+static int32_t* img_fetch(void* px, long long w, long long h) {
   if (w <= 0 || h <= 0) return NULL;
   if (w > 100000 || h > 100000) return NULL;
   if (w > 0 && h > (long long)SIZE_MAX / (size_t)w / 3) return NULL;
   size_t n = (size_t)w * (size_t)h * 3;
-  long long* buf = (long long*)calloc(n, sizeof(long long));
+  int32_t* buf = (int32_t*)calloc(n, sizeof(int32_t));
   if (!buf) return NULL;
   long long have = hphl_list_len(px);
-  long long* items = (long long*)hphl_list_data(px);
+  int32_t* items = (int32_t*)hphl_list_data(px);
   if (items && have > 0) {
     long long m = have < (long long)n ? have : (long long)n;
     for (long long i = 0; i < m; i++) buf[i] = items[i];
@@ -42,8 +43,8 @@ static long long* img_fetch(void* px, long long w, long long h) {
   return buf;
 }
 
-static void* img_wrap(long long* buf, long long n) {
-  void* out = hphl_list_new();
+static void* img_wrap(int32_t* buf, long long n) {
+  void* out = hphl_list_with_cap_elem(n, 4, 0);
   if (!out) { free(buf); return NULL; }
   for (long long i = 0; i < n; i++) hphl_list_add_i(out, buf[i]);
   free(buf);
@@ -53,8 +54,8 @@ static void* img_wrap(long long* buf, long long n) {
 /* grayscale: luminância Rec.601 */
 void* hphl_img_grayscale(void* px) {
   long long n = hphl_list_len(px);
-  long long* items = (long long*)hphl_list_data(px);
-  void* out = hphl_list_new();
+  int32_t* items = (int32_t*)hphl_list_data(px);
+  void* out = hphl_list_with_cap_elem(n, 4, 0);
   if (!out) return NULL;
   long long triples = n / 3;
   for (long long i = 0; i < triples; i++) {
@@ -72,11 +73,11 @@ void* hphl_img_grayscale(void* px) {
 
 /* flip horizontal (espelho esquerda-direita) */
 void* hphl_img_flip_h(void* px, long long w, long long h) {
-  long long* buf = img_fetch(px, w, h);
-  if (!buf) return hphl_list_new();
+  int32_t* buf = img_fetch(px, w, h);
+  if (!buf) return hphl_list_new_elem(4, 0);
   size_t n = (size_t)w * (size_t)h * 3;
-  long long* out = (long long*)malloc(n * sizeof(long long));
-  if (!out) { free(buf); return hphl_list_new(); }
+  int32_t* out = (int32_t*)malloc(n * sizeof(int32_t));
+  if (!out) { free(buf); return hphl_list_new_elem(4, 0); }
   for (long long y = 0; y < h; y++) {
     for (long long x = 0; x < w; x++) {
       long long sx = w - 1 - x;
@@ -91,14 +92,14 @@ void* hphl_img_flip_h(void* px, long long w, long long h) {
 /* resize bilinear para nw x nh */
 void* hphl_img_resize(void* px, long long w, long long h,
                        long long nw, long long nh) {
-  long long* buf = img_fetch(px, w, h);
+  int32_t* buf = img_fetch(px, w, h);
   if (!buf || nw <= 0 || nh <= 0) {
     if (buf) free(buf);
-    return hphl_list_new();
+    return hphl_list_new_elem(4, 0);
   }
   size_t n = (size_t)nw * (size_t)nh * 3;
-  long long* out = (long long*)malloc(n * sizeof(long long));
-  if (!out) { free(buf); return hphl_list_new(); }
+  int32_t* out = (int32_t*)malloc(n * sizeof(int32_t));
+  if (!out) { free(buf); return hphl_list_new_elem(4, 0); }
   for (long long y = 0; y < nh; y++) {
     double sy = (nh == 1) ? 0.0 : (double)y * (h - 1) / (nh - 1);
     long long y0 = (long long)sy;
@@ -128,11 +129,11 @@ void* hphl_img_resize(void* px, long long w, long long h,
 void* hphl_img_blur(void* px, long long w, long long h, long long r) {
   if (r < 0) r = 0;
   if (r > 64) r = 64;
-  long long* buf = img_fetch(px, w, h);
-  if (!buf) return hphl_list_new();
+  int32_t* buf = img_fetch(px, w, h);
+  if (!buf) return hphl_list_new_elem(4, 0);
   size_t n = (size_t)w * (size_t)h * 3;
-  long long* out = (long long*)malloc(n * sizeof(long long));
-  if (!out) { free(buf); return hphl_list_new(); }
+  int32_t* out = (int32_t*)malloc(n * sizeof(int32_t));
+  if (!out) { free(buf); return hphl_list_new_elem(4, 0); }
   for (long long y = 0; y < h; y++) {
     for (long long x = 0; x < w; x++) {
       for (int k = 0; k < 3; k++) {
@@ -157,7 +158,7 @@ void* hphl_img_blur(void* px, long long w, long long h, long long r) {
 long long hphl_img_ppm_save(const char* path, void* px, long long w,
                             long long h) {
   if (!path || w <= 0 || h <= 0) return 0;
-  long long* buf = img_fetch(px, w, h);
+  int32_t* buf = img_fetch(px, w, h);
   if (!buf) return 0;
   FILE* f = fopen(path, "w");
   if (!f) { free(buf); return 0; }
@@ -185,7 +186,7 @@ static void png_u32(unsigned char* p, unsigned long v) {
 long long hphl_img_png_save(const char* path, void* px, long long w,
                             long long h) {
   if (!path || w <= 0 || h <= 0 || w > 100000 || h > 100000) return 0;
-  long long* buf = img_fetch(px, w, h);
+  int32_t* buf = img_fetch(px, w, h);
   if (!buf) return 0;
   size_t rowBytes = (size_t)w * 3;
   size_t rawSize = (size_t)h * (rowBytes + 1);
@@ -277,8 +278,8 @@ static int img_next_int(const char** p, long long* v) {
 /* Leitor universal de imagens: PPM (P3 ASCII, P6 Binario) e BMP (24/32-bit uncompressed).
    Retorna lista [w, h, r, g, b, ...]. Lista vazia se erro. */
 void* hphl_img_ppm_load(const char* path) {
-  void* out = hphl_list_new();
-  if (!out || !path) return out ? out : hphl_list_new();
+  void* out = hphl_list_new_elem(4, 0);
+  if (!out || !path) return out ? out : hphl_list_new_elem(4, 0);
   FILE* f = fopen(path, "rb");
   if (!f) return out;
   fseek(f, 0, SEEK_END);

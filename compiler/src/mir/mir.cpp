@@ -211,6 +211,12 @@ struct MirLower {
           case HirCallKind::MapRemove:
           case HirCallKind::MapClear:
           case HirCallKind::MapLen:
+          case HirCallKind::SetAdd:
+          case HirCallKind::SetContains:
+          case HirCallKind::SetRemove:
+          case HirCallKind::SetClear:
+          case HirCallKind::SetLen:
+          case HirCallKind::SetKeyAt:
             callee = c->runtimeName.empty() ? "runtime" : c->runtimeName;
             break;
           case HirCallKind::Print:

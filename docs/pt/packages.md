@@ -50,14 +50,14 @@ Os pacotes oficiais residem no repositório oficial do GitHub do HP-HL:
 `https://github.com/velaface/hphl` (ou submodule / release de pacotes).
 
 ### Pela IDE (Navegador de Pacotes)
-A **HP-HL IDE** possui um **Package Browser** dedicado (acessível pelo menu `Projeto > Navegador de Pacotes`, pela barra de ferramentas `📦 Pacotes` ou pelo atalho `Ctrl+Shift+B`):
+A **HP-HL IDE pre-release v0.2** possui um **Package Browser** dedicado (acessível pelo menu `Opções > Navegador de Pacotes`, pela barra de ferramentas `Pacotes` ou pelo atalho `Ctrl+Shift+B`):
 
-1. **Aba "Navegar / Procurar (Browse)":** Exibe o catálogo completo de pacotes oficiais, filtráveis por categoria (*Gráficos & Jogos*, *IA & Deep Learning*, *Rede & Banco de Dados*, *Sistema*).
-2. **Instalação com 1 Clique:** Clicar no botão `[ ⬇ Instalar no Projeto Ativo ]`:
-   * Adiciona o pacote ao array `"packages"` do manifesto [hpproj.json](file:///C:/Projetos/ProkionEngine/hpproj.json).
+1. **Aba "Navegar (Browse)":** Exibe o catálogo completo de pacotes oficiais, filtráveis por categoria (*Gráficos & Jogos*, *IA & Deep Learning*, *Rede & Banco de Dados*, *Sistema*).
+2. **Instalação com 1 Clique:** Clicar em **Instalar no Projeto**:
+   * Adiciona o pacote ao array `"packages"` do manifesto `hpproj.json` e injeta automaticamente o diretório do pacote em `HPHL_LIBDIR` e `PATH` ao compilar/executar.
    * Registra as DLLs nativas necessárias (ex: `cimgui.dll`, `cskia.dll`, `hphl_audio.dll`, `sqlite3.dll`) no array `"copyDlls"`.
-   * Salva as configurações no disco.
-3. **Sincronização de DLLs:** O botão `[ ⚡ Sincronizar DLLs ]` copia automaticamente os binários dinâmicos compilados para a pasta de saída do projeto (`build/bin/`), garantindo que o `.exe` rode sem erros de "DLL não encontrada".
+   * Salva as configurações no disco e sincroniza as DLLs.
+3. **Sincronização de DLLs:** O botão **Sincronizar DLLs** copia automaticamente os binários dinâmicos compilados para a pasta de saída do projeto (`build/bin/`), garantindo que o `.exe` rode sem erros de "DLL não encontrada".
 
 ---
 

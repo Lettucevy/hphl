@@ -1,0 +1,194 @@
+// abi_c_native_e2e.hphl — ABI-010: Testes E2E de ABI contra biblioteca C compilada nativamente (GCC)
+
+[layout(C)]
+struct Point2D {
+    int x;
+    int y;
+}
+
+[layout(C)]
+struct BigRecord {
+    int a;
+    int b;
+    int<64> c;
+    double d;
+}
+
+[layout(C)]
+struct ByteFlags {
+    u8 flag_a : 1;
+    u8 flag_b : 3;
+    u8 flag_c : 4;
+}
+
+[layout(C)]
+struct HeaderBits {
+    u32 version : 4;
+    u32 kind    : 8;
+    u32 length  : 20;
+}
+
+union PodUnion {
+    int i;
+    float f;
+    fixed u8 b[4];
+}
+
+[[packed]]
+struct PackedHeader {
+    u8 tag;
+    u32 value;
+}
+
+// Declarações da DLL C compilada nativamente (c_probe)
+extern "c_probe" {
+    c_size_t c_sizeof_point2d();
+    c_size_t c_sizeof_bigrecord();
+    c_size_t c_sizeof_byteflags();
+    c_size_t c_sizeof_headerbits();
+    c_size_t c_sizeof_podunion();
+    c_size_t c_sizeof_packedheader();
+
+    c_size_t c_offsetof_point2d_y();
+    c_size_t c_offsetof_bigrecord_c();
+    c_size_t c_offsetof_bigrecord_d();
+    c_size_t c_offsetof_packedheader_val();
+
+    Point2D c_add_points(Point2D p1, Point2D p2);
+    int c_sum_point(Point2D p);
+
+    BigRecord c_process_bigrecord(BigRecord r, int delta);
+    double c_sum_bigrecord(BigRecord r);
+
+    u8 c_pack_byteflags(u8 a, u8 b, u8 c);
+    int c_verify_byteflags(ByteFlags bf);
+    u32 c_verify_headerbits(HeaderBits hb);
+
+    PodUnion c_make_union_int(int val);
+    u8 c_get_union_byte(PodUnion u, int idx);
+
+    int c_sum_varargs(int count, ...);
+    double c_sum_varargs_mix(int count, ...);
+
+    int c_call_binary_op(fnptr cb, int a, int b);
+}
+
+int MyHphlMultiply(int a, int b) {
+    return a * b;
+}
+
+void Main() {
+    print("=== ABI-010: Testes de ABI contra C Real ===\n");
+
+    // 1. Validação de Tamanho e Alinhamento contra GCC
+    print("1. Validando sizeof/offsetof contra GCC...\n");
+    assert(sizeof(Point2D) == (int)c_sizeof_point2d());
+    assert(sizeof(BigRecord) == (int)c_sizeof_bigrecord());
+    assert(sizeof(ByteFlags) == (int)c_sizeof_byteflags());
+    assert(sizeof(HeaderBits) == (int)c_sizeof_headerbits());
+    assert(sizeof(PodUnion) == (int)c_sizeof_podunion());
+    assert(sizeof(PackedHeader) == (int)c_sizeof_packedheader());
+
+    assert(offsetof(Point2D, y) == (int)c_offsetof_point2d_y());
+    assert(offsetof(BigRecord, c) == (int)c_offsetof_bigrecord_c());
+    assert(offsetof(BigRecord, d) == (int)c_offsetof_bigrecord_d());
+    assert(offsetof(PackedHeader, value) == (int)c_offsetof_packedheader_val());
+
+    // 2. Struct por valor <= 8B (Point2D em registradores)
+    print("2. Testando structs <= 8B por valor...\n");
+    Point2D p1;
+    p1.x = 10;
+    p1.y = 20;
+
+    Point2D p2;
+    p2.x = 100;
+    p2.y = 200;
+
+    Point2D pSum = c_add_points(p1, p2);
+    print("pSum: (");
+    print(pSum.x);
+    print(", ");
+    print(pSum.y);
+    print(")\n");
+    assert(pSum.x == 110);
+    assert(pSum.y == 220);
+
+    int sPoint = c_sum_point(pSum);
+    assert(sPoint == 330);
+
+    // 3. Struct por valor > 8B (BigRecord via ponteiro oculto sret)
+    print("3. Testando structs > 8B por valor...\n");
+    BigRecord br;
+    br.a = 5;
+    br.b = 15;
+    br.c = 1000;
+    br.d = 2.5;
+
+    BigRecord brProcessed = c_process_bigrecord(br, 10);
+    assert(brProcessed.a == 15);
+    assert(brProcessed.b == 25);
+    assert((int)brProcessed.c == 1010);
+    assert((int)brProcessed.d == 12);
+
+    double totalBr = c_sum_bigrecord(brProcessed);
+    assert((int)totalBr == 1062);
+
+    // 4. Bitfields C
+    print("4. Testando bitfields...\n");
+    ByteFlags bf;
+    bf.flag_a = 1;
+    bf.flag_b = 5;
+    bf.flag_c = 9;
+
+    int verifiedBf = c_verify_byteflags(bf);
+    // esperado: 1*100 + 5*10 + 9 = 159
+    print("verifiedBf: ");
+    print(verifiedBf);
+    print("\n");
+    assert(verifiedBf == 159);
+
+    HeaderBits hb;
+    hb.version = 14;
+    hb.kind = 50;
+    hb.length = 12345;
+    u32 verifiedHb = c_verify_headerbits(hb);
+    // esperado: 14 + 50*100 + 12345 = 17359
+    assert(verifiedHb == 17359);
+
+    // 5. Unions C
+    print("5. Testando unions...\n");
+    PodUnion u = c_make_union_int(0x41424344);
+    print("u.i = 0x");
+    print(u.i);
+    print("\n");
+    assert(u.i == 0x41424344);
+
+    u8 b0 = c_get_union_byte(u, 0);
+    u8 b1 = c_get_union_byte(u, 1);
+    assert((int)b0 == 0x44);
+    assert((int)b1 == 0x43);
+
+    // 6. C Varargs
+    print("6. Testando varargs C...\n");
+    int vsum = c_sum_varargs(4, 10, 20, 30, 40);
+    print("vsum: ");
+    print(vsum);
+    print("\n");
+    assert(vsum == 100);
+
+    double vmix = c_sum_varargs_mix(3, 10.5, 20.25, 9.25);
+    print("vmix: ");
+    print((int)vmix);
+    print("\n");
+    assert((int)vmix == 40);
+
+    // 7. Callbacks C chamando HP-HL
+    print("7. Testando callbacks C -> HP-HL...\n");
+    int cbRes = c_call_binary_op(&MyHphlMultiply, 6, 7);
+    print("cbRes (6 * 7): ");
+    print(cbRes);
+    print("\n");
+    assert(cbRes == 42);
+
+    print("OK: abi_c_native_e2e\n");
+}

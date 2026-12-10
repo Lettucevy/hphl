@@ -72,6 +72,9 @@ public:
   // Consulta o registro existente de um arquivo (nullptr se inexistente)
   const CachedFileEntry* getEntry(const std::string& filePath) const;
 
+  // Normaliza separadores de caminho (/ vs \)
+  static std::string normalizePath(const std::string& p);
+
 private:
   std::string baseDir_;
   std::string backend_;
@@ -81,9 +84,6 @@ private:
   std::string manifestPath_;
   bool isFresh_ = true; // true se o cache era novo/inválido
   std::unordered_map<std::string, CachedFileEntry> entries_;
-
-  // Normaliza separadores de caminho (/ vs \)
-  static std::string normalizePath(const std::string& p);
 };
 
 // Retorna o caminho absoluto do executável do processo atual (hphlc.exe).

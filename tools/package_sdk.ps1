@@ -18,9 +18,10 @@
 # ==============================================================================
 
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.8.0-dev",
     [string]$OutputDir = "dist",
-    [switch]$SkipZip = $false
+    [switch]$SkipZip = $false,
+    [switch]$IncludePackages = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,6 +53,41 @@ if (-not (Test-Path $compilerSrc)) {
     throw "Compilador não encontrado em: $compilerSrc. Execute tools/build.ps1 primeiro."
 }
 Copy-Item $compilerSrc -Destination (Join-Path $binDir "hphlc.exe") -Force
+
+# 2b. Copiar HP-HL IDE pre-release v0.2 e Pacotes Oficiais
+Write-Host "--> Copiando HP-HL IDE pre-release v0.2 e pacotes..." -ForegroundColor Green
+$ideOutDir = Join-Path $StagingDir "ide"
+New-Item -ItemType Directory -Path $ideOutDir -Force | Out-Null
+$ideSrcDir = Join-Path $RootDir "ide"
+foreach ($ideFile in @("HPHL_IDE.exe", "cimgui.dll", "remixicon.ttf", "HphlFile.ico", "register_assoc.ps1")) {
+    $f = Join-Path $ideSrcDir $ideFile
+    if (Test-Path $f) {
+        Copy-Item $f -Destination $ideOutDir -Force
+    }
+}
+$assetsOutDir = Join-Path $StagingDir "assets"
+New-Item -ItemType Directory -Path $assetsOutDir -Force | Out-Null
+foreach ($ico in @("Hphl-IDE.ico", "HphlFile.ico", "Hphl-IDE.png", "HphlFile.png")) {
+    $ic = Join-Path $RootDir "assets/$ico"
+    if (Test-Path $ic) {
+        Copy-Item $ic -Destination $assetsOutDir -Force
+    }
+}
+$toolsOutDir = Join-Path $StagingDir "tools"
+New-Item -ItemType Directory -Path $toolsOutDir -Force | Out-Null
+$pkgInstSrc = Join-Path $RootDir "tools/installers/install_packages.ps1"
+if (Test-Path $pkgInstSrc) {
+    Copy-Item $pkgInstSrc -Destination (Join-Path $toolsOutDir "install_packages.ps1") -Force
+}
+if ($IncludePackages) {
+    $pkgsSrc = Join-Path $RootDir "packages"
+    if (Test-Path $pkgsSrc) {
+        Write-Host "--> Incluindo pacotes oficiais no pacote SDK..." -ForegroundColor Green
+        Copy-Item $pkgsSrc -Destination $StagingDir -Recurse -Force
+    }
+} else {
+    Write-Host "--> Pacotes omitidos (opcionais: use -IncludePackages ou tools/install_packages.ps1 para baixar do GitHub)." -ForegroundColor Yellow
+}
 
 # 3. Copiar Runtime
 Write-Host "--> Copiando runtime..." -ForegroundColor Green
@@ -131,7 +167,7 @@ $BinDir = Join-Path $SdkDir "bin"
 
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  Instalando HP-HL SDK v1.0.0 no ambiente de usuario" -ForegroundColor Cyan
+Write-Host "  Instalando HP-HL SDK v1.8.0-dev no ambiente de usuario" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Diretorio do SDK: $SdkDir"
 

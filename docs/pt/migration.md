@@ -10,7 +10,7 @@ Este guia auxilia desenvolvedores experientes em C, C++, C# e Rust a transitar s
 | :--- | :--- | :--- |
 | `struct` / `class` por valor | `struct` | `struct` (por valor, 0 bytes overhead) |
 | `std::shared_ptr<T>` | `Arc<T>` | `shared T` (contagem de referência) |
-| `new T` / `std::unique_ptr` | `Box<T>` | `class T` (alocado no GC Immix) |
+| `new T` / `std::unique_ptr` | `Box<T>` | `class T` (alocado no GC geracional) |
 | `std::thread` | `std::thread::spawn` | `spawn { ... }` (thread pool nativo) |
 | `std::vector<T>` | `Vec<T>` | `list<T>` |
 | `std::unordered_map` | `HashMap<K, V>` | `map<K, V>` |

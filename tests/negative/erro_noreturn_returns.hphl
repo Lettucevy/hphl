@@ -1,0 +1,8 @@
+// LANG-V2-004: função [[noreturn]] contendo return deve falhar
+[[noreturn]] void BadNoReturn() {
+  return;
+}
+
+void Main() {
+  BadNoReturn();
+}

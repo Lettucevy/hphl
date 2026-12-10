@@ -2,20 +2,108 @@
 
 All notable changes to the HP-HL project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to [Semantic Versioning 2.0](COMPAT.md).
 
-> **Tip:** the most relevant entries for the v0.93.0 release are at the top. Older entries are kept for history.
+> **Tip:** Active work toward v2 (`1.8.0-dev` pre-release) is tracked below and in [`docs/v2-status.md`](docs/v2-status.md) / [`COMPAT.md`](COMPAT.md). Older sprint entries are kept below for history.
 
 ---
 
-## [Unreleased] — rumo à v1.4.0-dev
+## [1.8.0-dev] — Pre-Release (2026-12-09)
 
-### Known issues
+> [!WARNING]
+> **Experimental Pre-Release — Not Ready for Production.** Syntax, standard library APIs, and Runtime ABI `200` may still change before `2.0.0`. See [`docs/releases/RELEASE_NOTES_v1.8.0-dev.md`](docs/releases/RELEASE_NOTES_v1.8.0-dev.md).
 
-- **GC não é thread-safe entre tasks**: duas tasks que alocam objetos
-  gerenciados (strings, classes, listas) ao mesmo tempo podem corromper as
-  tabelas young/old e terminar com `0xC0000374` (heap corruption). O core do
-  CompassNetwork continua cooperativo/single-thread; o teste de UPnP usa um
-  workaround com buffers crus dentro da task. Detalhes, reprodução e plano de
-  correção: [`docs/known_issues.md`](docs/known_issues.md).
+### Summary of `1.8.0-dev` Milestone (since `1.0.0`)
+
+- **Generational GC & Runtime ABI `200` (`GC-001`..`007`):** Lean 8-byte GC object header (20-bit `classId`, up to 1,048,575 classes), `O(young + remembered)` Minor GC, cooperative STW safepoints, incremental Major GC (`gc_step_us`), TLS roots, background TLAB pre-zeroing.
+- **Unboxed Value Types & Escape Analysis (`MEM-001`..`009`):** Unboxed `Span<T>`, niche-optimized `Option<T>` / `Result<T, E>`, unboxed rich enums & tuples, zero-alloc stateless closures, shadow-stack elision, interprocedural escape analysis + static non-escape for `arena`/`scratch`/`Span`.
+- **Codegen Optimizations & Lean Binaries (`CG-001`..`007`, `BIN-001`..`003`):** Inline bounds checks, LLVM TBAA & `internal` linkage, HIR inlining + devirtualization, modular `libhphl_rt.a`, `--release`, `--strip`, `--split-debug`, `--cpu=x86-64-v2`, `-Os`/`-Oz`.
+- **Language v2 & Soundness (`EDGE-001`..`007`, `LANG-V2-001`..`005`):** Maranget match exhaustiveness, container invariance, strict integer narrowing & `ptr`, sound return/uninit/null dataflow, full `defer` unwinding, struct operator overloading, methods in `enum`, `const`/`comptime` CTFE + `.rodata`, codegen attributes (`[[inline]]`, `[[likely]]`, `[[noreturn]]`, `[[nodiscard]]`), native SwissTable `set<T>` + typed `map<K, V>`.
+- **High-Performance Runtime (`RT-V2-001`..`006`):** Lock-free Chase-Lev work-stealing deque, inline `list<T>` fast-path + contiguous `list<PodStruct>`, `O(1)` string length + `.rodata` interning + `hphl_str_concat_n`, Win64 64-bit `SOCKET` + IOCP/epoll hardening.
+- **Selfhost 3-Stage Fixed Point:** `selfhost/` compiles under v2 with bit-for-bit 3-stage bootstrap convergence (`stage2.s == stage3.s`) and 45-target E2E parity.
+- **Public Documentation Overhaul:** Bilingual (EN/PT-BR) aviation-grade technical manuals covering architecture, CLI, native ABI, language spec, memory/GC, FFI, and operating limitations.
+
+### Added — Linguagem v2 & Ergonomia
+
+- **Serialização de Enums e Introspecção de Nomes (`FromString`, `Name`, `ToString`, `Names`)**:
+  - `Enum.FromString(str)`: converte uma string no variante correspondente de um enum simples, retornando `Option<Enum>` (`Some(v)` se encontrado, `None` se inválido). Enums ricos são rejeitados em compilação.
+  - `e.Name()` e `e.ToString()`: retornam o nome textual da variante como `string` para enums simples e ricos.
+  - `Enum.Names()`: retorna um array `string[N]` com todas as variantes declaradas do enum (simples ou rico).
+  - Testes: `tests/positive/enum_serialization.hphl`, `tests/negative/erro_enum_from_string_rich.hphl`.
+- **Operador de Propagação `?` (Try Operator)**:
+  - Operador posfixo `?` para desembrulho ergonômico e retorno antecipado em `Option<T>` e `Result<T, E>`.
+  - `Option<T>`: desembrulha `Some(v)` em `v` ou retorna `None` imediatamente na função (que deve retornar `Option`).
+  - `Result<T, E>`: desembrulha `Ok(v)` em `v` ou retorna `Err(e)` imediatamente na função (que deve retornar `Result` com tipo de erro compatível).
+  - Paridade total entre backends x64 nativo e LLVM/IR, incluindo suporte a unwraps de escalares e floats em chamadas de função.
+  - Testes: `tests/positive/try_operator.hphl`, `tests/negative/erro_try_err_mismatch.hphl`, `tests/negative/erro_try_ret.hphl`, `tests/negative/erro_try_tipo.hphl`.
+
+### Added — Tipos Escalares, Layout C e ABI FFI
+
+- **Struct por valor em `extern` C (`ABI-001`)**:
+  - Passagem e retorno de structs C por valor em funções `extern`.
+  - Classificação de registradores conforme a ABI Windows x64 e System V: structs <= 8B (1, 2, 4, 8 bytes) passadas e retornadas por valor como escalares inteiros (`RCX`, `RDX`, `R8`, `R9` e `RAX`); structs > 8B passadas por referência de cópia e retornadas via ponteiro oculto.
+  - Alocação e empacotamento gerenciado via `hphl_shared_alloc_pod_copy` no retorno para integração nativa transparente com a semântica de valores do HP-HL.
+  - Validação semântica estrita: structs contendo referências gerenciadas pelo GC (`string`, `list`, `map`, `class`) são rejeitadas em compilação (`erro_abi_struct_gc.hphl`).
+  - Testes: `tests/positive/abi_struct_by_val.hphl`, `tests/negative/erro_abi_struct_gc.hphl`.
+- **Funções C Variádicas `...` (`ABI-004`)**:
+  - Suporte ao token `...` como último parâmetro em declarações `extern` (`extern "msvcrt" int printf(string fmt, ...);`).
+  - Verificação semântica de aridade mínima (`argc >= fixed`) e validação de compatibilidade FFI dos argumentos variádicos.
+  - Promoção de argumentos padrão da linguagem C: floats promovidos para `double`, inteiros menores que 32 bits promovidos para `i32` no LLVM e x64.
+  - Windows x64 ABI: argumentos variádicos de ponto flutuante nos primeiros 4 slots são duplicados tanto nos registradores XMM quanto nos registradores inteiros correspondentes (`RCX`, `RDX`, `R8`, `R9`) para compatibilidade total com `va_arg` lendo o shadow space.
+  - Emissão de assinatura callee no LLVM IR com opaque pointers: `call <retTy> (<fixed>, ...) @fn(<args>)`.
+  - Testes: `tests/positive/abi_varargs.hphl`, `tests/negative/erro_varargs_non_extern.hphl`.
+- **Convenções de Chamada Explícitas (`ABI-008`)**:
+  - Atributos `[[cdecl]]`, `[[stdcall]]`, `[[fastcall]]`, `[[win64]]` / `[[ms_abi]]` e `[[sysv64]]` / `[[sysv_abi]]` suportados em funções e blocos `extern`.
+  - Emissão de modificadores de calling convention no backend LLVM (`ccc`, `x86_stdcallcc`, `x86_fastcallcc`, `win64cc`, `x86_64_sysvcc`), com fallback target-aware para compilação cruzada (ex: AArch64 e WASM).
+  - Testes: `tests/positive/abi_calling_conv.hphl`.
+- **Bindgen Automatizado via libclang (`ABI-009`)**:
+  - Gerador de bindings C para HP-HL (`tools/hphl-bindgen/hphl_bindgen.py`) baseado na AST do Clang (`clang.cindex`).
+  - Mapeamento de tipos primitivos C, ponteiros opacos (`using Name = ptr;`), structs `[layout(C)]`, bitfields (`: <width>`), buffers inline (`fixed T[N]`), uniões e blocos `extern "lib" { ... }` com detecção de convenções de chamada e varargs `...`.
+  - Flag `--emit-checks` para geração de `static_assert(sizeof(...) == ..., "...")` e `static_assert(offsetof(...) == ..., "...")` conferindo layout binário em compilação.
+  - Testes: `tests/positive/bindgen_generated.hphl`.
+- **Verificação de ABI Nativa contra Compilador C Real (`ABI-010`)**:
+  - Suite de validação binária de ponta a ponta contra biblioteca dinâmica C compilada pelo GCC (`tests/native_abi/c_probe.c`).
+  - Cobertura de struct por valor (escalares <= 8B em registradores inteiros e retorno em `RAX`), structs > 8B via ponteiro de retorno oculto `sret` no primeiro argumento (`%rcx`), bitfields, uniões, varargs e trampolins de callbacks (`callback_bind`).
+  - Suporte completo no backend x64 e LLVM com linking dinâmico automatizado pelo executor de testes `tools/test.ps1`.
+  - Testes: `tests/positive/abi_c_native_e2e.hphl`.
+
+- **Controle de afinidade, prioridade e micro-sleep de threads (`RT-003`)**: Builtins de gerenciamento de threads nativas do sistema operacional: `thread_id()`, `thread_set_affinity(mask)`, `thread_get_affinity()`, `thread_set_priority(prio)` (suportando prioridades normal, alta e tempo real) e `thread_get_priority()`, além de `sleep_us(micros)` para pausas submilisegundo de alta precisão (`tests/positive/thread_control.hphl`).
+- **Profiler e monitoramento de latência em tempo real (`RT-006`)**: Coletor de métricas de latência com buffer circular (`compiler/src/runtime/rt/latency.c`), provendo estatísticas detalhadas de execução: contagem de amostras, mínimo, máximo, média acumulada, detecção de prazos estourados (`latency_set_deadline`, `latency_deadlines_exceeded`) e cálculo estatístico de percentis `latency_p50_ns`, `latency_p90_ns` e `latency_p99_ns` (`tests/positive/latency_profiler.hphl`).
+- **Atributos de layout C `[[packed]]` e `[[alignas(N)]]` (`ABI-007`)**: Structs agora suportam layout empacotado sem bytes de preenchimento (`align = 1` para todos os campos e tamanho exato da soma dos membros) ou alinhamento customizado de potência de 2. Integrado na análise semântica (`layoutClass`), operadores `sizeof`/`alignof`/`offsetof` e emissão LLVM/x64 (`tests/positive/packed_struct.hphl`, `tests/positive/alignas_struct.hphl`).
+- **Relógio monotônico de alta precisão (`now_ns()`, `clock_monotonic_ns()`, `RT-004`)**: Primitivas built-in de carimbo de tempo monotônico em nanossegundos baseadas em `QueryPerformanceCounter` (Windows) e `CLOCK_MONOTONIC` (POSIX), com cálculo decomposto em quociente/resto para prevenir overflow de 64 bits durante longos períodos de uptime (`tests/positive/clock_monotonic.hphl`).
+- **Acessos diretos volatile e barreira de memória MMIO (`RT-005`)**: Família de builtins `mem_poke_volatile_u8`/`u16`/`u32`/`u64`, `mem_peek_volatile_u8`/`u16`/`u32`/`u64` e `mem_barrier()`. Garante que operações de leitura e escrita em mapeamento de hardware/MMIO não sofram reordenação ou eliminação pelo otimizador (`tests/positive/volatile_mmio.hphl`).
+- **Matriz de conformidade de ABI e layout C (`TEST-001`)**: Cobertura completa de `sizeof`, `alignof` e `offsetof` para escalares nativos, aliases contextuais (`i8..i64`, `u8..u64`, `f32`, `f64`, `byte`, `ptr`), enums com tipo base explícito (`u8`, `i16`, `i64`), structs naturais C e structs packed (`tests/positive/abi_layout_matrix.hphl`).
+- **Unions C (`ABI-002`)**:
+  - Palavra-chave `union` para declaração de tipos compostos com layout C e sobreposição em offset zero (`offsetof(U, field) == 0`).
+  - Tamanho da union calculado pelo tamanho máximo de seus campos alinhado ao maior requisito de alinhamento (`sizeof`, `alignof`).
+  - Rejeição semântica estrita de tipos gerenciados pelo GC (`string`, `list`, `map`, `class`) dentro de unions.
+  - Testes: `tests/positive/abi_union.hphl`, `tests/negative/erro_union_gc.hphl`.
+- **Bitfields em Structs C (`ABI-003`)**:
+  - Declaração de largura de bits via sintaxe `<type> <name> : <width>;`.
+  - Empacotamento consecutivo em unidades de armazenamento nativas C (1, 2, 4 ou 8 bytes).
+  - Leitura e escrita com manipulação de bits (shift, máscara e extensão de sinal para campos signed) implementada em x64 e LLVM.
+  - Testes: `tests/positive/abi_bitfields.hphl`.
+- **Callbacks com Contexto / Userdata (`ABI-006`)**:
+  - Builtin `callback_bind(&target, userdata)` que aloca um trampoline C pré-compilado seguro para injetar o contexto como primeiro parâmetro.
+  - Permite passar funções HP-HL com dados associados para APIs C que exigem ponteiros de função puros sem registro global.
+  - Testes: `tests/positive/abi_callbacks.hphl`.
+- **Small String Optimization — SSO**:
+  - Buffer de anel TLS (128 slots x 32 bytes) para strings curtas <= 23 bytes geradas dinamicamente (`from_int`, `from_float`, `from_bool`, `from_char`, `sub_str`, `concat`).
+  - Redução drástica de overhead de alocação no heap do GC para strings efêmeras, com verificação via `str_is_sso` e liberação no-op.
+  - Testes: `tests/positive/sso_strings.hphl`.
+- **Blocos FFI `extern "lib" { ... }`**: Suporte ao agrupamento de múltiplas assinaturas de funções C sob um mesmo bloco de biblioteca nativa, com normalização automática de extensões (`.dll`, `.lib`, `.so`, `.dylib`) para os flags do linker (`-l<lib>`) em todos os backends (`tests/positive/extern_block.hphl`).
+- **Controle de ciclo de vida do GC em código (`gc_disable()`, `gc_enable()`, `gc_collect()`)**: Builtins expostos no runtime e `stdbuiltins.cpp` permitindo desabilitar temporariamente coletas automáticas durante trechos sensíveis a jitter/latência e acionar coletas manuais sob demanda (`tests/positive/gc_control_builtins.hphl`).
+- **Atributo de tempo real `[[no_gc]]` / `@nogc` (`RT-002`)**: Validação semântica estrita para funções de tempo real. Proíbe alocação no heap gerenciado (`new Class()`, `new list`, `new map`, `new channel`, arrays dinâmicos), concatenações de string (`+`), `spawn` e chamadas a funções comuns sem o atributo `[[no_gc]]` (`tests/positive/nogc_attribute.hphl`, `tests/negative/erro_nogc_alloc.hphl`, `tests/negative/erro_nogc_call.hphl`).
+- **Coleções C-Width e Stride nativo C (`LANG-009`, `LANG-014`, `LANG-017`, `LANG-018`, `LANG-019`, `TEST-002`, `TEST-008`, ADR-0004)**: `list<T>` e `Span<T>` operam com largura C nativa na memória (`4B` para `int`/`f32`, `2B` para `i16`, `1B` para `u8`/`char`/`bool`, tipo base para `enum`). `HphlList` no runtime (`collections.c`) aloca com `listElemSize` e marca o buffer com `HPHL_HDR_NOSCAN_BIT` para tipos escalares, eliminando pausas e varredura desnecessária do GC. `runtime/img/img.c` migrado para `uint32_t*`/`int32_t*` e alocação `_elem(4, 0)`. `list<Struct>.Slice` e `Span<Struct> = list<Struct>` são rejeitados pelo compilador para prevenir acessos desalinhados entre handles de lista (8B) e structs contíguas (layout C). Backends x64 e LLVM totalmente sincronizados para inicializadores literais locais/globais e fatiamento.
+- **Aliases escalares contextuais built-in (`LANG-004`, `LANG-007`, `LANG-012`)**: Suporte nativo a aliases escalares (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `byte`, `usize`, `isize`) e tipos C target-aware (`c_char`, `c_short`, `c_int`, `c_long`, `c_longlong`, `c_uchar`, `c_ushort`, `c_uint`, `c_ulong`, `c_ulonglong`, `c_size_t`, `c_ssize_t`, `c_ptrdiff_t`, `c_intptr_t`, `c_uintptr_t`, `c_float`, `c_double`, `c_wchar_t`) no compilador C++ (`hphlc`) e no compilador selfhost (`selfhost/`).
+- **`char` sempre unsigned (`LANG-005`)**: Semântica de caractere unsigned (`0..255`) garantida em todos os backends (`movzbl` no x64, zext no LLVM).
+- **Enums com tipo base explícito e suporte FFI (`LANG-006`, `ABI-005`)**: Sintaxe `enum E : <tipo-base>` (`u8`, `i16`, `i32`, `i64`, `byte`, etc.). Enums simples são representados em 4B (`i32`) por padrão ou na largura explícita e são aceitos como parâmetros e retornos em declarações `extern` C. Enums ricos continuam estritamente rejeitados em FFI.
+- **Structs com layout C por padrão (`LANG-010`)**: Toda declaração `struct` agora utiliza layout C por padrão (`isLayoutC = true`), com empacotamento e alinhamento naturais de C (`int`/`float` 4B, `char`/`bool` 1B, `double` 8B). O GC varre recursivamente referências gerenciadas dentro de structs de valor.
+- **Operadores de layout em tempo de compilação (`LANG-011`)**: Operadores `sizeof(T)`, `alignof(T)` e `offsetof(T, membro)` avaliados como constantes de compilação para tipos primitivos, enums, structs e arrays fixos nos backends x64 e LLVM.
+- **Consistência de assinaturas FFI no LLVM (`AUDIT-004`)**: `llvmFfiType` aplicado consistentemente tanto na emissão de `declare` quanto em `call` para funções `extern`, normalizando corretamente tipos estreitos (`i8`/`i16`/`i32`).
+
+### Fixed — v2 & Runtime
+
+- **GC thread-safe entre tasks `spawn`**: Raízes do GC e mark stacks agora são thread-local (`HPHL_THREAD_LOCAL HphlThreadRoots`) encadeadas globalmente sob o mutex do coordenador do GC (`hphl_gc_lock()`). Varreduras minor/major agora inspecionam as raízes de todas as threads ativas. Removida alocação espúria de GC na instrução `lock (this)` no irgen (`compiler/src/irgen/irgen.cpp`). `tests/positive/threads.hphl` agora executa 100% confiável no backend x64 e LLVM sem crash `0xC0000374`.
+- **Igualdade estrutural de valor para enums ricos (`derive Equatable`)**: Enums com payload (e `Option`/`Result`) agora suportam `derive Equatable` (prefixo ou posfixo), sintetizando comparadores recursivos que verificam tag e payloads. Comparações `==`/`!=` em enums ricos sem `derive Equatable` agora geram erro claro de compilação em vez de comparar apenas a tag. Regressões: `tests/positive/rich_enum_eq.hphl` e `tests/negative/rich_enum_eq_no_derive.hphl`.
 
 ### Changed — v2: enum vira tipo de verdade (breaking)
 

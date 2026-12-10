@@ -32,7 +32,8 @@ enum NK {
     MatchStructField,
     TryPost,
     Task,
-    Await
+    Await,
+    StructLit
 }
 
 class Node {
@@ -52,7 +53,7 @@ class Node {
     // Ex: 'new Caixa<int>(42)' tem text="Caixa" e genArgs=["int"].
     string[8] genArgs;
     int genArgsC;
-    string[8] argNames;
+    string[16] argNames;
     int argNamesC;
     // M33/v0.95: Lambda (NK.Lambda)
     Pm lamParams;
@@ -165,7 +166,8 @@ enum SK {
     TupleDestruct,
     Try,
     Throw,
-    Parallel
+    Parallel,
+    Defer
 }
 
 class Stmt {
@@ -207,7 +209,8 @@ enum PK {
     Interface,
     Reflect,
     Actor,
-    Import
+    Import,
+    StaticAssert
 }
 
 class Pm {
@@ -250,12 +253,18 @@ class Decl {
     Pm captures;       // Fn lambda captures
     string fullBases;  // M33: bases completas com generics
     string fullTy;     // M33: tipo completo
+    string baseType;   // LANG-006: enum base type (ex: u8, i32)
     bool isAtomic;     // M33: flag atomic
     bool isTls;        // M33: thread local storage
     bool isAsync;      // async fn (roda em task; chamada devolve task<T>)
     string whereParam; // M33: parametro de tipo do where
     string whereCons;  // M33: constraints do where (csv)
     string derives;    // csv de derive (ex.: "Equatable,Comparable")
+    string ownerModule; // SH-001: modulo onde a declaracao foi definida
+    bool isInternal;    // SH-001: visibilidade `internal` (restrita ao proprio modulo)
+    bool isNoreturn;    // SH-002: atributo [[noreturn]]
+    bool isStatic;      // SH-002: metodo static (enum/class)
+    bool isConst;       // SH-002: declaracao const
     Stmt body;         // Fn (Block)
     Decl next;
     // M23.1 2.3: generic args em usos (não declaração). Ex: 'new Caixa<int>(42)'

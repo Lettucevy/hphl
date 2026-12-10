@@ -5,16 +5,93 @@
  * mesma faixa (sobre-serializaÃ§Ã£o, nunca incorreÃ§Ã£o). O mesmo objeto mapeia
  * sempre para a mesma faixa; aninhamento Ã© vetado na semÃ¢ntica.
  * ------------------------------------------------------------------------- */
-#include <pthread.h>  /* M_RV1 F11: pthread_mutex/cond para POSIX */
+#ifndef _WIN32
+#include <pthread.h>  /* M_RV1 F11 / v2 RT-V2-003: POSIX threads/sync */
 #include <sched.h>    /* M_RV1 F7: sched_yield no spin-wait POSIX */
+#include <unistd.h>   /* sysconf(_SC_NPROCESSORS_ONLN) */
+#include <time.h>     /* nanosleep */
+#endif
 #if defined(__x86_64__) || defined(__i386__)
 #include <emmintrin.h>  /* M_RV1 F7: _mm_pause no spin-wait x86 */
 #endif
+
+/* =========================================================================
+ * v2 RT-V2-003: Camada OS fina (Windows + POSIX/Linux/macOS paridade total)
+ * ========================================================================= */
+#ifdef _WIN32
+typedef CRITICAL_SECTION   HphlOsMutex;
+typedef CONDITION_VARIABLE HphlOsCond;
+typedef HANDLE             HphlOsThread;
+typedef DWORD              HphlOsTlsKey;
+#define HPHL_OS_TLS_INVALID TLS_OUT_OF_INDEXES
+
+static inline void hphl_os_mutex_init(HphlOsMutex* m, unsigned spin) {
+  InitializeCriticalSectionAndSpinCount(m, (DWORD)spin);
+}
+static inline void hphl_os_mutex_destroy(HphlOsMutex* m) { DeleteCriticalSection(m); }
+static inline void hphl_os_mutex_lock(HphlOsMutex* m)    { EnterCriticalSection(m); }
+static inline void hphl_os_mutex_unlock(HphlOsMutex* m)  { LeaveCriticalSection(m); }
+
+static inline void hphl_os_cond_init(HphlOsCond* c)                    { InitializeConditionVariable(c); }
+static inline void hphl_os_cond_destroy(HphlOsCond* c)                 { (void)c; }
+static inline void hphl_os_cond_wait(HphlOsCond* c, HphlOsMutex* m)    { SleepConditionVariableCS(c, m, INFINITE); }
+static inline void hphl_os_cond_signal(HphlOsCond* c)                  { WakeConditionVariable(c); }
+static inline void hphl_os_cond_broadcast(HphlOsCond* c)               { WakeAllConditionVariable(c); }
+
+static inline HphlOsTlsKey hphl_os_tls_alloc(void)               { return TlsAlloc(); }
+static inline void* hphl_os_tls_get(HphlOsTlsKey k)              { return TlsGetValue(k); }
+static inline void  hphl_os_tls_set(HphlOsTlsKey k, void* v)     { TlsSetValue(k, v); }
+
+static inline int hphl_os_cpu_count(void) {
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  return (int)si.dwNumberOfProcessors;
+}
+#else
+typedef pthread_mutex_t HphlOsMutex;
+typedef pthread_cond_t  HphlOsCond;
+typedef pthread_t       HphlOsThread;
+typedef pthread_key_t   HphlOsTlsKey;
+#define HPHL_OS_TLS_INVALID ((pthread_key_t)-1)
+
+static inline void hphl_os_mutex_init(HphlOsMutex* m, unsigned spin) {
+  (void)spin;
+  pthread_mutex_init(m, NULL);
+}
+static inline void hphl_os_mutex_destroy(HphlOsMutex* m) { pthread_mutex_destroy(m); }
+static inline void hphl_os_mutex_lock(HphlOsMutex* m)    { pthread_mutex_lock(m); }
+static inline void hphl_os_mutex_unlock(HphlOsMutex* m)  { pthread_mutex_unlock(m); }
+
+static inline void hphl_os_cond_init(HphlOsCond* c)                    { pthread_cond_init(c, NULL); }
+static inline void hphl_os_cond_destroy(HphlOsCond* c)                 { pthread_cond_destroy(c); }
+static inline void hphl_os_cond_wait(HphlOsCond* c, HphlOsMutex* m)    { pthread_cond_wait(c, m); }
+static inline void hphl_os_cond_signal(HphlOsCond* c)                  { pthread_cond_signal(c); }
+static inline void hphl_os_cond_broadcast(HphlOsCond* c)               { pthread_cond_broadcast(c); }
+
+static inline HphlOsTlsKey hphl_os_tls_alloc(void) {
+  pthread_key_t k = HPHL_OS_TLS_INVALID;
+  pthread_key_create(&k, NULL);
+  return k;
+}
+static inline void* hphl_os_tls_get(HphlOsTlsKey k)              { return pthread_getspecific(k); }
+static inline void  hphl_os_tls_set(HphlOsTlsKey k, void* v)     { pthread_setspecific(k, v); }
+
+static inline int hphl_os_cpu_count(void) {
+  long n = sysconf(_SC_NPROCESSORS_ONLN);
+  return n > 0 ? (int)n : 2;
+}
+#endif
+
 #define HPHL_NLOCKS 64
 static volatile unsigned char hphl_locks[HPHL_NLOCKS];
 
-/* F2.5: registro de threads do depurador (definido na seÃ§Ã£o debug) */
-static void hphl_dbg_reg_thread_id(DWORD tid, const char* name);
+/* F2.5 / BIN-001: registro de threads do depurador via hook desacoplado */
+static void hphl_concurrency_telemetry_impl(int* workers, unsigned long long* tid, const void** tfn, int* pending) {
+  if (workers) *workers = hphl_active_worker_pool_size();
+  if (tid)     *tid     = hphl_current_task_id();
+  if (tfn)     *tfn     = hphl_current_task_fn();
+  if (pending) *pending = hphl_pending_task_count();
+}
 
 static unsigned hphl_lock_slot(const void* obj) {
   return ((unsigned)((uintptr_t)obj >> 4)) & (HPHL_NLOCKS - 1);
@@ -23,17 +100,15 @@ static unsigned hphl_lock_slot(const void* obj) {
 void hphl_lock_begin(void* obj) {
   volatile unsigned char* L = &hphl_locks[hphl_lock_slot(obj)];
   while (__sync_lock_test_and_set(L, 1)) {
-    /* M_RV1 F7: hint de pausa para o pipeline. Em x86_64, _mm_pause
-     * (rep nop) reduz consumo de energia no spin-wait e melhora
-     * desempenho em lock de alta contenção (HyperThreading fica
-     * menos saturado). Em outras arquiteturas / POSIX, cede o
-     * timeslice via sched_yield. */
+    /* M_RV1 F7 + GC-002: hint de pausa + safepoint poll evita deadlock se
+     * o detentor do lock disparar STW GC enquanto esta thread gira aqui. */
+    hphl_gc_safepoint_poll();
 #if defined(__x86_64__) || defined(__i386__)
-    while (*L) { _mm_pause(); }
+    while (*L) { _mm_pause(); hphl_gc_safepoint_poll(); }
 #elif defined(_WIN32)
-    while (*L) { YieldProcessor(); }
+    while (*L) { YieldProcessor(); hphl_gc_safepoint_poll(); }
 #else
-    while (*L) { sched_yield(); }
+    while (*L) { sched_yield(); hphl_gc_safepoint_poll(); }
 #endif
   }
   __sync_synchronize();
@@ -84,14 +159,15 @@ void hphl_lock_end(void* obj) {
 typedef struct HphlRegion HphlRegion;
 
 typedef struct HphlTask {
-  void (*fn)(void* env, void* res); /* funÃ§Ã£o da tarefa */
-  void* env;                        /* capturas (libera no tÃ©rmino) */
+  void (*fn)(void* env, void* res); /* função da tarefa */
+  void* env;                        /* capturas (GC-gerenciado ou malloc legado) */
   long long result;                 /* payload (escrito via res) */
-  struct HphlTask* next;            /* lista hphl_all (join libera 1x) */
-  HphlRegion* region;               /* regiÃ£o do bloco `parallel` que a criou */
-  unsigned long long task_id;       /* ID monotÃ´nico da tarefa (v2.2 crash telemetry) */
+  struct HphlTask* active_prev;     /* lista ativa (enquanto !done; raiz GC) */
+  struct HphlTask* active_next;
+  HphlRegion* region;               /* região do bloco `parallel` que a criou */
+  unsigned long long task_id;       /* ID monotônico da tarefa (v2.2 crash telemetry) */
   int running;                      /* 1: em worker; 0: na fila */
-  int done;                         /* 1 apÃ³s tÃ©rmino */
+  int done;                         /* 1 após término */
   volatile int cancel;              /* t.Cancel() (v0.23.0): sinal cooperativo */
 } HphlTask;
 
@@ -116,8 +192,9 @@ static volatile unsigned long long hphl_next_task_id = 0;
 typedef struct HphlRegionTLS HphlRegionTLS;
 
 struct HphlRegion {
-  int count;               /* tarefas da regiao ainda nao concluidas */
-  CONDITION_VARIABLE cv;   /* join espera aqui (contador sob hphl_q_cs) */
+  int count;        /* tarefas da regiao ainda nao concluidas */
+  HphlOsCond cv;    /* join espera aqui (contador sob hphl_q_cs) */
+  int cv_inited;
 };
 
 struct HphlRegionTLS {
@@ -129,22 +206,23 @@ static HphlRegion hphl_region_pool[HPHL_MAX_REGIONS];
 static int hphl_region_free[HPHL_MAX_REGIONS]; /* pilha LIFO de indices */
 static int hphl_region_free_top = -1;          /* sob hphl_q_cs */
 
-/* TLS do executor via API Win32 (mesmo esquema do `threadlocal`): indice
- * alocado uma vez (spin de 1 byte; Main pode abrir regiao antes do pool) e
- * bloco por thread criado sob demanda, nunca liberado. */
+/* TLS do executor cross-platform (Windows TlsAlloc / POSIX pthread_key) */
 static volatile unsigned char hphl_region_tls_mutex = 0;
-static DWORD hphl_region_tls_index = TLS_OUT_OF_INDEXES;
+static volatile int hphl_region_tls_ready = 0;
+static HphlOsTlsKey hphl_region_tls_index = HPHL_OS_TLS_INVALID;
 
 static HphlRegionTLS* hphl_region_tls(void) {
-  if (hphl_region_tls_index == TLS_OUT_OF_INDEXES) {
+  if (!__atomic_load_n(&hphl_region_tls_ready, __ATOMIC_ACQUIRE)) {
     while (__sync_lock_test_and_set(&hphl_region_tls_mutex, 1)) {
       while (hphl_region_tls_mutex) {}
     }
-    if (hphl_region_tls_index == TLS_OUT_OF_INDEXES)
-      hphl_region_tls_index = TlsAlloc();
+    if (!hphl_region_tls_ready) {
+      hphl_region_tls_index = hphl_os_tls_alloc();
+      __atomic_store_n(&hphl_region_tls_ready, 1, __ATOMIC_RELEASE);
+    }
     __sync_lock_release(&hphl_region_tls_mutex);
   }
-  HphlRegionTLS* t = (HphlRegionTLS*)TlsGetValue(hphl_region_tls_index);
+  HphlRegionTLS* t = (HphlRegionTLS*)hphl_os_tls_get(hphl_region_tls_index);
   if (!t) {
     t = (HphlRegionTLS*)calloc(1, sizeof(HphlRegionTLS));
     if (!t) {
@@ -152,242 +230,320 @@ static HphlRegionTLS* hphl_region_tls(void) {
       exit(1);
     }
     t->depth = -1;
-    TlsSetValue(hphl_region_tls_index, t);
+    hphl_os_tls_set(hphl_region_tls_index, t);
   }
   return t;
 }
 
 static void hphl_region_pool_init(void) {
   if (hphl_region_free_top >= 0) return;
-  for (int i = 0; i < HPHL_MAX_REGIONS; i++)
+  for (int i = 0; i < HPHL_MAX_REGIONS; i++) {
     hphl_region_free[HPHL_MAX_REGIONS - 1 - i] = i;
+    if (!hphl_region_pool[i].cv_inited) {
+      hphl_os_cond_init(&hphl_region_pool[i].cv);
+      hphl_region_pool[i].cv_inited = 1;
+    }
+  }
   hphl_region_free_top = HPHL_MAX_REGIONS - 1;
 }
 
-static HphlTask** hphl_queue;  /* fila unica de pendentes (ring); realocado on demand */
-static int hphl_q_cap;          /* capacidade atual da fila (cresce com hphl_q_grow) */ /* fila Ãºnica de pendentes (ring) */
+static HphlTask** hphl_queue;   /* fila unica de pendentes (ring); realocado on demand */
+static int hphl_q_cap;          /* capacidade atual da fila (cresce com hphl_q_grow) */
 static int hphl_q_head = 0, hphl_q_tail = 0, hphl_q_count = 0;
 static int hphl_pending = 0;                 /* na fila + rodando */
-static CRITICAL_SECTION hphl_q_cs;
-static CONDITION_VARIABLE hphl_q_work;     /* worker: fila nÃ£o vazia */
-static CONDITION_VARIABLE hphl_q_finished; /* wait: alguma tarefa terminou */
-static CONDITION_VARIABLE hphl_q_drained;  /* join: fila vazia (barreira) */
-static HANDLE hphl_workers[HPHL_MAX_WORKERS];
+static HphlOsMutex hphl_q_cs;
+static HphlOsCond  hphl_q_work;     /* worker: fila nao vazia */
+static HphlOsCond  hphl_q_finished; /* wait: alguma tarefa terminou */
+static HphlOsCond  hphl_q_drained;  /* join: fila vazia (barreira) */
+static HphlOsThread hphl_workers[HPHL_MAX_WORKERS];
 static int hphl_pool_size = 0;
+static volatile int hphl_pool_ready = 0;
 static volatile unsigned char hphl_boot_mutex = 0; /* inicializa o pool 1x */
-static HphlTask* hphl_all = NULL; /* registros vivos; join libera a lista toda */
+static HphlTask* hphl_active_head = NULL; /* tarefas ativas (!done): raízes GC + sem leak pós-conclusão */
+static volatile long hphl_deque_total_work = 0;
+static volatile long hphl_sleeping_workers = 0;
 
-/* TLS do executor: tarefa corrente (Task.IsCancelled). Mesmo esquema do
- * threadlocal/regiÃ£o: Ã­ndice Win32 alocado uma vez, bloco por thread sob
- * demanda. O slot guarda um ponteiro para o HphlTask em execuÃ§Ã£o; fora de
- * tarefa â†’ NULL (IsCancelled = 0). */
+static inline void hphl_active_link(HphlTask* t) {
+  t->active_prev = NULL;
+  t->active_next = hphl_active_head;
+  if (hphl_active_head) hphl_active_head->active_prev = t;
+  hphl_active_head = t;
+}
+
+static inline void hphl_active_unlink(HphlTask* t) {
+  if (t->active_prev) t->active_prev->active_next = t->active_next;
+  else if (hphl_active_head == t) hphl_active_head = t->active_next;
+  if (t->active_next) t->active_next->active_prev = t->active_prev;
+  t->active_prev = NULL;
+  t->active_next = NULL;
+}
+
+void hphl_concurrency_scan_roots(int (*visit)(void*, void*), void* ud) {
+  if (hphl_pool_size <= 0) return;
+  hphl_os_mutex_lock(&hphl_q_cs);
+  for (HphlTask* t = hphl_active_head; t; t = t->active_next) {
+    visit((void*)t, ud);
+    if (t->env) visit(t->env, ud);
+  }
+  hphl_os_mutex_unlock(&hphl_q_cs);
+}
+
+/* TLS do executor: tarefa corrente (Task.IsCancelled). */
 static volatile unsigned char hphl_task_tls_mutex = 0;
-static DWORD hphl_task_tls_index = TLS_OUT_OF_INDEXES;
+static volatile int hphl_task_tls_ready = 0;
+static HphlOsTlsKey hphl_task_tls_index = HPHL_OS_TLS_INVALID;
 
 static HphlTask** hphl_task_self_slot(void) {
-  if (hphl_task_tls_index == TLS_OUT_OF_INDEXES) {
+  if (!__atomic_load_n(&hphl_task_tls_ready, __ATOMIC_ACQUIRE)) {
     while (__sync_lock_test_and_set(&hphl_task_tls_mutex, 1)) {
       while (hphl_task_tls_mutex) {}
     }
-    if (hphl_task_tls_index == TLS_OUT_OF_INDEXES)
-      hphl_task_tls_index = TlsAlloc();
+    if (!hphl_task_tls_ready) {
+      hphl_task_tls_index = hphl_os_tls_alloc();
+      __atomic_store_n(&hphl_task_tls_ready, 1, __ATOMIC_RELEASE);
+    }
     __sync_lock_release(&hphl_task_tls_mutex);
   }
-  HphlTask** p = (HphlTask**)TlsGetValue(hphl_task_tls_index);
+  HphlTask** p = (HphlTask**)hphl_os_tls_get(hphl_task_tls_index);
   if (!p) {
     p = (HphlTask**)malloc(sizeof(HphlTask*));
     if (p) {
       *p = NULL;
-      TlsSetValue(hphl_task_tls_index, p);
+      hphl_os_tls_set(hphl_task_tls_index, p);
     }
   }
   return p;
 }
 
 static void hphl_task_run(HphlTask* t) {
-  *hphl_task_self_slot() = t; /* Task.IsCancelled dentro do corpo */
+  HphlTask** self_slot = hphl_task_self_slot();
+  HphlTask* prev_self = self_slot ? *self_slot : NULL;
+  if (self_slot) *self_slot = t; /* Task.IsCancelled dentro do corpo */
   t->fn(t->env, &t->result);
-  *hphl_task_self_slot() = NULL;
-  free(t->env); /* o env Ã© propriedade da tarefa a partir do site de spawn */
-  EnterCriticalSection(&hphl_q_cs);
-  t->done = 1;
+  if (self_slot) *self_slot = prev_self;
+  void* env_to_free = t->env;
+  hphl_os_mutex_lock(&hphl_q_cs);
+  t->env = NULL;
+  __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
+  hphl_active_unlink(t);
   if (t->region) {
-    t->region->count--; /* regiÃ£o do bloco `parallel` que a criou */
+    t->region->count--; /* região do bloco `parallel` que a criou */
     if (t->region->count == 0)
-      WakeAllConditionVariable(&t->region->cv);
+      hphl_os_cond_broadcast(&t->region->cv);
   }
   hphl_pending--;
-  if (hphl_pending == 0) WakeAllConditionVariable(&hphl_q_drained);
-  WakeAllConditionVariable(&hphl_q_finished);
-  LeaveCriticalSection(&hphl_q_cs);
+  if (hphl_pending == 0) hphl_os_cond_broadcast(&hphl_q_drained);
+  hphl_os_cond_broadcast(&hphl_q_finished);
+  hphl_os_mutex_unlock(&hphl_q_cs);
+  if (env_to_free && !hphl_gc_is_managed(env_to_free)) {
+    free(env_to_free);
+  }
 }
 
-/* Fase 2.6: Fila de Tarefas Distribuída por Worker (Work-Stealing Deques).
- * Cada worker possui uma deque local (Chase-Lev inspired circular deque).
- * O worker proprietário empurra e remove tarefas em LIFO (topo) com cache L1/L2 quente.
- * Workers ociosos roubam tarefas da base (head) em FIFO.
- * Tarefas excedentes ou tarefas criadas fora dos workers vão para hphl_queue. */
-#define HPHL_LOCAL_DEQUE_CAP 2048
+/* =========================================================================
+ * v2 RT-V2-003: Chase-Lev Lock-Free Work-Stealing Deque real (Lê et al. 2013)
+ * - Owner faz push/pop em LIFO sem locks (apenas fence/CAS no último item).
+ * - Thieves roubam da base (top) em FIFO via CAS atômico, 100% lock-free.
+ * - Crescimento dinâmico por potência de 2 mantendo cadeia `prev` segura para
+ *   leituras concorrentes de ladrões.
+ * - Padding de 64B entre top/bottom elimina false sharing entre cores.
+ * ========================================================================= */
+#define HPHL_LOCAL_DEQUE_INIT_CAP 2048
+
+typedef struct HphlChaseLevBuf {
+  int64_t cap;
+  struct HphlChaseLevBuf* prev;
+  HphlTask* items[];
+} HphlChaseLevBuf;
 
 typedef struct HphlWorkerDeque {
-  HphlTask* items[HPHL_LOCAL_DEQUE_CAP];
-  int head;
-  int tail;
-  int count;
-  CRITICAL_SECTION cs;
+  _Alignas(64) int64_t top;
+  _Alignas(64) int64_t bottom;
+  _Alignas(64) HphlChaseLevBuf* buf;
 } HphlWorkerDeque;
 
 static HphlWorkerDeque hphl_worker_deques[HPHL_MAX_WORKERS];
 static HPHL_THREAD_LOCAL int hphl_worker_id = -1;
 
-static int hphl_deque_push(HphlWorkerDeque* q, HphlTask* t) {
-  EnterCriticalSection(&q->cs);
-  if (q->count < HPHL_LOCAL_DEQUE_CAP) {
-    q->items[q->tail] = t;
-    q->tail = (q->tail + 1) % HPHL_LOCAL_DEQUE_CAP;
-    q->count++;
-    LeaveCriticalSection(&q->cs);
-    return 1;
+static HphlChaseLevBuf* hphl_cl_buf_new(int64_t cap, HphlChaseLevBuf* prev) {
+  HphlChaseLevBuf* b = (HphlChaseLevBuf*)calloc(1, sizeof(HphlChaseLevBuf) + (size_t)cap * sizeof(HphlTask*));
+  if (!b) {
+    fprintf(stderr, "hphl: out of memory em chase-lev deque (cap=%lld)\n", (long long)cap);
+    exit(1);
   }
-  LeaveCriticalSection(&q->cs);
-  return 0;
+  b->cap = cap;
+  b->prev = prev;
+  return b;
+}
+
+static void hphl_deque_init(HphlWorkerDeque* q) {
+  __atomic_store_n(&q->top, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&q->bottom, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&q->buf, hphl_cl_buf_new(HPHL_LOCAL_DEQUE_INIT_CAP, NULL), __ATOMIC_RELEASE);
+}
+
+static int hphl_deque_push(HphlWorkerDeque* q, HphlTask* t) {
+  int64_t b = __atomic_load_n(&q->bottom, __ATOMIC_RELAXED);
+  int64_t top = __atomic_load_n(&q->top, __ATOMIC_ACQUIRE);
+  HphlChaseLevBuf* buf = __atomic_load_n(&q->buf, __ATOMIC_RELAXED);
+  if (b - top >= buf->cap - 1) {
+    int64_t new_cap = buf->cap * 2;
+    HphlChaseLevBuf* nbuf = hphl_cl_buf_new(new_cap, buf);
+    int64_t old_mask = buf->cap - 1;
+    int64_t new_mask = new_cap - 1;
+    for (int64_t i = top; i < b; i++) {
+      HphlTask* item = __atomic_load_n(&buf->items[i & old_mask], __ATOMIC_RELAXED);
+      __atomic_store_n(&nbuf->items[i & new_mask], item, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&q->buf, nbuf, __ATOMIC_RELEASE);
+    buf = nbuf;
+  }
+  __atomic_store_n(&buf->items[b & (buf->cap - 1)], t, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  __atomic_store_n(&q->bottom, b + 1, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&hphl_deque_total_work, 1, __ATOMIC_SEQ_CST);
+  return 1;
 }
 
 static HphlTask* hphl_deque_pop_local(HphlWorkerDeque* q) {
-  EnterCriticalSection(&q->cs);
-  if (q->count > 0) {
-    q->tail = (q->tail - 1 + HPHL_LOCAL_DEQUE_CAP) % HPHL_LOCAL_DEQUE_CAP;
-    HphlTask* t = q->items[q->tail];
-    q->items[q->tail] = NULL;
-    q->count--;
-    LeaveCriticalSection(&q->cs);
-    return t;
-  }
-  LeaveCriticalSection(&q->cs);
-  return NULL;
-}
-
-static HphlTask* hphl_deque_steal(HphlWorkerDeque* q) {
-  if (!TryEnterCriticalSection(&q->cs)) return NULL;
+  int64_t b = __atomic_load_n(&q->bottom, __ATOMIC_RELAXED) - 1;
+  HphlChaseLevBuf* buf = __atomic_load_n(&q->buf, __ATOMIC_RELAXED);
+  __atomic_store_n(&q->bottom, b, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  int64_t top = __atomic_load_n(&q->top, __ATOMIC_RELAXED);
   HphlTask* t = NULL;
-  if (q->count > 0) {
-    t = q->items[q->head];
-    q->items[q->head] = NULL;
-    q->head = (q->head + 1) % HPHL_LOCAL_DEQUE_CAP;
-    q->count--;
+  if (top <= b) {
+    t = __atomic_load_n(&buf->items[b & (buf->cap - 1)], __ATOMIC_RELAXED);
+    if (top == b) {
+      /* Último elemento: arbitra com possíveis steals via CAS em top */
+      int64_t expected = top;
+      if (!__atomic_compare_exchange_n(&q->top, &expected, top + 1, 0,
+                                       __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+        t = NULL;
+      }
+      __atomic_store_n(&q->bottom, b + 1, __ATOMIC_RELAXED);
+    }
+    if (t) {
+      __atomic_fetch_sub(&hphl_deque_total_work, 1, __ATOMIC_ACQ_REL);
+    }
+  } else {
+    __atomic_store_n(&q->bottom, b + 1, __ATOMIC_RELAXED);
   }
-  LeaveCriticalSection(&q->cs);
   return t;
 }
 
-static int hphl_deque_remove(HphlWorkerDeque* q, HphlTask* target) {
-  EnterCriticalSection(&q->cs);
-  if (q->count > 0) {
-    for (int i = 0; i < q->count; i++) {
-      int idx = (q->head + i) % HPHL_LOCAL_DEQUE_CAP;
-      if (q->items[idx] == target) {
-        for (int j = i; j < q->count - 1; j++) {
-          int a = (q->head + j) % HPHL_LOCAL_DEQUE_CAP;
-          int b = (q->head + j + 1) % HPHL_LOCAL_DEQUE_CAP;
-          q->items[a] = q->items[b];
-        }
-        q->tail = (q->tail - 1 + HPHL_LOCAL_DEQUE_CAP) % HPHL_LOCAL_DEQUE_CAP;
-        q->items[q->tail] = NULL;
-        q->count--;
-        LeaveCriticalSection(&q->cs);
-        return 1;
-      }
+static HphlTask* hphl_deque_steal(HphlWorkerDeque* q) {
+  int64_t top = __atomic_load_n(&q->top, __ATOMIC_ACQUIRE);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  int64_t b = __atomic_load_n(&q->bottom, __ATOMIC_ACQUIRE);
+  if (top < b) {
+    HphlChaseLevBuf* buf = __atomic_load_n(&q->buf, __ATOMIC_ACQUIRE);
+    HphlTask* t = __atomic_load_n(&buf->items[top & (buf->cap - 1)], __ATOMIC_RELAXED);
+    int64_t expected = top;
+    if (!__atomic_compare_exchange_n(&q->top, &expected, top + 1, 0,
+                                     __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+      return NULL;
     }
+    __atomic_fetch_sub(&hphl_deque_total_work, 1, __ATOMIC_ACQ_REL);
+    return t;
   }
-  LeaveCriticalSection(&q->cs);
-  return 0;
+  return NULL;
 }
 
 static int hphl_has_any_deque_work(void) {
-  for (int i = 0; i < hphl_pool_size; i++) {
-    if (hphl_worker_deques[i].count > 0) return 1;
-  }
-  return 0;
+  return __atomic_load_n(&hphl_deque_total_work, __ATOMIC_SEQ_CST) > 0;
 }
 
+static HphlTask* hphl_steal_or_pop_any(int wid) {
+  HphlTask* t = NULL;
+  int psize = __atomic_load_n(&hphl_pool_size, __ATOMIC_ACQUIRE);
+  if (wid >= 0 && wid < psize) {
+    t = hphl_deque_pop_local(&hphl_worker_deques[wid]);
+    if (t) return t;
+  }
+  if (__atomic_load_n(&hphl_q_count, __ATOMIC_ACQUIRE) > 0) {
+    hphl_os_mutex_lock(&hphl_q_cs);
+    if (hphl_q_count > 0) {
+      t = hphl_queue[hphl_q_head];
+      hphl_queue[hphl_q_head] = NULL;
+      hphl_q_head = (hphl_q_head + 1) % hphl_q_cap;
+      __atomic_store_n(&hphl_q_count, hphl_q_count - 1, __ATOMIC_RELEASE);
+    }
+    hphl_os_mutex_unlock(&hphl_q_cs);
+    if (t) return t;
+  }
+  if (psize > 0) {
+    int start = (wid >= 0) ? wid : 0;
+    for (int i = 0; i < psize; i++) {
+      int victim = (start + i + 1) % psize;
+      if (victim == wid) continue;
+      t = hphl_deque_steal(&hphl_worker_deques[victim]);
+      if (t) return t;
+    }
+  }
+  return NULL;
+}
+
+#ifdef _WIN32
 static DWORD WINAPI hphl_worker_proc(LPVOID param) {
+#else
+static void* hphl_worker_proc(void* param) {
+#endif
   int wid = (int)(intptr_t)param;
   hphl_worker_id = wid;
   hphl_reserve_handler_stack(); /* Fase 1.4: workers também ganham garantia */
   for (;;) {
-    HphlTask* t = NULL;
-
-    /* 1. Tenta desempilhar da deque local (LIFO: cache quente L1/L2) */
-    if (wid >= 0 && wid < hphl_pool_size) {
-      t = hphl_deque_pop_local(&hphl_worker_deques[wid]);
-    }
-
-    /* 2. Tenta fila global única (FIFO) */
-    if (!t) {
-      EnterCriticalSection(&hphl_q_cs);
-      if (hphl_q_count > 0) {
-        t = hphl_queue[hphl_q_head];
-        hphl_q_head = (hphl_q_head + 1) % hphl_q_cap;
-        hphl_q_count--;
-      }
-      LeaveCriticalSection(&hphl_q_cs);
-    }
-
-    /* 3. Work-Stealing: tenta roubar da base de outros workers (FIFO) */
-    if (!t && hphl_pool_size > 1) {
-      for (int i = 1; i < hphl_pool_size; i++) {
-        int victim = (wid + i) % hphl_pool_size;
-        t = hphl_deque_steal(&hphl_worker_deques[victim]);
-        if (t) break;
-      }
-    }
-
+    HphlTask* t = hphl_steal_or_pop_any(wid);
     if (t) {
       t->running = 1;
       hphl_task_run(t);
       continue;
     }
 
-    /* 4. Sem trabalho: dorme no condition variable hphl_q_work */
-    EnterCriticalSection(&hphl_q_cs);
+    /* Sem trabalho: entra em sleep cooperativo com Dekker seq_cst em sleeping_workers.
+     * HPHL_GC_IDLE: worker sem tarefa ativa nao tem roots GC na pilha -> pula stack scan! */
+    hphl_gc_enter_idle();
+    hphl_os_mutex_lock(&hphl_q_cs);
+    __atomic_fetch_add(&hphl_sleeping_workers, 1, __ATOMIC_SEQ_CST);
     while (hphl_q_count == 0 && !hphl_has_any_deque_work()) {
-      SleepConditionVariableCS(&hphl_q_work, &hphl_q_cs, INFINITE);
+      hphl_os_cond_wait(&hphl_q_work, &hphl_q_cs);
     }
-    LeaveCriticalSection(&hphl_q_cs);
+    __atomic_fetch_sub(&hphl_sleeping_workers, 1, __ATOMIC_RELAXED);
+    hphl_os_mutex_unlock(&hphl_q_cs);
+    hphl_gc_leave_idle();
   }
+#ifdef _WIN32
+  return 0;
+#else
+  return NULL;
+#endif
 }
 
 static void hphl_ensure_pool(void) {
-  if (hphl_pool_size > 0) return;
-  hphl_install_crash_handler();
+  if (__atomic_load_n(&hphl_pool_ready, __ATOMIC_ACQUIRE)) return;
   while (__sync_lock_test_and_set(&hphl_boot_mutex, 1)) {
     while (hphl_boot_mutex) {}
   }
-  if (hphl_pool_size == 0) {
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    int w = (int)si.dwNumberOfProcessors;
+  if (!hphl_pool_ready) {
+    hphl_gc_ext_root_scanner_hook = hphl_concurrency_scan_roots;
+    hphl_telemetry_task_hook = hphl_concurrency_telemetry_impl;
+    int w = hphl_os_cpu_count();
     int wmin = HPHL_MIN_WORKERS;
-    /* HPHL_WORKERS: ajusta o tamanho do pool (stress test / mÃ¡quinas com
-     * poucos cores). Fora da faixa ou nÃ£o-numÃ©rica â†’ aviso e padrÃ£o. */
     const char* env = getenv("HPHL_WORKERS");
     if (env && env[0]) {
       char* end = NULL;
       long v = strtol(env, &end, 10);
       if (end != env && *end == '\0' && v > 0) {
         w = (int)v;
-        wmin = 1; /* o valor pedido vale (1 worker = sÃ³ o roubo roda inline) */
+        wmin = 1;
       } else {
-        fprintf(stderr, "hphl: HPHL_WORKERS invÃ¡lida ('%s'); usando %d\n",
-                env, w);
+        fprintf(stderr, "hphl: HPHL_WORKERS inválida ('%s'); usando %d\n", env, w);
       }
     }
     if (w < wmin) w = wmin;
     if (w > HPHL_MAX_WORKERS) w = HPHL_MAX_WORKERS;
     if (env && env[0])
       fprintf(stderr, "hphl: pool com %d worker(s)\n", w);
-    /* M_RV1 F8: capacidade da fila configuravel via HPHL_MAX_TASKS (>=16).
-     * Default HPHL_MAX_TASKS_DEFAULT. hphl_q_grow() dobra on demand. */
     {
       int cap = HPHL_MAX_TASKS_DEFAULT;
       const char* ec = getenv("HPHL_MAX_TASKS");
@@ -397,8 +553,7 @@ static void hphl_ensure_pool(void) {
         if (end != ec && *end == '\0' && v >= 16) {
           cap = (int)v;
         } else {
-          fprintf(stderr, "hphl: HPHL_MAX_TASKS invalida ('%s'); usando %d\n",
-                  ec, cap);
+          fprintf(stderr, "hphl: HPHL_MAX_TASKS invalida ('%s'); usando %d\n", ec, cap);
         }
       }
       hphl_q_cap = cap;
@@ -408,30 +563,34 @@ static void hphl_ensure_pool(void) {
         exit(1);
       }
     }
-    InitializeCriticalSectionAndSpinCount(&hphl_q_cs, 4000);
-    InitializeConditionVariable(&hphl_q_work);
-    InitializeConditionVariable(&hphl_q_finished);
-    InitializeConditionVariable(&hphl_q_drained);
-    for (int i = 0; i < HPHL_MAX_WORKERS; i++) {
-      InitializeCriticalSectionAndSpinCount(&hphl_worker_deques[i].cs, 2000);
-      hphl_worker_deques[i].head = 0;
-      hphl_worker_deques[i].tail = 0;
-      hphl_worker_deques[i].count = 0;
-    }
+    hphl_os_mutex_init(&hphl_q_cs, 4000);
+    hphl_os_cond_init(&hphl_q_work);
+    hphl_os_cond_init(&hphl_q_finished);
+    hphl_os_cond_init(&hphl_q_drained);
     for (int i = 0; i < w; i++) {
+      hphl_deque_init(&hphl_worker_deques[i]);
+    }
+    __atomic_store_n(&hphl_pool_size, w, __ATOMIC_RELEASE);
+    for (int i = 0; i < w; i++) {
+#ifdef _WIN32
       hphl_workers[i] = CreateThread(NULL, 0, hphl_worker_proc, (LPVOID)(intptr_t)i, 0, NULL);
       if (!hphl_workers[i]) {
         fprintf(stderr, "hphl: falha ao criar a thread de worker\n");
         exit(1);
       }
-      hphl_pool_size++;
-      /* F2.5 debug: registra a worker no depurador (nome worker.N) */
-      {
+      if (hphl_dbg_reg_thread_hook) {
         char wname[24];
         snprintf(wname, sizeof wname, "worker.%d", i);
-        hphl_dbg_reg_thread_id(GetThreadId(hphl_workers[i]), wname);
+        hphl_dbg_reg_thread_hook((unsigned long)GetThreadId(hphl_workers[i]), wname);
       }
+#else
+      if (pthread_create(&hphl_workers[i], NULL, hphl_worker_proc, (void*)(intptr_t)i) != 0) {
+        fprintf(stderr, "hphl: falha ao criar a thread de worker\n");
+        exit(1);
+      }
+#endif
     }
+    __atomic_store_n(&hphl_pool_ready, 1, __ATOMIC_RELEASE);
   }
   __sync_lock_release(&hphl_boot_mutex);
 }
@@ -439,7 +598,7 @@ static void hphl_ensure_pool(void) {
 /* enfileira a tarefa; %rax/retorno = HphlTask* (t.Wait()/await e join) */
 void* hphl_spawn_task_ex(void (*fn)(void* env, void* res), void* env) {
   hphl_ensure_pool();
-  HphlTask* t = (HphlTask*)malloc(sizeof(HphlTask));
+  HphlTask* t = (HphlTask*)hphl_shared_alloc(sizeof(HphlTask));
   if (!t) {
     fprintf(stderr, "hphl: out of memory em spawn_task\n");
     exit(1);
@@ -447,59 +606,61 @@ void* hphl_spawn_task_ex(void (*fn)(void* env, void* res), void* env) {
   t->fn = fn;
   t->env = env;
   t->result = 0;
+  t->active_prev = NULL;
+  t->active_next = NULL;
   t->task_id = __sync_add_and_fetch(&hphl_next_task_id, 1);
   t->running = 0;
   t->done = 0;
   t->cancel = 0;
-  EnterCriticalSection(&hphl_q_cs);
-  /* associa Ã  regiÃ£o corrente do executor (TLS): tarefa de bloco `parallel`
-   * decrementa o contador da regiÃ£o ao terminar; fora de bloco â†’ NULL */
-  {
-    HphlRegionTLS* e = hphl_region_tls();
-    t->region = e->depth >= 0 ? e->stack[e->depth] : NULL;
-  }
+
+  int wid = hphl_worker_id;
+  int psize = __atomic_load_n(&hphl_pool_size, __ATOMIC_ACQUIRE);
+  HphlRegionTLS* e = hphl_region_tls();
+  t->region = e->depth >= 0 ? e->stack[e->depth] : NULL;
+
+  hphl_os_mutex_lock(&hphl_q_cs);
   if (t->region) t->region->count++;
-  t->next = hphl_all;
-  hphl_all = t;
+  hphl_active_link(t);
   hphl_pending++;
-  LeaveCriticalSection(&hphl_q_cs);
-
-  int pushed_local = 0;
-  if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
-    pushed_local = hphl_deque_push(&hphl_worker_deques[hphl_worker_id], t);
-  }
-
-  if (!pushed_local) {
-    EnterCriticalSection(&hphl_q_cs);
-    /* M_RV1 F8: dobra a fila on-demand em vez de exit(1) */
+  if (wid >= 0 && wid < psize) {
+    hphl_os_mutex_unlock(&hphl_q_cs);
+    hphl_deque_push(&hphl_worker_deques[wid], t);
+    /* Dekker seq_cst: só adquire lock para Wake se houver worker dormindo! */
+    if (__atomic_load_n(&hphl_sleeping_workers, __ATOMIC_SEQ_CST) > 0) {
+      hphl_os_mutex_lock(&hphl_q_cs);
+      hphl_os_cond_signal(&hphl_q_work);
+      hphl_os_mutex_unlock(&hphl_q_cs);
+    }
+  } else {
     if (hphl_q_count >= hphl_q_cap) {
       int newCap = hphl_q_cap * 2;
-      HphlTask** nb = (HphlTask**)realloc(hphl_queue, (size_t)newCap * sizeof(HphlTask*));
+      HphlTask** nb = (HphlTask**)calloc((size_t)newCap, sizeof(HphlTask*));
       if (!nb) {
         fprintf(stderr, "hphl: out of memory em queue grow (cap=%d)\n", newCap);
         exit(1);
       }
-      /* zera a parte nova (slots recycled pelo realloc podem ter lixo) */
-      for (int i = hphl_q_cap; i < newCap; i++) nb[i] = NULL;
+      for (int i = 0; i < hphl_q_count; i++) {
+        nb[i] = hphl_queue[(hphl_q_head + i) % hphl_q_cap];
+      }
+      free(hphl_queue);
       hphl_queue = nb;
       hphl_q_cap = newCap;
+      hphl_q_head = 0;
+      hphl_q_tail = hphl_q_count;
     }
     hphl_queue[hphl_q_tail] = t;
     hphl_q_tail = (hphl_q_tail + 1) % hphl_q_cap;
-    hphl_q_count++;
-    LeaveCriticalSection(&hphl_q_cs);
+    __atomic_store_n(&hphl_q_count, hphl_q_count + 1, __ATOMIC_RELEASE);
+    hphl_os_cond_signal(&hphl_q_work);
+    hphl_os_mutex_unlock(&hphl_q_cs);
   }
-
-  WakeConditionVariable(&hphl_q_work);
   return t;
 }
 
-/* Cria uma tarefa assíncrona desacoplada de CPU (IOCP / io_uring event-driven).
- * A tarefa inicia com running=1 para que hphl_wait_task espere seu término via
- * hphl_task_complete_async sem disputar com os workers de computação. */
+/* Cria uma tarefa assíncrona desacoplada de CPU (IOCP / io_uring event-driven). */
 void* hphl_task_create_async(void) {
   hphl_ensure_pool();
-  HphlTask* t = (HphlTask*)malloc(sizeof(HphlTask));
+  HphlTask* t = (HphlTask*)hphl_shared_alloc(sizeof(HphlTask));
   if (!t) {
     fprintf(stderr, "hphl: out of memory em task_create_async\n");
     exit(1);
@@ -507,46 +668,44 @@ void* hphl_task_create_async(void) {
   t->fn = NULL;
   t->env = NULL;
   t->result = 0;
+  t->active_prev = NULL;
+  t->active_next = NULL;
   t->task_id = __sync_add_and_fetch(&hphl_next_task_id, 1);
   t->running = 1;
   t->done = 0;
   t->cancel = 0;
-  EnterCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_lock(&hphl_q_cs);
   {
     HphlRegionTLS* e = hphl_region_tls();
     t->region = e->depth >= 0 ? e->stack[e->depth] : NULL;
   }
   if (t->region) t->region->count++;
-  t->next = hphl_all;
-  hphl_all = t;
+  hphl_active_link(t);
   hphl_pending++;
-  LeaveCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_unlock(&hphl_q_cs);
   return t;
 }
 
-/* Conclui uma tarefa assíncrona, gravando seu payload e acordando quem espera nela (await). */
 void hphl_task_complete_async(void* task, int64_t result) {
   if (!task) return;
   HphlTask* t = (HphlTask*)task;
-  EnterCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_lock(&hphl_q_cs);
   if (!t->done) {
     t->result = (long long)result;
-    t->done = 1;
+    __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
+    hphl_active_unlink(t);
     if (t->region) {
       t->region->count--;
       if (t->region->count == 0)
-        WakeAllConditionVariable(&t->region->cv);
+        hphl_os_cond_broadcast(&t->region->cv);
     }
     hphl_pending--;
-    if (hphl_pending == 0) WakeAllConditionVariable(&hphl_q_drained);
-    WakeAllConditionVariable(&hphl_q_finished);
+    if (hphl_pending == 0) hphl_os_cond_broadcast(&hphl_q_drained);
+    hphl_os_cond_broadcast(&hphl_q_finished);
   }
-  LeaveCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_unlock(&hphl_q_cs);
 }
 
-/* cancelamento COOPERATIVO (v0.23.0): nÃ£o preempta nem mata â€” sÃ³ sinaliza o
- * flag da tarefa; o corpo decide parar via Task.IsCancelled. Usar antes do
- * join do fim de Main (o join libera o registro). */
 void hphl_cancel_task(void* t) {
   if (!t) return;
   __sync_lock_test_and_set(&((HphlTask*)t)->cancel, 1);
@@ -558,33 +717,29 @@ long long hphl_task_iscancelled(void) {
   return cur && cur->cancel;
 }
 
-/* tamanho atual do pool de workers (particionamento adaptativo do `parallel
- * foreach` v0.23.0). Boota o pool se necessÃ¡rio. */
 long long hphl_worker_count(void) {
   hphl_ensure_pool();
   return hphl_pool_size;
 }
 
-/* ID do worker corrente (-1 se thread principal ou criada fora do pool) */
 int hphl_current_worker_id(void) {
   return hphl_worker_id;
 }
 
-/* Telemetria lock-free/alloc-free para o Crash & Diagnostics Engine v2.2 */
 int hphl_active_worker_pool_size(void) {
   return hphl_pool_size;
 }
 
 unsigned long long hphl_current_task_id(void) {
-  if (hphl_task_tls_index == TLS_OUT_OF_INDEXES) return 0;
-  HphlTask** slot = (HphlTask**)TlsGetValue(hphl_task_tls_index);
+  if (!__atomic_load_n(&hphl_task_tls_ready, __ATOMIC_ACQUIRE)) return 0;
+  HphlTask** slot = (HphlTask**)hphl_os_tls_get(hphl_task_tls_index);
   HphlTask* cur = slot ? *slot : NULL;
   return cur ? cur->task_id : 0;
 }
 
 const void* hphl_current_task_fn(void) {
-  if (hphl_task_tls_index == TLS_OUT_OF_INDEXES) return NULL;
-  HphlTask** slot = (HphlTask**)TlsGetValue(hphl_task_tls_index);
+  if (!__atomic_load_n(&hphl_task_tls_ready, __ATOMIC_ACQUIRE)) return NULL;
+  HphlTask** slot = (HphlTask**)hphl_os_tls_get(hphl_task_tls_index);
   HphlTask* cur = slot ? *slot : NULL;
   return cur ? (const void*)cur->fn : NULL;
 }
@@ -593,100 +748,49 @@ int hphl_pending_task_count(void) {
   return hphl_pending;
 }
 
-/* aguarda e devolve o payload da tarefa (t.Wait() / await). Tarefa ainda na
- * fila Ã© executada inline pelo esperador (work stealing): sem deadlock de
- * workers. Tarefa jÃ¡ concluÃ­da NUNCA faz syscall â€” devolve o result direto
- * (multi-use: t.Wait() repetido Ã© barato e seguro). Espera pendente bloqueia
- * no CONDITION_VARIABLE compartilhado hphl_q_finished (reuso do join). */
+/* aguarda e devolve o payload da tarefa (t.Wait() / await).
+ * RT-V2-003: work-stealing cooperativo lock-free — enquanto !t->done, ajuda a
+ * executar tarefas pendentes da deque local / fila global / steals antes de
+ * dormir em hphl_q_finished (impossível dar deadlock com workers aninhados!). */
 long long hphl_wait_task(HphlTask* t) {
-  EnterCriticalSection(&hphl_q_cs);
-  if (!t->done && !t->running) {
-    /* remove da fila global (preserva a ordem dos demais) e roda aqui */
-    int found = 0;
-    for (int i = 0; i < hphl_q_count; i++) {
-      int idx = (hphl_q_head + i) % hphl_q_cap;
-      if (hphl_queue[idx] == t) {
-        for (int j = i; j < hphl_q_count - 1; j++) {
-          int a = (hphl_q_head + j) % hphl_q_cap;
-          int b = (hphl_q_head + j + 1) % hphl_q_cap;
-          hphl_queue[a] = hphl_queue[b];
-        }
-        hphl_q_tail = (hphl_q_tail - 1 + hphl_q_cap) % hphl_q_cap;
-        hphl_queue[hphl_q_tail] = NULL; /* slot liberado (sem ponteiro Ã³rfÃ£o) */
-        hphl_q_count--;
-        found = 1;
-        break;
-      }
+  if (__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) return t->result;
+  int wid = hphl_worker_id;
+  for (;;) {
+    if (__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) return t->result;
+    HphlTask* work = hphl_steal_or_pop_any(wid);
+    if (work) {
+      work->running = 1;
+      hphl_task_run(work);
+      continue;
     }
-    LeaveCriticalSection(&hphl_q_cs);
-
-    if (found) {
-      t->running = 1;
-      hphl_task_run(t);
-      return t->result;
+    hphl_gc_enter_native();
+    hphl_os_mutex_lock(&hphl_q_cs);
+    while (!__atomic_load_n(&t->done, __ATOMIC_ACQUIRE) &&
+           hphl_q_count == 0 && !hphl_has_any_deque_work()) {
+      hphl_os_cond_wait(&hphl_q_finished, &hphl_q_cs);
     }
-
-    /* tenta remover da deque local */
-    if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
-      if (hphl_deque_remove(&hphl_worker_deques[hphl_worker_id], t)) {
-        t->running = 1;
-        hphl_task_run(t);
-        return t->result;
-      }
-    }
-
-    /* tenta remover de qualquer outra deque de worker */
-    for (int i = 0; i < hphl_pool_size; i++) {
-      if (i == hphl_worker_id) continue;
-      if (hphl_deque_remove(&hphl_worker_deques[i], t)) {
-        t->running = 1;
-        hphl_task_run(t);
-        return t->result;
-      }
-    }
-
-    EnterCriticalSection(&hphl_q_cs);
+    int is_done = __atomic_load_n(&t->done, __ATOMIC_ACQUIRE);
+    hphl_os_mutex_unlock(&hphl_q_cs);
+    hphl_gc_leave_native();
+    if (is_done) return t->result;
   }
-  while (!t->done) /* libera o lock enquanto espera; sem perda de wakeup */
-    SleepConditionVariableCS(&hphl_q_finished, &hphl_q_cs, INFINITE);
-  LeaveCriticalSection(&hphl_q_cs);
-  return t->result;
 }
 
-/* barreira: espera a fila esvaziar (nenhuma tarefa pendente/rodando) e
- * libera os registros HphlTask pela lista hphl_all — exatamente uma vez,
- * incluindo os roubados pelo Wait (que já saíram do ring). M_RV1 F8: libera
- * tambem o buffer hphl_queue (realocado por hphl_q_grow). */
+/* barreira: espera a fila esvaziar (nenhuma tarefa pendente/rodando) */
 void hphl_join_tasks(void) {
-  hphl_ensure_pool(); /* hphl_q_cs sÃ³ existe apÃ³s o pool; `parallel
-                         deterministic` nunca spawna, mas tambÃ©m faz join */
-  EnterCriticalSection(&hphl_q_cs);
+  hphl_ensure_pool();
+  hphl_gc_enter_native();
+  hphl_os_mutex_lock(&hphl_q_cs);
   while (hphl_pending > 0)
-    SleepConditionVariableCS(&hphl_q_drained, &hphl_q_cs, INFINITE);
-  HphlTask* head = hphl_all;
-  hphl_all = NULL;
+    hphl_os_cond_wait(&hphl_q_drained, &hphl_q_cs);
+  hphl_active_head = NULL;
   hphl_q_head = 0;
   hphl_q_tail = 0;
   hphl_q_count = 0;
-  for (int i = 0; i < hphl_pool_size; i++) {
-    hphl_worker_deques[i].head = 0;
-    hphl_worker_deques[i].tail = 0;
-    hphl_worker_deques[i].count = 0;
-  }
-  LeaveCriticalSection(&hphl_q_cs);
-  while (head) {
-    HphlTask* n = head->next;
-    free(head);
-    head = n;
-  }
-  /* M_RV1 F8: libera o buffer (proximo spawn vai realocar; o cap volta
-   * ao default se for diferente, mas mantemos o tamanho para evitar
-   * thrashing). Para um cleanup completo em exit, usar hphl_pool_free(). */
+  hphl_os_mutex_unlock(&hphl_q_cs);
+  hphl_gc_leave_native();
 }
 
-/* abre a regiao de um bloco `parallel` (no executor corrente). Boota o pool
- * primeiro: Main pode abrir regiao antes de QUALQUER spawn (hphl_q_cs e as
- * CVs globais so existem apos hphl_ensure_pool). */
 void hphl_region_begin(void) {
   hphl_ensure_pool();
   HphlRegionTLS* e = hphl_region_tls();
@@ -695,7 +799,7 @@ void hphl_region_begin(void) {
             HPHL_MAX_REGION_DEPTH);
     exit(1);
   }
-  EnterCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_lock(&hphl_q_cs);
   hphl_region_pool_init();
   if (hphl_region_free_top < 0) {
     fprintf(stderr, "hphl: regioes de 'parallel' esgotadas (pool de %d)\n",
@@ -704,60 +808,44 @@ void hphl_region_begin(void) {
   }
   HphlRegion* r =
       &hphl_region_pool[hphl_region_free[hphl_region_free_top--]];
-  LeaveCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_unlock(&hphl_q_cs);
   r->count = 0;
-  InitializeConditionVariable(&r->cv);
   e->stack[++e->depth] = r;
 }
 
-/* barreira do bloco: espera so as tarefas DA regiao; rouba trabalho da fila
- * enquanto espera (tarefa na fila nunca fica orfa: progresso garantido) */
 void hphl_region_join(void) {
   HphlRegionTLS* e = hphl_region_tls();
   HphlRegion* r = e->stack[e->depth];
+  int wid = hphl_worker_id;
   for (;;) {
-    EnterCriticalSection(&hphl_q_cs);
-    if (r->count == 0) break;
-    if (hphl_q_count > 0) {
-      /* roda aqui uma tarefa qualquer da fila (de outra regiao inclusive) */
-      HphlTask* t = hphl_queue[hphl_q_head];
-      hphl_q_head = (hphl_q_head + 1) % hphl_q_cap;
-      hphl_q_count--;
-      t->running = 1;
-      LeaveCriticalSection(&hphl_q_cs);
-      hphl_task_run(t);
-      continue;
+    hphl_os_mutex_lock(&hphl_q_cs);
+    if (r->count == 0) {
+      hphl_os_mutex_unlock(&hphl_q_cs);
+      break;
     }
-    LeaveCriticalSection(&hphl_q_cs);
+    hphl_os_mutex_unlock(&hphl_q_cs);
 
-    /* Fase 2.6: Tenta desempilhar da deque local ou roubar de outros workers */
-    HphlTask* t = NULL;
-    if (hphl_worker_id >= 0 && hphl_worker_id < hphl_pool_size) {
-      t = hphl_deque_pop_local(&hphl_worker_deques[hphl_worker_id]);
-    }
-    if (!t && hphl_pool_size > 0) {
-      for (int i = 0; i < hphl_pool_size; i++) {
-        if (i == hphl_worker_id) continue;
-        t = hphl_deque_steal(&hphl_worker_deques[i]);
-        if (t) break;
-      }
-    }
+    HphlTask* t = hphl_steal_or_pop_any(wid);
     if (t) {
       t->running = 1;
       hphl_task_run(t);
       continue;
     }
 
-    EnterCriticalSection(&hphl_q_cs);
-    if (r->count == 0) break;
-    SleepConditionVariableCS(&r->cv, &hphl_q_cs, INFINITE);
-    LeaveCriticalSection(&hphl_q_cs);
+    hphl_gc_enter_native();
+    hphl_os_mutex_lock(&hphl_q_cs);
+    while (r->count > 0 && hphl_q_count == 0 && !hphl_has_any_deque_work()) {
+      hphl_os_cond_wait(&r->cv, &hphl_q_cs);
+    }
+    int done = (r->count == 0);
+    hphl_os_mutex_unlock(&hphl_q_cs);
+    hphl_gc_leave_native();
+    if (done) break;
   }
-  LeaveCriticalSection(&hphl_q_cs);
   e->depth--;
-  EnterCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_lock(&hphl_q_cs);
   hphl_region_free[++hphl_region_free_top] = (int)(r - hphl_region_pool);
-  LeaveCriticalSection(&hphl_q_cs);
+  hphl_os_mutex_unlock(&hphl_q_cs);
 }
 
 /* ---------------------------------------------------------------------------
@@ -771,8 +859,8 @@ typedef struct {
   long long* buf; /* slots de 8 bytes (payload por valor) */
   long long capacity;
   long long head, tail, count;
-  CRITICAL_SECTION cs;
-  CONDITION_VARIABLE notFull, notEmpty;
+  HphlOsMutex cs;
+  HphlOsCond notFull, notEmpty;
 } HphlChannel;
 
 void* hphl_channel_new(long long cap) {
@@ -787,9 +875,9 @@ void* hphl_channel_new(long long cap) {
     fprintf(stderr, "hphl: out of memory em channel_new\n");
     exit(1);
   }
-  InitializeCriticalSectionAndSpinCount(&c->cs, 4000);
-  InitializeConditionVariable(&c->notFull);
-  InitializeConditionVariable(&c->notEmpty);
+  hphl_os_mutex_init(&c->cs, 4000);
+  hphl_os_cond_init(&c->notFull);
+  hphl_os_cond_init(&c->notEmpty);
   return c;
 }
 
@@ -799,30 +887,20 @@ void hphl_channel_send(void* p, long long v) {
     fprintf(stderr, "hphl: Send em channel nulo\n");
     exit(1);
   }
-  /* M_RV1 F9: detectar se vai precisar crescer ANTES de adquirir o CS.
-   * calloc/expand dentro do critical section bloqueia todos os outros
-   * senders/receivers enquanto o sistema aloca memoria (potencialmente
-   * lento sob fragmentacao). Estrategia:
-   *  - read c->count sem lock (atomico em x86: long long aligned)
-   *  - se count < cap-1, so escreve; sem crescimento
-   *  - se count == cap-1 ou cap, aloca novo buffer FORA do CS, depois
-   *    entra no CS, copia + faz swap atomico do ponteiro
-   * O snapshot de count/cap e levemente impreciso (pode ser que outro
-   * sender ja tenha crescido), mas e benigno: o realloc abaixo
-   * detecta que o cap mudou e reusa o buffer novo. */
+  /* M_RV1 F9: detectar se vai precisar crescer ANTES de adquirir o mutex. */
   long long newCap = 0;
   long long* nb = NULL;
-  if (c->count >= c->capacity) {
-    newCap = c->capacity ? c->capacity * 2 : 4;
+  long long snap_cnt = __atomic_load_n(&c->count, __ATOMIC_RELAXED);
+  long long snap_cap = __atomic_load_n(&c->capacity, __ATOMIC_RELAXED);
+  if (snap_cnt >= snap_cap) {
+    newCap = snap_cap ? snap_cap * 2 : 4;
     nb = (long long*)calloc((size_t)newCap, sizeof(long long));
     if (!nb) {
-      /* calloc falhou: cair no caminho antigo (bloqueia ate caber) */
       newCap = 0;
     }
   }
-  EnterCriticalSection(&c->cs);
+  hphl_os_mutex_lock(&c->cs);
   if (newCap > 0 && nb) {
-    /* Se outro sender ja cresceu o buffer, descartamos o nosso prealloc. */
     if (c->capacity >= newCap) {
       free(nb);
     } else {
@@ -830,20 +908,42 @@ void hphl_channel_send(void* p, long long v) {
         nb[i] = c->buf[(c->head + i) % c->capacity];
       free(c->buf);
       c->buf = nb;
-      c->capacity = newCap;
+      __atomic_store_n(&c->capacity, newCap, __ATOMIC_RELAXED);
       c->head = 0;
       c->tail = c->count;
     }
-  } else if (c->count == c->capacity) {
-    /* M21 7.2 legado: calloc falhou fora, bloqueia ate Receive liberar. */
-    while (c->count == c->capacity)
-      SleepConditionVariableCS(&c->notFull, &c->cs, INFINITE);
+  }
+  if (c->count == c->capacity) {
+    /* v2 BUG-V2-035: outro sender pode ter enchido o buffer entre o pre-check
+     * otimista e o lock; cresce aqui em vez de bloquear indevidamente em notFull. */
+    long long growCap = c->capacity ? c->capacity * 2 : 4;
+    long long* gb = (long long*)calloc((size_t)growCap, sizeof(long long));
+    if (gb) {
+      for (long long i = 0; i < c->count; i++)
+        gb[i] = c->buf[(c->head + i) % c->capacity];
+      free(c->buf);
+      c->buf = gb;
+      __atomic_store_n(&c->capacity, growCap, __ATOMIC_RELAXED);
+      c->head = 0;
+      c->tail = c->count;
+    } else {
+      hphl_gc_enter_native();
+      while (c->count == c->capacity)
+        hphl_os_cond_wait(&c->notFull, &c->cs);
+      c->buf[c->tail] = v;
+      c->tail = (c->tail + 1) % c->capacity;
+      __atomic_store_n(&c->count, c->count + 1, __ATOMIC_RELAXED);
+      hphl_os_cond_signal(&c->notEmpty);
+      hphl_os_mutex_unlock(&c->cs);
+      hphl_gc_leave_native();
+      return;
+    }
   }
   c->buf[c->tail] = v;
   c->tail = (c->tail + 1) % c->capacity;
-  c->count++;
-  WakeConditionVariable(&c->notEmpty);
-  LeaveCriticalSection(&c->cs);
+  __atomic_store_n(&c->count, c->count + 1, __ATOMIC_RELAXED);
+  hphl_os_cond_signal(&c->notEmpty);
+  hphl_os_mutex_unlock(&c->cs);
 }
 
 long long hphl_channel_receive(void* p) {
@@ -853,25 +953,25 @@ long long hphl_channel_receive(void* p) {
     exit(1);
   }
   long long v;
-  EnterCriticalSection(&c->cs);
+  hphl_gc_enter_native();
+  hphl_os_mutex_lock(&c->cs);
   while (c->count == 0)
-    SleepConditionVariableCS(&c->notEmpty, &c->cs, INFINITE);
+    hphl_os_cond_wait(&c->notEmpty, &c->cs);
   v = c->buf[c->head];
   c->head = (c->head + 1) % c->capacity;
-  c->count--;
-  WakeConditionVariable(&c->notFull);
-  LeaveCriticalSection(&c->cs);
+  __atomic_store_n(&c->count, c->count - 1, __ATOMIC_RELAXED);
+  hphl_os_cond_signal(&c->notFull);
+  hphl_os_mutex_unlock(&c->cs);
+  hphl_gc_leave_native();
   return v;
 }
 
 /* ---------------------------------------------------------------------------
- * Primitivas de sincronizaÃ§Ã£o (v0.24.0, spec Â§10): mutex, semaphore, event e
- * barrier â€” handles de 8 bytes criados no ponto da declaraÃ§Ã£o da variÃ¡vel.
- * mutex   = CRITICAL_SECTION (recursiva no Windows; reentrante por thread)
- * sem     = HANDLE de semÃ¡foro (contador; Wait bloqueia em 0)
- * event   = HANDLE de evento manual-reset (acende em Set, apaga em Reset)
- * barrier = contador + condvar em geraÃ§Ãµes (N chegadas â†’ libera todas e
- *           reinicia a rodada; usado em fases/threads parciais)
+ * Primitivas de sincronização (v0.24.0, spec §10; v2 RT-V2-003 POSIX parity):
+ * mutex   = CRITICAL_SECTION (Windows) / recursive pthread_mutex_t (POSIX)
+ * sem     = HANDLE de semáforo (Windows) / mutex+cond+count (POSIX)
+ * event   = HANDLE manual-reset (Windows) / mutex+cond+flag (POSIX)
+ * barrier = contador + condvar em gerações (portátil Windows + POSIX)
  * ------------------------------------------------------------------------ */
 void* hphl_mutex_new(void) {
 #ifdef _WIN32
@@ -888,48 +988,40 @@ void* hphl_mutex_new(void) {
     fprintf(stderr, "hphl: out of memory em mutex_new\n");
     exit(1);
   }
-  if (pthread_mutex_init(m, NULL) != 0) {
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  if (pthread_mutex_init(m, &attr) != 0) {
+    pthread_mutexattr_destroy(&attr);
     fprintf(stderr, "hphl: pthread_mutex_init falhou\n");
     exit(1);
   }
+  pthread_mutexattr_destroy(&attr);
   return m;
 #endif
 }
 
 void hphl_mutex_lock(void* p) {
-#ifdef _WIN32
-  EnterCriticalSection((CRITICAL_SECTION*)p);
-#else
-  pthread_mutex_lock((pthread_mutex_t*)p);
-#endif
+  hphl_gc_enter_native();
+  hphl_os_mutex_lock((HphlOsMutex*)p);
+  hphl_gc_leave_native();
 }
 
 void hphl_mutex_unlock(void* p) {
-#ifdef _WIN32
-  LeaveCriticalSection((CRITICAL_SECTION*)p);
-#else
-  pthread_mutex_unlock((pthread_mutex_t*)p);
-#endif
+  hphl_os_mutex_unlock((HphlOsMutex*)p);
 }
 
 void hphl_mutex_destroy(void* p) {
   if (!p) return;
-#ifdef _WIN32
-  DeleteCriticalSection((CRITICAL_SECTION*)p);
-#else
-  pthread_mutex_destroy((pthread_mutex_t*)p);
-#endif
+  hphl_os_mutex_destroy((HphlOsMutex*)p);
   free(p);
 }
 
-/* M_RV1 F11: condition variable cross-platform. hphl_condvar_wait toma
- * o mutex associado (release + block + re-acquire atomico); o chamador
- * DEVE possuir o mutex ao chamar wait. */
-#ifdef _WIN32
-typedef struct { CRITICAL_SECTION mtx; CONDITION_VARIABLE cv; } HphlCondvar;
-#else
-typedef struct { pthread_mutex_t mtx; pthread_cond_t cv; } HphlCondvar;
-#endif
+/* M_RV1 F11 + v2 RT-V2-003: condition variable cross-platform.
+ * hphl_condvar_wait usa o mutex passado pelo chamador em ambas as plataformas. */
+typedef struct {
+  HphlOsCond cv;
+} HphlCondvar;
 
 void* hphl_condvar_new(void) {
   HphlCondvar* c = (HphlCondvar*)calloc(1, sizeof(HphlCondvar));
@@ -937,63 +1029,34 @@ void* hphl_condvar_new(void) {
     fprintf(stderr, "hphl: out of memory em condvar_new\n");
     exit(1);
   }
-#ifdef _WIN32
-  InitializeCriticalSection(&c->mtx);
-  InitializeConditionVariable(&c->cv);
-#else
-  if (pthread_mutex_init(&c->mtx, NULL) != 0) {
-    fprintf(stderr, "hphl: pthread_mutex_init (condvar) falhou\n");
-    exit(1);
-  }
-  if (pthread_cond_init(&c->cv, NULL) != 0) {
-    fprintf(stderr, "hphl: pthread_cond_init falhou\n");
-    exit(1);
-  }
-#endif
+  hphl_os_cond_init(&c->cv);
   return c;
 }
 
 void hphl_condvar_wait(void* cv, void* mutex) {
+  if (!cv || !mutex) return;
   HphlCondvar* c = (HphlCondvar*)cv;
-#ifdef _WIN32
-  CRITICAL_SECTION* m = (CRITICAL_SECTION*)mutex;
-  SleepConditionVariableCS(&c->cv, m, INFINITE);
-#else
-  pthread_cond_wait(&c->cv, &c->mtx);
-  /* em POSIX o chamador passou o mutex; re-adquiremos o interno.
-   * Se o mutex do chamador != c->mtx, ele deve re-lockar fora.
-   * Para simplificar, exigimos mutex == c->mtx. */
-  (void)mutex;
-#endif
+  hphl_gc_enter_native();
+  hphl_os_cond_wait(&c->cv, (HphlOsMutex*)mutex);
+  hphl_gc_leave_native();
 }
 
 void hphl_condvar_signal(void* cv) {
+  if (!cv) return;
   HphlCondvar* c = (HphlCondvar*)cv;
-#ifdef _WIN32
-  WakeConditionVariable(&c->cv);
-#else
-  pthread_cond_signal(&c->cv);
-#endif
+  hphl_os_cond_signal(&c->cv);
 }
 
 void hphl_condvar_broadcast(void* cv) {
+  if (!cv) return;
   HphlCondvar* c = (HphlCondvar*)cv;
-#ifdef _WIN32
-  WakeAllConditionVariable(&c->cv);
-#else
-  pthread_cond_broadcast(&c->cv);
-#endif
+  hphl_os_cond_broadcast(&c->cv);
 }
 
 void hphl_condvar_destroy(void* cv) {
   if (!cv) return;
   HphlCondvar* c = (HphlCondvar*)cv;
-#ifdef _WIN32
-  DeleteCriticalSection(&c->mtx);
-#else
-  pthread_cond_destroy(&c->cv);
-  pthread_mutex_destroy(&c->mtx);
-#endif
+  hphl_os_cond_destroy(&c->cv);
   free(c);
 }
 
@@ -1033,7 +1096,22 @@ void hphl_untrack_event(void* p);
 void hphl_track_barrier(void* p);
 void hphl_untrack_barrier(void* p);
 
+#ifndef _WIN32
+typedef struct {
+  HphlOsMutex cs;
+  HphlOsCond cv;
+  long long count;
+} HphlPosixSem;
+
+typedef struct {
+  HphlOsMutex cs;
+  HphlOsCond cv;
+  int signaled;
+} HphlPosixEvent;
+#endif
+
 void* hphl_semaphore_new(long long n) {
+#ifdef _WIN32
   HANDLE h = CreateSemaphoreA(NULL, (LONG)n, 0x7fffffff, NULL);
   if (!h) {
     fprintf(stderr, "hphl: falha ao criar semaphore\n");
@@ -1041,23 +1119,62 @@ void* hphl_semaphore_new(long long n) {
   }
   hphl_track_semaphore((void*)h);
   return (void*)h;
+#else
+  HphlPosixSem* s = (HphlPosixSem*)calloc(1, sizeof(HphlPosixSem));
+  if (!s) {
+    fprintf(stderr, "hphl: out of memory em semaphore_new\n");
+    exit(1);
+  }
+  s->count = n < 0 ? 0 : n;
+  hphl_os_mutex_init(&s->cs, 0);
+  hphl_os_cond_init(&s->cv);
+  hphl_track_semaphore((void*)s);
+  return (void*)s;
+#endif
 }
 
 void hphl_semaphore_wait(void* p) {
+  hphl_gc_enter_native();
+#ifdef _WIN32
   WaitForSingleObject((HANDLE)p, INFINITE);
+#else
+  HphlPosixSem* s = (HphlPosixSem*)p;
+  hphl_os_mutex_lock(&s->cs);
+  while (s->count <= 0)
+    hphl_os_cond_wait(&s->cv, &s->cs);
+  s->count--;
+  hphl_os_mutex_unlock(&s->cs);
+#endif
+  hphl_gc_leave_native();
 }
 
 void hphl_semaphore_signal(void* p) {
+#ifdef _WIN32
   ReleaseSemaphore((HANDLE)p, 1, NULL);
+#else
+  HphlPosixSem* s = (HphlPosixSem*)p;
+  hphl_os_mutex_lock(&s->cs);
+  s->count++;
+  hphl_os_cond_signal(&s->cv);
+  hphl_os_mutex_unlock(&s->cs);
+#endif
 }
 
 void hphl_semaphore_destroy(void* p) {
   if (!p) return;
   hphl_untrack_semaphore(p);
+#ifdef _WIN32
   CloseHandle((HANDLE)p);
+#else
+  HphlPosixSem* s = (HphlPosixSem*)p;
+  hphl_os_cond_destroy(&s->cv);
+  hphl_os_mutex_destroy(&s->cs);
+  free(s);
+#endif
 }
 
 void* hphl_event_new(void) {
+#ifdef _WIN32
   HANDLE h = CreateEventA(NULL, TRUE, FALSE, NULL); /* manual-reset, apagado */
   if (!h) {
     fprintf(stderr, "hphl: falha ao criar event\n");
@@ -1065,29 +1182,73 @@ void* hphl_event_new(void) {
   }
   hphl_track_event((void*)h);
   return (void*)h;
+#else
+  HphlPosixEvent* e = (HphlPosixEvent*)calloc(1, sizeof(HphlPosixEvent));
+  if (!e) {
+    fprintf(stderr, "hphl: out of memory em event_new\n");
+    exit(1);
+  }
+  e->signaled = 0;
+  hphl_os_mutex_init(&e->cs, 0);
+  hphl_os_cond_init(&e->cv);
+  hphl_track_event((void*)e);
+  return (void*)e;
+#endif
 }
 
 void hphl_event_wait(void* p) {
+  hphl_gc_enter_native();
+#ifdef _WIN32
   WaitForSingleObject((HANDLE)p, INFINITE);
+#else
+  HphlPosixEvent* e = (HphlPosixEvent*)p;
+  hphl_os_mutex_lock(&e->cs);
+  while (!e->signaled)
+    hphl_os_cond_wait(&e->cv, &e->cs);
+  hphl_os_mutex_unlock(&e->cs);
+#endif
+  hphl_gc_leave_native();
 }
 
 void hphl_event_set(void* p) {
+#ifdef _WIN32
   SetEvent((HANDLE)p);
+#else
+  HphlPosixEvent* e = (HphlPosixEvent*)p;
+  hphl_os_mutex_lock(&e->cs);
+  e->signaled = 1;
+  hphl_os_cond_broadcast(&e->cv);
+  hphl_os_mutex_unlock(&e->cs);
+#endif
 }
 
 void hphl_event_reset(void* p) {
+#ifdef _WIN32
   ResetEvent((HANDLE)p);
+#else
+  HphlPosixEvent* e = (HphlPosixEvent*)p;
+  hphl_os_mutex_lock(&e->cs);
+  e->signaled = 0;
+  hphl_os_mutex_unlock(&e->cs);
+#endif
 }
 
 void hphl_event_destroy(void* p) {
   if (!p) return;
   hphl_untrack_event(p);
+#ifdef _WIN32
   CloseHandle((HANDLE)p);
+#else
+  HphlPosixEvent* e = (HphlPosixEvent*)p;
+  hphl_os_cond_destroy(&e->cv);
+  hphl_os_mutex_destroy(&e->cs);
+  free(e);
+#endif
 }
 
 typedef struct {
-  CRITICAL_SECTION cs;
-  CONDITION_VARIABLE cv;
+  HphlOsMutex cs;
+  HphlOsCond cv;
   long long need;
   long long count;
   long long generation;
@@ -1100,41 +1261,40 @@ void* hphl_barrier_new(long long n) {
     exit(1);
   }
   b->need = n;
-  InitializeCriticalSection(&b->cs);
-  InitializeConditionVariable(&b->cv);
+  hphl_os_mutex_init(&b->cs, 0);
+  hphl_os_cond_init(&b->cv);
   hphl_track_barrier((void*)b);
   return b;
 }
 
 void hphl_barrier_wait(void* p) {
   HphlBarrier* b = (HphlBarrier*)p;
-  EnterCriticalSection(&b->cs);
+  hphl_gc_enter_native();
+  hphl_os_mutex_lock(&b->cs);
   long long gen = b->generation;
   b->count++;
   if (b->count == b->need) {
     b->generation++;
     b->count = 0;
-    WakeAllConditionVariable(&b->cv);
+    hphl_os_cond_broadcast(&b->cv);
   } else {
     while (b->generation == gen)
-      SleepConditionVariableCS(&b->cv, &b->cs, INFINITE);
+      hphl_os_cond_wait(&b->cv, &b->cs);
   }
-  LeaveCriticalSection(&b->cs);
+  hphl_os_mutex_unlock(&b->cs);
+  hphl_gc_leave_native();
 }
 
 void hphl_barrier_destroy(void* p) {
   if (!p) return;
   hphl_untrack_barrier(p);
   HphlBarrier* b = (HphlBarrier*)p;
-  DeleteCriticalSection(&b->cs);
+  hphl_os_cond_destroy(&b->cv);
+  hphl_os_mutex_destroy(&b->cs);
   free(b);
 }
 
-/* M_RV1 F10: tracking de handles abertos para cleanup no exit.
- * Rastreamos handles Windows (semaphore/event) e barreiras
- * (que alocam memoria via calloc). O atexit handler libera todos
- * na ordem inversa da criacao. Mutexes que ja' sao liberados
- * via hphl_mutex_destroy nao precisam de tracking. */
+/* M_RV1 F10: tracking de handles abertos para cleanup no exit. */
 #define HPHL_HANDLE_TRACK_CAP 256
 typedef struct {
   void* ptr;
@@ -1142,42 +1302,42 @@ typedef struct {
 } HphlHandleEntry;
 static HphlHandleEntry hphl_handle_track[HPHL_HANDLE_TRACK_CAP];
 static int hphl_handle_count = 0;
-static CRITICAL_SECTION hphl_handle_cs;
+static HphlOsMutex hphl_handle_cs;
 static int hphl_handle_init = 0;
 
 static void hphl_track_init(void) {
   if (hphl_handle_init) return;
-  InitializeCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_init(&hphl_handle_cs, 0);
   hphl_handle_init = 1;
 }
 
 static void hphl_track_add(void* p, int kind) {
   if (!p) return;
   hphl_track_init();
-  EnterCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_lock(&hphl_handle_cs);
   if (hphl_handle_count >= HPHL_HANDLE_TRACK_CAP) {
     fprintf(stderr, "hphl: handle track overflow (%d); cleanup parcial\n",
             hphl_handle_count);
-    LeaveCriticalSection(&hphl_handle_cs);
+    hphl_os_mutex_unlock(&hphl_handle_cs);
     return;
   }
   hphl_handle_track[hphl_handle_count].ptr = p;
   hphl_handle_track[hphl_handle_count].kind = kind;
   hphl_handle_count++;
-  LeaveCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_unlock(&hphl_handle_cs);
 }
 
 static void hphl_track_remove(void* p) {
   if (!p) return;
   if (!hphl_handle_init) return;
-  EnterCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_lock(&hphl_handle_cs);
   for (int i = 0; i < hphl_handle_count; i++) {
     if (hphl_handle_track[i].ptr == p) {
       hphl_handle_track[i] = hphl_handle_track[--hphl_handle_count];
       break;
     }
   }
-  LeaveCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_unlock(&hphl_handle_cs);
 }
 
 static void hphl_handle_atexit(void) {
@@ -1187,17 +1347,41 @@ static void hphl_handle_atexit(void) {
   while (hphl_handle_count > 0) {
     HphlHandleEntry e = hphl_handle_track[--hphl_handle_count];
     switch (e.kind) {
-      case 0: CloseHandle((HANDLE)e.ptr); break;          /* semaphore */
-      case 1: CloseHandle((HANDLE)e.ptr); break;          /* event */
-      case 2: {                                            /* barrier */
-        HphlBarrier* b = (HphlBarrier*)e.ptr;
-        DeleteCriticalSection(&b->cs);
-        free(b);
+      case 0: /* semaphore */
+#ifdef _WIN32
+        CloseHandle((HANDLE)e.ptr);
+#else
+        {
+          HphlPosixSem* s = (HphlPosixSem*)e.ptr;
+          hphl_os_cond_destroy(&s->cv);
+          hphl_os_mutex_destroy(&s->cs);
+          free(s);
+        }
+#endif
         break;
-      }
+      case 1: /* event */
+#ifdef _WIN32
+        CloseHandle((HANDLE)e.ptr);
+#else
+        {
+          HphlPosixEvent* ev = (HphlPosixEvent*)e.ptr;
+          hphl_os_cond_destroy(&ev->cv);
+          hphl_os_mutex_destroy(&ev->cs);
+          free(ev);
+        }
+#endif
+        break;
+      case 2: /* barrier */
+        {
+          HphlBarrier* b = (HphlBarrier*)e.ptr;
+          hphl_os_cond_destroy(&b->cv);
+          hphl_os_mutex_destroy(&b->cs);
+          free(b);
+          break;
+        }
     }
   }
-  DeleteCriticalSection(&hphl_handle_cs);
+  hphl_os_mutex_destroy(&hphl_handle_cs);
   hphl_handle_init = 0;
 }
 
@@ -1214,5 +1398,100 @@ __attribute__((constructor))
 static void hphl_primitives_init(void) {
   hphl_track_init();
   atexit(hphl_handle_atexit);
+}
+
+/* RT-003: Controle de afinidade e prioridade de threads */
+int64_t hphl_thread_id(void) {
+#ifdef _WIN32
+  return (int64_t)GetCurrentThreadId();
+#else
+  return (int64_t)pthread_self();
+#endif
+}
+
+int64_t hphl_thread_set_affinity(int64_t mask) {
+#ifdef _WIN32
+  DWORD_PTR prev = SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)mask);
+  return prev != 0 ? 1 : 0;
+#elif defined(__linux__)
+  cpu_set_t cpuset;
+  CPU_ZERO(&cpuset);
+  for (int i = 0; i < 64; i++) {
+    if (mask & (1ULL << i)) CPU_SET(i, &cpuset);
+  }
+  return pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset) == 0 ? 1 : 0;
+#else
+  (void)mask;
+  return 0;
+#endif
+}
+
+int64_t hphl_thread_get_affinity(void) {
+#ifdef _WIN32
+  DWORD_PTR processAffinity = 0, systemAffinity = 0;
+  GetProcessAffinityMask(GetCurrentProcess(), &processAffinity, &systemAffinity);
+  return (int64_t)processAffinity;
+#else
+  return 0;
+#endif
+}
+
+int64_t hphl_thread_set_priority(int64_t prio) {
+#ifdef _WIN32
+  int wp = THREAD_PRIORITY_NORMAL;
+  if (prio <= -15) wp = THREAD_PRIORITY_IDLE;
+  else if (prio <= -2) wp = THREAD_PRIORITY_LOWEST;
+  else if (prio == -1) wp = THREAD_PRIORITY_BELOW_NORMAL;
+  else if (prio == 0) wp = THREAD_PRIORITY_NORMAL;
+  else if (prio == 1) wp = THREAD_PRIORITY_ABOVE_NORMAL;
+  else if (prio == 2) wp = THREAD_PRIORITY_HIGHEST;
+  else if (prio >= 15) wp = THREAD_PRIORITY_TIME_CRITICAL;
+  else wp = (int)prio;
+  return SetThreadPriority(GetCurrentThread(), wp) ? 1 : 0;
+#else
+  (void)prio;
+  return 0;
+#endif
+}
+
+int64_t hphl_thread_get_priority(void) {
+#ifdef _WIN32
+  return (int64_t)GetThreadPriority(GetCurrentThread());
+#else
+  return 0;
+#endif
+}
+
+int64_t hphl_sleep_us(int64_t us) {
+  if (us <= 0) {
+    hphl_gc_safepoint_poll();
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+    return 0;
+  }
+  hphl_gc_enter_native();
+#ifdef _WIN32
+  if (us >= 1000) {
+    Sleep((DWORD)(us / 1000));
+    us %= 1000;
+  }
+  if (us > 0) {
+    int64_t start = hphl_now_ns();
+    int64_t target_ns = us * 1000;
+    while ((hphl_now_ns() - start) < target_ns) {
+      YieldProcessor();
+    }
+  }
+#else
+  struct timespec req;
+  req.tv_sec = us / 1000000;
+  req.tv_nsec = (us % 1000000) * 1000;
+  nanosleep(&req, NULL);
+#endif
+  hphl_gc_leave_native();
+  return 0;
 }
 

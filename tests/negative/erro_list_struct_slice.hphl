@@ -1,0 +1,18 @@
+// tests/negative/erro_list_struct_slice.hphl
+// LANG-019 + RT-V2-004: Rejeita list<Struct>.Slice e Span<Struct> = list<Struct>
+// para structs nao-POD (com referencias GC, elementos sao boxed em 8B).
+
+struct ItemBoxed {
+    string nome;
+    int id;
+}
+
+void Main() {
+    list<ItemBoxed> lista = new list<ItemBoxed>();
+    ItemBoxed p;
+    p.nome = "ok";
+    p.id = 2;
+    lista.Add(p);
+
+    Span<ItemBoxed> s = lista.Slice(0, 1);
+}

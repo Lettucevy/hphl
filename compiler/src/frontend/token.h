@@ -12,7 +12,7 @@ enum class TokenType {
   // keywords
   KwPublic, KwPrivate, KwProtected, KwInternal,
   KwStatic, KwInline, KwReadonly, KwConst, KwAbstract,
-  KwClass, KwStruct, KwInterface, KwEnum, KwModule, KwImport, KwUsing, KwAs,
+  KwClass, KwStruct, KwUnion, KwInterface, KwEnum, KwModule, KwImport, KwUsing, KwAs,
   KwNew, KwThis, KwBase,
   KwIf, KwElse, KwSwitch, KwCase, KwDefault, KwBreak, KwContinue,
   KwFor, KwWhile, KwDo, KwForeach, KwIn, KwReturn, KwVar,
@@ -59,7 +59,7 @@ inline const std::unordered_map<std::string, TokenType>& keywordMap() {
     {"static", TokenType::KwStatic}, {"inline", TokenType::KwInline},
     {"readonly", TokenType::KwReadonly}, {"const", TokenType::KwConst},
     {"abstract", TokenType::KwAbstract},
-    {"class", TokenType::KwClass}, {"struct", TokenType::KwStruct},
+    {"class", TokenType::KwClass}, {"struct", TokenType::KwStruct}, {"union", TokenType::KwUnion},
     {"interface", TokenType::KwInterface}, {"enum", TokenType::KwEnum},
     {"module", TokenType::KwModule}, {"import", TokenType::KwImport},
     {"using", TokenType::KwUsing}, {"as", TokenType::KwAs}, {"new", TokenType::KwNew},
