@@ -1,0 +1,9 @@
+module cv;
+
+import cv.Filters;
+import cv.Pooling;
+
+// Computer Vision Foundation Entry Point (v0.1.0)
+public string CVVersion() {
+    return "0.1.0";
+}

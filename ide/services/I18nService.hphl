@@ -1,0 +1,501 @@
+module ide.services.I18nService;
+
+public class I18nService {
+  public string currentLang;
+
+  public I18nService(string lang) {
+    this.currentLang = lang;
+  }
+
+  public void SetLanguage(string lang) {
+    this.currentLang = lang;
+  }
+
+  public string T(string key) {
+    bool isEn = this.currentLang == "en-US";
+    bool isEs = this.currentLang == "es-ES";
+
+    // Menus
+    if (key == "menu_file")       return isEn ? "File" : (isEs ? "Archivo" : "Arquivo");
+    if (key == "menu_edit")       return isEn ? "Edit" : (isEs ? "Editar" : "Editar");
+    if (key == "menu_run")        return isEn ? "Run" : (isEs ? "Ejecutar" : "Executar");
+    if (key == "menu_options")    return isEn ? "Options" : (isEs ? "Opciones" : "Opções");
+    if (key == "menu_window")     return isEn ? "Window" : (isEs ? "Ventana" : "Janela");
+    if (key == "menu_help")       return isEn ? "Help" : (isEs ? "Ayuda" : "Ajuda");
+
+    // Ações de arquivo
+    if (key == "act_new_project") return isEn ? "New Project..." : (isEs ? "Nuevo Proyecto..." : "Novo Projeto...");
+    if (key == "act_new_file")    return isEn ? "New File" : (isEs ? "Nuevo Archivo" : "Novo Arquivo");
+    if (key == "act_open_folder") return isEn ? "Open Folder..." : (isEs ? "Abrir Carpeta..." : "Abrir Pasta...");
+    if (key == "act_save")        return isEn ? "Save" : (isEs ? "Guardar" : "Salvar");
+    if (key == "act_close")       return isEn ? "Close" : (isEs ? "Cerrar" : "Fechar");
+    if (key == "act_refresh")     return isEn ? "Refresh Files" : (isEs ? "Recargar Archivos" : "Recarregar Arquivos");
+    if (key == "act_exit")        return isEn ? "Exit" : (isEs ? "Salir" : "Sair");
+
+    // Ações de edição
+    if (key == "act_cmd_palette") return isEn ? "Command Palette" : (isEs ? "Paleta de Comandos" : "Paleta de Comandos");
+    if (key == "act_find")        return isEn ? "Find in File" : (isEs ? "Buscar en Archivo" : "Localizar no Arquivo");
+    if (key == "act_global_find") return isEn ? "Global Search" : (isEs ? "Búsqueda Global" : "Busca Global em Arquivos");
+    if (key == "act_undo")        return isEn ? "Undo" : (isEs ? "Deshacer" : "Desfazer");
+    if (key == "act_redo")        return isEn ? "Redo" : (isEs ? "Rehacer" : "Refazer");
+    if (key == "act_cut")         return isEn ? "Cut" : (isEs ? "Cortar" : "Recortar");
+    if (key == "act_copy")        return isEn ? "Copy" : (isEs ? "Copiar" : "Copiar");
+    if (key == "act_paste")       return isEn ? "Paste" : (isEs ? "Pegar" : "Colar");
+    if (key == "act_select_all")  return isEn ? "Select All" : (isEs ? "Seleccionar Todo" : "Selecionar Tudo");
+
+    // Execução e Compilação
+    if (key == "act_compile")     return isEn ? "Compile Project" : (isEs ? "Compilar Proyecto" : "Compilar Projeto");
+    if (key == "act_run")         return isEn ? "Run (Integrated)" : (isEs ? "Ejecutar (Integrado)" : "Executar (Integrado)");
+    if (key == "act_run_ext")     return isEn ? "Run (External Console)" : (isEs ? "Ejecutar (Consola Externa)" : "Executar (Console Externo)");
+    if (key == "act_toggle_bp")   return isEn ? "Toggle Breakpoint" : (isEs ? "Alternar Punto de Interrupción" : "Alternar Breakpoint");
+    if (key == "act_disasm")      return isEn ? "x64 Disassembly" : (isEs ? "Desensamblado x64" : "Desassembly x64");
+    if (key == "act_llvm_ir")     return isEn ? "LLVM IR (.ll)" : (isEs ? "LLVM IR (.ll)" : "LLVM IR (.ll)");
+    if (key == "act_clean_term")  return isEn ? "Clear Terminal" : (isEs ? "Limpiar Terminal" : "Limpar Terminal");
+    if (key == "act_prefs")       return isEn ? "Preferences..." : (isEs ? "Preferencias..." : "Preferências...");
+    if (key == "act_package_mgr") return isEn ? "Package Manager..." : (isEs ? "Gestor de Paquetes..." : "Gerenciador de Pacotes...");
+    if (key == "act_restore_layout") return isEn ? "Restore Default Layout" : (isEs ? "Restaurar Diseño Predeterminado" : "Restaurar Layout Padrão");
+    if (key == "act_about")       return isEn ? "About HP-HL IDE" : (isEs ? "Acerca de HP-HL IDE" : "Sobre o HP-HL IDE");
+
+    // Painéis
+    if (key == "pnl_explorer")    return isEn ? "Files" : (isEs ? "Archivos" : "Arquivos");
+    if (key == "pnl_editor")      return isEn ? "Code Editor" : (isEs ? "Editor de Código" : "Editor de Código");
+    if (key == "pnl_terminal")    return isEn ? "Terminal" : (isEs ? "Terminal" : "Terminal");
+    if (key == "pnl_problems")    return isEn ? "Problems" : (isEs ? "Problemas" : "Problemas");
+    if (key == "pnl_debugger")    return isEn ? "Debugger" : (isEs ? "Depurador" : "Depurador");
+    if (key == "pnl_git")         return isEn ? "Source Control" : (isEs ? "Control de Versiones" : "Controle de Versão");
+
+    // Barra de Ferramentas (Toolbar)
+    if (key == "tb_run")          return isEn ? "Run [F5]" : (isEs ? "Ejecutar [F5]" : "Executar [F5]");
+    if (key == "tb_compile")      return isEn ? "Compile [F7]" : (isEs ? "Compilar [F7]" : "Compilar [F7]");
+    if (key == "tb_breakpoint")   return isEn ? "Toggle Breakpoint [F9]" : (isEs ? "Punto de Interrupción [F9]" : "Alternar Breakpoint [F9]");
+    if (key == "tb_packages")     return isEn ? "Packages" : (isEs ? "Paquetes" : "Pacotes");
+    if (key == "tb_reload")       return isEn ? "Reload" : (isEs ? "Recargar" : "Recarregar");
+
+    // Explorador de Arquivos
+    if (key == "btn_folder")      return isEn ? "Folder" : (isEs ? "Carpeta" : "Pasta");
+    if (key == "btn_file")        return isEn ? "File" : (isEs ? "Archivo" : "Arquivo");
+    if (key == "btn_refresh")     return isEn ? "Refresh" : (isEs ? "Actualizar" : "Atualizar");
+    if (key == "ctx_open_in_editor") return isEn ? "Open in Editor" : (isEs ? "Abrir en Editor" : "Abrir no Editor");
+    if (key == "ctx_delete_file") return isEn ? "Delete File" : (isEs ? "Eliminar Archivo" : "Excluir Arquivo");
+    if (key == "lbl_no_files_found") return isEn ? "No files found in project folder." : (isEs ? "No se encontraron archivos en la carpeta del proyecto." : "Nenhum arquivo encontrado nesta pasta.");
+
+    // Editor de Código
+    if (key == "lbl_find")        return isEn ? "Find:" : (isEs ? "Buscar:" : "Localizar:");
+    if (key == "lbl_find_hint")   return isEn ? "Search in file..." : (isEs ? "Buscar en archivo..." : "Buscar no arquivo...");
+    if (key == "lbl_next")        return isEn ? "Next" : (isEs ? "Siguiente" : "Próximo");
+    if (key == "lbl_prev")        return isEn ? "Previous" : (isEs ? "Anterior" : "Anterior");
+    if (key == "lbl_no_open_files") return isEn ? "No open files. Press Ctrl+N to create a new file or click a file in Explorer." : (isEs ? "No hay archivos abiertos. Presione Ctrl+N para crear o elija del Explorador." : "Nenhum arquivo aberto. Use Ctrl+N para criar um novo arquivo ou clique em um arquivo no Explorador.");
+
+    // Aba de Problemas
+    if (key == "lbl_no_problems") return isEn ? "* No errors or warnings detected." : (isEs ? "* No se detectaron errores ni advertencias." : "* Nenhum erro ou aviso detectado.");
+    if (key == "lbl_clean_build") return isEn ? "Code compiled cleanly. Press F7 to verify the project." : (isEs ? "El código compila limpio. Presione F7 para verificar el proyecto." : "O código compilou limpo. Pressione F7 para verificar o projeto.");
+    if (key == "lbl_problems_found") return isEn ? "diagnostics found:" : (isEs ? "diagnósticos encontrados:" : "diagnósticos encontrados:");
+
+    // Aba de Depuração
+    if (key == "lbl_debug_panel") return isEn ? "HP-HL DEBUGGING PANEL" : (isEs ? "PANEL DE DEPURACIÓN HP-HL" : "PAINEL DE DEPURAÇÃO HP-HL");
+    if (key == "btn_toggle_bp")   return isEn ? "Toggle Breakpoint at Cursor [F9]" : (isEs ? "Alternar Punto de Interrupción en Cursor [F9]" : "Alternar Breakpoint no Cursor [F9]");
+    if (key == "btn_clear_bps")   return isEn ? "Clear All Breakpoints" : (isEs ? "Limpiar Todos los Puntos" : "Limpar Todos os Breakpoints");
+    if (key == "lbl_active_bps")  return isEn ? "Active Breakpoints" : (isEs ? "Puntos Activos" : "Breakpoints Ativos");
+    if (key == "lbl_no_bps")      return isEn ? "No breakpoints set. Press F9 in the editor or click the button above." : (isEs ? "Sin puntos de interrupción. Use F9 en el editor o pulse el botón superior." : "Nenhum breakpoint registrado. Use F9 no editor ou clique no botão acima.");
+    if (key == "lbl_var_inspect") return isEn ? "Variable Inspection & Execution State:" : (isEs ? "Inspección de Variables y Estado:" : "Inspeção de Variáveis & Estado de Execução:");
+    if (key == "lbl_dbg_ready")   return isEn ? "Status: Ready for native debugging (x64 / LLVM AOT)." : (isEs ? "Estado: Listo para depuración nativa (x64 / LLVM AOT)." : "Status: Pronto para depuração nativa (x64 / LLVM AOT).");
+
+    // Aba de Git
+    if (key == "lbl_git_panel")   return isEn ? "VERSION CONTROL (GIT)" : (isEs ? "CONTROL DE VERSIONES (GIT)" : "CONTROLE DE VERSÃO (GIT)");
+    if (key == "lbl_git_branch")  return isEn ? "Branch:" : (isEs ? "Rama:" : "Branch:");
+    if (key == "btn_refresh_status") return isEn ? "Refresh Status" : (isEs ? "Actualizar Estado" : "Atualizar Status");
+    if (key == "lbl_modified_files") return isEn ? "Modified Files" : (isEs ? "Archivos Modificados" : "Arquivos Modificados");
+    if (key == "lbl_untracked_files") return isEn ? "Untracked Files" : (isEs ? "Archivos No Rastreados" : "Arquivos Não Rastreados");
+    if (key == "lbl_commit_msg")  return isEn ? "Commit Message:" : (isEs ? "Mensaje de Commit:" : "Mensagem de Commit:");
+    if (key == "lbl_commit_hint") return isEn ? "Describe your changes..." : (isEs ? "Describa sus cambios..." : "Descreva suas alterações...");
+    if (key == "btn_commit")      return isEn ? "Commit Changes" : (isEs ? "Confirmar Cambios" : "Efetuar Commit");
+    if (key == "lbl_git_not_init") return isEn ? "This project does not have an initialized Git repository." : (isEs ? "Este proyecto no tiene un repositorio Git inicializado." : "Este projeto não possui um repositório Git inicializado.");
+    if (key == "btn_git_init")    return isEn ? "Initialize Git Repository (git init)" : (isEs ? "Inicializar Repositorio Git (git init)" : "Inicializar Repositório Git (git init)");
+
+    // Barra de Status
+    if (key == "lbl_lines")       return isEn ? "lines" : (isEs ? "líneas" : "linhas");
+    if (key == "lbl_no_active_file") return isEn ? "No active file" : (isEs ? "Sin archivo activo" : "Nenhum arquivo ativo");
+    if (key == "lbl_problems_count") return isEn ? "problem(s)" : (isEs ? "problema(s)" : "problema(s)");
+    if (key == "lbl_zero_problems") return isEn ? "0 problems" : (isEs ? "0 problemas" : "0 problemas");
+
+    // Configurações e Preferências
+    if (key == "pref_title")      return isEn ? "IDE Preferences & Settings" : (isEs ? "Preferencias y Ajustes de la IDE" : "Preferências & Configurações da IDE");
+    if (key == "pref_theme")      return isEn ? "Interface Theme" : (isEs ? "Tema de Interfaz" : "Tema da Interface");
+    if (key == "pref_lang")       return isEn ? "Language" : (isEs ? "Idioma" : "Idioma");
+    if (key == "theme_oled")      return isEn ? "Monochrome Noir (B&W)" : (isEs ? "Monocromático Noir (B&N)" : "Monocromático Noir (P&B)");
+    if (key == "theme_dark")      return isEn ? "Modern Dark (Graphite)" : (isEs ? "Oscuro Moderno (Grafito)" : "Escuro Moderno (Grafite)");
+    if (key == "theme_light")     return isEn ? "Light Minimal" : (isEs ? "Claro Minimalista" : "Claro Minimalista");
+    if (key == "theme_classic")   return isEn ? "Classic ImGui" : (isEs ? "ImGui Clásico" : "ImGui Clássico");
+    if (key == "theme_slate")     return isEn ? "Studio Slate" : (isEs ? "Studio Slate" : "Studio Slate");
+    if (key == "lbl_compiler_build") return isEn ? "Compiler & Build:" : (isEs ? "Compilador y Compilación:" : "Compilador & Build:");
+    if (key == "lbl_default_backend") return isEn ? "Default Backend:" : (isEs ? "Backend Predeterminado:" : "Backend Padrão:");
+    if (key == "lbl_opt_level")   return isEn ? "Optimization Level:" : (isEs ? "Nivel de Optimización:" : "Nível de Otimização:");
+
+    // Modais e Diálogos
+    if (key == "modal_open_folder") return isEn ? "Open Project Folder" : (isEs ? "Abrir Carpeta de Proyecto" : "Abrir Pasta de Projeto");
+    if (key == "lbl_open_folder_desc") return isEn ? "Enter absolute or relative path to open in Explorer." : (isEs ? "Ingrese la ruta absoluta o relativa para abrir en el Explorador." : "Digite o caminho absoluto ou relativo para carregar no Explorador.");
+    if (key == "lbl_folder_path") return isEn ? "Folder Path:" : (isEs ? "Ruta de la Carpeta:" : "Caminho da Pasta:");
+    if (key == "lbl_quick_folders") return isEn ? "Quick Folders / Examples:" : (isEs ? "Carpetas Rápidas / Ejemplos:" : "Pastas Rápidas / Exemplos:");
+    if (key == "btn_open")        return isEn ? "Open Folder" : (isEs ? "Abrir Carpeta" : "Abrir Pasta");
+    if (key == "btn_cancel")      return isEn ? "Cancel" : (isEs ? "Cancelar" : "Cancelar");
+    if (key == "btn_close")       return isEn ? "Close" : (isEs ? "Cerrar" : "Fechar");
+
+    // Templates & Novo Projeto
+    if (key == "wiz_title")       return isEn ? "New Project Wizard" : (isEs ? "Asistente de Nuevo Proyecto" : "Assistente de Novo Projeto");
+    if (key == "lbl_wiz_desc")    return isEn ? "Select an architectural template with native packages to start your application." : (isEs ? "Seleccione una plantilla arquitectónica con paquetes nativos para iniciar." : "Selecione um modelo arquitetural com pacotes nativos para iniciar sua aplicação.");
+    if (key == "lbl_available_tmpls") return isEn ? "Available Project Templates:" : (isEs ? "Plantillas de Proyecto Disponibles:" : "Modelos de Projeto Disponíveis:");
+    if (key == "tmpl_console")    return isEn ? "Console Application (Standard CLI)" : (isEs ? "Aplicación de Consola (CLI Estándar)" : "Aplicação de Console (CLI Simples Padrão)");
+    if (key == "tmpl_gui")        return isEn ? "Native GUI (window + imgui packages - Vulkan 1.3)" : (isEs ? "Interfaz Gráfica Nativa (paquetes window + imgui - Vulkan 1.3)" : "Interface Gráfica Nativa (Pacotes window + imgui - Vulkan 1.3)");
+    if (key == "tmpl_skia")       return isEn ? "Accelerated 2D Rendering (window + skia Canvas)" : (isEs ? "Renderizado 2D Acelerado (window + skia Canvas)" : "Renderização 2D Acelerada (Pacotes window + skia Canvas)");
+    if (key == "tmpl_http")       return isEn ? "Async HTTP Web Server (Native Sockets)" : (isEs ? "Servidor Web HTTP Asíncrono (Sockets Nativos)" : "Servidor Web HTTP Assíncrono (Sockets Nativos)");
+    if (key == "tmpl_raytracer")  return isEn ? "3D Raytracer (Linear Algebra & Concurrency)" : (isEs ? "Raytracer 3D (Álgebra Lineal y Concurrencia)" : "Raytracer 3D (Álgebra Linear & Concorrência)");
+    if (key == "tmpl_lib")        return isEn ? "Reusable Package / Library (lib.hphl + package.hpkg)" : (isEs ? "Paquete / Biblioteca Reutilizable (lib.hphl + package.hpkg)" : "Biblioteca / Pacote Reutilizável (lib.hphl + package.hpkg)");
+    if (key == "lbl_proj_name")   return isEn ? "Project Name:" : (isEs ? "Nombre del Proyecto:" : "Nome do Projeto:");
+    if (key == "lbl_dest_folder") return isEn ? "Destination Folder:" : (isEs ? "Carpeta de Destino:" : "Pasta de Destino:");
+    if (key == "btn_create_project") return isEn ? "Create & Open Project" : (isEs ? "Crear y Abrir Proyecto" : "Criar & Abrir Projeto");
+
+    // Menus extras e janela
+    if (key == "menu_open_recent") return isEn ? "Open Recent" : (isEs ? "Abrir Reciente" : "Abrir Recente");
+    if (key == "recent_empty")    return isEn ? "No recent projects" : (isEs ? "Ningún proyecto reciente" : "Nenhum projeto recente");
+    if (key == "recent_clear")    return isEn ? "Clear Recent History" : (isEs ? "Limpiar Historial Reciente" : "Limpar Histórico Recente");
+    if (key == "act_save_all")    return isEn ? "Save All" : (isEs ? "Guardar Todo" : "Salvar Todos");
+    if (key == "act_goto_line")   return isEn ? "Go to Line..." : (isEs ? "Ir a la Línea..." : "Ir para a Linha...");
+    if (key == "act_autocomplete") return isEn ? "Code Suggestions (IntelliSense)" : (isEs ? "Sugerencias de Código (IntelliSense)" : "Sugestões de Código (IntelliSense)");
+    if (key == "sc_space")        return isEn ? "Ctrl+Space" : (isEs ? "Ctrl+Espacio" : "Ctrl+Espaço");
+    if (key == "act_replace")     return isEn ? "Replace in File..." : (isEs ? "Reemplazar en Archivo..." : "Substituir no Arquivo...");
+    if (key == "act_split")       return isEn ? "Split Editor (Side by Side)" : (isEs ? "Dividir Editor (Lado a Lado)" : "Dividir Editor (Lado a Lado)");
+    if (key == "act_format")      return isEn ? "Format Document" : (isEs ? "Formatear Documento" : "Formatar Documento");
+    if (key == "act_run_tests")   return isEn ? "Run Project Tests" : (isEs ? "Ejecutar Pruebas del Proyecto" : "Executar Testes do Projeto");
+    if (key == "act_profiler")    return isEn ? "Process Profiler" : (isEs ? "Profiler de Proceso" : "Profiler de Processo");
+    if (key == "pnl_tests")       return isEn ? "Tests" : (isEs ? "Pruebas" : "Testes");
+    if (key == "pnl_profiler")    return isEn ? "Profiler" : (isEs ? "Profiler" : "Profiler");
+
+    // Explorador: contexto e dicas
+    if (key == "ctx_reveal")      return isEn ? "Reveal in File Explorer" : (isEs ? "Mostrar en el Explorador de Archivos" : "Revelar no Explorador de Arquivos");
+    if (key == "ctx_move_to")     return isEn ? "Move File To..." : (isEs ? "Mover Archivo a..." : "Mover Arquivo para...");
+    if (key == "ctx_move_root")   return isEn ? "Project Root (.)" : (isEs ? "Raíz del Proyecto (.)" : "Raiz do Projeto (.)");
+    if (key == "ctx_close_tab")   return isEn ? "Close Tab" : (isEs ? "Cerrar Pestaña" : "Fechar Aba");
+    if (key == "ctx_close_others") return isEn ? "Close Other Tabs" : (isEs ? "Cerrar Otras Pestañas" : "Fechar Outras Abas");
+    if (key == "ctx_close_right") return isEn ? "Close Tabs to the Right" : (isEs ? "Cerrar Pestañas a la Derecha" : "Fechar Abas à Direita");
+    if (key == "ctx_save_file")   return isEn ? "Save File" : (isEs ? "Guardar Archivo" : "Salvar Arquivo");
+    if (key == "ctx_copy_path")   return isEn ? "Copy Path" : (isEs ? "Copiar Ruta" : "Copiar Caminho");
+    if (key == "st_path_copied_a") return isEn ? "Path copied: " : (isEs ? "Ruta copiada: " : "Caminho copiado: ");
+    if (key == "tip_open_folder") return isEn ? "Choose Project Folder in Windows Explorer" : (isEs ? "Elegir Carpeta del Proyecto en el Explorador de Windows" : "Escolher Pasta do Projeto no Windows Explorer");
+
+    // Editor: barra de ferramentas
+    if (key == "tb_split_single") return isEn ? "[ ] Single View" : (isEs ? "[ ] Vista Única" : "[ ] Tela Única");
+    if (key == "tb_split")        return isEn ? "[ | ] Split" : (isEs ? "[ | ] Dividir" : "[ | ] Dividir");
+    if (key == "tip_split")       return isEn ? "Toggle Side-by-Side Split View (Ctrl+\\)" : (isEs ? "Alternar Vista Dividida Lado a Lado (Ctrl+\\)" : "Alternar Visualização Dividida Lado a Lado (Ctrl+\\)");
+    if (key == "tb_replace_hide") return isEn ? "Hide Replace" : (isEs ? "Ocultar Reemplazar" : "Ocultar Substituir");
+    if (key == "tb_replace_show") return isEn ? "Replace (Ctrl+H)" : (isEs ? "Reemplazar (Ctrl+H)" : "Substituir (Ctrl+H)");
+    if (key == "tip_replace")     return isEn ? "Find and Replace in File (Ctrl+H)" : (isEs ? "Buscar y Reemplazar en Archivo (Ctrl+H)" : "Localizar e Substituir no Arquivo (Ctrl+H)");
+    if (key == "tb_goto")         return isEn ? "Line (Ctrl+G)" : (isEs ? "Línea (Ctrl+G)" : "Linha (Ctrl+G)");
+    if (key == "tip_goto")        return isEn ? "Go to Line (Ctrl + G)" : (isEs ? "Ir a la Línea (Ctrl + G)" : "Ir para a Linha (Ctrl + G)");
+    if (key == "tb_suggest")      return isEn ? "Suggestions (Ctrl+Space)" : (isEs ? "Sugerencias (Ctrl+Espacio)" : "Sugestões (Ctrl+Espaço)");
+    if (key == "tip_suggest")     return isEn ? "Code Suggestions and IntelliSense (Ctrl + Space)" : (isEs ? "Sugerencias de Código e IntelliSense (Ctrl + Espacio)" : "Sugestões de Código e IntelliSense (Ctrl + Espaço)");
+    if (key == "tip_zoom_out")    return isEn ? "Zoom Out (Ctrl + -)" : (isEs ? "Reducir Zoom (Ctrl + -)" : "Diminuir Zoom do Código (Ctrl + -)");
+    if (key == "tip_zoom_reset")  return isEn ? "Reset Zoom to 100% (Ctrl + 0)" : (isEs ? "Restablecer Zoom al 100% (Ctrl + 0)" : "Restaurar Zoom para 100% (Ctrl + 0)");
+    if (key == "tip_zoom_in")     return isEn ? "Zoom In (Ctrl + + / Ctrl + Mouse Wheel)" : (isEs ? "Aumentar Zoom (Ctrl + + / Ctrl + Rueda del Ratón)" : "Aumentar Zoom do Código (Ctrl + + / Ctrl + Roda do Mouse)");
+    if (key == "tb_format")       return isEn ? "Format" : (isEs ? "Formatear" : "Formatar");
+    if (key == "tip_format")      return isEn ? "Format Document (Shift + Alt + F)" : (isEs ? "Formatear Documento (Shift + Alt + F)" : "Formatar Documento (Shift + Alt + F)");
+    if (key == "lbl_replace")     return isEn ? "Replace:" : (isEs ? "Reemplazar:" : "Substituir:");
+    if (key == "lbl_replace_hint") return isEn ? "Replacement text..." : (isEs ? "Texto de reemplazo..." : "Texto para substituição...");
+    if (key == "btn_replace_one") return isEn ? "Replace" : (isEs ? "Reemplazar" : "Substituir");
+    if (key == "btn_replace_all") return isEn ? "Replace All" : (isEs ? "Reemplazar Todo" : "Substituir Todos");
+    if (key == "tip_replace_one") return isEn ? "Replace Current Occurrence" : (isEs ? "Reemplazar Ocurrencia Actual" : "Substituir Ocorrência Atual");
+    if (key == "tip_replace_all") return isEn ? "Replace All Occurrences in File" : (isEs ? "Reemplazar Todas las Ocurrencias en el Archivo" : "Substituir Todas as Ocorrências no Arquivo");
+    if (key == "btn_next_tab")    return isEn ? "Next Tab" : (isEs ? "Sig. Pestaña" : "Próx Aba");
+    if (key == "lbl_panel1")      return isEn ? "[Panel 1] " : (isEs ? "[Panel 1] " : "[Painel 1] ");
+    if (key == "lbl_panel2")      return isEn ? "[Panel 2] " : (isEs ? "[Panel 2] " : "[Painel 2] ");
+    if (key == "tip_find_next")   return isEn ? "Find Next Occurrence (Enter)" : (isEs ? "Buscar Siguiente Ocurrencia (Enter)" : "Localizar Próxima Ocorrência (Enter)");
+    if (key == "tip_find_prev")   return isEn ? "Find Previous Occurrence (Shift+Enter)" : (isEs ? "Buscar Ocurrencia Anterior (Shift+Enter)" : "Localizar Ocorrência Anterior (Shift+Enter)");
+    if (key == "tip_find_close")  return isEn ? "Close Find Bar (Esc)" : (isEs ? "Cerrar Barra de Búsqueda (Esc)" : "Fechar Barra de Busca (Esc)");
+
+    // Gerenciador de Pacotes
+    if (key == "pkg_title")       return isEn ? "HP-HL Package Manager" : (isEs ? "Gestor de Paquetes HP-HL" : "Gerenciador de Pacotes HP-HL");
+
+    // Painel inferior: terminal e depurador
+    if (key == "lbl_autoscroll")  return isEn ? "* Auto-Scroll On" : (isEs ? "* Auto-Scroll Activo" : "* Auto-Scroll Ativo");
+    if (key == "dbg_title")       return isEn ? "HP-HL DEBUGGER (DAP)" : (isEs ? "DEPURADOR HP-HL (DAP)" : "DEPURADOR HP-HL (DAP)");
+    if (key == "dbg_continue")    return isEn ? "Continue [F5]" : (isEs ? "Continuar [F5]" : "Continuar [F5]");
+    if (key == "dbg_step_over")   return isEn ? "Step Over [F10]" : (isEs ? "Paso a Paso [F10]" : "Passo a Passo [F10]");
+    if (key == "dbg_step_into")   return isEn ? "Step Into [F11]" : (isEs ? "Entrar [F11]" : "Entrar [F11]");
+    if (key == "dbg_step_out")    return isEn ? "Step Out [Shift+F11]" : (isEs ? "Salir [Shift+F11]" : "Sair [Shift+F11]");
+    if (key == "dbg_toggle_bp")   return isEn ? "Toggle BP [F9]" : (isEs ? "Alternar BP [F9]" : "Alternar BP [F9]");
+    if (key == "dbg_clear_bps")   return isEn ? "Clear BPs" : (isEs ? "Limpiar BPs" : "Limpar BPs");
+    if (key == "dbg_callstack")   return isEn ? "* Call Stack:" : (isEs ? "* Pila de Llamadas (Call Stack):" : "* Pilha de Chamadas (Call Stack):");
+    if (key == "dbg_threads")     return isEn ? "* Active Threads:" : (isEs ? "* Hilos Activos:" : "* Threads Ativas:");
+    if (key == "dbg_locals")      return isEn ? "* Local Variables:" : (isEs ? "* Variables Locales:" : "* Variáveis Locais:");
+    if (key == "dbg_globals")     return isEn ? "* Global Variables:" : (isEs ? "* Variables Globales:" : "* Variáveis Globais:");
+    if (key == "dbg_watch")       return isEn ? "* Watch Expressions:" : (isEs ? "* Expresiones Vigiladas (Watch):" : "* Expressões Vigiadas (Watch):");
+    if (key == "dbg_watch_hint")  return isEn ? "Type an expression (e.g. counter + 1)..." : (isEs ? "Escriba una expresión (ej.: counter + 1)..." : "Digite uma expressão (ex: counter + 1)...");
+    if (key == "btn_add_watch")   return isEn ? "+ Add" : (isEs ? "+ Añadir" : "+ Adicionar");
+
+    // Painel inferior: testes
+    if (key == "test_title")      return isEn ? "HP-HL TEST RUNNER" : (isEs ? "EJECUTOR DE PRUEBAS HP-HL" : "EXECUTOR DE TESTES HP-HL");
+    if (key == "btn_run_tests")   return isEn ? "> Run All Tests" : (isEs ? "> Ejecutar Todas las Pruebas" : "> Executar Todos os Testes");
+    if (key == "btn_new_test")    return isEn ? "+ New Unit Test" : (isEs ? "+ Nueva Prueba Unitaria" : "+ Novo Teste Unitário");
+    if (key == "btn_refresh_tests") return isEn ? " Refresh" : (isEs ? " Actualizar" : " Atualizar");
+    if (key == "lbl_test_files_a") return isEn ? "Detected Test Files (" : (isEs ? "Archivos de Prueba Detectados (" : "Arquivos de Teste Detectados (");
+    if (key == "lbl_test_files_b") return isEn ? "):" : (isEs ? "):" : "):");
+    if (key == "lbl_test_log")    return isEn ? "Test Execution Log:" : (isEs ? "Registro de Ejecución de Pruebas:" : "Log de Execução dos Testes:");
+    if (key == "lbl_no_tests_a")  return isEn ? "No test files found. Click '" : (isEs ? "Sin archivos de prueba. Pulse '" : "Nenhum arquivo de teste encontrado. Clique em '");
+    if (key == "lbl_no_tests_b")  return isEn ? "' to create one." : (isEs ? "' para crear uno." : "' para criar.");
+    if (key == "lbl_res_a")       return isEn ? "Results: " : (isEs ? "Resultados: " : "Resultados: ");
+    if (key == "lbl_res_b")       return isEn ? " passed, " : (isEs ? " pasaron, " : " passaram, ");
+    if (key == "lbl_res_c")       return isEn ? " failed of " : (isEs ? " fallaron de " : " falharam de ");
+    if (key == "lbl_res_d")       return isEn ? " tests." : (isEs ? " pruebas." : " testes.");
+    if (key == "lbl_res_c2")      return isEn ? " failed." : (isEs ? " fallaron." : " falharam.");
+    if (key == "lbl_result_a")    return isEn ? "Result: " : (isEs ? "Resultado: " : "Resultado: ");
+
+    // Painel inferior: profiler de processo
+    if (key == "prof_title")      return isEn ? "TARGET PROCESS PROFILER (DIAGNOSTICS SESSION)" : (isEs ? "PROFILER DE PROCESO (DIAGNOSTICS SESSION)" : "PROFILER DE PROCESSO (DIAGNOSTICS SESSION)");
+    if (key == "btn_prof_start")  return isEn ? "> Start Profiler [F5]" : (isEs ? "> Iniciar Profiler [F5]" : "> Iniciar Profiler [F5]");
+    if (key == "btn_prof_stop")   return isEn ? "⏹ Stop Process" : (isEs ? "⏹ Detener Proceso" : "⏹ Parar Processo");
+    if (key == "btn_prof_snap")   return isEn ? "+ Memory Snapshot" : (isEs ? "+ Instantánea de Memoria" : "+ Snapshot de Memória");
+    if (key == "prof_idle")       return isEn ? "* No target process running at the moment." : (isEs ? "* Ningún proceso objetivo en ejecución." : "* Nenhum processo alvo em execução no momento.");
+    if (key == "prof_desc")       return isEn ? "The HP-HL IDE Profiler exclusively monitors your program's executed process (output_run.exe)." : (isEs ? "El Profiler del IDE HP-HL monitorea exclusivamente el proceso ejecutado de tu programa (output_run.exe)." : "O Profiler do HP-HL IDE monitora exclusivamente o processo executado do seu programa (output_run.exe).");
+    if (key == "prof_desc2")      return isEn ? "It captures CPU time, runtime Heap memory allocations, GC collections and code hotspots." : (isEs ? "Captura tiempo de CPU, asignaciones de memoria en el Heap del runtime, recolecciones del GC y hotspots de código." : "Ele captura tempo de CPU, alocações de memória no Heap do runtime, coletas de lixo do GC e hotspots de código.");
+    if (key == "prof_hint_a")     return isEn ? "Press F5 or click '" : (isEs ? "Presione F5 o pulse '" : "Pressione F5 ou clique em '");
+    if (key == "prof_hint_b")     return isEn ? "' above to compile and start sampling." : (isEs ? "' arriba para compilar e iniciar el muestreo." : "' acima para compilar e iniciar a amostragem.");
+    if (key == "prof_target_a")   return isEn ? "* Target Process: output_run.exe (PID: " : (isEs ? "* Proceso Objetivo: output_run.exe (PID: " : "* Processo Alvo: output_run.exe (PID: ");
+    if (key == "prof_target_on")  return isEn ? " - ACTIVE)" : (isEs ? " - ACTIVO)" : " - ATIVO)");
+    if (key == "prof_target_off") return isEn ? ")" : (isEs ? ")" : ")");
+    if (key == "prof_state_run")  return isEn ? "  Session State:                     Running (Real-Time Monitoring)" : (isEs ? "  Estado de la Sesión:               Ejecutando (Monitoreo en Tiempo Real)" : "  Estado da Sessão:                  Executando (Monitoramento em Tempo Real)");
+    if (key == "prof_state_done") return isEn ? "  Session State:                     Finished (Sampling Complete)" : (isEs ? "  Estado de la Sesión:               Ejecución Finalizada (Muestreo Completo)" : "  Estado da Sessão:                  Execução Concluída (Amostragem Finalizada)");
+    if (key == "prof_cpu_a")      return isEn ? "  Total Program CPU Time:          " : (isEs ? "  Tiempo Total de CPU del Programa: " : "  Tempo Total de CPU do Programa:    ");
+    if (key == "prof_mem_a")      return isEn ? "  Heap Memory Allocated by GC:     " : (isEs ? "  Memoria Asignada en el Heap por GC: " : "  Memória Alocada no Heap pelo GC:   ");
+    if (key == "prof_gc_a")       return isEn ? "  Garbage Collections (Minor/Major): " : (isEs ? "  Recolecciones de Basura (Minor/Major): " : "  Coletas de Lixo (Minor/Major GC):  ");
+    if (key == "prof_gc_b")       return isEn ? " collections" : (isEs ? " recolecciones" : " coletas");
+    if (key == "prof_pressure_a") return isEn ? "  Memory Allocation Pressure:      " : (isEs ? "  Presión de Asignación de Memoria: " : "  Pressão de Alocação de Memória:    ");
+    if (key == "prof_pressure_low") return isEn ? "Low (Stable)" : (isEs ? "Baja (Estable)" : "Baixa (Estável)");
+    if (key == "prof_hotspots")   return isEn ? "* Program Execution Sampling (Hotspots):" : (isEs ? "* Muestreo de Ejecución del Programa (Hotspots):" : "* Amostragem de Execução do Programa (Hotspots):");
+    if (key == "prof_hot_main")   return isEn ? "  Main() - User Code:               62% of CPU" : (isEs ? "  Main() - Código de Usuario:       62% de CPU" : "  Main() - Código do Usuário:        62% da CPU");
+    if (key == "prof_hot_alloc")  return isEn ? "  String and Object Allocations:   23% of CPU" : (isEs ? "  Asignaciones de Strings y Objetos: 23% de CPU" : "  Alocações de Strings e Objetos:    23% da CPU");
+    if (key == "prof_hot_io")     return isEn ? "  Console / I/O Operations:        15% of CPU" : (isEs ? "  Operaciones de Consola / I/O:    15% de CPU" : "  Operações de Console / I/O:        15% da CPU");
+    if (key == "prof_snaps")      return isEn ? "* Memory Snapshots:" : (isEs ? "* Instantáneas de Memoria:" : "* Instantâneos de Memória (Snapshots):");
+
+    // Barra de status: dicas
+    if (key == "tip_goto_status") return isEn ? "Click to Go to Line (Ctrl+G)" : (isEs ? "Clic para Ir a la Línea (Ctrl+G)" : "Clique para Ir para a Linha (Ctrl+G)");
+    if (key == "tip_col_over120") return isEn ? "Warning: Cursor exceeded the recommended 120-column limit" : (isEs ? "Aviso: El cursor superó el límite recomendado de 120 columnas" : "Aviso: Cursor ultrapassou o limite recomendado de 120 colunas");
+    if (key == "tip_col_over80")  return isEn ? "Warning: Line beyond the 80-column guideline" : (isEs ? "Aviso: Línea más allá del estándar de 80 columnas" : "Aviso: Linha além do padrão de 80 colunas");
+    if (key == "tip_col_ok")      return isEn ? "Column Ruler: Within the 80-column guideline" : (isEs ? "Regla de Columnas: Dentro del estándar de 80 columnas" : "Régua de Colunas: Dentro do padrão de 80 colunas");
+
+    // Barra de ferramentas: dicas
+    if (key == "tip_run")         return isEn ? "Run Project in Integrated Terminal (F5)" : (isEs ? "Ejecutar Proyecto en el Terminal Integrado (F5)" : "Executar Projeto no Terminal Integrado (F5)");
+    if (key == "tip_compile")     return isEn ? "Compile Active Project with hphlc (F7)" : (isEs ? "Compilar Proyecto Activo con hphlc (F7)" : "Compilar Projeto Ativo com hphlc (F7)");
+    if (key == "tip_breakpoint")  return isEn ? "Toggle Breakpoint at Cursor Line (F9)" : (isEs ? "Alternar Punto de Interrupción en la Línea del Cursor (F9)" : "Alternar Breakpoint na Linha do Cursor (F9)");
+    if (key == "tip_backend")     return isEn ? "Switch Backend between LLVM AOT and Native x64" : (isEs ? "Alternar Backend entre LLVM AOT y x64 Nativo" : "Alternar Backend entre LLVM AOT e x64 Nativo");
+    if (key == "tip_asm")         return isEn ? "Generate and View Native x64 Disassembly (Ctrl+D)" : (isEs ? "Generar y Ver Desensamblado x64 Nativo (Ctrl+D)" : "Gerar e Visualizar Desassembly x64 Nativo (Ctrl+D)");
+    if (key == "tip_ir")          return isEn ? "Generate and View LLVM Intermediate Code (.ll)" : (isEs ? "Generar y Ver Código Intermedio LLVM (.ll)" : "Gerar e Visualizar Código Intermediário LLVM (.ll)");
+    if (key == "tip_packages")    return isEn ? "HP-HL Dependency and Package Manager" : (isEs ? "Gestor de Dependencias y Paquetes HP-HL" : "Gerenciador de Dependências e Pacotes HP-HL");
+    if (key == "tip_reload")      return isEn ? "Reload Project Files" : (isEs ? "Recargar Archivos del Proyecto" : "Recarregar Arquivos do Projeto");
+
+    // Paleta de comandos
+    if (key == "pal_hint")        return isEn ? "Type a command or shortcut..." : (isEs ? "Escriba un comando o atajo..." : "Digite um comando ou atalho...");
+    if (key == "pal_run")         return isEn ? "> Run Project (Integrated Terminal)  [F5]" : (isEs ? "> Ejecutar Proyecto (Terminal Integrado)  [F5]" : "> Executar Projeto (Terminal Integrado)  [F5]");
+    if (key == "pal_run_ext")     return isEn ? "> Run in External Console  [Ctrl+F5]" : (isEs ? "> Ejecutar en Consola Externa  [Ctrl+F5]" : "> Executar em Console Externo  [Ctrl+F5]");
+    if (key == "pal_compile")     return isEn ? "> Compile Project  [F7]" : (isEs ? "> Compilar Proyecto  [F7]" : "> Compilar Projeto  [F7]");
+    if (key == "pal_bp")          return isEn ? "> Toggle Breakpoint at Cursor  [F9]" : (isEs ? "> Alternar Punto de Interrupción en Cursor  [F9]" : "> Alternar Breakpoint no Cursor  [F9]");
+    if (key == "pal_asm")         return isEn ? "> Disassembly: View x64 Assembly Code  [Ctrl+D]" : (isEs ? "> Desensamblado: Ver Código Ensamblador x64  [Ctrl+D]" : "> Desassembly: Ver Código Assembly x64  [Ctrl+D]");
+    if (key == "pal_ir")          return isEn ? "> LLVM IR: View Intermediate Code (.ll)" : (isEs ? "> LLVM IR: Ver Código Intermedio (.ll)" : "> LLVM IR: Ver Código Intermediário (.ll)");
+    if (key == "pal_format")      return isEn ? "> Format Document  [Shift+Alt+F]" : (isEs ? "> Formatear Documento  [Shift+Alt+F]" : "> Formatar Documento  [Shift+Alt+F]");
+    if (key == "pal_goto")        return isEn ? "> Go to Line...  [Ctrl+G]" : (isEs ? "> Ir a la Línea...  [Ctrl+G]" : "> Ir para a Linha...  [Ctrl+G]");
+    if (key == "pal_ac")          return isEn ? "> Code Suggestions / IntelliSense  [Ctrl+Space]" : (isEs ? "> Sugerencias de Código / IntelliSense  [Ctrl+Espacio]" : "> Sugestões de Código / IntelliSense  [Ctrl+Espaço]");
+    if (key == "pal_prefs")       return isEn ? "> Preferences: Themes and Languages  [Ctrl+,]" : (isEs ? "> Preferencias: Temas e Idiomas  [Ctrl+,]" : "> Preferências: Temas e Idiomas  [Ctrl+,]");
+    if (key == "pal_open_folder") return isEn ? "> Open Project Folder in Explorer..." : (isEs ? "> Abrir Carpeta de Proyecto en Explorador..." : "> Abrir Pasta de Projeto no Explorador...");
+    if (key == "pal_find")        return isEn ? "> Find in Current File  [Ctrl+F]" : (isEs ? "> Buscar en Archivo Actual  [Ctrl+F]" : "> Localizar no Arquivo Atual  [Ctrl+F]");
+    if (key == "pal_search")      return isEn ? "> Global Search in All Files  [Ctrl+Shift+F]" : (isEs ? "> Búsqueda Global en Todos los Archivos  [Ctrl+Shift+F]" : "> Busca Global em Todos os Arquivos  [Ctrl+Shift+F]");
+    if (key == "pal_new_project") return isEn ? "> New Project Wizard  [Ctrl+Shift+N]" : (isEs ? "> Asistente de Nuevo Proyecto  [Ctrl+Shift+N]" : "> Assistente de Novo Projeto  [Ctrl+Shift+N]");
+    if (key == "pal_packages")    return isEn ? "> HP-HL Package Manager" : (isEs ? "> Gestor de Paquetes HP-HL" : "> Gerenciador de Pacotes HP-HL");
+
+    // Erros de runtime detectados ao rodar (NullReferenceError, índice fora
+    // dos limites, etc.) - surfaced no painel de Problemas.
+    if (key == "st_runtime_err_a") return isEn ? "Runtime error: " : (isEs ? "Error en tiempo de ejecucion: " : "Erro de runtime: ");
+    if (key == "st_runtime_err_b") return isEn ? " problem(s) found (see Problems panel)." : (isEs ? " problema(s) encontrado(s) (ver panel Problemas)." : " problema(s) encontrado(s) (veja o painel Problemas).");
+
+    // Tela inicial (estilo Visual Studio)
+    if (key == "log_start_screen") return isEn ? "Start screen ready. Create a project, open a folder or open a .hphl file." : (isEs ? "Pantalla de inicio lista. Crea un proyecto, abre una carpeta o un archivo .hphl." : "Tela inicial pronta. Crie um projeto, abra uma pasta ou um arquivo .hphl.");
+    if (key == "start_title")      return isEn ? "Start" : (isEs ? "Inicio" : "Início");
+    if (key == "start_subtitle")   return isEn ? "Create a new project or open an existing file or folder." : (isEs ? "Crea un nuevo proyecto o abre un archivo o carpeta existente." : "Crie um novo projeto ou abra um arquivo ou pasta existente.");
+    if (key == "start_new_project")return isEn ? "Create New Project" : (isEs ? "Crear Nuevo Proyecto" : "Criar Novo Projeto");
+    if (key == "start_open_file")  return isEn ? "Open File..." : (isEs ? "Abrir Archivo..." : "Abrir Arquivo...");
+    if (key == "start_open_folder")return isEn ? "Open Folder..." : (isEs ? "Abrir Carpeta..." : "Abrir Pasta...");
+    if (key == "start_new_file")   return isEn ? "New File" : (isEs ? "Nuevo Archivo" : "Novo Arquivo");
+    if (key == "start_recent")     return isEn ? "Recent Projects" : (isEs ? "Proyectos Recientes" : "Projetos Recentes");
+    if (key == "start_grp_create") return isEn ? "CREATE" : (isEs ? "CREAR" : "CRIAR");
+    if (key == "start_grp_open")   return isEn ? "OPEN" : (isEs ? "ABRIR" : "ABRIR");
+    if (key == "start_clear_recents") return isEn ? "Clear list" : (isEs ? "Limpiar lista" : "Limpar lista");
+    if (key == "start_recent_missing") return isEn ? "Folder not found - click to remove from the list" : (isEs ? "Pasta nao encontrada - clique para remover da lista" : "Pasta nao encontrada - clique para remover da lista");
+    if (key == "start_shortcuts")  return isEn ? "Shortcuts:  Ctrl+Shift+N new project | Ctrl+N new file | Ctrl+O open file | Ctrl+Shift+O open folder" : (isEs ? "Atajos:  Ctrl+Shift+N novo projeto | Ctrl+N novo arquivo | Ctrl+O abrir arquivo | Ctrl+Shift+O abrir pasta" : "Atalhos:  Ctrl+Shift+N novo projeto | Ctrl+N novo arquivo | Ctrl+O abrir arquivo | Ctrl+Shift+O abrir pasta");
+    if (key == "st_recent_removed") return isEn ? "Removed from recent projects" : (isEs ? "Eliminado de proyectos recientes" : "Removido dos projetos recentes");
+    if (key == "tip_start_clear_recents") return isEn ? "Remove all entries from the recent list" : (isEs ? "Elimina todas as entradas da lista de recentes" : "Remove todas as entradas da lista de recentes");
+    if (key == "start_hint_assoc") return isEn ? "Tip: double-click a .hphl file in Explorer to open it here." : (isEs ? "Tip: haga doble clic en un archivo .hphl en el Explorador para abrirlo aqui." : "Dica: clique duas vezes em um arquivo .hphl no Explorer para abri-lo aqui.");
+    if (key == "tip_start_new_project") return isEn ? "Create a new project from a template" : (isEs ? "Crear un nuevo proyecto desde una plantilla" : "Criar um novo projeto a partir de um modelo");
+    if (key == "tip_start_open_file") return isEn ? "Open a single .hphl file (Ctrl+O)" : (isEs ? "Abrir un solo archivo .hphl (Ctrl+O)" : "Abrir um único arquivo .hphl (Ctrl+O)");
+    if (key == "tip_start_open_folder") return isEn ? "Open a folder as the workspace (Ctrl+Shift+O)" : (isEs ? "Abrir una carpeta como espacio de trabajo (Ctrl+Shift+O)" : "Abrir uma pasta como workspace (Ctrl+Shift+O)");
+    if (key == "tip_start_new_file") return isEn ? "Create an empty file (Ctrl+N)" : (isEs ? "Crear un archivo vacio (Ctrl+N)" : "Criar um arquivo vazio (Ctrl+N)");
+
+    // Busca global e ir-para-linha
+    if (key == "btn_search")      return isEn ? "Search" : (isEs ? "Buscar" : "Buscar");
+    if (key == "lbl_search_results_a") return isEn ? "Search Results (" : (isEs ? "Resultados de la Búsqueda (" : "Resultados da Busca (");
+    if (key == "lbl_search_results_b") return isEn ? "):" : (isEs ? "):" : "):");
+    if (key == "lbl_no_results")  return isEn ? "No results found." : (isEs ? "Sin resultados." : "Nenhum resultado encontrado.");
+    if (key == "modal_goto_title") return isEn ? "Go to Line" : (isEs ? "Ir a la Línea" : "Ir para a Linha");
+    if (key == "lbl_goto_line_a") return isEn ? "Line Number (1 to " : (isEs ? "Número de Línea (1 a " : "Número da Linha (1 a ");
+    if (key == "lbl_goto_line_b") return isEn ? "):" : (isEs ? "):" : "):");
+    if (key == "btn_go")          return isEn ? "Go" : (isEs ? "Ir" : "Ir");
+
+    // Renomear símbolo (Ctrl+R) - renomeia em todo o projeto
+    if (key == "rn_title")        return isEn ? "Rename Symbol" : (isEs ? "Renombrar Símbolo" : "Renomear Símbolo");
+    if (key == "rn_current")      return isEn ? "Current name: " : (isEs ? "Nombre actual: " : "Nome atual: ");
+    if (key == "rn_new_name")     return isEn ? "New name:" : (isEs ? "Nombre nuevo:" : "Novo nome:");
+    if (key == "rn_hint")         return isEn ? "Type the new name" : (isEs ? "Escribe el nombre nuevo" : "Digite o novo nome");
+    if (key == "rn_scope")        return isEn ? "Renames this symbol in every .hphl file of the project." : (isEs ? "Renombra este símbolo en cada archivo .hphl del proyecto." : "Renomeia este símbolo em todos os arquivos .hphl do projeto.");
+    if (key == "rn_rename_btn")   return isEn ? "Rename" : (isEs ? "Renombrar" : "Renomear");
+    if (key == "rn_no_symbol")    return isEn ? "No symbol under the cursor to rename." : (isEs ? "No hay símbolo bajo el cursor para renombrar." : "Nenhum símbolo sob o cursor para renomear.");
+    if (key == "rn_no_refs")      return isEn ? "No references found to rename." : (isEs ? "No se encontraron referencias para renombrar." : "Nenhuma referência encontrada para renomear.");
+    if (key == "rn_done")         return isEn ? "Renamed " : (isEs ? "Renombradas " : "Renomeadas ");
+    if (key == "rn_done_b")       return isEn ? " occurrence(s) in " : (isEs ? " ocurrencia(s) en " : " ocorrência(s) em ");
+    if (key == "rn_done_c")       return isEn ? " file(s)." : (isEs ? " archivo(s)." : " arquivo(s).");
+
+    // Abrir pasta e novo projeto
+    if (key == "lbl_pick_folder_desc") return isEn ? "Visually select a folder in Windows Explorer or type the path." : (isEs ? "Seleccione visualmente una carpeta en el Explorador de Windows o escriba la ruta." : "Selecione visualmente uma pasta no Windows Explorer ou digite o caminho.");
+    if (key == "btn_pick_folder") return isEn ? "Choose Folder in Windows Explorer..." : (isEs ? "Elegir Carpeta en el Explorador de Windows..." : "Escolher Pasta no Windows Explorer...");
+    if (key == "tip_pick_folder") return isEn ? "Opens the native Windows Explorer window to browse and select folders graphically" : (isEs ? "Abre la ventana nativa del Explorador de Windows para navegar y seleccionar carpetas gráficamente" : "Abre a janela nativa do Windows Explorer para navegar e selecionar pastas graficamente");
+    if (key == "btn_folder_quick_root") return isEn ? "Current Root (.)" : (isEs ? "Raíz Actual (.)" : "Raiz Atual (.)");
+    if (key == "btn_choose")      return isEn ? "Browse..." : (isEs ? "Elegir..." : "Escolher...");
+    if (key == "st_newproj_a")    return isEn ? "Project '" : (isEs ? "Proyecto '" : "Projeto '");
+    if (key == "st_newproj_b")    return isEn ? "' created and opened successfully!" : (isEs ? "' creado y abierto con éxito!" : "' criado e aberto com sucesso!");
+
+    // Preferências: editor, hotkeys e pacotes
+    if (key == "pref_editor")     return isEn ? "Editor & Typography:" : (isEs ? "Editor y Tipografía:" : "Editor & Tipografia:");
+    if (key == "pref_tabsize")    return isEn ? "Tab Size:" : (isEs ? "Tamaño de Tabulación:" : "Tamanho da Tabulação:");
+    if (key == "pref_spaces")     return isEn ? "Spaces" : (isEs ? "Espacios" : "Espaços");
+    if (key == "pref_fontsize")   return isEn ? "Font Size:" : (isEs ? "Tamaño de Fuente:" : "Tamanho da Fonte:");
+    if (key == "lbl_backend_native") return isEn ? "x64 Native" : (isEs ? "x64 Nativo" : "x64 Nativo");
+    if (key == "pref_hotkeys")    return isEn ? "Keyboard Shortcuts (Active Hotkeys):" : (isEs ? "Atajos de Teclado (Hotkeys Activas):" : "Atalhos de Teclado (Hotkeys Ativas):");
+    if (key == "hk_row1")         return isEn ? "  F5: Run Project             | F7: Compile Project (AOT)" : (isEs ? "  F5: Ejecutar Proyecto        | F7: Compilar Proyecto (AOT)" : "  F5: Executar Projeto        | F7: Compilar Projeto (AOT)");
+    if (key == "hk_row2")         return isEn ? "  Ctrl+F5: External Console   | F9: Toggle Breakpoint" : (isEs ? "  Ctrl+F5: Consola Externa     | F9: Alternar Punto de Interrupción" : "  Ctrl+F5: Console Externo    | F9: Alternar Breakpoint");
+    if (key == "hk_row3")         return isEn ? "  Ctrl+S: Save File           | Ctrl+F: Find in File" : (isEs ? "  Ctrl+S: Guardar Archivo      | Ctrl+F: Buscar en Archivo" : "  Ctrl+S: Salvar Arquivo      | Ctrl+F: Localizar no Arquivo");
+    if (key == "hk_row4")         return isEn ? "  Ctrl+H: Find/Replace         | Ctrl+\\: Split Editor" : (isEs ? "  Ctrl+H: Buscar/Reemplazar    | Ctrl+\\: Dividir Editor" : "  Ctrl+H: Localizar/Substituir| Ctrl+\\: Dividir Editor");
+    if (key == "hk_row5")         return isEn ? "  Ctrl+Shift+P: Commands      | Ctrl+Shift+F: Global Search" : (isEs ? "  Ctrl+Shift+P: Comandos      | Ctrl+Shift+F: Búsqueda Global" : "  Ctrl+Shift+P: Comandos      | Ctrl+Shift+F: Busca Global");
+    if (key == "btn_save_prefs")  return isEn ? "Save Preferences" : (isEs ? "Guardar Preferencias" : "Salvar Preferências");
+    if (key == "pkg_desc_imgui")  return isEn ? "  High-performance bindings for Dear ImGui (Vulkan 1.3 / DirectX 11)" : (isEs ? "  Bindings de alto rendimiento para Dear ImGui (Vulkan 1.3 / DirectX 11)" : "  Bindings de alto desempenho para Dear ImGui (Vulkan 1.3 / DirectX 11)");
+    if (key == "pkg_desc_skia")   return isEn ? "  Hardware-accelerated 2D graphics engine (Canvas, Vectors, Text)" : (isEs ? "  Motor gráfico 2D acelerado por hardware (Canvas, Vectores, Textos)" : "  Motor gráfico 2D acelerado por hardware (Canvas, Vetores, Textos)");
+    if (key == "pkg_desc_window") return isEn ? "  Win32 windowing sub-system, keyboard and mouse events" : (isEs ? "  Subsistema de ventanas Win32, eventos de teclado y ratón" : "  Sub-sistema de janelas Win32, eventos de teclado e mouse");
+    if (key == "pkg_sync_msg")    return isEn ? "Syncing HP-HL ecosystem dependencies..." : (isEs ? "Sincronizando dependencias del ecosistema HP-HL..." : "Sincronizando dependências do ecossistema HP-HL...");
+    if (key == "pkg_sync_log")    return isEn ? "> hphlc install: packages in packages/ verified successfully." : (isEs ? "> hphlc install: paquetes en packages/ verificados con éxito." : "> hphlc install: pacotes em packages/ verificados com sucesso.");
+    if (key == "ac_suggest")      return isEn ? "Suggestions" : (isEs ? "Sugerencias" : "Sugestões");
+
+    // ViewModel: status e console
+    if (key == "st_ready")        return isEn ? "Ready. HP-HL IDE v1." : (isEs ? "Listo. HP-HL IDE v1." : "Pronto. HP-HL IDE v1.");
+    if (key == "st_prefs_saved")  return isEn ? "Preferences saved successfully to ide_settings.json" : (isEs ? "Preferencias guardadas con éxito en ide_settings.json" : "Preferências salvas com sucesso em ide_settings.json");
+    if (key == "st_tabs_right")   return isEn ? "Tabs to the right closed." : (isEs ? "Pestañas a la derecha cerradas." : "Abas à direita fechadas.");
+    if (key == "st_other_closed") return isEn ? "Other tabs closed." : (isEs ? "Otras pestañas cerradas." : "Outras abas fechadas.");
+    if (key == "st_recent_cleared") return isEn ? "Recent projects history cleared." : (isEs ? "Historial de proyectos recientes limpio." : "Histórico de projetos recentes limpo.");
+    if (key == "st_split_on")     return isEn ? "Split view mode enabled." : (isEs ? "Modo de vista dividida activado." : "Modo de tela dividida ativado.");
+    if (key == "st_split_off")    return isEn ? "Single view mode enabled." : (isEs ? "Modo de vista única activado." : "Modo de tela única ativado.");
+    if (key == "st_git_init_a")   return isEn ? "Git repository initialized at: " : (isEs ? "Repositorio Git inicializado en: " : "Repositório Git inicializado em: ");
+    if (key == "log_git_init_a")  return isEn ? "> [Git] Repository initialized successfully at " : (isEs ? "> [Git] Repositorio inicializado con éxito en " : "> [Git] Repositório inicializado com sucesso em ");
+    if (key == "st_git_init_fail") return isEn ? "Failed to initialize Git." : (isEs ? "Falló inicializar Git." : "Falha ao inicializar Git.");
+    if (key == "log_git_commit_a") return isEn ? "> [Git] Commit done: " : (isEs ? "> [Git] Commit efectuado: " : "> [Git] Commit efetuado: ");
+    if (key == "st_git_commit_ok") return isEn ? "Commit successful!" : (isEs ? "¡Commit realizado con éxito!" : "Commit realizado com sucesso!");
+    if (key == "st_git_commit_fail") return isEn ? "Commit failed." : (isEs ? "Falló el commit." : "Falha ao realizar commit.");
+    if (key == "log_git_commit_fail") return isEn ? "> [Git] Commit operation failed." : (isEs ? "> [Git] Falló la operación de commit." : "> [Git] Falha na operação de commit.");
+    if (key == "st_git_status")   return isEn ? "Git status refreshed." : (isEs ? "Estado de Git actualizado." : "Status do Git atualizado.");
+    if (key == "st_find_none_a")  return isEn ? "No occurrences of '" : (isEs ? "Ninguna ocurrencia de '" : "Nenhuma ocorrência para '");
+    if (key == "st_find_none_b")  return isEn ? "'." : (isEs ? "'." : "'.");
+    if (key == "st_replaced_a")   return isEn ? "Occurrence replaced with '" : (isEs ? "Ocurrencia reemplazada por '" : "Ocorrência substituída por '");
+    if (key == "st_replaced_b")   return isEn ? "'. Press Ctrl+Z to undo." : (isEs ? "'. Presione Ctrl+Z para deshacer." : "'. Pressione Ctrl+Z para desfazer.");
+    if (key == "st_replace_none") return isEn ? "No occurrences found to replace." : (isEs ? "Sin ocurrencias para reemplazar." : "Nenhuma ocorrência encontrada para substituir.");
+    if (key == "st_replaced_n_a") return isEn ? "Replaced " : (isEs ? "Reemplazadas " : "Substituídas ");
+    if (key == "st_replaced_n_b") return isEn ? " occurrence(s). Press Ctrl+Z to undo." : (isEs ? " ocurrencia(s). Presione Ctrl+Z para deshacer." : " ocorrência(s). Pressione Ctrl+Z para desfazer.");
+    if (key == "st_live_errors_a") return isEn ? "Real-time diagnostics: " : (isEs ? "Diagnósticos en tiempo real: " : "Diagnósticos em tempo real: ");
+    if (key == "st_live_errors_b") return isEn ? " problem(s) detected." : (isEs ? " problema(s) detectado(s)." : " problema(s) detectado(s).");
+    if (key == "st_no_errors")    return isEn ? "No syntax errors detected." : (isEs ? "Sin errores de sintaxis detectados." : "Nenhum erro de sintaxe detectado.");
+    if (key == "err_src_not_found_a") return isEn ? "[Error] Source file not found: " : (isEs ? "[Error] Archivo fuente no encontrado: " : "[Erro] Arquivo fonte não encontrado: ");
+    if (key == "st_file_not_found") return isEn ? "File not found." : (isEs ? "Archivo no encontrado." : "Arquivo não encontrado.");
+    if (key == "st_build_ok")     return isEn ? "Build succeeded!" : (isEs ? "¡Compilación exitosa!" : "Build concluído com sucesso!");
+    if (key == "st_compiling_a")  return isEn ? "Compiling " : (isEs ? "Compilando " : "Compilando ");
+    if (key == "log_build_ok_a")  return isEn ? "[Success] Compiled successfully (exit code 0). Generated: " : (isEs ? "[Éxito] Compilado con éxito (código 0). Generado: " : "[Sucesso] Compilado com sucesso (exit code 0). Gerado: ");
+    if (key == "st_proc_active_a") return isEn ? "Process " : (isEs ? "Proceso " : "Processo ");
+    if (key == "st_proc_active_b") return isEn ? " active (monitored in real time)." : (isEs ? " activo (monitoreado en tiempo real)." : " ativo (monitorado em tempo real).");
+    if (key == "err_build_fail_a") return isEn ? "[Error] Build failed. Code: " : (isEs ? "[Error] Falló la compilación. Código: " : "[Erro] Falha na compilação. Código: ");
+    if (key == "st_build_failed_a") return isEn ? "Build failed (" : (isEs ? "Falló la compilación (" : "Build falhou (");
+    if (key == "st_build_failed_b") return isEn ? " diagnostics)." : (isEs ? " diagnósticos)." : " diagnósticos).");
+    if (key == "st_proc_busy")    return isEn ? "A process is already running..." : (isEs ? "Ya hay un proceso en ejecución..." : "Um processo já está em execução...");
+    if (key == "st_running_a")    return isEn ? "Running " : (isEs ? "Ejecutando " : "Executando ");
+    if (key == "log_running_a")   return isEn ? "> Running " : (isEs ? "> Ejecutando " : "> Executando ");
+    if (key == "log_running_b")   return isEn ? " in integrated terminal..." : (isEs ? " en el terminal integrado..." : " no terminal integrado...");
+    if (key == "err_proc_start")  return isEn ? "[Error] Failed to start background process." : (isEs ? "[Error] Falló iniciar el proceso en segundo plano." : "[Erro] Falha ao iniciar processo em segundo plano.");
+    if (key == "st_proc_start_fail") return isEn ? "Error starting process." : (isEs ? "Error al iniciar el proceso." : "Erro ao iniciar processo.");
+    if (key == "log_proc_done_a") return isEn ? "[Process finished with code " : (isEs ? "[Proceso finalizado con código " : "[Processo finalizado com código ");
+    if (key == "log_proc_done_b") return isEn ? " in " : (isEs ? " en " : " em ");
+    if (key == "log_proc_done_c") return isEn ? " ms]" : (isEs ? " ms]" : " ms]");
+    if (key == "st_run_done_a")   return isEn ? "Execution finished (code " : (isEs ? "Ejecución finalizada (código " : "Execução finalizada (código ");
+    if (key == "st_run_done_b")   return isEn ? ")." : (isEs ? ")." : ").");
+    if (key == "log_proc_stopped") return isEn ? "[Process stopped by user]" : (isEs ? "[Proceso interrumpido por el usuario]" : "[Processo interrompido pelo usuário]");
+    if (key == "st_proc_stopped") return isEn ? "Process stopped." : (isEs ? "Proceso interrumpido." : "Processo interrompido.");
+    if (key == "st_mem_snap")     return isEn ? "Memory snapshot recorded." : (isEs ? "Instantánea de memoria registrada." : "Snapshot de memória registrado.");
+    if (key == "log_ext_started") return isEn ? "[External console started]" : (isEs ? "[Consola externa iniciada]" : "[Console externo iniciado]");
+    if (key == "log_gen_asm_a")   return isEn ? "> Generating x64 disassembly for: " : (isEs ? "> Generando desensamblado x64 para: " : "> Gerando Desassembly x64 para: ");
+    if (key == "st_gen_asm")      return isEn ? "Generating x64 assembly..." : (isEs ? "Generando ensamblado x64..." : "Gerando Assembly x64...");
+    if (key == "st_gen_ir")       return isEn ? "Generating LLVM IR..." : (isEs ? "Generando LLVM IR..." : "Gerando LLVM IR...");
+    if (key == "log_asm_ok")      return isEn ? "[Success] x64 assembly generated." : (isEs ? "[Éxito] Ensamblado x64 generado." : "[Sucesso] Assembly x64 gerado.");
+    if (key == "st_asm_opened_a") return isEn ? "Native assembly opened: " : (isEs ? "Ensamblado nativo abierto: " : "Assembly nativo aberto: ");
+    if (key == "log_gen_ir_a")    return isEn ? "> Generating LLVM IR for: " : (isEs ? "> Generando LLVM IR para: " : "> Gerando LLVM IR para: ");
+    if (key == "log_ir_ok_a")     return isEn ? "[Success] LLVM IR generated: " : (isEs ? "[Éxito] LLVM IR generado: " : "[Sucesso] LLVM IR gerado: ");
+    if (key == "st_ir_opened_a")  return isEn ? "LLVM IR opened: " : (isEs ? "LLVM IR abierto: " : "LLVM IR aberto: ");
+    if (key == "log_tests_head")  return isEn ? "=== RUNNING PROJECT TESTS ===" : (isEs ? "=== EJECUTANDO PRUEBAS DEL PROYECTO ===" : "=== EXECUTANDO TESTES DO PROJETO ===");
+    if (key == "log_test_fail_code") return isEn ? " - Code " : (isEs ? " - Código " : " - Código ");
+    if (key == "st_no_tests")     return isEn ? "No test files found in project." : (isEs ? "Sin archivos de prueba en el proyecto." : "Nenhum arquivo de teste encontrado no projeto.");
+    if (key == "st_new_test_a")   return isEn ? "New unit test created: " : (isEs ? "Nueva prueba unitaria creada: " : "Novo teste unitário criado: ");
+    if (key == "log_ws_loaded_a") return isEn ? "Workspace loaded at: " : (isEs ? "Workspace cargado en: " : "Workspace carregado em: ");
+    if (key == "log_press_f5")    return isEn ? "Press F5 to run or F7 to compile." : (isEs ? "Presione F5 para ejecutar o F7 para compilar." : "Pressione F5 para executar ou F7 para compilar.");
+    if (key == "st_bp_a")         return isEn ? "Breakpoint toggled at line " : (isEs ? "Punto de interrupción alternado en la línea " : "Breakpoint alternado na linha ");
+    if (key == "log_bp_a")        return isEn ? "> Breakpoint " : (isEs ? "> Punto de interrupción " : "> Breakpoint ");
+    if (key == "log_bp_on")       return isEn ? "enabled" : (isEs ? "activado" : "ativado");
+    if (key == "log_bp_off")      return isEn ? "removed" : (isEs ? "eliminado" : "removido");
+    if (key == "st_ws_opened_a")  return isEn ? "Folder opened: " : (isEs ? "Carpeta abierta: " : "Pasta aberta: ");
+    if (key == "log_ws_changed_a") return isEn ? "> Workspace switched to: " : (isEs ? "> Workspace cambiado a: " : "> Workspace alternado para: ");
+    if (key == "st_file_opened_a") return isEn ? "File opened: " : (isEs ? "Archivo abierto: " : "Arquivo aberto: ");
+    if (key == "st_file_active_a") return isEn ? "Active file: " : (isEs ? "Archivo activo: " : "Arquivo ativo: ");
+    if (key == "st_new_file_a")   return isEn ? "New file created: " : (isEs ? "Nuevo archivo creado: " : "Novo arquivo criado: ");
+    if (key == "st_file_saved_a") return isEn ? "File saved: " : (isEs ? "Archivo guardado: " : "Arquivo salvo: ");
+    if (key == "st_files_saved_b") return isEn ? " file(s) saved." : (isEs ? " archivo(s) guardado(s)." : " arquivo(s) salvo(s).");
+    if (key == "st_doc_formatted_a") return isEn ? "Document formatted successfully (" : (isEs ? "Documento formateado con éxito (" : "Documento formatado com sucesso (");
+    if (key == "st_doc_formatted_b") return isEn ? ")." : (isEs ? ")." : ").");
+    if (key == "st_tab_closed")   return isEn ? "Tab closed." : (isEs ? "Pestaña cerrada." : "Aba fechada.");
+    if (key == "st_file_moved_a") return isEn ? "File moved to: " : (isEs ? "Archivo movido a: " : "Arquivo movido para: ");
+    if (key == "log_file_moved_a") return isEn ? "> File moved: " : (isEs ? "> Archivo movido: " : "> Arquivo movido: ");
+    if (key == "st_move_fail")    return isEn ? "Failed to move file." : (isEs ? "Falló mover el archivo." : "Falha ao mover arquivo.");
+    if (key == "st_file_renamed_a") return isEn ? "File renamed to: " : (isEs ? "Archivo renombrado a: " : "Arquivo renomeado para: ");
+    if (key == "st_file_deleted_a") return isEn ? "File deleted: " : (isEs ? "Archivo eliminado: " : "Arquivo excluído: ");
+    if (key == "st_git_reveal_a") return isEn ? "Revealing in Explorer: " : (isEs ? "Mostrando en el Explorador: " : "Revelando no Explorador: ");
+    if (key == "st_reload_done")  return isEn ? "Files reloaded." : (isEs ? "Archivos recargados." : "Arquivos recarregados.");
+    if (key == "st_backend_a")    return isEn ? "Backend switched to: " : (isEs ? "Backend cambiado a: " : "Backend alternado para: ");
+    if (key == "st_theme_ok")     return isEn ? "Theme changed successfully." : (isEs ? "Tema cambiado con éxito." : "Tema alterado com sucesso.");
+    if (key == "st_lang_a")       return isEn ? "Language changed: " : (isEs ? "Idioma cambiado: " : "Idioma alterado: ");
+    if (key == "st_found_a")      return isEn ? "Found " : (isEs ? "Encontrado " : "Localizado ");
+    if (key == "st_found_b")      return isEn ? " of " : (isEs ? " de " : " de ");
+    if (key == "st_goto_a")       return isEn ? "Line " : (isEs ? "Línea " : "Linha ");
+    if (key == "st_goto_b")       return isEn ? " of " : (isEs ? " de " : " de ");
+    if (key == "st_goto_c")       return isEn ? "." : (isEs ? "." : ".");
+    if (key == "st_inserted_a")   return isEn ? "Inserted: " : (isEs ? "Insertado: " : "Inserido: ");
+    if (key == "st_search_done_a") return isEn ? "Search completed: " : (isEs ? "Búsqueda completada: " : "Busca concluída: ");
+    if (key == "st_search_done_b") return isEn ? " occurrences." : (isEs ? " ocurrencias." : " ocorrências.");
+    if (key == "st_nav_a")        return isEn ? "Navigating to " : (isEs ? "Navegando a " : "Navegando para ");
+    if (key == "st_nav_b")        return isEn ? " (line " : (isEs ? " (línea " : " (linha ");
+    if (key == "st_nav_c")        return isEn ? ")" : (isEs ? ")" : ")");
+    if (key == "st_about")        return isEn ? "HP-HL IDE pre-release v0.2 - 100% Native Compiler and IDE." : (isEs ? "HP-HL IDE pre-release v0.2 - Compilador e IDE 100% Nativos." : "HP-HL IDE pre-release v0.2 - Compilador e IDE 100% Nativos.");
+    if (key == "st_zoom_a")       return isEn ? "Editor zoom: " : (isEs ? "Zoom del editor: " : "Zoom do editor: ");
+    if (key == "st_zoom_reset")   return isEn ? "Editor zoom reset to 100%." : (isEs ? "Zoom del editor restablecido al 100%." : "Zoom do editor restaurado para 100%.");
+    if (key == "st_backend_sel_a") return isEn ? "Selected backend: " : (isEs ? "Backend seleccionado: " : "Backend selecionado: ");
+    if (key == "st_layout_reset") return isEn ? "Layout reset to factory defaults." : (isEs ? "Diseño restablecido a valores de fábrica." : "Layout restaurado ao padrão de fábrica.");
+    if (key == "pkg_desc")        return isEn ? "Native packages available and installed in packages/:" : (isEs ? "Paquetes nativos disponibles e instalados en packages/:" : "Pacotes nativos disponíveis e instalados em packages/:");
+    if (key == "btn_sync_pkgs")   return isEn ? "Sync Packages" : (isEs ? "Sincronizar Paquetes" : "Sincronizar Pacotes");
+
+    return key;
+  }
+}

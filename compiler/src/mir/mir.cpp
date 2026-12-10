@@ -117,6 +117,7 @@ struct MirLower {
           case BinOp::Add: opText = arith[0]; break;
           case BinOp::Sub: opText = arith[1]; break;
           case BinOp::Mul: opText = arith[2]; break;
+          case BinOp::MatMul: opText = "@"; break;
           case BinOp::Div: opText = arith[3]; break;
           case BinOp::Mod: opText = arith[4]; break;
           case BinOp::Eq: opText = cmps[0]; isCmp = true; break;
@@ -203,12 +204,19 @@ struct MirLower {
         switch (c->kind) {
           case HirCallKind::Runtime:
           case HirCallKind::ListAdd:
+          case HirCallKind::ListPop:
           case HirCallKind::MapPut:
           case HirCallKind::MapGet:
           case HirCallKind::MapContains:
           case HirCallKind::MapRemove:
           case HirCallKind::MapClear:
           case HirCallKind::MapLen:
+          case HirCallKind::SetAdd:
+          case HirCallKind::SetContains:
+          case HirCallKind::SetRemove:
+          case HirCallKind::SetClear:
+          case HirCallKind::SetLen:
+          case HirCallKind::SetKeyAt:
             callee = c->runtimeName.empty() ? "runtime" : c->runtimeName;
             break;
           case HirCallKind::Print:
@@ -234,6 +242,27 @@ struct MirLower {
         for (auto& a : c->args) i.args.push_back(lowerExpr(a.get()));
         std::string dst = i.dst;
         emit(std::move(i));
+        return dst;
+      }
+      case HirExprKind::PtrAsOffset: {
+        auto* po = static_cast<const HirPtrAsOffset*>(e);
+        std::string base = lowerExpr(po->base.get());
+        std::string off = lowerExpr(po->offset.get());
+        MirInst add;
+        add.op = MirOp::Bin;
+        add.text = "+";
+        add.dst = newTemp();
+        add.a = base;
+        add.b = off;
+        std::string addr = add.dst;
+        emit(std::move(add));
+        MirInst ld;
+        ld.op = MirOp::Opaque;
+        ld.text = "load_ptr_as_offset";
+        ld.dst = newTemp();
+        ld.a = addr;
+        std::string dst = ld.dst;
+        emit(std::move(ld));
         return dst;
       }
       default:
@@ -429,6 +458,11 @@ struct MirLower {
           startBlock(newBlockLabel("after.cont"));
         }
         break;
+      case HirStmtKind::Scratch: {
+        auto* sc = static_cast<const HirScratch*>(s);
+        if (sc->body) lowerStmt(sc->body.get());
+        break;
+      }
       default:
         emitOpaque("stmt kind " + std::to_string((int)s->kind));
         break;

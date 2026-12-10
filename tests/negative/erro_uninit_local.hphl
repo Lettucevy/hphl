@@ -1,0 +1,9 @@
+// EDGE-005: leitura de variável local escalar não inicializada deve falhar
+void Main() {
+  int x;
+  bool cond = false;
+  if (cond) {
+    x = 5;
+  }
+  print(x);
+}

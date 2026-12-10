@@ -1,0 +1,16 @@
+// `[]` + `[a, b, ..r]` NAO cobre lista de 1 elemento: o padrao com dois
+// subs exige len >= 2 (ver hir.cpp:1137). Antes do fix, hasListRest era
+// marcado para qualquer braco com `..resto`, e a checagem passava.
+int f(list<int> xs) {
+    return match (xs) {
+        [] => 0,
+        [a, b, ..r] => 1,
+    };
+}
+
+void Main() {
+    list<int> xs;
+    xs.Add(7);
+    print(f(xs));
+    print("\n");
+}

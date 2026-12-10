@@ -1,0 +1,153 @@
+// global_init.hphl - inicializador de global que exige RUNTIME
+//
+// O genGlobal so sabia emitir constante de link-time no .data. Qualquer
+// outra coisa caia em `default: .quad 0` e o inicializador NUNCA rodava,
+// sem aviso e sem erro de compilacao:
+//
+//   public K gk = new K();   -> gk nulo, NullReferenceError ao ler
+//   public list<int> gl;     -> gl NULO, e como global e um ponteiro para
+//                                HphlList, `gl.Length` desreferenciava
+//                                NULL: ACCESS VIOLATION, nem passando pelo
+//                                check de nulo que a leitura de classe tem
+//
+// Agora ha uma passagem de init no prologue do Main que avalia o que
+// precisa de runtime.
+
+public class K {
+  public int n;
+  public string tag;
+  public K() { this.n = 7; this.tag = "seven"; }
+  public K(int n, string tag) { this.n = n; this.tag = tag; }
+}
+
+public class Contador {
+  public int v;
+  public Contador() { this.v = 0; }
+  public void Bump() { this.v = this.v + 1; }
+}
+
+public class Ponto {
+  public int x;
+  public Ponto(int x, string tag) { this.x = x; }
+}
+
+public struct P { public int a; public float b; }
+public struct Q { public int x; public P inner; }
+
+// global com construtor sem argumentos
+public K gk = new K();
+// global com construtor parametrizado
+public Ponto gp2 = new Ponto(11, "onze");
+// classe simples
+public Contador gc = new Contador();
+
+// list sem inicializador: precisa de hphl_list_new()
+public list<int> gl;
+public list<string> gs;
+public map<string, int> gm;
+
+// struct sem init: o bloco existe em .data (M32 fecha o aninhado)
+public P gp;
+public Q gq;
+
+// global cujo init e uma CHAMADA de funcao do usuario
+int initCount = 0;
+int Helper() { return 9; }
+int Counting() { initCount = initCount + 1; return 5; }
+public int gcall = Helper();
+public int gcount = Counting();
+
+// global cujo init e um BUILTIN da std (mem_alloc). Regressao: o
+// caminho HIR re-emitia o init pelo AST cru (genExpr), e um builtin nao
+// tem FunctionDecl -- genCall caia em genCallInternal(nullptr) e
+// dereferenciava fn->params, matando o hphlc com ACCESS VIOLATION.
+public ptr gmem = mem_alloc(64);
+
+// escalares continuam resolvedos em tempo de link
+public int gi = 42;
+public float gf = 1.5;
+public string gt = "oi";
+public bool gb = true;
+public char gc2 = 'z';
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  // construtor sem argumentos rodou
+  Check("gk.n", gk.n == 7);
+  Check("gk.tag", gk.tag == "seven");
+  // construtor parametrizado
+  Check("gp2.x", gp2.x == 11);
+  // metodo em objeto de global
+  gc.Bump();
+  gc.Bump();
+  Check("gc.v", gc.v == 2);
+
+  // list global materializada
+  gl.Add(1);
+  gl.Add(2);
+  gl.Add(3);
+  Check("gl.len", gl.Length == 3);
+  Check("gl[2]", gl[2] == 3);
+  gs.Add("x");
+  Check("gs", gs[0] == "x");
+  gm.Put("k", 9);
+  Check("gm", gm.Get("k") == 9);
+
+  // struct global: bloco externo e o aninhado
+  Check("gp.a", gp.a == 0);
+  Check("gq.x", gq.x == 0);
+  gq.x = 3;
+  gq.inner.a = 5;
+  gq.inner.b = 2.5;
+  Check("gq.x=3", gq.x == 3);
+  Check("gq.inner.a", gq.inner.a == 5);
+  Check("gq.inner.b", gq.inner.b == 2.5);
+
+  // init com chamada de funcao: rodou, e rodou UMA vez
+  Check("gcall", gcall == 9);
+  Check("gcount", gcount == 5);
+
+  // init com builtin da std: o ponteiro tem que estar utilizavel
+  mem_poke_u32(gmem, 0, 77);
+  Check("gmem", mem_peek_u32(gmem, 0) == 77);
+
+  // escalares preservados
+  Check("gi", gi == 42);
+  Check("gf", gf == 1.5);
+  Check("gt", gt == "oi");
+  Check("gb", gb);
+  Check("gc2", gc2 == 'z');
+
+  // o init de global roda UMA vez so. O backend x64 chegou a emitir o
+  // init duas vezes (re-walk do AST no prologue + statements HIR no
+  // corpo), o que dobrava qualquer efeito colateral.
+  Check("contador de init", initCount == 1);
+
+  // o global nao pode ser coletado pelo GC: aloca bastante
+  int i = 0;
+  list<int> lixo = new list<int>();
+  while (i < 4000) {
+    lixo.Add(i);
+    i = i + 1;
+  }
+  Check("gc vivo: gk", gk.n == 7);
+  Check("gc vivo: gp2", gp2.x == 11);
+  Check("gc vivo: gc", gc.v == 2);
+  Check("gc vivo: gl", gl.Length == 3);
+  Check("gc vivo: gq", gq.inner.a == 5);
+
+  println("global-init-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

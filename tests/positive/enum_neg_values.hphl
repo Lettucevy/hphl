@@ -1,0 +1,64 @@
+// Valores negativos e aliases em enum.
+//
+// Antes: `A = -1` era recusado no parser (o sinal e' um token separado, e o
+// parser exigia IntLiteral logo apos '='), embora a tag seja um i64 com
+// sinal. E nomes duplicados de variante eram aceitos em silencio: o primeiro
+// vencia em findEnumEntry, entao `E.A` construia uma variante e o `match`
+// casava outra. Valores duplicados (aliases) continuam permitidos.
+
+enum Code {
+    OK = 0,
+    ERR = -1,
+    LOW = -100,
+    AFTER,        // -99: auto-incremento depois de um valor negativo
+    POS = +7,
+    NEXT,         // 8
+    ALIAS = -1,   // mesmo valor de ERR; nome unico
+}
+
+string nome(Code c) {
+    return match (c) {
+        Code.OK => "ok",
+        Code.ERR => "err",
+        Code.LOW => "low",
+        Code.AFTER => "after",
+        Code.POS => "pos",
+        Code.NEXT => "next",
+    };
+}
+
+void Main() {
+    print(nome(Code.OK));
+    print(" ");
+    print(nome(Code.ERR));
+    print(" ");
+    print(nome(Code.LOW));
+    print(" ");
+    print(nome(Code.AFTER));
+    print(" ");
+    print(nome(Code.POS));
+    print(" ");
+    print(nome(Code.NEXT));
+    print("\n");
+
+    // print de enum imprime a tag numerica ate a v2
+    print(Code.ERR);
+    print(" ");
+    print(Code.LOW);
+    print(" ");
+    print(Code.AFTER);
+    print(" ");
+    print(Code.POS);
+    print(" ");
+    print(Code.NEXT);
+    print(" ");
+    print(Code.ALIAS);
+    print("\n");
+
+    // ALIAS e ERR compartilham a tag -1; FromInt devolve a primeira entrada
+    Option<Code> o = Code.FromInt(-1);
+    match (o) {
+        Some(c) => { print("fromint: "); print(nome(c)); print("\n"); }
+        None => { print("fromint: none\n"); }
+    }
+}

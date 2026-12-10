@@ -1,0 +1,281 @@
+module window.Input;
+
+import window.Glfw;
+
+// ==========================================================================
+// Códigos de tecla no padrão do GLFW (Teclado Independente de Layout).
+//
+// MUDANÇA IMPORTANTE: antes estes códigos eram Virtual-Key do Win32
+// (ESCAPE=27, W=87). O GLFW usa HID/USB, então ESCAPE=256 e W=87. A
+// maior parte das letras e dígitos tem o MESMO valor nos dois, mas as
+// teclas especiais e as de função mudam. Qualquer código que compara com
+// KEY_*() continua funcionando; código que embute o número literal precisa
+// ser revisado.
+//
+// Motivo da troca: GLFW é a referência de windowing para Vulkan e trata
+// DPI, layout de teclado e remapeamento corretamente. O custo é esta
+// quebra de compatibilidade, e ela é explícita aqui.
+// ==========================================================================
+
+public int KEY_UNKNOWN()      { return -1; }
+
+// --- letras e dígitos ----------------------------------------------------
+// No GLFW (e no HID) estas sao CONTIGUAS a partir de 'A'=65 e '0'=48, e
+// coincidem com os Virtual-Key do Win32. Por isso os aliases antigos
+// (KEY_W=87) continuam valendo.
+public int KEY_0() { return 48; }
+public int KEY_1() { return 49; }
+public int KEY_2() { return 50; }
+public int KEY_3() { return 51; }
+public int KEY_4() { return 52; }
+public int KEY_5() { return 53; }
+public int KEY_6() { return 54; }
+public int KEY_7() { return 55; }
+public int KEY_8() { return 56; }
+public int KEY_9() { return 57; }
+
+public int KEY_A() { return 65; }
+public int KEY_B() { return 66; }
+public int KEY_C() { return 67; }
+public int KEY_D() { return 68; }
+public int KEY_E() { return 69; }
+public int KEY_F() { return 70; }
+public int KEY_G() { return 71; }
+public int KEY_H() { return 72; }
+public int KEY_I() { return 73; }
+public int KEY_J() { return 74; }
+public int KEY_K() { return 75; }
+public int KEY_L() { return 76; }
+public int KEY_M() { return 77; }
+public int KEY_N() { return 78; }
+public int KEY_O() { return 79; }
+public int KEY_P() { return 80; }
+public int KEY_Q() { return 81; }
+public int KEY_R() { return 82; }
+public int KEY_S() { return 83; }
+public int KEY_T() { return 84; }
+public int KEY_U() { return 85; }
+public int KEY_V() { return 86; }
+public int KEY_W() { return 87; }
+public int KEY_X() { return 88; }
+public int KEY_Y() { return 89; }
+public int KEY_Z() { return 90; }
+
+// --- navegação e edição ---
+public int KEY_SPACE()        { return 32; }
+public int KEY_APOSTROPHE()   { return 39; }
+public int KEY_COMMA()        { return 44; }
+public int KEY_MINUS()        { return 45; }
+public int KEY_PERIOD()       { return 46; }
+public int KEY_SLASH()        { return 47; }
+public int KEY_SEMICOLON()    { return 59; }
+public int KEY_EQUAL()        { return 61; }
+public int KEY_LEFT_BRACKET() { return 91; }
+public int KEY_BACKSLASH()    { return 92; }
+public int KEY_RIGHT_BRACKET(){ return 93; }
+public int KEY_GRAVE_ACCENT() { return 96; }
+
+// --- função (GLFW 256+) ---
+public int KEY_ESCAPE()       { return 256; }
+public int KEY_ENTER()        { return 257; }
+public int KEY_TAB()          { return 258; }
+public int KEY_BACKSPACE()    { return 259; }
+public int KEY_INSERT()       { return 260; }
+public int KEY_DELETE()       { return 261; }
+public int KEY_RIGHT()        { return 262; }
+public int KEY_LEFT()         { return 263; }
+public int KEY_DOWN()         { return 264; }
+public int KEY_UP()           { return 265; }
+public int KEY_PAGE_UP()      { return 266; }
+public int KEY_PAGE_DOWN()    { return 267; }
+public int KEY_HOME()         { return 268; }
+public int KEY_END()          { return 269; }
+public int KEY_CAPS_LOCK()    { return 280; }
+public int KEY_SCROLL_LOCK()  { return 281; }
+public int KEY_NUM_LOCK()     { return 282; }
+public int KEY_PRINT_SCREEN() { return 283; }
+public int KEY_PAUSE()        { return 284; }
+public int KEY_F1()           { return 290; }
+public int KEY_F2()           { return 291; }
+public int KEY_F3()           { return 292; }
+public int KEY_F4()           { return 293; }
+public int KEY_F5()           { return 294; }
+public int KEY_F6()           { return 295; }
+public int KEY_F7()           { return 296; }
+public int KEY_F8()           { return 297; }
+public int KEY_F9()           { return 298; }
+public int KEY_F10()          { return 299; }
+public int KEY_F11()          { return 300; }
+public int KEY_F12()          { return 301; }
+
+// --- modificadores (GLFW 32x/34x) ---
+public int KEY_LEFT_SHIFT()   { return 340; }
+public int KEY_LEFT_CONTROL() { return 341; }
+public int KEY_LEFT_ALT()     { return 342; }
+public int KEY_LEFT_SUPER()   { return 343; }
+public int KEY_RIGHT_SHIFT()  { return 344; }
+public int KEY_RIGHT_CONTROL(){ return 345; }
+public int KEY_RIGHT_ALT()    { return 346; }
+public int KEY_RIGHT_SUPER()  { return 347; }
+
+// Aliases de compatibilidade (mapeados para o modificador esquerdo padrão)
+public int KEY_SHIFT()        { return 340; }
+public int KEY_CONTROL()      { return 341; }
+public int KEY_CTRL()         { return 341; }
+public int KEY_ALT()          { return 342; }
+public int KEY_SUPER()        { return 343; }
+public int KEY_RETURN()       { return 257; }
+public int KEY_BACK()         { return 259; }
+public int KEY_PRIOR()        { return 266; }
+public int KEY_NEXT()         { return 267; }
+
+// Botões do mouse (GLFW: 0=left, 1=right, 2=middle) — mesmos valores,
+// então os aliases antigos continuam válidos.
+public int MOUSE_LEFT()   { return 0; }
+public int MOUSE_RIGHT()  { return 1; }
+public int MOUSE_MIDDLE() { return 2; }
+
+public class InputState {
+  public int mouseX;
+  public int mouseY;
+  public int deltaX;
+  public int deltaY;
+  public double mouseXf;
+  public double mouseYf;
+  public double deltaXf;
+  public double deltaYf;
+  public bool hasMouseInit;
+  public bool mouseLeft;
+  public bool mouseRight;
+  public bool mouseMiddle;
+  public double scrollDelta;
+  public ptr keyBuffer;   // 1536 bytes: 384 slots (ve SlotOf)
+  public list<int> typedChars;
+  public list<int> pressedKeys;
+  // Handle da janela dona do estado (ver IsKeyDown).
+  public ptr winHandle;
+
+  public InputState() {
+    this.mouseX = 0;
+    this.mouseY = 0;
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.mouseXf = 0.0;
+    this.mouseYf = 0.0;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
+    this.hasMouseInit = false;
+    this.mouseLeft = false;
+    this.mouseRight = false;
+    this.mouseMiddle = false;
+    this.scrollDelta = 0.0;
+    this.keyBuffer = mem_alloc(1536);
+    mem_zero(this.keyBuffer, 1536);
+    this.winHandle = null;
+    list<int> tc;
+    this.typedChars = tc;
+    list<int> pk;
+    this.pressedKeys = pk;
+  }
+
+  // Teclas GLFW vão de 32 (SPACE) a 347 (RIGHT_SUPER). O buffer tem 384
+  // slots de int. Como o GLFW nunca emite tecla < 32, mapeamos o intervalo
+  // útil (32..347) para 0..315. Retorna -1 se o código estiver fora.
+  public int SlotOf(int key) {
+    if (key < 32 || key > 347) return -1;
+    return key - 32;
+  }
+
+  public void SetKeyDown(int key, bool down) {
+    int slot = this.SlotOf(key);
+    if (slot >= 0 && slot < 384) {
+      mem_poke_i32(this.keyBuffer, slot * 4, down ? 1 : 0);
+    }
+  }
+
+  // Consulta o estado real no GLFW (state-based) quando ha janela; sem
+  // janela cai no buffer local, que e usado por quem chama SetKeyDown
+  // diretamente (testes headless).
+  public bool IsKeyDown(int key) {
+    if (this.winHandle != null) {
+      if (key == 340) {
+        return glfwGetKey(this.winHandle, 340) != 0 || glfwGetKey(this.winHandle, 344) != 0;
+      }
+      if (key == 341) {
+        return glfwGetKey(this.winHandle, 341) != 0 || glfwGetKey(this.winHandle, 345) != 0;
+      }
+      if (key == 342) {
+        return glfwGetKey(this.winHandle, 342) != 0 || glfwGetKey(this.winHandle, 346) != 0;
+      }
+      return glfwGetKey(this.winHandle, key) != 0;
+    }
+    int slot = this.SlotOf(key);
+    if (slot >= 0 && slot < 384) {
+      return mem_peek_i32(this.keyBuffer, slot * 4) != 0;
+    }
+    return false;
+  }
+
+  public void OnKeyDown(int key) {
+    this.SetKeyDown(key, true);
+    this.pressedKeys.Add(key);
+  }
+
+  public void OnChar(int code) {
+    this.typedChars.Add(code);
+  }
+
+  public bool IsKeyPressed(int key) {
+    for (int i = 0; i < this.pressedKeys.Length; i++) {
+      if (this.pressedKeys[i] == key) return true;
+    }
+    return false;
+  }
+
+  public void ResetMouseAnchor(double newX, double newY) {
+    this.mouseXf = newX;
+    this.mouseYf = newY;
+    this.mouseX = (int)newX;
+    this.mouseY = (int)newY;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.hasMouseInit = true;
+  }
+
+  public void OnMouseMoveF(double newX, double newY) {
+    if (!this.hasMouseInit) {
+      this.ResetMouseAnchor(newX, newY);
+      return;
+    }
+    this.deltaXf = newX - this.mouseXf;
+    this.deltaYf = newY - this.mouseYf;
+    this.mouseXf = newX;
+    this.mouseYf = newY;
+    this.deltaX = (int)this.deltaXf;
+    this.deltaY = (int)this.deltaYf;
+    this.mouseX = (int)newX;
+    this.mouseY = (int)newY;
+  }
+
+  public void OnMouseMove(int newX, int newY) {
+    this.OnMouseMoveF((double)newX, (double)newY);
+  }
+
+  public void ResetFrame() {
+    this.deltaX = 0;
+    this.deltaY = 0;
+    this.deltaXf = 0.0;
+    this.deltaYf = 0.0;
+    this.scrollDelta = 0.0;
+    if (this.typedChars.Length > 0) {
+      list<int> emptyC;
+      this.typedChars = emptyC;
+    }
+    if (this.pressedKeys.Length > 0) {
+      list<int> emptyK;
+      this.pressedKeys = emptyK;
+    }
+  }
+}

@@ -1,0 +1,140 @@
+module ide.services.FileService;
+
+import ide.services.Platform;
+
+public class FileService {
+  public FileService() {}
+
+  public bool IsSupportedFile(string name) {
+    if (starts_with(name, "_ide_") || starts_with(name, ".")) return false;
+    return ends_with(name, ".hphl") || ends_with(name, ".hpkg") || ends_with(name, ".json") ||
+           ends_with(name, ".toml") || ends_with(name, ".s") || ends_with(name, ".ll") ||
+           ends_with(name, ".md") || ends_with(name, ".txt") || ends_with(name, ".c") ||
+           ends_with(name, ".cpp") || ends_with(name, ".h") || ends_with(name, ".bat") ||
+           ends_with(name, ".ps1");
+  }
+
+  public bool ShouldIgnoreFolder(string name) {
+    return name == "." || name == ".." || name == ".git" || name == ".vs" ||
+           name == ".vscode" || name == "bin" || name == "obj" || name == "build" ||
+           name == "node_modules" || name == "dist" || name == "bench" ||
+           name == "tests" || name == "tools" || name == "selfhost" ||
+           name == "scratch" || name == ".system_generated" || name == "tmp";
+  }
+
+  public list<string> ScanDirectory(string rootDir) {
+    list<string> files;
+    list<string> entries = list_dir(rootDir);
+    for (int i = 0; i < entries.Length; i++) {
+      if (files.Length >= 120) break;
+      string entry = entries[i];
+      if (this.ShouldIgnoreFolder(entry)) continue;
+
+      string fullPath = rootDir == "." ? entry : Path.Join(rootDir, entry);
+      if (this.IsSupportedFile(entry)) {
+        files.Add(fullPath);
+      } else {
+        // Subdiretório nível 1 (apenas se não for ignorado)
+        list<string> subEntries = list_dir(fullPath);
+        for (int s = 0; s < subEntries.Length; s++) {
+          if (files.Length >= 120) break;
+          string se = subEntries[s];
+          if (this.ShouldIgnoreFolder(se)) continue;
+
+          string subPath = Path.Join(fullPath, se);
+          if (this.IsSupportedFile(se)) {
+            files.Add(subPath);
+          } else {
+            // Subdiretório nível 2 (ex: src/models)
+            list<string> sub2 = list_dir(subPath);
+            for (int k = 0; k < sub2.Length; k++) {
+              if (files.Length >= 120) break;
+              string se2 = sub2[k];
+              if (this.ShouldIgnoreFolder(se2)) continue;
+              if (this.IsSupportedFile(se2)) {
+                files.Add(Path.Join(subPath, se2));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (files.Length == 0) {
+      string defMain = rootDir == "." ? "main.hphl" : Path.Join(rootDir, "main.hphl");
+      if (file_exists(defMain)) {
+        files.Add(defMain);
+      }
+    }
+    return files;
+  }
+
+  public list<string> ScanFolders(string rootDir) {
+    list<string> folders;
+    folders.Add(rootDir);
+    list<string> entries = list_dir(rootDir);
+    for (int i = 0; i < entries.Length; i++) {
+      string entry = entries[i];
+      if (this.ShouldIgnoreFolder(entry)) continue;
+      string fullPath = rootDir == "." ? entry : Path.Join(rootDir, entry);
+      if (!this.IsSupportedFile(entry)) {
+        folders.Add(fullPath);
+        list<string> sub = list_dir(fullPath);
+        for (int s = 0; s < sub.Length; s++) {
+          string se = sub[s];
+          if (this.ShouldIgnoreFolder(se)) continue;
+          if (!this.IsSupportedFile(se)) {
+            folders.Add(Path.Join(fullPath, se));
+          }
+        }
+      }
+    }
+    return folders;
+  }
+
+  public string ReadText(string path) {
+    if (file_exists(path)) {
+      return read_file(path);
+    }
+    return "";
+  }
+
+  public void WriteText(string path, string content) {
+    write_file(path, content);
+  }
+
+  public void Delete(string path) {
+    if (file_exists(path)) {
+      remove_file(path);
+    }
+  }
+
+  public bool MoveFile(string src, string dst) {
+    if (!file_exists(src)) return false;
+    string content = read_file(src);
+    bool ok = write_file(dst, content);
+    if (ok && file_exists(dst)) {
+      remove_file(src);
+      return true;
+    }
+    return false;
+  }
+
+  public bool RenameFile(string oldPath, string newPath) {
+    return this.MoveFile(oldPath, newPath);
+  }
+
+  public void RevealInExplorer(string path) {
+    if (str_len(path) == 0) return;
+    string clean = Path.Normalize(path);
+    if (System.IsWindows()) {
+      string cmd = "explorer.exe /select,\"" + clean + "\"";
+      SystemRun("start " + cmd);
+    } else if (System.IsMac()) {
+      SystemRun("open -R \"" + clean + "\"");
+    } else {
+      string dir = Path.Directory(clean);
+      SystemRun("xdg-open \"" + dir + "\"");
+    }
+  }
+}

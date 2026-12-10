@@ -1,0 +1,8 @@
+// EDGE-003 / BUG-V2-011: list<Dog> não é atribuível a list<Animal> (invariância)
+class Animal { public int id; }
+class Dog : Animal { public int bark; }
+
+void Main() {
+  list<Dog> dogs;
+  list<Animal> animals = dogs;
+}

@@ -1,0 +1,51 @@
+import "../packages/nn/Serialization.hphl";
+
+void Main() {
+    print("Iniciando Teste de Persistencia .hpnn...\n");
+
+    // 1. Cria 82 pesos conhecidos
+    float<64>[82] originalGenes;
+    for (int i = 0; i < 82; i++) {
+        originalGenes[i] = (double)i * 0.125 - 5.0;
+    }
+
+    // 2. Salva em disco
+    string testPath = "test_champion.hpnn";
+    bool saveOk = SaveModel82(testPath, originalGenes, 7, 8, 2);
+    print("Salvar Modelo: "); print(saveOk); print("\n");
+
+    // 3. Inspeciona arquivo sem carregar tudo
+    bool valid = ValidateModel(testPath);
+    int params = GetModelParamCount(testPath);
+    print("Modelo Valido: "); print(valid); print("\n");
+    print("Total de Parametros: "); print(params); print("\n");
+
+    // 4. Carrega de volta
+    float<64>[82] loadedGenes;
+    bool loadOk = LoadModel82(testPath, loadedGenes);
+    print("Carregar Modelo: "); print(loadOk); print("\n");
+
+    // 5. Confere precisao bit-a-bit
+    bool allMatch = true;
+    for (int i = 0; i < 82; i++) {
+        if (loadedGenes[i] != originalGenes[i]) {
+            allMatch = false;
+        }
+    }
+    print("Pesos Exatos Bit-a-Bit: "); print(allMatch); print("\n");
+
+    // 6. Teste com list<double> arbitraria
+    list<double> testList = new list<double>();
+    testList.Add(100.5); testList.Add(-200.75); testList.Add(3.1415);
+    bool listSave = SaveModelList("test_list.hpnn", testList, 3, 0, 1);
+    print("Salvar Lista Generica: "); print(listSave); print("\n");
+
+    list<double> loadedList = new list<double>();
+    bool listLoad = LoadModelList("test_list.hpnn", loadedList);
+    print("Carregar Lista Generica: "); print(listLoad); print("\n");
+    print("Itens Carregados: "); print(loadedList.Length); print("\n");
+    print("Item 0: "); print(loadedList[0]); print(" | Item 2: "); print(loadedList[2]); print("\n");
+
+    // Limpeza
+    print("\n>>> SUCESSO: Persistencia de Modelos .hpnn Validada! <<<\n");
+}

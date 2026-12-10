@@ -1,0 +1,106 @@
+// mod_peephole.hphl - regressão do peephole R3 (x64).
+//
+// R3 dobrava `movq $I, %rcx` + `<op> %rcx, %rax` em `<op> $I, %rax` e
+// apagava o mov. Dois defeitos:
+//
+// 1. `testq` e `cmpq` entravam na lista de ops com forma imediata. Mas o
+//    parágrafo original é `testq %rcx, %rcx` / `cmpq %rcx, %rcx`, ou seja
+//    registro contra ele mesmo (= zero). Trocar o primeiro operando pelo
+//    imediato muda o predicado: `testq $97, %rcx` é `rcx AND 97`, não
+//    `rcx == 0`. Efeito observado: `loop % 97` entrava em DivisaoPorZero
+//    com divisor 97.
+//
+// 2. O guard de liveness que o comentário da regra prometia ("se %rcx não for
+//    lido antes de ser redefinido") não existia: o laço já tinha quebrado
+//    na linha da dobra e nunca olhava para frente. O `idivq %rcx` seguinte
+//    lia %rcx e ficava com lixo depois do mov ser apagado.
+//
+// Assembly antes (x64, `loop % 97`):
+//     movq -8(%rbp), %rax
+//       testq $97, %rcx        <-- mov $97,%rcx sumiu; teste sem sentido
+//     jne .Ldivz_ok_3
+//     ... hphl_divide_by_zero ...
+//     idivq %rcx              <-- %rcx com lixo
+//
+// Depois:
+//     movq -8(%rbp), %rax
+//     movq $97, %rcx
+//     testq %rcx, %rcx
+//     jne .Ldivz_ok_3
+
+int contaIgual(int total) {
+  int n = 0;
+  int i = 0;
+  while (i < total) {
+    if ((i % 3) == 0) {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+void Main() {
+  int bad = 0;
+
+  // Canário: a forma exata que disparava o falso DivisaoPorZero. O
+  // determinismo importa — o %rcx descartado às vezes ainda contém o
+  // valor certo por acaso (o resto do programa passou por um % com o
+  // mesmo literal), e aí o bug passa despercebido. Estes 5 passos e o
+  // `100 % d` do final deixavam %rcx sujo de forma reprodutível.
+  int loop = 0;
+  int acc = 0;
+  while (loop < 5) {
+    int m = loop % 97;
+    acc = acc + m;
+    loop = loop + 1;
+  }
+  println("acc=");
+  println(toString(acc));
+  if (acc != 10) {
+    println("mod-constante-errado");
+    bad = 1;
+  }
+  int d = 7;
+  println("r=");
+  println(toString(100 % d));
+  if (100 % d != 2) {
+    println("mod-variavel-errado");
+    bad = 1;
+  }
+
+  // Acumulação maior, para cobrir o for com divisor constante
+  int s2 = 0;
+  for (int k = 0; k < 50; k++) {
+    s2 = s2 + (k % 31);
+  }
+  println("s2=");
+  println(toString(s2));
+  if (s2 != 636) {   // 0..30 = 465, depois 0..18 = 171 => 636
+    println("mod-31-errado");
+    bad = 1;
+  }
+
+  // % feeding comparação, dentro e fora de função
+  println("conta=");
+  println(toString(contaIgual(20)));
+  if (contaIgual(20) != 7) {
+    println("mod-comparacao-errado");
+    bad = 1;
+  }
+
+  // divisão continua com check de zero
+  int z = 5;
+  println("q=");
+  println(toString(z / 2));
+  if (z / 2 != 2) {
+    println("div-errado");
+    bad = 1;
+  }
+
+  println("mod-peephole-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

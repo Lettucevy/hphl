@@ -1,0 +1,7 @@
+package {
+  name: "imgui",
+  version: "1.92.0",
+  description: "Dear ImGui + DirectX 11 + Win32 + ImGuiColorTextEdit bindings para HP-HL",
+  author: "velaface",
+  license: "MIT"
+}

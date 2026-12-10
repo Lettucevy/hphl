@@ -1,0 +1,135 @@
+module ide.views.CommandPaletteModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class CommandPaletteModal {
+  public CommandPaletteModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "CommandPaletteModal";
+
+    if (vm.showCommandPalette) {
+      ImGuiSetBoolSlot(0, true);
+      ImGuiOpenPopup(modalId);
+      ImGuiSetInputText(0, "");
+      vm.paletteFocusNeeded = true;
+      vm.showCommandPalette = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 0)) {
+      bool closePalette = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(0)) {
+        closePalette = true;
+      }
+
+      ImGuiSectionHeader(vm.i18n.T("act_cmd_palette"), 0.94, 0.94, 0.94);
+
+      if (vm.paletteFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        vm.paletteFocusNeeded = false;
+      }
+
+      ImGuiSearchBox("##CmdFilter", vm.i18n.T("pal_hint"), 0, 520.0);
+      string q = down_case(ImGuiGetInputText(0));
+      ImGuiSeparator();
+
+      bool cmdChild = ImGuiBeginChild("CmdList", 520.0, 280.0, true);
+      if (cmdChild) {
+        if (str_len(q) == 0 || contains(q, "exec") || contains(q, "rod") || contains(q, "f5")) {
+          if (ImGuiButton(vm.i18n.T("pal_run"), -1.0, 24.0)) {
+            vm.RunProject();
+            closePalette = true;
+          }
+          if (ImGuiButton(vm.i18n.T("pal_run_ext"), -1.0, 24.0)) {
+            vm.RunExternal();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "comp") || contains(q, "build") || contains(q, "f7")) {
+          if (ImGuiButton(vm.i18n.T("pal_compile"), -1.0, 24.0)) {
+            vm.BuildProject();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "depur") || contains(q, "break") || contains(q, "f9")) {
+          if (ImGuiButton(vm.i18n.T("pal_bp"), -1.0, 24.0)) {
+            vm.ToggleActiveBreakpoint();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "asm") || contains(q, "disasm") || contains(q, "ctrl+d")) {
+          if (ImGuiButton(vm.i18n.T("pal_asm"), -1.0, 24.0)) {
+            vm.ViewDisassembly();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "ir") || contains(q, "llvm")) {
+          if (ImGuiButton(vm.i18n.T("pal_ir"), -1.0, 24.0)) {
+            vm.ViewLlvmIr();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "format") || contains(q, "indent") || contains(q, "codigo")) {
+          if (ImGuiButton(vm.i18n.T("pal_format"), -1.0, 24.0)) {
+            vm.FormatActiveDocument();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "linha") || contains(q, "line") || contains(q, "goto") || contains(q, "ctrl+g")) {
+          if (ImGuiButton(vm.i18n.T("pal_goto"), -1.0, 24.0)) {
+            vm.OpenGoToLineModal();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "sugest") || contains(q, "auto") || contains(q, "intel") || contains(q, "complet")) {
+          if (ImGuiButton(vm.i18n.T("pal_ac"), -1.0, 24.0)) {
+            vm.TriggerAutoComplete();
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "pref") || contains(q, "tema") || contains(q, "idioma") || contains(q, "config")) {
+          if (ImGuiButton(vm.i18n.T("pal_prefs"), -1.0, 24.0)) {
+            vm.showPreferences = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "past") || contains(q, "folder") || contains(q, "abrir")) {
+          if (ImGuiButton(vm.i18n.T("pal_open_folder"), -1.0, 24.0)) {
+            vm.showOpenFolderModal = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "busc") || contains(q, "find") || contains(q, "search")) {
+          if (ImGuiButton(vm.i18n.T("pal_find"), -1.0, 24.0)) {
+            vm.OpenFindBar();
+            closePalette = true;
+          }
+          if (ImGuiButton(vm.i18n.T("pal_search"), -1.0, 24.0)) {
+            vm.showGlobalSearch = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "proj") || contains(q, "wizard") || contains(q, "ctrl+shift+n")) {
+          if (ImGuiButton(vm.i18n.T("pal_new_project"), -1.0, 24.0)) {
+            vm.showNewProjectWizard = true;
+            closePalette = true;
+          }
+        }
+        if (str_len(q) == 0 || contains(q, "pkg") || contains(q, "pacote") || contains(q, "pack")) {
+          if (ImGuiButton(vm.i18n.T("pal_packages"), -1.0, 24.0)) {
+            vm.showPackageManager = true;
+            closePalette = true;
+          }
+        }
+      }
+      ImGuiEndChild();
+
+      if (closePalette) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

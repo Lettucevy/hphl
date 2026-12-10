@@ -1,0 +1,40 @@
+// stress_gc_mt_alloc.hphl — GATE-003: Multi-threaded allocation + GC stress test
+class Payload {
+    public int id;
+    public string label;
+    public Payload next;
+
+    public Payload(int id, string label) {
+        this.id = id;
+        this.label = label;
+        this.next = null;
+    }
+}
+
+void WorkerJob(int workerId) {
+    list<Payload> keep = new list<Payload>();
+    for (int i = 0; i < 2000; i++) {
+        Payload p = new Payload(workerId * 10000 + i, "w_" + toString(workerId));
+        Payload child = new Payload(i, "c");
+        p.next = child;
+        if ((i & 7) == 0) {
+            keep.Add(p);
+        }
+    }
+    int sum = 0;
+    for (int i = 0; i < keep.Length; i++) {
+        sum = sum + keep[i].id + keep[i].next.id;
+    }
+    assert(sum > 0);
+}
+
+void Main() {
+    parallel {
+        { WorkerJob(1); }
+        { WorkerJob(2); }
+        { WorkerJob(3); }
+        { WorkerJob(4); }
+    }
+    gc_collect();
+    print("stress_gc_mt_alloc OK\n");
+}

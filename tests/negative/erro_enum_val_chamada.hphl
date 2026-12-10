@@ -1,0 +1,14 @@
+// erro: v2 — valor de enum não aceita chamada de função.
+module main;
+
+int f() {
+  return 2;
+}
+
+enum E {
+  A = f(),
+}
+
+void Main() {
+  print((int)E.A);
+}

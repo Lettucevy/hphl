@@ -1,0 +1,214 @@
+module ide.views.MenuView;
+
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class MenuView {
+  public MenuView() {}
+
+  public void Render(IdeViewModel vm) {
+    if (ImGuiBeginMainMenuBar()) {
+      if (ImGuiBeginMenu(vm.i18n.T("menu_file"))) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_new_project"), "Ctrl+Shift+N")) {
+          vm.showNewProjectWizard = true;
+        }
+        if (ImGuiMenuItemShortcut("Abrir Arquivo...", "Ctrl+O")) {
+          vm.BrowseAndOpenFile();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_open_folder"), "Ctrl+Shift+O")) {
+          vm.BrowseAndOpenFolder();
+        }
+        if (ImGuiBeginMenu(vm.i18n.T("menu_open_recent"))) {
+          if (vm.preferences.recentProjects.Length == 0) {
+            ImGuiMenuItemDisabled(vm.i18n.T("recent_empty"));
+          } else {
+            for (int r = 0; r < vm.preferences.recentProjects.Length; r++) {
+              string rp = vm.preferences.recentProjects[r];
+              if (ImGuiMenuItem(rp)) {
+                vm.OpenRecentProject(rp);
+              }
+            }
+            ImGuiSeparator();
+            if (ImGuiMenuItem(vm.i18n.T("recent_clear"))) {
+              vm.ClearRecentProjects();
+            }
+          }
+          ImGuiEndMenu();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_new_file"), "Ctrl+N")) {
+          vm.NewFile();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_save"), "Ctrl+S")) {
+          vm.SaveActiveTab();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_save_all"), "Ctrl+Shift+S")) {
+          vm.SaveAllTabs();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_close"), "Ctrl+W")) {
+          vm.CloseTab(vm.activeTab);
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem(vm.i18n.T("act_refresh"))) {
+          vm.RefreshProjectFiles();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem(vm.i18n.T("act_exit"))) {
+          ImGuiSetShouldClose(true);
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu(vm.i18n.T("menu_edit"))) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_cmd_palette"), "Ctrl+Shift+P")) {
+          vm.showCommandPalette = true;
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_goto_line"), "Ctrl+G")) {
+          vm.OpenGoToLineModal();
+        }
+        if (ImGuiMenuItemShortcut("Ir para a Definição", "F12")) {
+          vm.GoToDefinition();
+        }
+        if (ImGuiMenuItemShortcut("Localizar Todas as Referências", "Shift+F12")) {
+          vm.FindAllReferencesUnderCursor();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_autocomplete"), vm.i18n.T("sc_space"))) {
+          vm.TriggerAutoComplete();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_find"), "Ctrl+F")) {
+          vm.OpenFindBar();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_replace"), "Ctrl+H")) {
+          vm.OpenReplaceBar();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_global_find"), "Ctrl+Shift+F")) {
+          vm.showGlobalSearch = true;
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_split"), "Ctrl+\\")) {
+          vm.ToggleSplitView();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_format"), "Shift+Alt+F")) {
+          vm.FormatActiveDocument();
+        }
+        ImGuiSeparator();
+        if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+          EditorTab curTab = vm.tabs[vm.activeTab];
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_undo"), "Ctrl+Z")) curTab.editor.Undo();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_redo"), "Ctrl+Y")) curTab.editor.Redo();
+          ImGuiSeparator();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_cut"), "Ctrl+X")) curTab.editor.Cut();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_copy"), "Ctrl+C")) curTab.editor.Copy();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_paste"), "Ctrl+V")) curTab.editor.Paste();
+          ImGuiSeparator();
+          if (ImGuiMenuItemShortcut(vm.i18n.T("act_select_all"), "Ctrl+A")) curTab.editor.SelectAll();
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu(vm.i18n.T("menu_run"))) {
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_compile"), "F7")) {
+          vm.BuildProject();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_run"), "F5")) {
+          vm.RunProject();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_run_ext"), "Ctrl+F5")) {
+          vm.RunExternal();
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_toggle_bp"), "F9")) {
+          vm.ToggleActiveBreakpoint();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem(vm.i18n.T("act_run_tests"))) {
+          vm.SelectBottomTab(4);
+          vm.RunAllTests();
+        }
+        if (ImGuiMenuItem(vm.i18n.T("act_profiler"))) {
+          vm.SelectBottomTab(5);
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_disasm"), "Ctrl+D")) {
+          vm.ViewDisassembly();
+        }
+        if (ImGuiMenuItem(vm.i18n.T("act_llvm_ir"))) {
+          vm.ViewLlvmIr();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem(vm.i18n.T("act_clean_term"))) {
+          list<string> emptyCo;
+          vm.consoleOutput = emptyCo;
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu("Projeto")) {
+        if (ImGuiMenuItemShortcut("Configurações do Projeto...", "Alt+Enter")) {
+          vm.showProjectSettings = true;
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Executar Scripts Pré-Build")) {
+          vm.ExecutePreBuildNow();
+        }
+        if (ImGuiMenuItem("Sincronizar DLLs dos Pacotes")) {
+          vm.CopyProjectDllsNow();
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem("Recarregar Manifesto (hpproj.json)")) {
+          vm.projectService.LoadProjectFile(vm.project);
+          vm.statusMessage = "Manifesto hpproj.json recarregado com sucesso.";
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu(vm.i18n.T("menu_options"))) {
+        if (ImGuiMenuItemShortcut("Configurações do Projeto...", "Alt+Enter")) {
+          vm.showProjectSettings = true;
+        }
+        if (ImGuiMenuItemShortcut(vm.i18n.T("act_prefs"), "Ctrl+,")) {
+          vm.showPreferences = true;
+        }
+        if (ImGuiMenuItemShortcut("Navegador de Pacotes (Package Browser)", "Ctrl+Shift+B")) {
+          vm.showPackageManager = true;
+        }
+        ImGuiSeparator();
+        string b1 = "Backend: LLVM AOT" + (vm.project.backend == "llvm" ? " [OK]" : "");
+        if (ImGuiMenuItem(b1)) {
+          vm.project.backend = "llvm";
+          vm.statusMessage = vm.i18n.T("st_backend_sel_a") + "LLVM AOT";
+        }
+        string b2 = "Backend: x64 Nativo" + (vm.project.backend == "x64" ? " [OK]" : "");
+        if (ImGuiMenuItem(b2)) {
+          vm.project.backend = "x64";
+          vm.statusMessage = vm.i18n.T("st_backend_sel_a") + vm.i18n.T("lbl_backend_native");
+        }
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu(vm.i18n.T("menu_window"))) {
+        if (ImGuiMenuItem(vm.i18n.T("act_restore_layout"))) {
+          Hphl_igResetDockLayout();
+          vm.statusMessage = vm.i18n.T("st_layout_reset");
+        }
+        ImGuiSeparator();
+        if (ImGuiMenuItem(vm.i18n.T("pnl_terminal"))) vm.SelectBottomTab(0);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_problems"))) vm.SelectBottomTab(1);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_debugger"))) vm.SelectBottomTab(2);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_git"))) vm.SelectBottomTab(3);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_tests"))) vm.SelectBottomTab(4);
+        if (ImGuiMenuItem(vm.i18n.T("pnl_profiler"))) vm.SelectBottomTab(5);
+        ImGuiEndMenu();
+      }
+
+      if (ImGuiBeginMenu(vm.i18n.T("menu_help"))) {
+        if (ImGuiMenuItem(vm.i18n.T("act_about"))) {
+          vm.statusMessage = vm.i18n.T("st_about");
+        }
+        ImGuiEndMenu();
+      }
+
+      ImGuiEndMainMenuBar();
+    }
+  }
+}

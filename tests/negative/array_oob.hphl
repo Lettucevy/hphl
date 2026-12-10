@@ -1,0 +1,10 @@
+// Índice de array fora do intervalo deve gerar panic com arquivo:linha,
+// em vez de um GEP em memória arbitrária (ACCESS VIOLATION sem diagnóstico).
+// Regressão de hphl_array_check + hphl_err_where().
+
+void Main() {
+  int[3] nums = {10, 20, 30};
+  print("inicio\n");
+  int bad = nums[7];
+  print("depois\n");
+}

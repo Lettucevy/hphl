@@ -1,0 +1,60 @@
+// v2 LANG-V2-004: Atributos de codegen e diagnóstico
+[[always_inline]] int FastAdd(int a, int b) {
+  return a + b;
+}
+
+[[noinline, cold]] int SlowPath(int x) {
+  return x * 13 + 7;
+}
+
+[[hot, inline]] int HotLoop(int n) {
+  int acc = 0;
+  for (int i = 0; i < n; i++) {
+    if (i < n - 1) [[likely]] {
+      acc = FastAdd(acc, i);
+    } else [[unlikely]] {
+      acc = acc + SlowPath(i);
+    }
+  }
+  return acc;
+}
+
+[[noreturn, cold]] void FatalError(string msg) {
+  panic(msg);
+}
+
+// Função não-void que confia em [[noreturn]] para satisfazer alwaysReturns!
+int SafeDivide(int a, int b) {
+  if (b == 0) [[unlikely]] {
+    FatalError("div by zero");
+  } else {
+    return a / b;
+  }
+}
+
+[[nodiscard("use the handle")]] int AcquireToken() {
+  return 77;
+}
+
+int Classify(int v) {
+  return match (v) {
+    [[likely]] 0 => 100,
+    [[unlikely]] 1 => 200,
+    _ => 300,
+  };
+}
+
+void Main() {
+  assert(FastAdd(3, 4) == 7);
+  assert(SlowPath(2) == 33);
+  // HotLoop(4): i=0(+0), i=1(+1), i=2(+2), i=3(+SlowPath(3)=46) => 49
+  assert(HotLoop(4) == 49);
+  assert(SafeDivide(20, 4) == 5);
+  int tok = AcquireToken();
+  assert(tok == 77);
+  assert(Classify(0) == 100);
+  assert(Classify(1) == 200);
+  assert(Classify(9) == 300);
+
+  println("lang_codegen_attrs OK");
+}

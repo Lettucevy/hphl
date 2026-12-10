@@ -1,0 +1,35 @@
+module vulkan.VkSurfaceWayland;
+
+// ==========================================================================
+// Superfície Vulkan no Wayland (VK_KHR_wayland_surface).
+//
+// Ver VkSurfaceWin32 para POR QUE existe um módulo por plataforma: os
+// getters do GLFW só existem no .a do backend do seu SO.
+//
+// Wayland não tem noção de "handle de janela" que se possa usar para
+// desenhar. O que a Vulkan quer é o wl_surface* que o compositor expõe,
+// e é esse que o GLFW devolve por glfwGetWaylandWindow. O wl_display*
+// também é do GLFW pelo mesmo motivo do X11: tem que ser a conexão com que
+// a superfície foi criada.
+//
+// Só é linkável num build com backend Wayland.
+// ==========================================================================
+
+import window.Glfw;
+import vulkan.VkMem;
+
+extern "glfw3" ptr glfwGetWaylandWindow(ptr window);
+extern "glfw3" ptr glfwGetWaylandDisplay();
+
+public int VkSurfaceCreateWayland(ptr instance, ptr glfwWindow, ptr outSurface) {
+  if (instance == null || glfwWindow == null) return 0;
+  ptr wlSurface = glfwGetWaylandWindow(glfwWindow);
+  if (wlSurface == null) return 0;
+  ptr display = glfwGetWaylandDisplay();
+  if (display == null) return 0;
+  ptr ci = VkAllocPlatformSurfaceCI(1, display, wlSurface);
+  int res = vkCreateWaylandSurfaceKHR(instance, ci, null, outSurface);
+  mem_free(ci);
+  if (res != 0) return 0;
+  return 1;
+}

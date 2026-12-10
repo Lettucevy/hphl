@@ -1,0 +1,202 @@
+// 06b_gc_retained.hphl — subset x64-safe do 06_gc_frame_pauses.
+//
+// O backend x64 trava (ACCESS_VIOLATION) ao descartar/sobrescrever
+// list<class> com elementos vivos (bug P0, repros px10/px14) — portanto as
+// fases gc_pressure/gc_cycles do 06 nao rodam no x64. Este subset mantem tudo
+// alcancavel (steady_reuse + accumulate) e roda em TODOS os backends,
+// exercitando o coletor Immix no x64 (minors/majors reais).
+// LCG proprio a partir de 12345; checksums conferem contra 06b (.cpp).
+
+class Particle {
+    public float<64> x;
+    public float<64> y;
+    public float<64> z;
+    public float<64> vx;
+    public float<64> vy;
+    public float<64> vz;
+
+    public Particle(float<64> x, float<64> y, float<64> z, float<64> vx, float<64> vy, float<64> vz) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.vx = vx;
+        this.vy = vy;
+        this.vz = vz;
+    }
+
+    public void Step() {
+        this.vy = this.vy - 0.1;
+        this.x = this.x + this.vx;
+        this.y = this.y + this.vy;
+        this.z = this.z + this.vz;
+
+        if (this.x < -100.0) { this.x = -100.0; this.vx = 0.0 - (this.vx * 0.9); }
+        if (this.x > 100.0)  { this.x = 100.0;  this.vx = 0.0 - (this.vx * 0.9); }
+        if (this.y < -100.0) { this.y = -100.0; this.vy = 0.0 - (this.vy * 0.9); }
+        if (this.y > 100.0)  { this.y = 100.0;  this.vy = 0.0 - (this.vy * 0.9); }
+        if (this.z < -100.0) { this.z = -100.0; this.vz = 0.0 - (this.vz * 0.9); }
+        if (this.z > 100.0)  { this.z = 100.0;  this.vz = 0.0 - (this.vz * 0.9); }
+    }
+}
+
+int NextRand(int seed) {
+    return (seed * 1103515245 + 12345) & 2147483647;
+}
+
+void Report(string phase, list<int> samples, int csum) {
+    int n = samples.Length;
+    for (int i = 1; i < n; i++) {
+        int k = samples[i];
+        int j = i - 1;
+        while (j >= 0) {
+            if (samples[j] > k) {
+                samples[j + 1] = samples[j];
+                j = j - 1;
+            } else {
+                break;
+            }
+        }
+        samples[j + 1] = k;
+    }
+    int p50 = samples[(50 * n) / 100];
+    int p95 = samples[(95 * n) / 100];
+    int p99 = samples[(99 * n) / 100];
+    int mn = samples[0];
+    int mx = samples[n - 1];
+    int missed = 0;
+    int h1 = 0;
+    int h2 = 0;
+    int h3 = 0;
+    int h4 = 0;
+    int h5 = 0;
+    for (int i = 0; i < n; i++) {
+        int v = samples[i];
+        if (v > 16666) { missed = missed + 1; }
+        if (v < 1000) { h1 = h1 + 1; }
+        else if (v < 4000) { h2 = h2 + 1; }
+        else if (v < 8000) { h3 = h3 + 1; }
+        else if (v <= 16666) { h4 = h4 + 1; }
+        else { h5 = h5 + 1; }
+    }
+    print("phase=");
+    print(phase);
+    print(" frames=");
+    print(n);
+    print("\n");
+    print("min_us=");
+    print(mn);
+    print(" p50_us=");
+    print(p50);
+    print(" p95_us=");
+    print(p95);
+    print(" p99_us=");
+    print(p99);
+    print(" max_us=");
+    print(mx);
+    print(" missed_16ms=");
+    print(missed);
+    print("\n");
+    print("hist(<1ms,1-4ms,4-8ms,8-16.6ms,>16.6ms)=");
+    print(h1);
+    print(",");
+    print(h2);
+    print(",");
+    print(h3);
+    print(",");
+    print(h4);
+    print(",");
+    print(h5);
+    print("\n");
+    print("checksum=");
+    print(csum);
+    print("\n");
+}
+
+void Main() {
+    int frames = 600;
+    int warmup = 60;
+    int perFrame = 5000;
+    int worldN = 2000;
+    int seed = 12345;
+
+    list<Particle> world = new list<Particle>();
+    for (int i = 0; i < worldN; i++) {
+        seed = NextRand(seed);
+        float<64> rx = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> ry = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> rz = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> rv = (seed % 20 - 10) * 0.1;
+        world.Add(new Particle(rx, ry, rz, rv, rv, rv));
+    }
+
+    // ---- Phase B: steady reuse (preallocated, zero alloc in loop) ----
+    list<Particle> pool = new list<Particle>();
+    for (int i = 0; i < perFrame; i++) {
+        seed = NextRand(seed);
+        float<64> rx = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> ry = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> rz = (seed % 200 - 100) * 1.0;
+        seed = NextRand(seed);
+        float<64> rv = (seed % 20 - 10) * 0.1;
+        pool.Add(new Particle(rx, ry, rz, rv, rv, rv));
+    }
+    list<int> samplesB = new list<int>();
+    int csumB = 0;
+    for (int f = 0; f < warmup + frames; f++) {
+        int t0 = now_us();
+        for (int i = 0; i < perFrame; i++) {
+            pool[i].Step();
+            csumB = (csumB + (int)(pool[i].x * 1000.0)) % 1000000007;
+        }
+        for (int i = 0; i < worldN; i++) {
+            world[i].Step();
+        }
+        int t1 = now_us();
+        if (f >= warmup) {
+            samplesB.Add(t1 - t0);
+        }
+    }
+    Report("steady_reuse", samplesB, csumB);
+
+    // ---- Phase A2: accumulate (tudo alcancavel -> Immix trabalha no x64) ----
+    list<Particle> acc = new list<Particle>();
+    list<int> samplesA2 = new list<int>();
+    int csumA2 = 0;
+    for (int f = 0; f < warmup + frames; f++) {
+        int t0 = now_us();
+        for (int i = 0; i < perFrame; i++) {
+            seed = NextRand(seed);
+            float<64> rx = (seed % 200 - 100) * 1.0;
+            seed = NextRand(seed);
+            float<64> ry = (seed % 200 - 100) * 1.0;
+            seed = NextRand(seed);
+            float<64> rz = (seed % 200 - 100) * 1.0;
+            seed = NextRand(seed);
+            float<64> rv = (seed % 20 - 10) * 0.1;
+            acc.Add(new Particle(rx, ry, rz, rv, rv, rv));
+        }
+        int base = f * perFrame;
+        for (int i = 0; i < perFrame; i++) {
+            acc[base + i].Step();
+            csumA2 = (csumA2 + (int)(acc[base + i].x * 1000.0)) % 1000000007;
+        }
+        for (int i = 0; i < worldN; i++) {
+            world[i].Step();
+        }
+        int t1 = now_us();
+        if (f >= warmup) {
+            samplesA2.Add(t1 - t0);
+        }
+    }
+    Report("accumulate", samplesA2, csumA2);
+    print("gc_collections=");
+    print(gc_collections());
+    print(" gc_max_pause_ns=");
+    print(gc_max_pause_ns());
+    print("\n");
+}

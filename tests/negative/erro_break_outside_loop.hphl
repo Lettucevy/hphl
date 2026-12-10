@@ -1,0 +1,4 @@
+// EDGE-005 / BUG-V2-016: break fora de loop ou switch deve falhar
+void Main() {
+  break;
+}

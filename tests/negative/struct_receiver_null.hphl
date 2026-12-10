@@ -1,0 +1,44 @@
+// Estrutura aninhada com receiver nulo: `h.p.Soma()` tem dois derefs de
+// ponteiro (o Holder e a struct). O primeiro já é coberto pelo null check de
+// receiver; este teste trava esse comportamento para que uma refatoração do
+// codegen não o perca.
+
+struct Ponto {
+  int x;
+  int y;
+
+  Ponto(int x, int y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  int Soma() {
+    return this.x + this.y;
+  }
+}
+
+class Holder {
+  public Ponto p;
+
+  public Holder(Ponto p) {
+    this.p = p;
+  }
+
+  public int Total() {
+    return this.p.Soma();
+  }
+}
+
+Holder Find(bool ok) {
+  if (ok) {
+    return new Holder(new Ponto(1, 2));
+  }
+  return null;
+}
+
+void Main() {
+  Holder h = Find(false);
+  print("antes\n");
+  int t = h.Total();
+  print("depois\n");
+}

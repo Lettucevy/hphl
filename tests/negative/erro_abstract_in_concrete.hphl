@@ -1,0 +1,6 @@
+// erro_abstract_in_concrete.hphl - metodo abstract nao e permitido em classe nao-abstract
+class Concrete {
+  public abstract void Foo();
+}
+
+void Main() { }

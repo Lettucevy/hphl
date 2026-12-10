@@ -1,0 +1,11 @@
+// enum aninhado era parseado e nunca registrado; v2 rejeita.
+class Game {
+    enum Difficulty {
+        Easy,
+        Hard,
+    }
+}
+
+void Main() {
+    print("nunca\n");
+}

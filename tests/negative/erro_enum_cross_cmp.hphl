@@ -1,0 +1,11 @@
+// erro: v2 (D1) — comparação só entre o MESMO enum
+module main;
+
+enum A { X, Y }
+enum B { P, Q }
+
+void Main() {
+  A a = A.X;
+  B b = B.P;
+  if (a == b) { print(1); }
+}

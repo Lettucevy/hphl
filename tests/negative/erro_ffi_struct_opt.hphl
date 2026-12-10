@@ -1,0 +1,6 @@
+// EDGE-002 / BUG-V2-010: Option<int> dentro de struct não pode ir em extern FFI
+struct BadOpt {
+  Option<int> val;
+}
+extern void ffi_bad_opt(BadOpt b);
+void Main() {}

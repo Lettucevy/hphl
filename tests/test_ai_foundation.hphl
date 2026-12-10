@@ -1,0 +1,160 @@
+module main;
+
+import "../packages/tensor/lib.hphl";
+import "../packages/nn/lib.hphl";
+import "../packages/autograd/lib.hphl";
+import "../packages/cv/lib.hphl";
+import "../packages/llm/lib.hphl";
+
+void Check(bool cond, string msg) {
+    if (!cond) {
+        print("[FALHA] " + msg + "\n");
+        exit_prog(1);
+    }
+    print("[OK] " + msg + "\n");
+}
+
+void Main() {
+    print("==============================================================\n");
+    print("  HP-HL AI MULTI-DOMAIN FOUNDATION SUITE - TESTES DE INTEGRACAO\n");
+    print("  Tensor Core | Multi-Thread | Autograd | CV | LLM | ONNX\n");
+    print("==============================================================\n\n");
+
+    // ------------------------------------------------------------------------
+    // 1. Hardware & Concurrency: CPU Thread Pool
+    // ------------------------------------------------------------------------
+    int cores = cpu_count();
+    print("Nucleos de CPU Detectados pelo Runtime: "); print(cores); print("\n");
+    Check(cores >= 1, "cpu_count() deve reportar ao menos 1 nucleo logico");
+
+    // ------------------------------------------------------------------------
+    // 2. Operações de Tensores & Broadcasting AVX2
+    // ------------------------------------------------------------------------
+    print("\n--- Testando Kernels de Tensores AVX2 ---\n");
+    ptr bufA = mem_alloc(32);
+    ptr bufB = mem_alloc(32);
+    ptr bufC = mem_alloc(32);
+
+    mem_poke_f64(bufA, 0,  10.0);
+    mem_poke_f64(bufA, 8,  20.0);
+    mem_poke_f64(bufA, 16, 30.0);
+    mem_poke_f64(bufA, 24, 40.0);
+
+    mem_poke_f64(bufB, 0,  1.0);
+    mem_poke_f64(bufB, 8,  2.0);
+    mem_poke_f64(bufB, 16, 3.0);
+    mem_poke_f64(bufB, 24, 4.0);
+
+    TensorAdd(bufA, bufB, bufC, 4);
+    Check(mem_peek_f64(bufC, 0) == 11.0, "TensorAdd elemento 0 (10 + 1 = 11)");
+    Check(mem_peek_f64(bufC, 24) == 44.0, "TensorAdd elemento 3 (40 + 4 = 44)");
+
+    TensorMul(bufA, bufB, bufC, 4);
+    Check(mem_peek_f64(bufC, 8) == 40.0, "TensorMul elemento 1 (20 * 2 = 40)");
+
+    TensorScale(bufA, 2.5, bufC, 4);
+    Check(mem_peek_f64(bufC, 16) == 75.0, "TensorScale elemento 2 (30 * 2.5 = 75)");
+
+    mem_free(bufA);
+    mem_free(bufB);
+    mem_free(bufC);
+
+    // ------------------------------------------------------------------------
+    // 3. Otimizadores: AdamW & SGD com Momentum
+    // ------------------------------------------------------------------------
+    print("\n--- Testando Otimizadores (AdamW & SGD Momentum) ---\n");
+    list<double> w;
+    list<double> g;
+    list<double> m;
+    list<double> v;
+
+    w.Add(5.0); g.Add(2.0); m.Add(0.0); v.Add(0.0);
+    w.Add(-3.0); g.Add(-1.5); m.Add(0.0); v.Add(0.0);
+
+    // Executa passo AdamW
+    AdamWStep(w, g, m, v, 1, 0.1, 0.9, 0.999, 1e-8, 0.01);
+    Check(w[0] < 5.0, "AdamW deve reduzir peso com gradiente positivo");
+    Check(w[1] > -3.0, "AdamW deve aumentar peso com gradiente negativo");
+
+    // ------------------------------------------------------------------------
+    // 4. Interoperabilidade ONNX
+    // ------------------------------------------------------------------------
+    print("\n--- Testando Interoperabilidade ONNX ---\n");
+    list<double> fakeWeights;
+    fakeWeights.Add(0.5); fakeWeights.Add(-0.2);
+    bool savedONNX = SaveONNXModel("test_exported.onnx.json", "HPHLTestNet", 4, 8, 2, fakeWeights);
+    Check(savedONNX, "Salvar grafo de modelo ONNX em disco");
+    Check(ValidateONNXFile("test_exported.onnx.json"), "Validar conformidade ONNX JSON");
+    remove_file("test_exported.onnx.json");
+
+    // ------------------------------------------------------------------------
+    // 5. Autograd & Backward Pass
+    // ------------------------------------------------------------------------
+    print("\n--- Testando Motor Autograd (Backward Pass) ---\n");
+    list<double> preds;
+    list<double> targets;
+    list<double> outGrads;
+    preds.Add(1.0); targets.Add(2.0); outGrads.Add(0.0);
+    preds.Add(4.0); targets.Add(1.0); outGrads.Add(0.0);
+
+    double loss = MSELoss(preds, targets, outGrads);
+    // (1 - 2)^2 + (4 - 1)^2 = 1 + 9 = 10 / 2 = 5.0
+    Check(loss == 5.0, "MSELoss calculado com exatidao analitica (5.0)");
+    Check(outGrads[0] < 0.0, "Gradiente negativo quando pred < target");
+    Check(outGrads[1] > 0.0, "Gradiente positivo quando pred > target");
+
+    // ------------------------------------------------------------------------
+    // 6. Computer Vision: Convolução 2D, Filtro Sobel e Pooling
+    // ------------------------------------------------------------------------
+    print("\n--- Testando Computer Vision (Conv2D, Sobel, Pooling) ---\n");
+    list<double> img;
+    // Imagem 4x4 com borda vertical evidente
+    img.Add(10.0); img.Add(10.0); img.Add(90.0); img.Add(90.0);
+    img.Add(10.0); img.Add(10.0); img.Add(90.0); img.Add(90.0);
+    img.Add(10.0); img.Add(10.0); img.Add(90.0); img.Add(90.0);
+    img.Add(10.0); img.Add(10.0); img.Add(90.0); img.Add(90.0);
+
+    list<double> sobelV = GetSobelVertical();
+
+    list<double> convOut;
+    ApplyKernel3x3(img, 4, 4, sobelV, convOut);
+    Check(convOut[0] > 100.0, "Sobel Vertical deve acusar alto gradiente na borda central");
+
+    list<double> pooled;
+    MaxPool2D(img, 4, 4, 2, pooled);
+    Check(pooled.Length == 4, "MaxPool2D em 4x4 com pool=2 deve gerar mapa 2x2 (4 elementos)");
+    Check(pooled[0] == 10.0, "Primeiro quadrante maxpool = 10.0");
+    Check(pooled[1] == 90.0, "Segundo quadrante maxpool = 90.0");
+
+    // ------------------------------------------------------------------------
+    // 7. Large Language Models: Self-Attention, RMSNorm & Sampler
+    // ------------------------------------------------------------------------
+    print("\n--- Testando LLM / Transformers (Self-Attention & RMSNorm) ---\n");
+    list<double> q; list<double> k; list<double> val;
+    // 2 tokens com embedding de dimensao 2
+    q.Add(1.0); q.Add(0.0); // Token 0
+    q.Add(0.0); q.Add(1.0); // Token 1
+
+    k.Add(1.0); k.Add(0.0);
+    k.Add(0.0); k.Add(1.0);
+
+    val.Add(10.0); val.Add(20.0);
+    val.Add(30.0); val.Add(40.0);
+
+    list<double> attnOut;
+    ScaledDotProductAttention(q, k, val, 2, 2, true, attnOut);
+    Check(attnOut.Length == 4, "Attention Output shape deve ser [SeqLen=2, DModel=2]");
+    // Com máscara causal, Token 0 só pode olhar para si mesmo, então recebe exatamente val[0] = [10.0, 20.0]
+    double diff0 = attnOut[0] - 10.0;
+    if (diff0 < 0.0) diff0 = -diff0;
+    Check(diff0 < 0.001, "Atenção Causal: Token 0 atende exclusivamente a si mesmo");
+
+    list<double> logits;
+    logits.Add(0.1); logits.Add(4.8); logits.Add(1.2);
+    int topToken = Argmax(logits);
+    Check(topToken == 1, "Argmax deve selecionar token com maior logit (#1)");
+
+    print("\n==============================================================\n");
+    print("   TODOS OS TESTES DE TODAS AS AREAS DA IA PASSARAM COM SUCESSO!\n");
+    print("==============================================================\n");
+}

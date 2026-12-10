@@ -1,0 +1,6 @@
+// Teste negativo: dimensões de vetores incompatíveis na operação aritmética
+void Main() {
+  float<32, 4> a = { 1.0, 2.0, 3.0, 4.0 };
+  float<32, 8> b;
+  var c = a + b;
+}

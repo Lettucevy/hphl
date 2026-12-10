@@ -41,7 +41,7 @@ x = 42
 - Every program has exactly one `void Main()` function (the entry point).
 - `print(...)` writes to stdout. Multiple `print` calls are needed for non-string values because `print` does NOT add a newline — the `\n` is part of the string.
 - `int x = 42;` declares a stack-allocated integer.
-- HP-HL is **statically typed** — `int` is a real 64-bit integer type, not a `var`.
+- HP-HL is **statically typed** — `int` is a real 32-bit signed integer type (`int<32>`), not a dynamic `var`.
 
 ### Try it
 
@@ -295,7 +295,7 @@ version = "0.1.0"
 entry = "src/main.hphl"
 
 [dependencies]
-std = "0.93.0"
+std = "1.4.0-dev"
 ```
 
 ### `src/main.hphl`

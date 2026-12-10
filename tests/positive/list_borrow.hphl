@@ -1,0 +1,114 @@
+// Regressão: uma `list<T>` local inicializada por EMPRÉSTIMO (campo, índice
+// ou retorno de chamada) não pode ser liberada no epílogo da função. O dono
+// (o objeto/container) continua apontando para o mesmo handle; liberar o
+// empréstimo deixava o dono dangling.
+//
+// Sintoma original (bag15): `list<Item> vs = this.items; return vs.Length;`
+// funcionava no retorno (o free vinha depois), mas a leitura seguinte de
+// `this.items.Length` via outro caminho lia lixo (0/48) — e a pressão de GC
+// agravava.
+//
+// A regra de posse:
+//   - `new list<T>()` / sem init  -> dono (libera no fim do escopo)
+//   - campo/índice/chamada        -> empréstimo (não libera)
+//   - `list b = a;`               -> transfere a posse de `a` para `b`
+//   - `v = campo` / `v = f()`     -> `v` deixa de ser dono
+//   - `v = new list<T>()`         -> `v` volta a ser dono
+
+class Bag {
+  public list<int> items;
+
+  public Bag() {
+    this.items = new list<int>();
+    this.items.Add(7);
+    this.items.Add(8);
+  }
+
+  public int LenViaField() {
+    list<int> v = this.items;
+    return v.Length;
+  }
+
+  public list<int> Items() {
+    return this.items;
+  }
+}
+
+class Store {
+  public list<Bag> bags;
+
+  public Store() {
+    this.bags = new list<Bag>();
+  }
+
+  public void Add(Bag b) {
+    this.bags.Add(b);
+  }
+}
+
+int LenViaIndex(Store s, int i) {
+  list<int> v = s.bags[i].items;
+  return v.Length;
+}
+
+void Check(string label, int ok) {
+  if (ok == 0) {
+    print("FAIL ");
+    print(label);
+    print("\n");
+    exit_prog(1);
+  }
+}
+
+void Main() {
+  Store s = new Store();
+  Bag b = new Bag();
+  s.Add(b);
+
+  // empréstimo de campo dentro de método (o caso do bug)
+  Check("field", b.LenViaField() == 2);
+  Check("field.direct", b.items.Length == 2);
+
+  // empréstimo de índice aninhado
+  Check("index", LenViaIndex(s, 0) == 2);
+  Check("index.direct", s.bags[0].items.Length == 2);
+
+  // transferência de posse entre locais
+  list<int> a = new list<int>();
+  a.Add(42);
+  list<int> c = a;
+  Check("alias", c.Length == 1 && c[0] == 42);
+
+  // reatribuição: v era dono, passa a emprestar o campo
+  list<int> v = new list<int>();
+  v.Add(1);
+  v = b.items;
+  Check("reassign.borrow", v.Length == 2);
+  Check("reassign.direct", b.items.Length == 2);
+
+  // ... e volta a ser dono de uma lista fresca
+  v = new list<int>();
+  v.Add(3);
+  Check("reassign.fresh", v.Length == 1 && v[0] == 3);
+  Check("reassign.fresh.direct", b.items.Length == 2);
+
+  // empréstimo de retorno de chamada (o método devolve o campo)
+  list<int> fromCall = b.Items();
+  Check("call", fromCall.Length == 2);
+  Check("call.direct", b.items.Length == 2);
+
+  // pressão de GC: os donos e os empréstimos continuam válidos
+  for (int i = 0; i < 100000; i++) {
+    string t = "x" + toString(i);
+    if (str_len(t) < 0) {
+      print("nope\n");
+    }
+  }
+  Check("field.aftergc", b.LenViaField() == 2);
+  Check("field.aftergc.direct", b.items.Length == 2);
+  Check("index.aftergc", LenViaIndex(s, 0) == 2);
+  Check("call.aftergc", fromCall.Length == 2);
+  Check("fresh.aftergc", v.Length == 1 && v[0] == 3);
+
+  print("ok\n");
+}

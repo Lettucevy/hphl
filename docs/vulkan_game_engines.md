@@ -43,6 +43,7 @@ Vulkan specifications rely heavily on creation descriptor structures starting wi
 
 ```hphl
 // Exact binary mirror of C struct: VkApplicationInfo
+[layout(C)]
 struct VkApplicationInfo {
     int sType;              // VK_STRUCTURE_TYPE_APPLICATION_INFO = 0
     ptr pNext;              // null
@@ -54,6 +55,7 @@ struct VkApplicationInfo {
 }
 
 // Exact binary mirror of C struct: VkInstanceCreateInfo
+[layout(C)]
 struct VkInstanceCreateInfo {
     int sType;              // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1
     ptr pNext;              // null
@@ -65,6 +67,9 @@ struct VkInstanceCreateInfo {
     ptr ppEnabledExtensionNames;
 }
 ```
+
+> [!NOTE]
+> **C-Layout by Default (`1.8.0-dev`):** Every `struct` uses standard C layout by default (`int`/`float` = 4 bytes, natural C alignment). Explicit `[layout(C)]` annotations remain accepted for clarity and bindgen output. See [`reference/abi.md`](reference/abi.md) for exact alignment, `[[packed]]`, `[[alignas(N)]]`, and `sizeof`/`offsetof` guarantees.
 
 ### Initializing the Vulkan Instance:
 

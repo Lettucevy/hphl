@@ -1,0 +1,79 @@
+module nn.Optimizers;
+
+// ============================================================================
+// OTIMIZADORES NEURAIS DE ALTA PERFORMANCE (SGD com Momentum & AdamW)
+// Padrão industrial para treinamento supervisionado, por reforço e LLMs
+// ============================================================================
+
+// Executa um passo do otimizador SGD com Momentum
+// params: array com os pesos atuais
+// grads: array com os gradientes calculados
+// velocity: array mantendo a velocidade acumulada (tamanho paramCount)
+// lr: learning rate (taxa de aprendizado)
+// momentum: fator de momento (ex: 0.9)
+public void SGDMomentumStep(list<double> params, list<double> grads, list<double> velocity, double lr, double momentum) {
+    int count = params.Length;
+    int i = 0;
+    while (i < count) {
+        double v = momentum * velocity[i] + lr * grads[i];
+        velocity[i] = v;
+        params[i] = params[i] - v;
+        i = i + 1;
+    }
+}
+
+// Executa um passo do otimizador AdamW (Adam com Decoupled Weight Decay)
+// params: parâmetros da rede
+// grads: gradientes de cada parâmetro
+// m: primeiro momento acumulado (média dos gradientes)
+// v: segundo momento acumulado (variância não-centralizada dos gradientes)
+// step: contador de passos (1, 2, ...) para correção de viés
+// lr: taxa de aprendizado (ex: 0.001)
+// beta1: decaimento do 1º momento (padrão: 0.9)
+// beta2: decaimento do 2º momento (padrão: 0.999)
+// eps: termo de estabilidade numérica (padrão: 1e-8)
+// weightDecay: regularização L2 desvinculada (padrão: 0.01)
+public void AdamWStep(list<double> params, list<double> grads, list<double> m, list<double> v,
+                     int step, double lr, double beta1, double beta2, double eps, double weightDecay) {
+    int count = params.Length;
+    if (step < 1) step = 1;
+
+    // Fatores de correção de viés: (1 - beta^step)
+    double bias1 = 1.0;
+    double bias2 = 1.0;
+    int s = 0;
+    while (s < step) {
+        bias1 = bias1 * beta1;
+        bias2 = bias2 * beta2;
+        s = s + 1;
+    }
+    double corr1 = 1.0 - bias1;
+    double corr2 = 1.0 - bias2;
+    if (corr1 <= 0.0) corr1 = 1e-7;
+    if (corr2 <= 0.0) corr2 = 1e-7;
+
+    int i = 0;
+    while (i < count) {
+        double g = grads[i];
+        double p = params[i];
+
+        // 1. Decoupled Weight Decay: p = p - lr * weightDecay * p
+        p = p - lr * weightDecay * p;
+
+        // 2. Atualização dos momentos
+        double mNew = beta1 * m[i] + (1.0 - beta1) * g;
+        double vNew = beta2 * v[i] + (1.0 - beta2) * (g * g);
+        m[i] = mNew;
+        v[i] = vNew;
+
+        // 3. Correção de viés
+        double mHat = mNew / corr1;
+        double vHat = vNew / corr2;
+
+        // 4. Atualização final de Adam
+        double stepSize = lr / (sqrt(vHat) + eps);
+        params[i] = p - stepSize * mHat;
+
+        i = i + 1;
+    }
+}

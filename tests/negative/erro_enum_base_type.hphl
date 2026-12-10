@@ -1,0 +1,9 @@
+// tipo base de enum deve ser escalar inteiro (u8, byte, i8, u16, i16, u32, i32, int, u64, i64); float é rejeitado
+enum Cor : float {
+    Vermelho,
+    Verde,
+}
+
+void Main() {
+    print("nunca\n");
+}

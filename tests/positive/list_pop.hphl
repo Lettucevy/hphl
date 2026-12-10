@@ -1,0 +1,75 @@
+// list.Pop(): remove e devolve o último elemento, em ordem LIFO.
+// Cobre int, double, string e objetos; reuso do slot após Pop (Add seguinte
+// reaproveita a capacidade sem realocar).
+
+module main;
+
+class Item {
+  public int v;
+  public Item(int v) {
+    this.v = v;
+  }
+}
+
+void Main() {
+  // A) int: ordem LIFO
+  list<int> xs;
+  xs.Add(10);
+  xs.Add(20);
+  xs.Add(30);
+  int c = xs.Pop();
+  int b = xs.Pop();
+  int a = xs.Pop();
+  print("int=");
+  print(a);
+  print(b);
+  print(c);
+  print(" len=");
+  print(xs.Length);
+  print("\n");
+
+  // B) Add após Pop reaproveita (sem realocação observável no comportamento)
+  xs.Add(40);
+  xs.Add(50);
+  print("readd=");
+  print(xs.Pop());
+  print(xs.Pop());
+  print(" len=");
+  print(xs.Length);
+  print("\n");
+
+  // C) double: bits preservados
+  list<double> ds;
+  ds.Add(1.5);
+  ds.Add(2.25);
+  double d2 = ds.Pop();
+  double d1 = ds.Pop();
+  print("dbl=");
+  print(d1);
+  print(" ");
+  print(d2);
+  print("\n");
+
+  // D) string
+  list<string> ss;
+  ss.Add("a");
+  ss.Add("b");
+  string s = ss.Pop();
+  print("str=");
+  print(s);
+  print(" len=");
+  print(ss.Length);
+  print("\n");
+
+  // E) objetos
+  list<Item> items;
+  items.Add(new Item(1));
+  items.Add(new Item(2));
+  Item top = items.Pop();
+  print("obj=");
+  print(top.v);
+  print(" len=");
+  print(items.Length);
+  print("\n");
+  print("OK\n");
+}

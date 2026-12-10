@@ -1,0 +1,11 @@
+// EDGE-001 / BUG-V2-009: Some(1) não cobre Some(2) — match não exaustivo
+int F(Option<int> o) {
+  return match (o) {
+    Some(1) => 1,
+    None => 0
+  };
+}
+void Main() {
+  Option<int> o = Some(2);
+  print(F(o));
+}

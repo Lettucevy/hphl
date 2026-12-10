@@ -1,0 +1,29 @@
+module math3d;
+
+import math3d.Vec2;
+import math3d.Vec3;
+import math3d.Vec4;
+import math3d.Mat4;
+import math3d.Quat;
+import math3d.Ray;
+import math3d.AABB;
+import math3d.Color;
+import math3d.Transform3D;
+
+public double DegToRad(double deg) {
+  return deg * 0.017453292519943295;
+}
+
+public double RadToDeg(double rad) {
+  return rad * 57.29577951308232;
+}
+
+public double Clamp(double val, double minVal, double maxVal) {
+  if (val < minVal) return minVal;
+  if (val > maxVal) return maxVal;
+  return val;
+}
+
+public double Lerp(double a, double b, double t) {
+  return a + (b - a) * t;
+}

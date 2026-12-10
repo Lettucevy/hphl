@@ -1,0 +1,12 @@
+// erro: v2 — enum só converte para inteiro; (float)e exige (int)e antes.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+}
+
+void Main() {
+  float f = (float)Dia.SEG;
+  print(f);
+}

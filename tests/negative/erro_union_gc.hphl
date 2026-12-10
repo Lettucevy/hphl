@@ -1,0 +1,10 @@
+// erro_union_gc.hphl: union não pode conter tipos gerenciados pelo GC (string, list, class)
+union BadUnion {
+    int i;
+    string s;
+}
+
+void Main() {
+    BadUnion u;
+    print("falhou\n");
+}

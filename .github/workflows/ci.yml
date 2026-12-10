@@ -1,16 +1,21 @@
-name: HP-HL CI v0.94
+name: HP-HL CI
 
 # 3-OS build matrix: ubuntu-latest, windows-latest, macos-latest
 # Compila + roda 100% dos testes em cada OS.
+#
+# BRANCHES: antes isto era [master, m-sprint3-v092, m-sprint4-v093,
+# m-sprint5-v094] — branches que nao existem mais. O repo esta em `dev-v2`
+# (com `main` e `linux-ci-fixes` ao lado), entao o CI NAO RODAVA em branch
+# nenhuma. Agora: push em qualquer branch, PR para main e dev-v2.
 
 on:
   push:
-    branches: [master, m-sprint3-v092, m-sprint4-v093, m-sprint5-v094]
+    branches: ['**']
   pull_request:
-    branches: [master]
+    branches: [main, dev-v2]
 
 env:
-  HPHL_VERSION: v0.94.0
+  HPHL_VERSION: 1.4.0-dev
   HPHL_RUNTIME_ABI: 100
 
 jobs:
@@ -75,14 +80,18 @@ jobs:
       shell: pwsh
       run: |
         $env:Path = "/ucrt64/bin;$env:Path"
-        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite all
+        # `-Suite ci` = positive + negative + selfhost + os 5 backends.
+        # `-Suite all` NAO rodava backends: o backend LLVM/IR — o do engine —
+        # nunca era exercitado, e era nele que viviam os bugs de enum rico.
+        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite ci
 
     - name: Run tests (Unix)
       if: matrix.os != 'windows-latest'
       run: |
-        cd compiler
-        ./hphlc ../tests/positive/hello.hphl -o /tmp/hello 2>&1 | tail -1
-        /tmp/hello | head -10
+        # Antes este job so compilava e rodava `hello.hphl` na mao — a suite
+        # real nunca rodava em Linux/macOS. tools/test.ps1 agora e multiplataforma
+        # (o binario do build.sh nao tem extensao .exe).
+        pwsh -File tools/test.ps1 -Suite ci
 
     - name: Verify ABI check
       if: matrix.os != 'windows-latest'
@@ -133,3 +142,130 @@ jobs:
           ./hphlc "$ex" -o "/tmp/$(basename $ex .hphl)" || exit 1
         done
         echo "All examples build OK on Unix"
+
+  # Paridade do selfhost (stdout byte-a-byte). Gate real desde a Fase 5:
+  # o selfhost compila sob a v2, aplica a semantica v2 e o e2e de 23 alvos
+  # bate byte-a-byte com o hphlc. Sem continue-on-error — regressao quebra o CI.
+  #
+  # Roda em windows-latest (e nao ubuntu) porque os scripts de selfhost usam
+  # o path `compiler\bin\hphlc.exe` hardcoded — no Unix o build.sh produz
+  # `compiler/bin/hphlc`, sem extensao.
+  selfhost-parity:
+    name: selfhost parity (byte-a-byte)
+    runs-on: windows-latest
+    needs: test
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Setup MSYS2 (Windows)
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: ucrt64
+        install: >-
+          git
+          base-devel
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-llvm
+          mingw-w64-ucrt-x86_64-make
+          mingw-w64-ucrt-x86_64-tools
+    - name: Build compiler
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        powershell -ExecutionPolicy Bypass -File tools/build.ps1
+    - name: Selfhost compiles itself
+      shell: pwsh
+      run: powershell -ExecutionPolicy Bypass -File tests/scripts/test_selfhost.ps1
+    - name: Selfhost e2e (byte-a-byte)
+      shell: pwsh
+      run: powershell -ExecutionPolicy Bypass -File tests/scripts/test_selfhost_e2e.ps1
+
+  # Fase 2 (contencao de crashes): modo estrito dev — HPHL_SAFE + GC pressure +
+  # ASan/UBSan no runtime. Ubuntu-only (rapido); release/bench nunca usam isso.
+  strict:
+    name: strict (HPHL_SAFE + pressure + sanitizers)
+    runs-on: ubuntu-latest
+    needs: test
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Setup dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y g++ gcc make llvm-22-dev
+
+    - name: Build compiler
+      run: |
+        chmod +x tools/build.sh
+        bash tools/build.sh
+        mkdir -p compiler/bin
+        cp -f compiler/bin/hphlc compiler/hphlc 2>/dev/null || true
+
+    # Smoke real (hello exercita alloc/steady-state do runtime). A suite
+    # completa sob SAFE/pressure/ASan roda no Windows (pwsh) — ver abaixo.
+    - name: Smoke under HPHL_SAFE=1 (fills + invalidptr + gc-verify)
+      run: |
+        cd compiler
+        HPHL_SAFE=1 ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_safe
+        HPHL_SAFE=1 /tmp/hello_safe | head -5
+
+    - name: Smoke under HPHL_GC_PRESSURE=1 (coleta a cada alloc)
+      run: |
+        cd compiler
+        HPHL_GC_PRESSURE=1 ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_pressure
+        HPHL_GC_PRESSURE=1 /tmp/hello_pressure | head -5
+
+    - name: Smoke under ASan/UBSan (runtime + codigo gerado)
+      run: |
+        cd compiler
+        HPHL_SANITIZE=address,undefined ./hphlc ../tests/positive/hello.hphl -o /tmp/hello_asan
+        /tmp/hello_asan | head -5
+        echo "ASan/UBSan smoke OK"
+
+    # A regressao de enum rico tambem passa por aqui. Nota: o ASan
+    # instrumenta o RUNTIME, nao o codigo gerado (que e assembly) — entao o
+    # que pega o overflow da celula de enum e o COMPORTAMENTO observado pelo
+    # teste (o match deixava de casar), nao o detector do ASan. O teste roda
+    # de verdade na suite de backends.
+    - name: Enum rico sob ASan (backend x64)
+      run: |
+        cd compiler
+        HPHL_SANITIZE=address,undefined ./hphlc ../tests/positive/enum_rich_regress.hphl -o /tmp/enum_regress
+        /tmp/enum_regress
+        echo "enum regress OK sob ASan"
+
+  # Suite completa sob modo estrito (Windows tem pwsh + MSVC/MinGW ASan).
+  strict-windows:
+    name: strict-windows (suite sob SAFE + pressure)
+    runs-on: windows-latest
+    needs: test
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Setup MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: ucrt64
+        install: git, base-devel, mingw-w64-ucrt-x86_64-gcc, mingw-w64-ucrt-x86_64-llvm
+    - name: Build compiler
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        powershell -ExecutionPolicy Bypass -File tools/build.ps1
+    - name: Suite under HPHL_SAFE=1
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        $env:HPHL_SAFE = "1"
+        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite positive
+    - name: Suite under HPHL_GC_PRESSURE=1
+      shell: pwsh
+      run: |
+        $env:Path = "/ucrt64/bin;$env:Path"
+        $env:HPHL_SAFE = $null
+        $env:HPHL_GC_PRESSURE = "1"
+        powershell -ExecutionPolicy Bypass -File tools/test.ps1 -Suite positive

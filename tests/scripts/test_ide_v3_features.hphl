@@ -1,0 +1,221 @@
+module main;
+
+import window;
+import imgui;
+import ide.IdeApp;
+import ide.models.Preferences;
+import ide.models.DebugSession;
+import ide.services.FileService;
+import ide.services.FormatterService;
+
+void TestPreferences() {
+  print("[Test] 1. Testando Persistencia de Preferencias...\n");
+  Preferences pref = new Preferences();
+  pref.theme = 2; // Light
+  pref.language = "en-US";
+  pref.fontSize = 18;
+  pref.tabSize = 4;
+  pref.splitEditor = true;
+  pref.Save("_test_settings.json");
+
+  Preferences loaded = new Preferences();
+  loaded.Load("_test_settings.json");
+
+  assert(loaded.theme == 2);
+  assert(loaded.language == "en-US");
+  assert(loaded.fontSize == 18);
+  assert(loaded.tabSize == 4);
+  assert(loaded.splitEditor == true);
+
+  remove_file("_test_settings.json");
+  print("[Test] Preferencias: 100% OK!\n");
+}
+
+void TestFileService() {
+  print("[Test] 2. Testando Operacoes de Arquivo (Mover e Renomear)...\n");
+  FileService fs = new FileService();
+
+  string src = "_test_src.tmp";
+  string dst = "_test_dst.tmp";
+  write_file(src, "conteudo para teste de mover");
+
+  bool moved = fs.MoveFile(src, dst);
+  assert(moved);
+  assert(!file_exists(src));
+  assert(file_exists(dst));
+
+  string ren = "_test_ren.tmp";
+  bool renamed = fs.RenameFile(dst, ren);
+  assert(renamed);
+  assert(!file_exists(dst));
+  assert(file_exists(ren));
+
+  remove_file(ren);
+
+  list<string> folders = fs.ScanFolders(".");
+  assert(folders.Length > 0);
+  print("[Test] Operacoes de Arquivo: 100% OK!\n");
+}
+
+void TestDebugSession() {
+  print("[Test] 3. Testando DAP Debugger Model...\n");
+  DebugSession dbg = new DebugSession();
+  assert(dbg.localVariables.Length > 0);
+  assert(dbg.globalVariables.Length > 0);
+  assert(dbg.callStack.Length > 0);
+  assert(dbg.threads.Length > 0);
+
+  int initialWatches = dbg.watchExpressions.Length;
+  dbg.AddWatch("x * 10");
+  assert(dbg.watchExpressions.Length == initialWatches + 1);
+
+  dbg.RemoveWatch(initialWatches);
+  assert(dbg.watchExpressions.Length == initialWatches);
+
+  print("[Test] DAP Debugger Model: 100% OK!\n");
+}
+
+void TestFormatter() {
+  print("[Test] 4. Testando FormatterService de Codigo...\n");
+  FormatterService fmt = new FormatterService();
+  string unformatted = "class Foo{\nvoid Bar(){\nprint(\"hi\");\n}\n}\n";
+  string formatted = fmt.FormatCode(unformatted, 2);
+  assert(contains(formatted, "  void Bar()"));
+  assert(contains(formatted, "    print(\"hi\");"));
+  assert(contains(formatted, "}\n"));
+  print("[Test] FormatterService: 100% OK!\n");
+}
+
+void TestClassicIdeFeatures() {
+  print("[Test] 5. Testando Recursos Classicos: Undo no Replace, Go to Line, Recentes, Abas e AutoComplete...\n");
+  IdeApp app = new IdeApp();
+
+  // 1. Testar Undo no Replace via InsertText
+  app.vm.NewFile();
+  EditorTab tab = app.vm.tabs[app.vm.activeTab];
+  tab.editor.SetText("int x = 10;\nint y = 20;\n");
+  tab.SetSelection(0, 4, 0, 5); // seleciona "x"
+  assert(tab.GetSelectedText() == "x");
+  tab.InsertText("alpha");
+  assert(contains(tab.editor.GetText(), "int alpha = 10;"));
+  tab.Undo();
+  assert(contains(tab.editor.GetText(), "int x = 10;"));
+  print("  -> Undo apos InsertText/Replace: 100% OK!\n");
+
+  // 2. Testar Go to Line (Ctrl+G)
+  app.vm.OpenGoToLineModal();
+  assert(app.vm.showGoToLineModal == true);
+  app.vm.GoToLine(2);
+  assert(tab.GetCursorLine() == 1);
+  assert(app.vm.showGoToLineModal == false);
+  print("  -> Ir para Linha (Ctrl+G): 100% OK!\n");
+
+  // 3. Testar Histórico de Projetos Recentes
+  app.vm.SetProjectRoot("C:/TestWorkspace/Alpha");
+  app.vm.SetProjectRoot("C:/TestWorkspace/Beta");
+  assert(app.vm.preferences.recentProjects.Length >= 2);
+  assert(app.vm.preferences.recentProjects[0] == Path.Normalize("C:/TestWorkspace/Beta"));
+  assert(app.vm.preferences.recentProjects[1] == Path.Normalize("C:/TestWorkspace/Alpha"));
+  app.vm.ClearRecentProjects();
+  assert(app.vm.preferences.recentProjects.Length == 0);
+  print("  -> Histórico de Projetos Recentes: 100% OK!\n");
+
+  // 4. Testar Operações de Menu de Contexto nas Abas
+  int countBefore = app.vm.tabs.Length;
+  app.vm.NewFile();
+  app.vm.NewFile();
+  assert(app.vm.tabs.Length == countBefore + 2);
+  app.vm.CloseTabsToRight(0);
+  assert(app.vm.tabs.Length == 1);
+
+  app.vm.NewFile();
+  app.vm.NewFile();
+  assert(app.vm.tabs.Length == 3);
+  app.vm.CloseOtherTabs(1);
+  assert(app.vm.tabs.Length == 1);
+  print("  -> Operações de Contexto de Abas: 100% OK!\n");
+
+  // 5. Testar Auto-complete / IntelliSense
+  app.vm.TriggerAutoComplete();
+  assert(app.vm.autoKeywords.Length > 20);
+  assert(app.vm.showAutoComplete == true);
+  assert(app.vm.matchingKeywords.Length > 0);
+  app.vm.AcceptAutoComplete(0);
+  assert(app.vm.showAutoComplete == false);
+  print("  -> Auto-complete / IntelliSense: 100% OK!\n");
+
+  print("[Test] Recursos Classicos: 100% OK!\n");
+}
+
+void TestIdeAppRender() {
+  print("[Test] 6. Testando Renderizacao Completa da IDE com Zoom, Profiler, Split e Formatacao...\n");
+  Window win = OpenWindow("HP-HL IDE v3 Simulation", 1280, 720);
+  bool ok = ImGuiInit(win.GetNativeHandle());
+  assert(ok);
+
+  IdeApp app = new IdeApp();
+
+  // Testar Find and Replace no ViewModel
+  app.vm.OpenFindBar();
+  app.vm.OpenReplaceBar();
+  assert(app.vm.showReplaceBar == true);
+
+  // Testar Split View
+  app.vm.ToggleSplitView();
+  assert(app.vm.splitView == true);
+  app.vm.ToggleSplitView();
+  assert(app.vm.splitView == false);
+
+  // Testar Zoom no Editor
+  assert(app.vm.editorZoom == 1.0);
+  app.vm.ZoomIn();
+  assert(app.vm.editorZoom > 1.0);
+  app.vm.ZoomOut();
+  app.vm.ResetZoom();
+  assert(app.vm.editorZoom == 1.0);
+
+  // Testar Profiler de Processo Alvo
+  app.vm.targetProcessPid = 14280;
+  app.vm.targetProcessElapsedMs = 45;
+  app.vm.targetProcessMemoryKb = 4280;
+  app.vm.TakeMemorySnapshot();
+  assert(app.vm.targetProcessSnapshots.Length == 1);
+
+  // Testar Test Runner
+  app.vm.ScanTests();
+
+  // Renderizar 60 frames simulando a interface completa
+  int frame = 0;
+  while (!win.ShouldClose() && frame < 60) {
+    win.PollEvents();
+    ImGuiNewFrame();
+
+    // Renderizar todas as janelas da IDE (Editor com Zoom, Split, DAP, Profiler, Tests, Menus, Modais)
+    app.Render(win);
+
+    ImGuiRender(0.08, 0.08, 0.09, 1.0);
+    ImGuiPresent(1);
+    frame++;
+  }
+
+  ImGuiShutdown();
+  win.Close();
+  print("[Test] Renderizacao da IDE: 100% OK (60 frames sem crash)!\n");
+}
+
+void Main() {
+  print("=========================================\n");
+  print("   HP-HL IDE v3 - Suite de Testes       \n");
+  print("=========================================\n");
+
+  TestPreferences();
+  TestFileService();
+  TestDebugSession();
+  TestFormatter();
+  TestClassicIdeFeatures();
+  TestIdeAppRender();
+
+  print("=========================================\n");
+  print("TODOS OS TESTES PASSARAM COM 100% SUCESSO!\n");
+  print("=========================================\n");
+}

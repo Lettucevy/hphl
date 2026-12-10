@@ -1,0 +1,154 @@
+module vulkan.VkCore;
+
+// Instance
+extern "vulkan-1" int vkEnumerateInstanceVersion(ptr pVersion);
+extern "vulkan-1" int vkCreateInstance(ptr pCreateInfo, ptr pAllocator, ptr pInstance);
+extern "vulkan-1" int vkDestroyInstance(ptr instance, ptr pAllocator);
+
+// Physical Device
+extern "vulkan-1" int vkEnumeratePhysicalDevices(ptr instance, ptr pCount, ptr pDevices);
+extern "vulkan-1" void vkGetPhysicalDeviceProperties(ptr physicalDevice, ptr pProperties);
+extern "vulkan-1" void vkGetPhysicalDeviceFeatures(ptr physicalDevice, ptr pFeatures);
+extern "vulkan-1" void vkGetPhysicalDeviceFormatProperties(ptr physicalDevice, int format, ptr pFormatProperties);
+extern "vulkan-1" int vkEnumerateDeviceExtensionProperties(ptr physicalDevice, ptr pLayerName, ptr pCount, ptr pProperties);
+extern "vulkan-1" void vkGetPhysicalDeviceMemoryProperties2(ptr physicalDevice, ptr pMemoryProperties);
+extern "vulkan-1" int vkGetPhysicalDeviceQueueFamilyProperties(ptr physDev, ptr pCount, ptr pProps);
+extern "vulkan-1" int vkGetPhysicalDeviceSurfaceSupportKHR(ptr physDev, int qfi, ptr surface, ptr pSupported);
+extern "vulkan-1" int vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ptr physDev, ptr surface, ptr pCaps);
+extern "vulkan-1" int vkGetPhysicalDeviceSurfaceFormatsKHR(ptr physDev, ptr surface, ptr pCount, ptr pFormats);
+extern "vulkan-1" int vkGetPhysicalDeviceSurfacePresentModesKHR(ptr physDev, ptr surface, ptr pCount, ptr pModes);
+extern "vulkan-1" int vkGetPhysicalDeviceImageFormatProperties(ptr physDev, int format, int type, int tiling, int usage, int flags, ptr pProps);
+extern "vulkan-1" void vkGetPhysicalDeviceMemoryProperties(ptr physDev, ptr pMemProps);
+
+// Logical Device
+extern "vulkan-1" int vkCreateDevice(ptr physDev, ptr pCreateInfo, ptr pAllocator, ptr pDevice);
+extern "vulkan-1" int vkDestroyDevice(ptr device, ptr pAllocator);
+extern "vulkan-1" int vkGetDeviceQueue(ptr device, int qfi, int qi, ptr pQueue);
+extern "vulkan-1" int vkDeviceWaitIdle(ptr device);
+
+// Surface (WSI)
+extern "vulkan-1" int vkCreateWin32SurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+extern "vulkan-1" int vkDestroySurfaceKHR(ptr instance, ptr surface, ptr pAllocator);
+// Uma entrada por plataforma. Só a da plataforma atual entra na lista de
+// extensões pedida ao instance, então carregar as quatro é inofensivo e
+// dispensa dlopen condicional por plataforma.
+extern "vulkan-1" int vkCreateXlibSurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+extern "vulkan-1" int vkCreateWaylandSurfaceKHR(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+extern "vulkan-1" int vkCreateMetalSurfaceEXT(ptr instance, ptr pCreateInfo, ptr pAllocator, ptr pSurface);
+
+// Swapchain
+extern "vulkan-1" int vkCreateSwapchainKHR(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSwapchain);
+extern "vulkan-1" int vkDestroySwapchainKHR(ptr device, ptr swapchain, ptr pAllocator);
+extern "vulkan-1" int vkGetSwapchainImagesKHR(ptr device, ptr swapchain, ptr pCount, ptr pImages);
+extern "vulkan-1" int vkAcquireNextImageKHR(ptr device, ptr swapchain, int<64> timeout, ptr sem, ptr fence, ptr pIndex);
+extern "vulkan-1" int vkQueuePresentKHR(ptr queue, ptr pPresentInfo);
+// vkFreeCommandBuffers: o recreate de swapchain realoca os command buffers
+// por imagem (a pool e' compartilhada com rb/pb/off, nao pode ser destruida).
+extern "vulkan-1" int vkFreeCommandBuffers(ptr device, ptr commandPool, int commandBufferCount, ptr pCommandBuffers);
+
+// Image Views
+extern "vulkan-1" int vkCreateImageView(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pView);
+extern "vulkan-1" int vkDestroyImageView(ptr device, ptr view, ptr pAllocator);
+extern "vulkan-1" int vkCreateImage(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pImage);
+extern "vulkan-1" int vkDestroyImage(ptr device, ptr image, ptr pAllocator);
+extern "vulkan-1" int vkGetImageMemoryRequirements(ptr device, ptr image, ptr pMemoryRequirements);
+extern "vulkan-1" void vkGetImageSubresourceLayout(ptr device, ptr image, ptr pSubresource, ptr pLayout);
+extern "vulkan-1" int vkBindImageMemory(ptr device, ptr image, ptr memory, int<64> offset);
+
+// Shaders & Pipeline
+extern "vulkan-1" int vkCreateShaderModule(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pModule);
+extern "vulkan-1" int vkDestroyShaderModule(ptr device, ptr mod, ptr pAllocator);
+extern "vulkan-1" int vkCreatePipelineLayout(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pLayout);
+extern "vulkan-1" int vkDestroyPipelineLayout(ptr device, ptr layout, ptr pAllocator);
+extern "vulkan-1" int vkCreateGraphicsPipelines(ptr device, ptr cache, int count, ptr pInfos, ptr pAllocator, ptr pPipelines);
+extern "vulkan-1" int vkCreateComputePipelines(ptr device, ptr cache, int count, ptr pInfos, ptr pAllocator, ptr pPipelines);
+extern "vulkan-1" int vkDestroyPipeline(ptr device, ptr pipeline, ptr pAllocator);
+extern "vulkan-1" void vkCmdDispatch(ptr cmdBuffer, int groupCountX, int groupCountY, int groupCountZ);
+// Fase 7 (reflexos hibridos): disparo do kernel de reflexo pela fila
+// compacta ActiveReflectionTiles (buffer = (count,1,1) u32).
+extern "vulkan-1" void vkCmdDispatchIndirect(ptr cmdBuffer, ptr buffer, int<64> offset);
+
+// Render Pass & Framebuffers
+extern "vulkan-1" int vkCreateRenderPass(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPass);
+extern "vulkan-1" int vkDestroyRenderPass(ptr device, ptr pass, ptr pAllocator);
+extern "vulkan-1" int vkCreateFramebuffer(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pFb);
+extern "vulkan-1" int vkDestroyFramebuffer(ptr device, ptr fb, ptr pAllocator);
+
+// Command Pool & Buffers
+extern "vulkan-1" int vkCreateCommandPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPool);
+extern "vulkan-1" int vkDestroyCommandPool(ptr device, ptr pool, ptr pAllocator);
+extern "vulkan-1" int vkAllocateCommandBuffers(ptr device, ptr pAllocateInfo, ptr pCmdBuffers);
+extern "vulkan-1" int vkBeginCommandBuffer(ptr cmdBuffer, ptr pBeginInfo);
+extern "vulkan-1" int vkEndCommandBuffer(ptr cmdBuffer);
+extern "vulkan-1" int vkResetCommandBuffer(ptr cmdBuffer, int flags);
+
+// Commands
+extern "vulkan-1" int vkCmdBeginRenderPass(ptr cmdBuffer, ptr pRenderPassBegin, int contents);
+extern "vulkan-1" int vkCmdEndRenderPass(ptr cmdBuffer);
+extern "vulkan-1" int vkCmdBindPipeline(ptr cmdBuffer, int bindPoint, ptr pipeline);
+extern "vulkan-1" int vkCmdSetViewport(ptr cmdBuffer, int first, int count, ptr pViewports);
+extern "vulkan-1" int vkCmdSetScissor(ptr cmdBuffer, int first, int count, ptr pScissors);
+extern "vulkan-1" int vkCmdDraw(ptr cmdBuffer, int vertexCount, int instanceCount, int firstVertex, int firstInstance);
+extern "vulkan-1" int vkCmdDrawIndexed(ptr cmdBuffer, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance);
+extern "vulkan-1" int vkCmdBindVertexBuffers(ptr cmdBuffer, int firstBinding, int bindingCount, ptr pBuffers, ptr pOffsets);
+extern "vulkan-1" int vkCmdBindIndexBuffer(ptr cmdBuffer, ptr buffer, int<64> offset, int indexType);
+extern "vulkan-1" int vkCmdPushConstants(ptr cmdBuffer, ptr layout, int stageFlags, int offset, int size, ptr pValues);
+// A ordem REAL dos parametros e (cmd, srcImage, srcImageLayout, dstBuffer,
+// regionCount, pRegions) — pRegions por ULTIMO. Passar o region antes do
+// buffer faz o driver ler o ponteiro da region como VkBuffer e o buffer como
+// regionCount, o que trava a chamada.
+extern "vulkan-1" void vkCmdCopyImageToBuffer(ptr cmdBuffer, ptr srcImage, int srcImageLayout, ptr dstBuffer, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdCopyImage(ptr cmdBuffer, ptr srcImage, int srcImageLayout, ptr dstImage, int dstImageLayout, int regionCount, ptr pRegions);
+// Transicao de layout sem render pass (ex: PRESENT_SRC -> TRANSFER_SRC para
+// readback da swapchain apresentada). Ordem C real:
+// (cmd, srcStage, dstStage, depFlags, memCount, pMem, bufCount, pBuf,
+//  imgCount, pImg).
+extern "vulkan-1" void vkCmdPipelineBarrier(ptr cmdBuffer, int srcStageMask, int dstStageMask, int dependencyFlags, int memBarrierCount, ptr pMemBarriers, int bufBarrierCount, ptr pBufBarriers, int imgBarrierCount, ptr pImgBarriers);
+
+// Buffers & Memory
+extern "vulkan-1" int vkCreateBuffer(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pBuffer);
+extern "vulkan-1" int vkDestroyBuffer(ptr device, ptr buffer, ptr pAllocator);
+extern "vulkan-1" int vkGetBufferMemoryRequirements(ptr device, ptr buffer, ptr pRequirements);
+extern "vulkan-1" int vkAllocateMemory(ptr device, ptr pAllocateInfo, ptr pAllocator, ptr pMemory);
+extern "vulkan-1" int vkFreeMemory(ptr device, ptr memory, ptr pAllocator);
+extern "vulkan-1" int vkBindBufferMemory(ptr device, ptr buffer, ptr memory, int<64> offset);
+extern "vulkan-1" int vkMapMemory(ptr device, ptr memory, int<64> offset, int<64> size, int flags, ptr ppData);
+extern "vulkan-1" int vkUnmapMemory(ptr device, ptr memory);
+
+// Copy Buffer to Image
+extern "vulkan-1" void vkCmdCopyBufferToImage(ptr cmdBuffer, ptr srcBuffer, ptr dstImage, int dstImageLayout, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdCopyBuffer(ptr cmdBuffer, ptr srcBuffer, ptr dstBuffer, int regionCount, ptr pRegions);
+extern "vulkan-1" void vkCmdFillBuffer(ptr cmdBuffer, ptr dstBuffer, int<64> dstOffset, int<64> size, int data);
+extern "vulkan-1" void vkCmdClearColorImage(ptr cmdBuffer, ptr image, int imageLayout, ptr pColor, int rangeCount, ptr pRanges);
+
+// Samplers
+extern "vulkan-1" int vkCreateSampler(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSampler);
+extern "vulkan-1" int vkDestroySampler(ptr device, ptr sampler, ptr pAllocator);
+
+// Query pools (compacted-size das BLAS, Fase 4; timestamps da telemetria, F8.5)
+extern "vulkan-1" int vkCreateQueryPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pQueryPool);
+extern "vulkan-1" int vkGetQueryPoolResults(ptr device, ptr queryPool, int firstQuery, int queryCount, int<64> dataSize, ptr pData, int<64> stride, int flags);
+extern "vulkan-1" void vkDestroyQueryPool(ptr device, ptr queryPool, ptr pAllocator);
+extern "vulkan-1" void vkCmdResetQueryPool(ptr cmd, ptr queryPool, int firstQuery, int queryCount);
+extern "vulkan-1" void vkCmdWriteTimestamp(ptr cmd, int stage, ptr queryPool, int query);
+extern "vulkan-1" void vkCmdWriteTimestamp2(ptr cmd, int<64> stages, ptr queryPool, int query);
+
+// Descriptors
+extern "vulkan-1" int vkCreateDescriptorSetLayout(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSetLayout);
+extern "vulkan-1" int vkDestroyDescriptorSetLayout(ptr device, ptr layout, ptr pAllocator);
+extern "vulkan-1" int vkCreateDescriptorPool(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pPool);
+extern "vulkan-1" int vkDestroyDescriptorPool(ptr device, ptr pool, ptr pAllocator);
+extern "vulkan-1" int vkAllocateDescriptorSets(ptr device, ptr pAllocateInfo, ptr pDescriptorSets);
+extern "vulkan-1" int vkFreeDescriptorSets(ptr device, ptr descriptorPool, int count, ptr pDescriptorSets);
+extern "vulkan-1" void vkUpdateDescriptorSets(ptr device, int descriptorWriteCount, ptr pDescriptorWrites, int descriptorCopyCount, ptr pDescriptorCopies);
+extern "vulkan-1" void vkCmdBindDescriptorSets(ptr cmdBuffer, int pipelineBindPoint, ptr layout, int firstSet, int descriptorSetCount, ptr pDescriptorSets, int dynamicOffsetCount, ptr pDynamicOffsets);
+
+// Synchronization
+extern "vulkan-1" int vkCreateSemaphore(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pSemaphore);
+extern "vulkan-1" int vkDestroySemaphore(ptr device, ptr sem, ptr pAllocator);
+extern "vulkan-1" int vkCreateFence(ptr device, ptr pCreateInfo, ptr pAllocator, ptr pFence);
+extern "vulkan-1" int vkDestroyFence(ptr device, ptr fence, ptr pAllocator);
+extern "vulkan-1" int vkWaitForFences(ptr device, int count, ptr pFences, int waitAll, int<64> timeout);
+extern "vulkan-1" int vkResetFences(ptr device, int count, ptr pFences);
+extern "vulkan-1" int vkQueueSubmit(ptr queue, int submitCount, ptr pSubmits, ptr fence);
+

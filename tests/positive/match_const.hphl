@@ -1,0 +1,93 @@
+// match_const.hphl — constantes em padrões de match.
+//
+// Regressão: um identificador solto no padrão virava binding (casava com
+// tudo), então `match (x) { K_ONE => ... }` nunca comparava. O semântico agora
+// resolve constantes visíveis (globais, locais e caminhos `Mod.CONST`) para o
+// valor compile-time; nomes mutáveis continuam sendo bindings (shadowing).
+
+module main;
+
+const int K_ZERO = 0;
+const int K_ONE = 1;
+const int K_THREE = K_ONE + 2; // dobra usando constante anterior
+const int K_NEG = -2;
+const int K_QUAL = 7;
+const char K_X = 'x';
+const string K_HELLO = "hello";
+
+string Classify(int v) {
+  return match (v) {
+    K_ZERO => "zero",
+    K_ONE => "one",
+    K_THREE => "three",
+    K_NEG => "neg",
+    main.K_QUAL => "seven",
+    _ => "other",
+  };
+}
+
+string CharClassify(char c) {
+  return match (c) {
+    K_X => "x",
+    _ => "other",
+  };
+}
+
+string TextClassify(string s) {
+  return match (s) {
+    K_HELLO => "hello",
+    "bye" => "bye",
+    _ => "other",
+  };
+}
+
+string LocalClassify(int v) {
+  const int local = 4;
+  const string localText = K_HELLO;
+  string a = match (v) {
+    local => "four",
+    _ => "other",
+  };
+  string b = match ("hello") {
+    localText => "text",
+    _ => "other",
+  };
+  return a + "/" + b;
+}
+
+string Shadow(int v) {
+  // Local mutável com o mesmo nome de uma constante global: lookup acha o
+  // local (isConst=false), então continua sendo binding.
+  int K_ONE = 2;
+  return match (v) {
+    K_ONE => "bind",
+    _ => "other",
+  };
+}
+
+int checks = 0;
+
+void Check(string tag, bool ok) {
+  if (!ok) {
+    print("FAIL " + tag + "\n");
+    panic(tag);
+  }
+  checks = checks + 1;
+}
+
+void Main() {
+  Check("zero", Classify(0) == "zero");
+  Check("one", Classify(1) == "one");
+  Check("fold", Classify(3) == "three");
+  Check("neg", Classify(-2) == "neg");
+  Check("qualified", Classify(7) == "seven");
+  Check("fallback", Classify(99) == "other");
+  Check("char", CharClassify('x') == "x" && CharClassify('y') == "other");
+  Check("string", TextClassify("hello") == "hello");
+  Check("string literal", TextClassify("bye") == "bye");
+  Check("string fallback", TextClassify("no") == "other");
+  Check("local int", LocalClassify(4) == "four/text");
+  Check("local string", LocalClassify(5) == "other/text");
+  Check("shadow", Shadow(999) == "bind");
+  print("match_const PASS (" + toString(checks) + " checks)\n");
+}

@@ -1,0 +1,14 @@
+// LANG-V2-002: método em enum colidindo com nome de variante deve falhar
+enum Color {
+  Red,
+  Green;
+
+  public int Red() {
+    return 1;
+  }
+}
+
+void Main() {
+  Color c = Color.Red;
+  print(c);
+}

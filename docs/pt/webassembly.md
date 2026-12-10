@@ -21,10 +21,9 @@ O HP-HL importa funções utilitárias do ambiente host JavaScript com `extern "
 ```hphl
 module web.app;
 
-extern "env" {
-    void js_set_status(string text);
-    void js_draw_rect(int x, int y, int w, int h, int color);
-}
+// Importações individuais (o parser não suporta blocos extern "env" { ... })
+extern "env" void js_set_status(string text);
+extern "env" void js_draw_rect(int x, int y, int w, int h, int color);
 
 void UpdateSimulation(float deltaTime) {
     js_draw_rect(100, 50, 200, 150, 16711680);

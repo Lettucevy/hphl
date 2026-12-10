@@ -24,8 +24,8 @@ std::string readFileRaw(const std::string& path) {
 }
 
 bool fileExists(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  return in.good();
+  std::error_code ec;
+  return std::filesystem::exists(path, ec);
 }
 
 std::string dirOf(const std::string& path) {
@@ -42,17 +42,26 @@ bool ImportLoader::isAbsPath(const std::string& p) {
 }
 
 std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string& from) {
+  std::string d1 = dirOf(from);
+  std::string cacheKey = d1 + "\t" + (imp.isPath ? ("P:" + imp.path) : ("N:" + imp.name));
+  auto cit = resolveCache_.find(cacheKey);
+  if (cit != resolveCache_.end()) return cit->second;
+
+  auto ret = [&](const std::string& res) -> std::string {
+    resolveCache_[cacheKey] = res;
+    return res;
+  };
   if (imp.isPath) {
     std::string full = isAbsPath(imp.path)
                            ? imp.path
                            : dirOf(from) + pathSep() + imp.path;
-    if (fileExists(full)) return full;
+    if (fileExists(full)) return ret(full);
     throw CompileError{0, 0,
                        "hphlc: " + hphl::messages().get("loader_import_file_not_found", {imp.path, dirOf(from)})};
   }
   // M_RV1 2.17: módulos da biblioteca padrão (ex.: std, std.collections, std.io, std.net)
   if (isStdModule(imp.name)) {
-    return "<std:" + imp.name + ">";
+    return ret("<std:" + imp.name + ">");
   }
   // nomes candidatos: 'Mod' → Mod.hphl; 'A.B' → A\B.hphl também
   std::vector<std::string> names;
@@ -63,22 +72,39 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
   names.push_back(sub + ".hphl");
 
   std::vector<std::string> dirs;
-  std::string d1 = dirOf(from);
   dirs.push_back(d1);
   std::string d2 = dirOf(mainFile_);
   if (canonicalPath(d2) != canonicalPath(d1)) dirs.push_back(d2);
+  if (std::find(dirs.begin(), dirs.end(), ".") == dirs.end()) {
+    dirs.push_back(".");
+  }
   for (const auto& sd : searchDirs_) {
     if (std::find(dirs.begin(), dirs.end(), sd) == dirs.end()) {
       dirs.push_back(sd);
     }
   }
 
+  // Auto-descoberta: subpasta 'packages' relativa ao arquivo atual ou projeto
+  size_t baseDirsCount = dirs.size();
+  for (size_t i = 0; i < baseDirsCount; i++) {
+    std::string pkgDir = dirs[i] + pathSep() + "packages";
+    if (std::find(dirs.begin(), dirs.end(), pkgDir) == dirs.end()) {
+      dirs.push_back(pkgDir);
+    }
+  }
+  for (std::string up = ".."; up.size() <= 8; up += pathSep() + "..") {
+    std::string upPkg = up + pathSep() + "packages";
+    if (fileExists(upPkg) && std::find(dirs.begin(), dirs.end(), upPkg) == dirs.end()) {
+      dirs.push_back(upPkg);
+    }
+  }
+
   for (const auto& dir : dirs) {
     for (const auto& n : names) {
       std::string p = dir + pathSep() + n;
-      if (fileExists(p)) return p;
+      if (fileExists(p)) return ret(p);
     }
-    // Suporte a pacotes com lib.hphl ou entry especificado no manifesto
+    // Suporte a pacotes com lib.hphl ou entry especificado no manifesto (no próprio diretório)
     std::string toml = dir + pathSep() + "hphl.pkg.toml";
     std::string hpkg = dir + pathSep() + "package.hpkg";
     if (fileExists(toml) || fileExists(hpkg)) {
@@ -86,12 +112,31 @@ std::string ImportLoader::resolveImport(const ImportDecl& imp, const std::string
       if (m.valid && m.name == imp.name) {
         if (!m.entry.empty()) {
           std::string ep = dir + pathSep() + m.entry;
-          if (fileExists(ep)) return ep;
+          if (fileExists(ep)) return ret(ep);
         }
         std::string libp = dir + pathSep() + "lib.hphl";
-        if (fileExists(libp)) return libp;
+        if (fileExists(libp)) return ret(libp);
       }
     }
+    // Suporte a subpasta com o nome do pacote: dir/pkg/package.hpkg ou dir/pkg/lib.hphl
+    std::string subPkgDir = dir + pathSep() + imp.name;
+    std::string subToml = subPkgDir + pathSep() + "hphl.pkg.toml";
+    std::string subHpkg = subPkgDir + pathSep() + "package.hpkg";
+    if (fileExists(subToml) || fileExists(subHpkg)) {
+      PackageManifest m = loadManifest(subPkgDir);
+      if (m.valid) {
+        if (!m.entry.empty()) {
+          std::string ep = subPkgDir + pathSep() + m.entry;
+          if (fileExists(ep)) return ret(ep);
+        }
+        std::string libp = subPkgDir + pathSep() + "lib.hphl";
+        if (fileExists(libp)) return ret(libp);
+      }
+    }
+    std::string subLib = subPkgDir + pathSep() + "lib.hphl";
+    if (fileExists(subLib)) return ret(subLib);
+    std::string subMain = subPkgDir + pathSep() + imp.name + ".hphl";
+    if (fileExists(subMain)) return ret(subMain);
   }
   std::string searched;
   for (const auto& dir : dirs) searched += " '" + dir + "'";
@@ -180,10 +225,16 @@ void ImportLoader::loadRec(const std::string& path, Program& out,
   stampModule(prog->decls, modName);
 
   // dependências primeiro (imports transitivos), depois as declarações próprias
+  auto& impList = directImports_[path];
   for (auto& d : prog->decls) {
     if (d->kind == DeclKind::Import) {
       auto* imp = static_cast<ImportDecl*>(d.get());
       std::string rp = resolveImport(*imp, path);
+      if (rp.rfind("<std:", 0) != 0) {
+        if (std::find(impList.begin(), impList.end(), rp) == impList.end()) {
+          impList.push_back(rp);
+        }
+      }
       loadRec(rp, out, chain);
       if (!imp->alias.empty()) {
         auto it = fileModule_.find(canonicalPath(rp));

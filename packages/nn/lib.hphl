@@ -1,0 +1,17 @@
+module nn;
+
+import nn.Activations;
+import nn.Serialization;
+import nn.Optimizers;
+import nn.ONNX;
+
+// Biblioteca Neural HP-HL
+// Suporte a camadas densas, ativações e serialização de modelos (.hpnn)
+
+public double Activate(string name, double x) {
+    if (name == "relu") return ReLU(x);
+    if (name == "tanh") return Tanh(x);
+    if (name == "sigmoid") return Sigmoid(x);
+    if (name == "silu") return SiLU(x);
+    return x;
+}

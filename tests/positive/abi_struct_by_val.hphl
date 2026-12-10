@@ -1,0 +1,48 @@
+// tests/positive/abi_struct_by_val.hphl
+// Valida passagem e retorno de struct por valor em extern C (ABI-001)
+
+struct Point {
+    int x;
+    int y;
+    Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+struct Rect {
+    int a;
+    int b;
+    int c;
+    int d;
+    Rect(int a, int b, int c, int d) {
+        this.a = a;
+        this.b = b;
+        this.c = c;
+        this.d = d;
+    }
+}
+
+extern int hphl_test_point_sum(Point p);
+extern Point hphl_test_point_add(Point p1, Point p2);
+extern int hphl_test_rect_area(Rect r);
+
+void Main() {
+    // 1. Passagem de struct <= 8B por valor
+    Point p1 = new Point(10, 25);
+    int s = hphl_test_point_sum(p1);
+    assert(s == 35);
+
+    // 2. Retorno de struct <= 8B por valor
+    Point p2 = new Point(5, 15);
+    Point p3 = hphl_test_point_add(p1, p2);
+    assert(p3.x == 15);
+    assert(p3.y == 40);
+
+    // 3. Passagem de struct > 8B por referência
+    Rect r = new Rect(10, 20, 50, 80);
+    int area = hphl_test_rect_area(r);
+    assert(area == 2400);
+
+    print("abi_struct_by_val ok\n");
+}

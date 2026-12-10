@@ -1,0 +1,40 @@
+// `return` dentro de um braco de bloco do match pertence a funcao que
+// contem o match. Antes, o checkMatch passava void como tipo de retorno
+// para os statements do braco, e este codigo valido falhava com
+// "funcao sem retorno nao pode retornar valor".
+
+enum Q {
+    A,
+    B(int x),
+    C,
+}
+
+int f(Q q) {
+    match (q) {
+        Q.A => { return 1; }
+        Q.B(x) => { return x + 10; }
+        Q.C => { return 3; }
+    }
+    return -1;
+}
+
+int g(int x) {
+    match (x) {
+        1 => { return 10; }
+        _ => { return 0; }
+    }
+    return -1;
+}
+
+void Main() {
+    print(f(Q.A));
+    print(" ");
+    print(f(Q.B(5)));
+    print(" ");
+    print(f(Q.C));
+    print(" ");
+    print(g(1));
+    print(" ");
+    print(g(9));
+    print("\n");
+}

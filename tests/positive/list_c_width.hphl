@@ -1,0 +1,81 @@
+// tests/positive/list_c_width.hphl
+// TEST-008 (ADR-0004): Valida list<T> C-width (stride 4/2/1, Pop negativo, list<char> 255, GC de list<string>).
+
+void Main() {
+    // 1. list<int> (stride 4) e Pop negativo
+    list<int> lInt = new list<int>();
+    lInt.Add(10);
+    lInt.Add(-42);
+    lInt.Add(300);
+    assert(lInt.Length == 3);
+    assert(lInt[0] == 10);
+    assert(lInt[1] == -42);
+    assert(lInt[2] == 300);
+
+    int poppedInt = lInt.Pop();
+    assert(poppedInt == 300);
+    assert(lInt.Length == 2);
+    int poppedNeg = lInt.Pop();
+    assert(poppedNeg == -42);
+    assert(lInt.Length == 1);
+
+    // 2. list<f32> (stride 4)
+    list<f32> lF = new list<f32>();
+    lF.Add(1.25);
+    lF.Add(-3.5);
+    assert(lF.Length == 2);
+    assert(lF[0] == 1.25);
+    assert(lF[1] == -3.5);
+
+    // 3. list<i16> (stride 2) e Pop negativo
+    list<i16> l16 = new list<i16>();
+    l16.Add(100);
+    l16.Add(-500);
+    assert(l16.Length == 2);
+    assert(l16[0] == 100);
+    assert(l16[1] == -500);
+    i16 p16 = l16.Pop();
+    assert(p16 == -500);
+
+    // 4. list<u8> (stride 1)
+    list<u8> l8 = new list<u8>();
+    l8.Add(200);
+    l8.Add(50);
+    assert(l8.Length == 2);
+    assert(l8[0] == 200);
+    assert(l8[1] == 50);
+
+    // 5. list<char> (stride 1) com valor 255
+    list<char> lCh = new list<char>();
+    lCh.Add((char)255);
+    lCh.Add((char)65);
+    assert(lCh.Length == 2);
+    assert((int)lCh[0] == 255);
+    assert((int)lCh[1] == 65);
+
+    // 6. list<bool> (stride 1)
+    list<bool> lB = new list<bool>();
+    lB.Add(true);
+    lB.Add(false);
+    lB.Add(true);
+    assert(lB.Length == 3);
+    assert(lB[0] == true);
+    assert(lB[1] == false);
+    assert(lB[2] == true);
+
+    // 7. list<string> (handles 8B, scan=true) e GC retention
+    list<string> lStr = new list<string>();
+    lStr.Add("hello");
+    lStr.Add("world_long_string_for_heap_allocation_test");
+    lStr.Add("antigravity");
+    // Trigger GC collections
+    for (int i = 0; i < 1000; i++) {
+        string temp = "garbage_" + toString(i);
+    }
+    assert(lStr.Length == 3);
+    assert(lStr[0] == "hello");
+    assert(lStr[1] == "world_long_string_for_heap_allocation_test");
+    assert(lStr[2] == "antigravity");
+
+    println("list_c_width ok");
+}

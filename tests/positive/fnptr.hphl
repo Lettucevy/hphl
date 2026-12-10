@@ -1,0 +1,67 @@
+// fnptr.hphl - `&fn`: ponteiro-de-funcao com ABI C, para callback de FFI.
+//
+// Distinto de lambda/Kind::Func, que e' uma box {code, env} com convencao
+// propria da linguagem: o lambda espera o env como 1o argumento (rcx), como
+// `this`, entao a C NUNCA poderia chamar o codigo dele direto. `&fn` emite o
+// rotulo cru, sem box, e a C chama com o ABI normal dela.
+//
+// O teste usa qsort (C) chamando o nosso comparator: se o endereco estivesse
+// errado, ou se a box fosse passada, o resultado sairia lixo ou o processo
+// cairia.
+extern "msvcrt" void qsort(ptr base, int n, int size, ptr cmp);
+extern "msvcrt" double fabs(double x);
+
+int nCalls;
+
+// int cmp(const void* a, const void* b) - assinatura C pura
+int CmpInt(ptr a, ptr b) {
+    nCalls = nCalls + 1;
+    int x = mem_peek_i32(a, 0);
+    int y = mem_peek_i32(b, 0);
+    if (x < y) { return -1; }
+    if (x > y) { return 1; }
+    return 0;
+}
+
+// O caso real do GLFW: void (*)(GLFWwindow*, double xoff, double yoff).
+// Se o double nao cruzasse o ABI certo, gLastY sairia errado.
+double gLastY;
+
+void OnScroll(ptr win, double xoff, double yoff) {
+    gLastY = gLastY + yoff;
+}
+
+void Main() {
+    int bad = 0;
+
+    // --- 1. C chama nosso codigo (qsort) ---------------------------------
+    nCalls = 0;
+    int[5] a = {5, 3, 9, 1, 7};
+    // size=4: `int` do HP-HL tem 4 bytes na memória (ADR-0003).
+    qsort(addr_of(a[0]), 5, 4, &CmpInt);
+
+    if (a[0] != 1 || a[1] != 3 || a[2] != 5 || a[3] != 7 || a[4] != 9) {
+        println("sort-falhou");
+        bad = 1;
+    }
+    // qsort chama o comparator mais que uma vez; 0 significaria que a C
+    // nunca chegou no nosso codigo (endereco errado).
+    if (nCalls == 0) { println("c-nao-chamou"); bad = 1; }
+
+    // --- 2. doubles cruzam o ABI ----------------------------------------
+    gLastY = 0.0;
+    OnScroll(null, 0.0, 1.5);
+    OnScroll(null, 0.0, 2.25);
+    if (fabs(gLastY - 3.75) > 0.0001) { println("double-falhou"); bad = 1; }
+
+    // --- 3. o valor e' um ptr de 8 bytes, guardavel e reaproveitavel ------
+    // Passar o endereco para uma FFI e' o uso real (o callback vive num
+    // registro). Guardar em `fnptr` e' o mesmo valor de `ptr`.
+    fnptr saved = &OnScroll;
+    qsort(addr_of(a[0]), 5, 4, saved);
+    if (a[0] != 1 || a[4] != 9) { println("fnptr-variavel-falhou"); bad = 1; }
+
+    println("fnptr-bad=");
+    println(toString(bad));
+    println("fnptr-done");
+}

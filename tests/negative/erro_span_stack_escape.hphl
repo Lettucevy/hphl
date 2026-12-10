@@ -1,0 +1,10 @@
+// erro_span_stack_escape.hphl — MEM-009 (BUG-V2-013): Span de array local nao pode escapar no return
+Span<int> badSpan() {
+    int[8] localArr;
+    Span<int> s = localArr[0..4];
+    return s;
+}
+
+void Main() {
+    Span<int> d = badSpan();
+}

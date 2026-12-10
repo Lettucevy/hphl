@@ -1,0 +1,228 @@
+module vulkan.VkContext;
+
+import vulkan.VkTypes;
+import vulkan.VkCore;
+import vulkan.VkMem;
+import vulkan.VkSurface;
+import vulkan.VkSurfaceWin32;
+
+// Kernel32, só para ler HPHL_VK_VALIDATION. A API real é
+// GetEnvironmentVariableA(name, buffer, size) — 3 argumentos.
+extern "kernel32" int GetEnvironmentVariableA(string name, ptr buffer, int size);
+
+public class VulkanContext {
+  public ptr instance;
+  public ptr surface;
+  public ptr physicalDevice;
+  public ptr device;
+  public ptr graphicsQueue;
+  public int graphicsQueueFamily;
+  public ptr commandPool;
+  public ptr commandBuffer;
+  public bool initialized;
+  // Extensoes de device extras (Fase 8.1: VK_NVX_binary_import para o NGX).
+  // Preencher ANTES de Init: extraDeviceExts e' um array de ponteiros de
+  // string com extraDeviceExtCount entradas (precisa viver ate' o
+  // vkCreateDevice).
+  public int extraDeviceExtCount;
+  public ptr extraDeviceExts;
+
+  public VulkanContext() {
+    this.instance = null;
+    this.surface = null;
+    this.physicalDevice = null;
+    this.device = null;
+    this.graphicsQueue = null;
+    this.graphicsQueueFamily = 0;
+    this.commandPool = null;
+    this.commandBuffer = null;
+    this.initialized = false;
+    this.extraDeviceExtCount = 0;
+    this.extraDeviceExts = null;
+  }
+
+  public bool Init(ptr hwnd, string appName) {
+    return this.InitWin(hwnd, appName);
+  }
+
+  public bool InitFromExisting(ptr instance, ptr physicalDevice, ptr device, ptr queue, int queueFamily) {
+    this.instance = instance;
+    this.physicalDevice = physicalDevice;
+    this.device = device;
+    this.graphicsQueue = queue;
+    this.graphicsQueueFamily = queueFamily;
+    this.surface = null;
+    this.commandPool = null;
+    this.commandBuffer = null;
+    this.initialized = (this.device != null);
+    return this.initialized;
+  }
+
+  public bool InitWin(ptr hwnd, string appName) {
+    // 1. Instancia Vulkan 1.3. Atencao: VK_MAKE_API_VERSION(0,1,3,0) =
+    // (1<<22)|(3<<12) = 4194304+12288 = 4206592. O valor antigo 4202496
+    // e 1.2.0 (minor 2<<12=8192) e capava os shaders em SPIR-V 1.5 sob
+    // validacao ("Vulkan 1.2 semantics"), quebrando buffer_reference.
+    ptr pApp = VkAllocAppInfo(appName, 4206592); // 1.3.0
+    // As extensões vêm do GLFW (glfwGetRequiredInstanceExtensions): ele sabe
+    // a plataforma e devolve exatamente o que a instance precisa. Hard-code
+    // "VK_KHR_win32_surface" aqui é o que faz o build funcionar no Windows e
+    // falhar em qualquer outro SO.
+    // As extensões de instance saem do GLFW, que sabe a plataforma e
+    // devolve a lista certa (VK_KHR_surface + a de surface específica).
+    // Hard-code "VK_KHR_win32_surface" e' o que faz o build funcionar no
+    // Windows e falhar em qualquer outro SO.
+    int extCount = 0;
+    int wantCount = VkSurfaceRequiredExtensions(null, 0, addr_of(extCount));
+    ptr extCopy = null;
+    if (wantCount > 0) {
+      extCopy = mem_alloc(wantCount * 8);
+      VkSurfaceRequiredExtensions(extCopy, wantCount, null);
+      extCount = wantCount;
+    } else {
+      // sem janela do GLFW (headless, ou o app nao abriu janela ainda):
+      // pede so o minimo, que e o unico conjunto que a libglfw3 vendorizada
+      // (build Win32) sempre tem.
+      extCount = 2;
+      VkDefaultWin32Extensions defExts;
+      defExts.ext0 = "VK_KHR_surface";
+      defExts.ext1 = "VK_KHR_win32_surface";
+      extCopy = mem_alloc(sizeof(VkDefaultWin32Extensions));
+      mem_copy(extCopy, addr_of(defExts), sizeof(VkDefaultWin32Extensions));
+    }
+
+    // Khronos validation: habilitada por variavel de ambiente
+    // (HPHL_VK_VALIDATION=1) porque alguns drivers travam em vez de
+    // reportar, e o modo padrao do build precisa ser rapido.
+    int wantLayers = 0;
+    ptr layerArray = null;
+    ptr envBuf = mem_alloc(8);
+    int envLen = GetEnvironmentVariableA("HPHL_VK_VALIDATION", envBuf, 7);
+    if (envLen > 0) {
+      // o shim localiza a DLL da layer e seta VK_LAYER_PATH antes da
+      // criação da instância
+      vk_debug_enable();
+      wantLayers = 1;
+      layerArray = mem_alloc(8);
+      ptr layerName = "VK_LAYER_KHRONOS_validation";
+      mem_copy(layerArray, addr_of(layerName), 8);
+      // VK_EXT_debug_utils HABILITADA na instancia: sem ela o
+      // vkGetInstanceProcAddr devolve NULL para vkCreateDebugUtilsMessengerEXT
+      // e o shim C (vkdebug.c) nao registra o callback - as mensagens da
+      // layer sao descartadas e o gate de validation vira falso-verde.
+      ptr extPlus = mem_alloc((extCount + 1) * 8);
+      mem_copy(extPlus, extCopy, extCount * 8);
+      ptr dbgExt = "VK_EXT_debug_utils";
+      int<64> basePlus = extPlus;
+      mem_copy(basePlus + extCount * 8, addr_of(dbgExt), 8);
+      mem_free(extCopy);
+      extCopy = extPlus;
+      extCount = extCount + 1;
+    }
+    mem_free(envBuf);
+    ptr pInstCI = VkAllocInstCILayers(pApp, extCount, extCopy, wantLayers, layerArray);
+    ptr pInstOut = mem_alloc(8);
+    int res = vkCreateInstance(pInstCI, null, pInstOut);
+    if (layerArray != null) {
+      mem_free(layerArray);
+    }
+    if (res != VK_SUCCESS()) {
+      return false;
+    }
+    this.instance = mem_peek_ptr(pInstOut, 0);
+    // registra o messenger (imprime os diagnostics em stderr)
+    if (wantLayers == 1) {
+      vk_debug_attach(this.instance);
+    }
+
+    // 2. Superfície. Só o Windows é resolvido aqui, porque é o único SO
+    //    cujo getter de handle existe em toda libglfw3. Os demais são
+    //    módulos separados (VkSurfaceX11/Wayland/Metal) e o app importa o
+    //    dele — ver o cabeçalho de VkSurfaceWin32 para o porquê do link.
+    if (hwnd != null) {
+      ptr surfOut = mem_alloc(8);
+      int surfRes = VkSurfaceCreateWin32(this.instance, hwnd, surfOut);
+      if (surfRes == 0) {
+        mem_free(surfOut);
+        return false;
+      }
+      this.surface = mem_peek_ptr(surfOut, 0);
+      mem_free(surfOut);
+    }
+
+    // 3. Physical Device
+    ptr pDevCount = mem_alloc(4);
+    vkEnumeratePhysicalDevices(this.instance, pDevCount, null);
+    int devCount = mem_peek_i32(pDevCount, 0);
+    if (devCount <= 0) {
+      return false;
+    }
+    ptr pDevices = mem_alloc(devCount * 8);
+    vkEnumeratePhysicalDevices(this.instance, pDevCount, pDevices);
+    this.physicalDevice = mem_peek_ptr(pDevices, 0);
+
+    // 4. Logical Device
+    float priority = 1.0;
+    ptr pQueueCI = VkAllocDevQueueCI(0, addr_of(priority));
+
+    int devExtCount = 1 + this.extraDeviceExtCount;
+    ptr devExtArray = mem_alloc(devExtCount * 8);
+    ptr swapExt = "VK_KHR_swapchain";
+    mem_copy(devExtArray, addr_of(swapExt), 8);
+    if (this.extraDeviceExtCount > 0) {
+      int<64> devExtBase = devExtArray;
+      mem_copy(devExtBase + 8, this.extraDeviceExts, this.extraDeviceExtCount * 8);
+    }
+    ptr pDevCI = VkAllocDevCI(pQueueCI, devExtCount, devExtArray);
+
+    ptr pDevOut = mem_alloc(8);
+    res = vkCreateDevice(this.physicalDevice, pDevCI, null, pDevOut);
+    if (res != VK_SUCCESS()) {
+      return false;
+    }
+    this.device = mem_peek_ptr(pDevOut, 0);
+
+    // 5. Graphics Queue
+    ptr pQueueOut = mem_alloc(8);
+    vkGetDeviceQueue(this.device, 0, 0, pQueueOut);
+    this.graphicsQueue = mem_peek_ptr(pQueueOut, 0);
+
+    // 6. Command Pool & Command Buffer
+    ptr pPoolCI = VkAllocCommandPoolCI(0);
+    ptr pPoolOut = mem_alloc(8);
+    res = vkCreateCommandPool(this.device, pPoolCI, null, pPoolOut);
+    if (res == VK_SUCCESS()) {
+      this.commandPool = mem_peek_ptr(pPoolOut, 0);
+
+      ptr pCmdAI = VkAllocCommandBufferAI(this.commandPool, 1);
+      ptr pCmdOut = mem_alloc(8);
+      vkAllocateCommandBuffers(this.device, pCmdAI, pCmdOut);
+      this.commandBuffer = mem_peek_ptr(pCmdOut, 0);
+    }
+
+    this.initialized = true;
+    return true;
+  }
+
+  public void Destroy() {
+    if (!this.initialized) return;
+
+    if (this.device != null) {
+      vkDeviceWaitIdle(this.device);
+      if (this.commandPool != null) {
+        vkDestroyCommandPool(this.device, this.commandPool, null);
+      }
+      vkDestroyDevice(this.device, null);
+    }
+    if (this.surface != null) {
+      vkDestroySurfaceKHR(this.instance, this.surface, null);
+    }
+    if (this.instance != null) {
+      // O messenger de debug (debug utils) e' filho da instancia: destruir
+      // antes para nao violar VUID-vkDestroyInstance-instance-00629.
+      vk_debug_detach(this.instance);
+      vkDestroyInstance(this.instance, null);
+    }
+    this.initialized = false;
+  }
+}

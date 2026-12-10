@@ -1,0 +1,89 @@
+// Regressão: `derive Reflectable` sintetiza os 7 overrides de reflexão
+// (VarNames/VarKinds/VarGet/VarSet/VarGetB/VarSetB/VarClassName) e a chamada
+// feita pela referência do tipo BASE despacha para o override da derivada.
+//
+// O caso real é o ProkionEngine: `Script` declara os defaults vazios e os
+// scripts de gameplay (`DoorTrigger`, `PlayerController`) usam
+// `derive Reflectable`; o drawer do editor consulta tudo pela referência
+// `Script` e precisa ver os campos da classe concreta.
+//
+// Só campos públicos double (kind 0) e bool (kind 1) entram; private e
+// outros tipos são omitidos — não é erro.
+
+class ScriptBase {
+  public list<string> VarNames() {
+    return new list<string>();
+  }
+
+  public list<int> VarKinds() {
+    return new list<int>();
+  }
+
+  public double VarGet(int i) {
+    return 0.0;
+  }
+
+  public void VarSet(int i, double v) {
+  }
+
+  public bool VarGetB(int i) {
+    return false;
+  }
+
+  public void VarSetB(int i, bool v) {
+  }
+
+  public string VarClassName() {
+    return "";
+  }
+}
+
+derive Reflectable
+class Jogador : ScriptBase {
+  public double vida;
+  public bool vivo;
+  private double segredo;
+  private int contador;
+}
+
+void Check(string label, int ok) {
+  if (ok == 0) {
+    print("FAIL ");
+    print(label);
+    print("\n");
+    exit_prog(1);
+  }
+}
+
+void Main() {
+  Jogador j = new Jogador();
+  // consulta pela referência da base: o dispatch precisa ser virtual
+  ScriptBase b = j;
+
+  list<string> names = b.VarNames();
+  Check("names.len", names.Length == 2 ? 1 : 0);
+  Check("names.0", names[0] == "vida" ? 1 : 0);
+  Check("names.1", names[1] == "vivo" ? 1 : 0);
+
+  list<int> kinds = b.VarKinds();
+  Check("kinds.len", kinds.Length == 2 ? 1 : 0);
+  Check("kinds.0", kinds[0] == 0 ? 1 : 0);
+  Check("kinds.1", kinds[1] == 1 ? 1 : 0);
+
+  j.vida = 42.5;
+  Check("get", b.VarGet(0) == 42.5 ? 1 : 0);
+  b.VarSet(0, 7.5);
+  Check("set", j.vida == 7.5 ? 1 : 0);
+
+  j.vivo = true;
+  Check("getb", b.VarGetB(1) ? 1 : 0);
+  b.VarSetB(1, false);
+  Check("setb", j.vivo ? 0 : 1);
+
+  Check("class", b.VarClassName() == "Jogador" ? 1 : 0);
+
+  // campo private e tipo sem kind ficam fora das listas
+  Check("hidden.out", names.Length == 2 ? 1 : 0);
+
+  print("ok\n");
+}

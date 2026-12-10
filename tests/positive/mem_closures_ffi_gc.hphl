@@ -1,0 +1,106 @@
+// mem_closures_ffi_gc.hphl — MEM-005 & MEM-006: zero-alloc stateless closures,
+// single-block GC-tracked capturing closures, struct capture copy, memset zero-init
+class Box {
+    public int val;
+    public string tag;
+    public Box(int v, string t) {
+        this.val = v;
+        this.tag = t;
+    }
+}
+
+struct Pair {
+    public int a;
+    public int b;
+    public Pair(int a, int b) {
+        this.a = a;
+        this.b = b;
+    }
+}
+
+func<int, int> makeBoxAdder(int v) {
+    Box b = new Box(v, "alive");
+    return (int x) => b.val + x;
+}
+
+func<int, int> makePairAdder(int a, int b) {
+    Pair p = new Pair(a, b);
+    var fn = (int x) => p.a + p.b + x;
+    p.a = 9999; // mutation after capture must not affect closure
+    return fn;
+}
+
+func<int, int> makeFact() {
+    func<int, int> f = (int n) => n <= 1 ? 1 : n * f(n - 1);
+    return f;
+}
+
+async int asyncSum(Box b, Pair p) {
+    return b.val + p.a + p.b;
+}
+
+void Main() {
+    // 1. Stateless lambdas in hot loop (static .rodata constant -> 0 allocs)
+    int acc = 0;
+    for (int i = 0; i < 20000; i++) {
+        var sq = (int x) => x * 2 + 1;
+        acc = acc + sq(i % 7);
+    }
+    assert(acc > 0);
+
+    // 2. Capturing closures holding GC objects survive minor + major GC
+    list<func<int, int>> closures = new list<func<int, int>>();
+    for (int i = 0; i < 200; i++) {
+        closures.Add(makeBoxAdder(i * 10));
+    }
+    // Allocate garbage to force promotion + collection
+    for (int i = 0; i < 4000; i++) {
+        Box tmp = new Box(i, "trash");
+    }
+    gc_minor();
+    gc_minor();
+    gc_minor();
+    gc_collect();
+
+    for (int i = 0; i < 200; i++) {
+        var f = closures[i];
+        assert(f(3) == i * 10 + 3);
+    }
+
+    // 3. Struct captured by value in escaped closure survives stack frame exit & GC
+    var pf = makePairAdder(12, 30);
+    gc_collect();
+    assert(pf(8) == 50);
+
+    // 4. Recursive closure survives GC
+    var fact = makeFact();
+    gc_minor();
+    gc_collect();
+    assert(fact(6) == 720);
+
+    // 5. Ternary struct zero-init (llvm.memset instead of leaked calloc)
+    for (int i = 0; i < 1000; i++) {
+        Pair t = (i % 2 == 0) ? new Pair(i, i + 1) : new Pair(i + 2, i + 3);
+        assert(t.b == t.a + 1);
+    }
+
+    // 6. Async with GC-tracked env (class + struct)
+    Box ab = new Box(100, "async");
+    Pair ap = new Pair(20, 3);
+    var tk = asyncSum(ab, ap);
+    gc_minor();
+    int ares = await tk;
+    assert(ares == 123);
+
+    // 7. Parallel foreach with GC-tracked env
+    list<int> nums = new list<int>();
+    for (int i = 0; i < 128; i++) {
+        nums.Add(i);
+    }
+    parallel foreach (int n in nums) {
+        int y = n * n;
+        assert(y >= 0);
+    }
+
+    print("mem_closures_ffi_gc OK\n");
+}

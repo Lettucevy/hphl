@@ -1,0 +1,53 @@
+// Regressão: ternário cujo valor é uma STRUCT.
+//
+// lowerTernary (compiler/src/hir/hir.cpp) desce `c ? a : b` para um bloco de
+// statements que declara um temp `val` e o atribui em cada ramo, devolvendo
+// hVar(val). Para escalares funciona; para struct o temp precisa de slot com
+// genStructCopy e o default nulo vazava para a leitura — ACCESS VIOLATION no
+// backend LLVM, enquanto o x64 funcionava.
+//
+// A engine Prokion usava exatamente isto em LevelEditor.hphl (cor de
+// retângulo em cada draw) e crashava no launch.
+
+module main;
+
+import math3d.Color;
+import math3d.Vec2;
+
+void Main() {
+  bool flag = true;
+
+  // A) atribuição a struct já declarada
+  Color a;
+  a = flag ? new Color(1.0, 1.0, 0.2, 1.0) : new Color(0.1, 0.1, 0.1, 1.0);
+  print("A r=");
+  print(a.r);
+  print("\n");
+
+  // B) inicialização na declaração
+  Color b = flag ? new Color(2.0, 2.0, 2.0, 1.0) : new Color(0.2, 0.2, 0.2, 1.0);
+  print("B r=");
+  print(b.r);
+  print("\n");
+
+  // C) o ramo falso
+  bool off = false;
+  Color c = off ? new Color(9.0, 9.0, 9.0, 1.0) : new Color(0.3, 0.3, 0.3, 1.0);
+  print("C r=");
+  print(c.r);
+  print("\n");
+
+  // D) struct aninhada em ternário dentro de chamada
+  Vec2 p = flag ? new Vec2(1.0, 2.0) : new Vec2(3.0, 4.0);
+  print("D x=");
+  print(p.x);
+  print("\n");
+
+  // E) ternário de struct dentro de loop
+  for (int i = 0; i < 3; i++) {
+    Color d = (i == 1) ? new Color(5.0, 5.0, 5.0, 1.0) : new Color(0.5, 0.5, 0.5, 1.0);
+    print("E r=");
+    print(d.r);
+    print("\n");
+  }
+}

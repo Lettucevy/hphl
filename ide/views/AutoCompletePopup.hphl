@@ -1,0 +1,136 @@
+module ide.views.AutoCompletePopup;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class AutoCompletePopup {
+  public AutoCompletePopup() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (!vm.showAutoComplete || vm.matchingKeywords.Length == 0) {
+      TextEditor_SetAutoCompleteActive(false);
+      return;
+    }
+
+    // Sinaliza ao TextEditor nativo que o autocomplete está ativo para rotear navegação e manter o cursor piscando
+    TextEditor_SetAutoCompleteActive(true);
+
+    // Captura ações despachadas diretamente pelo TextEditor ou teclado
+    int navAct = TextEditor_GetAutoCompleteNavAction();
+    if (navAct == 4 || win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false)) {
+      vm.CloseAutoComplete();
+      TextEditor_SetAutoCompleteActive(false);
+      return;
+    } else if (navAct == 1) { // Seta para Cima
+      vm.selectedCompletionIndex = (vm.selectedCompletionIndex - 1 + vm.matchingKeywords.Length) % vm.matchingKeywords.Length;
+    } else if (navAct == 2) { // Seta para Baixo
+      vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
+    } else if (navAct == 3) { // Enter ou Tab aceita
+      if (vm.selectedCompletionIndex >= 0 && vm.selectedCompletionIndex < vm.matchingKeywords.Length) {
+        vm.AcceptAutoComplete(vm.selectedCompletionIndex);
+        TextEditor_SetAutoCompleteActive(false);
+        return;
+      }
+    }
+
+    // Posiciona logo abaixo do cursor na linha que está sendo editada
+    double posX = vm.autoCompletePosX;
+    double posY = vm.autoCompletePosY + 4.0;
+
+    double maxW = (double)win.GetWidth();
+    double maxH = (double)win.GetHeight();
+
+    if (posX <= 10.0 || posY <= 10.0) {
+      posX = maxW / 2.0 - 170.0;
+      posY = maxH / 2.0 - 110.0;
+    }
+
+    // Evita sair dos limites visíveis da tela
+    if (posX + 350.0 > maxW) posX = maxW - 360.0;
+    if (posY + 230.0 > maxH) posY = posY - 240.0; // Abre acima se estiver no rodapé
+
+    Hphl_igSetNextWindowPos(posX, posY, 1); // 1 = ImGuiCond_Always
+    Hphl_igSetNextWindowSize(340.0, 220.0, 1);
+
+    // Flags:
+    // 1 (NoTitleBar) | 2 (NoResize) | 4 (NoMove) | 32 (NoCollapse) | 256 (NoSavedSettings) |
+    // 4096 (NoFocusOnAppearing) | 65536 (NoNavInputs) | 131072 (NoNavFocus) | 524288 (NoDocking)
+    int flags = 1 | 2 | 4 | 32 | 256 | 4096 | 65536 | 131072 | 524288;
+
+    ImGuiPushStyleVar2f(2, 6.0, 6.0); // WindowPadding
+    ImGuiPushStyleVar1f(3, 5.0);      // WindowRounding
+    ImGuiPushStyleColor(2, 0.055, 0.055, 0.055, 0.98); // ImGuiCol_WindowBg
+    ImGuiPushStyleColor(5, 0.165, 0.792, 0.090, 0.92); // ImGuiCol_Border (Icon Green)
+
+    bool open = ImGuiBeginFlags("##AutoCompleteFloatWindow", flags);
+    if (open) {
+      // Suporte direto para scroll da rodinha do mouse sobre o menu de contexto
+      if (win.input.scrollDelta < 0.0) {
+        vm.selectedCompletionIndex = (vm.selectedCompletionIndex + 1) % vm.matchingKeywords.Length;
+        win.input.scrollDelta = 0.0;
+      } else if (win.input.scrollDelta > 0.0) {
+        vm.selectedCompletionIndex = (vm.selectedCompletionIndex - 1 + vm.matchingKeywords.Length) % vm.matchingKeywords.Length;
+        win.input.scrollDelta = 0.0;
+      }
+
+      // Cabeçalho elegante (ícones do cache, 1x por frame)
+      string acIconFile = vm.iconFileCode;
+      string acIconCpu = vm.iconCpu;
+      string acIconHammer = vm.iconHammer;
+      string acIconCheck = vm.iconCheck;
+      ImGuiPushTextColor(0.92, 0.92, 0.92, 1.0);
+      ImGuiText(acIconFile + " " + vm.i18n.T("ac_suggest") + ": '" + vm.autoPrefix + "' (" + toString(vm.matchingKeywords.Length) + ")");
+      ImGuiPopTextColor();
+      ImGuiSeparator();
+
+      // Child com 0.0, 0.0 ocupa todo o espaço restante dinamicamente sem cortes
+      bool listOpen = ImGuiBeginChild("AutoListChild", 0.0, 0.0, false);
+      if (listOpen) {
+        for (int i = 0; i < vm.matchingKeywords.Length; i++) {
+          string word = vm.matchingKeywords[i];
+          string iconStr = acIconFile;
+          string badge = "kw";
+
+          if (word == "int" || word == "double" || word == "string" || word == "bool" || word == "void" || word == "list" || word == "map" || word == "ptr") {
+            iconStr = acIconCpu;
+            badge = "type";
+          } else if (word == "print" || word == "println" || word == "mem_alloc" || word == "mem_free" || word == "str_len" || word == "sub_str" || word == "char_at" || word == "ord" || word == "chr" || word == "toString" || starts_with(word, "ImGui") || starts_with(word, "Hphl")) {
+            iconStr = acIconHammer;
+            badge = "fn";
+          } else if (word == "true" || word == "false" || word == "null") {
+            iconStr = acIconCheck;
+            badge = "val";
+          }
+
+          bool isSel = (i == vm.selectedCompletionIndex);
+          if (isSel) {
+            ImGuiPushStyleColor(24, 0.12, 0.34, 0.08, 0.98); // ImGuiCol_Header (Icon Green Tint)
+          }
+
+          string itemLabel = iconStr + " [" + badge + "]  " + word + "##ACItem_" + toString(i);
+          if (ImGuiSelectable(itemLabel, isSel)) {
+            vm.AcceptAutoComplete(i);
+            TextEditor_SetAutoCompleteActive(false);
+            if (isSel) ImGuiPopStyleColor(1);
+            ImGuiEndChild();
+            ImGuiEnd();
+            ImGuiPopStyleColor(2);
+            ImGuiPopStyleVar(2);
+            return;
+          }
+
+          if (isSel) {
+            ImGuiPopStyleColor(1);
+            Hphl_igSetScrollHereY(0.5);
+          }
+        }
+        ImGuiEndChild();
+      }
+    }
+    ImGuiEnd();
+    ImGuiPopStyleColor(2);
+    ImGuiPopStyleVar(2);
+  }
+}

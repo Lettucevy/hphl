@@ -1,0 +1,150 @@
+module ide.views.NewProjectModal;
+
+import window;
+import imgui;
+import ide.services.Platform;
+import ide.viewmodels.IdeViewModel;
+
+// Assistente Moderno de Novo Projeto (Visual Studio style):
+// Permite escolher entre modelos arquiteturais atualizados com pacotes
+// nativos de IA, Rede, Banco de Dados, Jogos/Vulkan e GUI.
+public class NewProjectModal {
+  public NewProjectModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "Assistente de Novo Projeto###NewProjectModal";
+
+    if (vm.showNewProjectWizard) {
+      ImGuiSetBoolSlot(11, true);
+      ImGuiOpenPopup(modalId);
+      ImGuiSetInputText(3, "MeuAppHphl");
+      ImGuiSetInputText(4, ".");
+      vm.showNewProjectWizard = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 11)) {
+      bool closeWiz = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(11)) {
+        closeWiz = true;
+      }
+
+      ImGuiSectionHeader(vm.iconPackage + "  Assistente de Criação de Projetos HP-HL", 0.94, 0.94, 0.94);
+      ImGuiTextDisabled("Selecione um modelo arquitetural com pacotes nativos pré-configurados no hpproj.json:");
+      ImGuiSeparator();
+
+      // Painel com rolagem de modelos
+      bool listChild = ImGuiBeginChild("TmplScrollList", 640.0, 260.0, true);
+      if (listChild) {
+        // --- 1. Aplicações Gerais ---
+        ImGuiSectionHeader("Aplicações Gerais & Utilitários", 0.165, 0.792, 0.090);
+        if (ImGuiRadioButton("Aplicação de Console (CLI Simples Padrão)##T0", vm.newProjectTemplate == 0)) {
+          vm.newProjectTemplate = 0;
+        }
+        ImGuiTextDisabled("    Compilação nativa ultra-rápida sem dependências gráficas.");
+
+        if (ImGuiRadioButton("Interface Gráfica Nativa (Pacotes window + imgui - Vulkan 1.3)##T1", vm.newProjectTemplate == 1)) {
+          vm.newProjectTemplate = 1;
+        }
+        ImGuiTextDisabled("    Dear ImGui acelerado por GPU com pipeline Vulkan 1.3 / DX11.");
+
+        if (ImGuiRadioButton("Renderização Gráfica 2D Acelerada (Pacotes window + skia)##T2", vm.newProjectTemplate == 2)) {
+          vm.newProjectTemplate = 2;
+        }
+        ImGuiTextDisabled("    Motor de desenho vetorial Google Skia, tipografia e curvas de Bézier.");
+
+        ImGuiSeparator();
+
+        // --- 2. IA & Deep Learning ---
+        ImGuiSectionHeader("Inteligência Artificial & Deep Learning", 0.165, 0.792, 0.090);
+        if (ImGuiRadioButton("Rede Neural Profunda (Pacotes tensor + autograd + nn)##T3", vm.newProjectTemplate == 3)) {
+          vm.newProjectTemplate = 3;
+        }
+        ImGuiTextDisabled("    Tensores N-D em C++, diferenciação automática e camadas neurais.");
+
+        if (ImGuiRadioButton("Inferência Local de Modelos de Linguagem (Pacotes llm + tensor)##T4", vm.newProjectTemplate == 4)) {
+          vm.newProjectTemplate = 4;
+        }
+        ImGuiTextDisabled("    Execução local de transformers quantizados e tokenização rápida.");
+
+        ImGuiSeparator();
+
+        // --- 3. Rede & Banco de Dados ---
+        ImGuiSectionHeader("Rede & Banco de Dados", 0.165, 0.792, 0.090);
+        if (ImGuiRadioButton("Servidor Web HTTP & WebSocket Assíncrono (Pacote net)##T5", vm.newProjectTemplate == 5)) {
+          vm.newProjectTemplate = 5;
+        }
+        ImGuiTextDisabled("    Servidor assíncrono de alta concorrência com sockets nativos.");
+
+        if (ImGuiRadioButton("Banco de Dados Relacional (Pacote sql / SQLite)##T6", vm.newProjectTemplate == 6)) {
+          vm.newProjectTemplate = 6;
+        }
+        ImGuiTextDisabled("    Persistência relacional nativa SQLite e ORM com zero overhead.");
+
+        ImGuiSeparator();
+
+        // --- 4. Jogos & 3D ---
+        ImGuiSectionHeader("Jogos & Computação Gráfica 3D", 0.165, 0.792, 0.090);
+        if (ImGuiRadioButton("Motor de Jogos 3D Vulkan 1.3 (Pacotes vulkan + math3d + audio)##T7", vm.newProjectTemplate == 7)) {
+          vm.newProjectTemplate = 7;
+        }
+        ImGuiTextDisabled("    Pipeline gráfico Vulkan 1.3, álgebra linear SIMD e áudio 3D.");
+
+        ImGuiSeparator();
+
+        // --- 5. Biblioteca Reutilizável ---
+        ImGuiSectionHeader("Bibliotecas & Módulos", 0.165, 0.792, 0.090);
+        if (ImGuiRadioButton("Biblioteca / Pacote Reutilizável (lib.hphl + package.hpkg)##T8", vm.newProjectTemplate == 8)) {
+          vm.newProjectTemplate = 8;
+        }
+        ImGuiTextDisabled("    Módulo reutilizável para distribuição e importação no ecossistema HP-HL.");
+      }
+      ImGuiEndChild();
+
+      ImGuiSeparator();
+
+      // Campos de Entrada: Nome do Projeto e Pasta
+      ImGuiText("Nome do Projeto:");
+      ImGuiInputText("##ProjName", 3);
+
+      ImGuiText("Pasta de Destino:");
+      ImGuiInputText("##ProjLocation", 4);
+      ImGuiSameLine();
+      if (ImGuiButton(vm.iconFolder + " Escolher...##PickNewProjFolder", 120.0, 0.0)) {
+        string chosen = ImGuiOpenFolderDialog();
+        if (str_len(chosen) > 0) {
+          ImGuiSetInputText(4, Path.Normalize(chosen));
+        }
+      }
+
+      ImGuiSeparator();
+
+      if (ImGuiAccentButton("Criar & Abrir Projeto", 190.0, 30.0, 0.165, 0.792, 0.090)) {
+        string pName = ImGuiGetInputText(3);
+        string pLoc = ImGuiGetInputText(4);
+        string targetDir = pName;
+        if (pLoc != "." && str_len(pLoc) > 0) {
+          targetDir = Path.Join(pLoc, pName);
+        } else {
+          targetDir = Path.Normalize(pName);
+        }
+
+        vm.templateService.CreateProject(vm.newProjectTemplate, pName, targetDir);
+
+        // Atualizar o projeto ativo diretamente para a nova pasta criada!
+        vm.SetProjectRoot(targetDir);
+        vm.statusMessage = "Projeto '" + pName + "' criado e carregado com sucesso!";
+        closeWiz = true;
+      }
+
+      ImGuiSameLine();
+      if (ImGuiButton("Cancelar", 100.0, 28.0)) {
+        closeWiz = true;
+      }
+
+      if (closeWiz) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

@@ -1,0 +1,10 @@
+// erro: v2 — divisão por zero não é uma expressão constante válida.
+module main;
+
+enum E {
+  A = 1 / 0,
+}
+
+void Main() {
+  print((int)E.A);
+}

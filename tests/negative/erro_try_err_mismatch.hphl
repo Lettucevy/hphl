@@ -1,0 +1,10 @@
+// Operador ? em Result cujo tipo de erro não é atribuível ao erro da função
+Result<int, int> Foo() {
+    Result<int, string> r = Err("erro");
+    int x = r?;
+    return Ok(x);
+}
+
+void Main() {
+    Foo();
+}

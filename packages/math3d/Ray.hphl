@@ -1,0 +1,32 @@
+module math3d.Ray;
+
+import math3d.Vec3;
+
+public struct Ray {
+  public Vec3 origin;
+  public Vec3 direction;
+
+  public Ray(Vec3 origin, Vec3 direction) {
+    this.origin = origin;
+    this.direction = direction.Normalize();
+  }
+
+  public Vec3 GetPoint(double t) {
+    return this.origin.Add(this.direction.Mul(t));
+  }
+
+  public double IntersectsSphere(Vec3 center, double radius) {
+    Vec3 oc = this.origin.Sub(center);
+    double a = this.direction.Dot(this.direction);
+    double b = 2.0 * oc.Dot(this.direction);
+    double c = oc.Dot(oc) - radius * radius;
+    double disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) return -1.0;
+    double sq = sqrt(disc);
+    double t = (-b - sq) / (2.0 * a);
+    if (t > 0.001) return t;
+    t = (-b + sq) / (2.0 * a);
+    if (t > 0.001) return t;
+    return -1.0;
+  }
+}

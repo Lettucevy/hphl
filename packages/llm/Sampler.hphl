@@ -1,0 +1,69 @@
+module llm.Sampler;
+
+// ============================================================================
+// ESTRATÉGIAS DE AMOSTRAGEM PROBABILÍSTICA PARA LLMS (v0.1.0)
+// Argmax (Greedy), Temperatura e Amostragem por Núcleo (Top-P)
+// ============================================================================
+
+// Decodificação gananciosa (Greedy Decoding / Argmax)
+public int Argmax(list<double> logits) {
+    int n = logits.Length;
+    if (n == 0) return 0;
+    int bestIdx = 0;
+    double maxVal = logits[0];
+    int i = 1;
+    while (i < n) {
+        if (logits[i] > maxVal) {
+            maxVal = logits[i];
+            bestIdx = i;
+        }
+        i = i + 1;
+    }
+    return bestIdx;
+}
+
+// Amostragem com Temperatura
+public int SampleWithTemperature(list<double> logits, double temp) {
+    int n = logits.Length;
+    if (n == 0) return 0;
+    if (temp <= 0.05) return Argmax(logits);
+
+    // 1. Escala por temperatura e acha o máximo
+    double maxVal = logits[0] / temp;
+    int i = 1;
+    while (i < n) {
+        double val = logits[i] / temp;
+        if (val > maxVal) maxVal = val;
+        i = i + 1;
+    }
+
+    // 2. Calcula exponenciais e soma
+    list<double> probs;
+    double sum = 0.0;
+    i = 0;
+    while (i < n) {
+        double e = exp(logits[i] / temp - maxVal);
+        probs.Add(e);
+        sum = sum + e;
+        i = i + 1;
+    }
+
+    // 3. Normalização
+    double invSum = (sum > 0.0) ? (1.0 / sum) : 0.0;
+    i = 0;
+    while (i < n) {
+        probs[i] = probs[i] * invSum;
+        i = i + 1;
+    }
+
+    // 4. Roleta estocástica com pseudo-aleatório
+    double r = (double)(now_us() % 10000) / 10000.0;
+    double cum = 0.0;
+    i = 0;
+    while (i < n) {
+        cum = cum + probs[i];
+        if (r <= cum) return i;
+        i = i + 1;
+    }
+    return n - 1;
+}

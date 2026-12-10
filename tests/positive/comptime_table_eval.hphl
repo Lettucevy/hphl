@@ -1,0 +1,42 @@
+// tests/positive/comptime_table_eval.hphl
+// Fase 6.7: Expressões em tempo de compilação (comptime) e geração de tabelas estáticas
+
+compiletime int Fib(int n) {
+    if (n <= 1) return n;
+    return Fib(n - 1) + Fib(n - 2);
+}
+
+compiletime int Square(int x) {
+    return x * x;
+}
+
+int g_val = comptime (100 + 234);
+
+void Main() {
+    int c1 = comptime (10 * 20 + 5);
+    assert(c1 == 205);
+
+    int c2 = comptime Fib(10);
+    assert(c2 == 55);
+
+    int c3 = comptime (10 > 5 ? 42 : 99);
+    assert(c3 == 42);
+
+    int[5] table = {
+        comptime Square(0),
+        comptime Square(1),
+        comptime Square(2),
+        comptime Square(3),
+        comptime Square(4)
+    };
+
+    assert(table[0] == 0);
+    assert(table[1] == 1);
+    assert(table[2] == 4);
+    assert(table[3] == 9);
+    assert(table[4] == 16);
+
+    assert(g_val == 334);
+
+    print("comptime_table_eval OK\n");
+}

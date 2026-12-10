@@ -1,0 +1,42 @@
+// tests/positive/static_byte_literals.hphl
+// Fase 6.5: Byte Literals e C-Strings Estáticas (b"..." e c"...")
+
+void Main() {
+    // 1. C-String literal estática (c"...") com tipo ptr
+    ptr cstr = c"Hello\x20World!";
+    assert(cstr != null);
+    assert(cstr.as<u8>(0) == 72);  // 'H'
+    assert(cstr.as<u8>(1) == 101); // 'e'
+    assert(cstr.as<u8>(2) == 108); // 'l'
+    assert(cstr.as<u8>(3) == 108); // 'l'
+    assert(cstr.as<u8>(4) == 111); // 'o'
+    assert(cstr.as<u8>(5) == 32);  // ' '
+    assert(cstr.as<u8>(11) == 33); // '!'
+    assert(cstr.as<u8>(12) == 0);  // terminação nula garantida
+
+    // 2. Byte String literal (b"...") com tipo Span<u8>
+    Span<u8> rawBytes = b"HPHL\x00\x7F\xFF";
+    assert(rawBytes.Length == 7);
+    assert(rawBytes[0] == 72);  // 'H'
+    assert(rawBytes[1] == 80);  // 'P'
+    assert(rawBytes[2] == 72);  // 'H'
+    assert(rawBytes[3] == 76);  // 'L'
+    assert(rawBytes[4] == 0);   // \x00
+    assert(rawBytes[5] == 127); // \x7F
+    assert(rawBytes[6] == 255); // \xFF
+
+    // 3. Fatiamento de Span derivado de byte literal
+    Span<u8> slice = rawBytes[1..4]; // 'P', 'H', 'L'
+    assert(slice.Length == 3);
+    assert(slice[0] == 80);
+    assert(slice[1] == 72);
+    assert(slice[2] == 76);
+
+    // 4. Acesso ao ponteiro bruto Data
+    ptr dataPtr = rawBytes.Data;
+    assert(dataPtr != null);
+    assert(dataPtr.as<u8>(0) == 72);
+    assert(dataPtr.as<u8>(3) == 76);
+
+    print("static byte literals ok");
+}

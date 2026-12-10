@@ -1,0 +1,3 @@
+module nrd;
+
+import nrd.Nrd;

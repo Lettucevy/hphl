@@ -29,7 +29,7 @@ void Main() {
     print("\n");
 
     // enum alias in an expression (S2.RUNNING)
-    int st = S2.RUNNING;
+    S2 st = S2.RUNNING;
     print("enum alias = ");
     print(st);
     print("\n");

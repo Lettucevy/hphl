@@ -4,7 +4,7 @@ This document maps the most common C++ and Rust constructs to their HP-HL equiva
 
 > **Source languages covered:** C++17, C++20, Rust 2021.
 >
-> **HP-HL version:** v0.93.0
+> **HP-HL version:** `1.4.0-dev` (see [`COMPAT.md`](../COMPAT.md) and [`v2-status.md`](v2-status.md))
 
 The mapping is opinionated: HP-HL has its own idioms and you should not try to mechanically translate C++/Rust. Use this guide as a starting point, then read the [Language Reference](reference/language.md) and the [Cookbook](cookbook/index.md) to learn the idiomatic HP-HL way.
 
@@ -198,7 +198,7 @@ class Dog : Animal {
 | Single inheritance   | `class B : public A`         | single struct inheritance     | `class B : A`                    |
 | Interfaces           | `class I { virtual ... };`   | `trait I { fn ...; }`         | `interface I { ... }`            |
 | Virtual methods      | `virtual` + `override`       | all methods are virtual       | `virtual` + `override`           |
-| Abstract             | `virtual ... = 0;`           | trait without default         | not yet (v0.95)                  |
+| Abstract             | `virtual ... = 0;`           | trait without default         | `interface` (contracts without body); abstract classes not yet implemented |
 | Field initialization | member initializer           | `#[derive(Default)]`          | inline or in constructor         |
 | Destructor           | `~Class()` virtual           | `Drop` trait                  | GC; no manual destructor         |
 
@@ -209,12 +209,12 @@ class Dog : Animal {
 | Style              | C++                       | Rust               | HP-HL                       |
 |--------------------|---------------------------|--------------------|-----------------------------|
 | Exceptions         | `throw new Ex("...");`    | (libraries)        | `throw new Ex("...");`      |
-| Result type        | `std::expected<T, E>`     | `Result<T, E>`     | `Result<T, E>` (planned)    |
+| Result type        | `std::expected<T, E>`     | `Result<T, E>`     | `Result<T, E>` (`Ok`/`Err`, built-in); `?` operator supported |
 | Error codes (out)  | `bool ok`                 | -                  | `out E error; return ok;`   |
 | Panic              | `abort();`                | `panic!()`         | `panic("msg");`             |
 | Catch              | `try { } catch(...)`      | `match Result`     | `try { } catch (E e) { }`   |
 
-HP-HL has `try`/`catch`/`finally` like Java/C# and `panic` like Rust. A `Result` type is planned for v0.95.
+HP-HL has `try`/`catch`, `defer` (instead of `finally`), and `panic` for unrecoverable errors, plus built-in `Option<T>` and `Result<T, E>` (`Ok`/`Err`) types with the `?` error propagation operator.
 
 ---
 
@@ -340,7 +340,7 @@ class Buffer<T, const int N> {
 | File = module        | `#include "foo.h"`   | `mod foo;`          | `module myproj.foo;`             |
 | Visibility           | `public:`            | `pub fn`            | `public`/`private`               |
 | Package manifest     | `CMakeLists.txt`     | `Cargo.toml`        | `hphl.pkg.toml`                  |
-| Dependency           | `find_package(Foo)`  | `[dependencies]`    | `dependencies = ["std = "0.93""]`|
+| Dependency           | `find_package(Foo)`  | `[dependencies]`    | `dependencies` in `hphl.pkg.toml` / `package.hpkg` |
 | Build                | `cmake --build`      | `cargo build`       | `hphl build`                     |
 
 ---
@@ -353,7 +353,7 @@ class Buffer<T, const int N> {
 2. **No header files.** Each `.hphl` is a module; `import foo;` instead of `#include`.
 3. **No `auto` in module scope.** Use `var` only inside function bodies.
 4. **No multiple inheritance.** Single class, multiple interfaces.
-5. **No operator overloading** (planned for v0.95).
+5. **Operator overloading on `struct`s** is supported in `1.8.0-dev` (see [`reference/language.md`](reference/language.md)); class operator overloading remains intentionally restricted.
 6. **No templates with default type arguments** (use overloads).
 7. **`print` does not add a newline.** Include `\n` in your string.
 

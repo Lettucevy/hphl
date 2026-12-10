@@ -1065,7 +1065,17 @@ void hphl_dbg_trap_impl(long long line, unsigned long long rbp) {
   }
 }
 
+static void hphl_dbg_reg_thread_hook_impl(unsigned long tid, const char* name) {
+#ifdef _WIN32
+  hphl_dbg_reg_thread_id((DWORD)tid, name);
+#else
+  (void)tid; (void)name;
+#endif
+}
+
 void hphl_dbg_enter_impl(unsigned long long fnId, unsigned long long rbp) {
+  hphl_dbg_exc_report_hook = hphl_dbg_exc_report;
+  hphl_dbg_reg_thread_hook = hphl_dbg_reg_thread_hook_impl;
   if (!hphl_dbg_active) {
     hphl_dbg_try_init();
     if (!hphl_dbg_active) return;
@@ -1092,6 +1102,7 @@ void hphl_dbg_leave(void) {
  * endereÃ§o do bloco de espelho dos locais ([N x i64]); as leituras usam o
  * mesmo cÃ¡lculo do x64 (rbp - offset, com offsets negativos no meta). */
 void hphl_dbg_enter_frame(unsigned long long fnId, unsigned long long framePtr) {
+  hphl_dbg_exc_report_hook = hphl_dbg_exc_report;
   hphl_dbg_enter_impl(fnId, framePtr);
 }
 

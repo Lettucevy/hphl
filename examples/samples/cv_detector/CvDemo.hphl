@@ -1,0 +1,188 @@
+module main;
+
+// ============================================================================
+// HP-HL SAMPLES - COMPUTER VISION REAL IMAGE FEATURE EXTRACTOR (v0.1.0)
+// Processamento de Imagens Reais: I/O (BMP/PPM/PNG), Convolução 2D, Sobel & Pooling
+// ============================================================================
+
+import "../../packages/cv/lib.hphl";
+import "../../packages/tensor/lib.hphl";
+
+// Renderizador de Mapa Visual ASCII no Terminal
+void PrintAsciiHeatmap(list<double> mat, int w, int h, string title) {
+    print("\n[MAPA VISUAL: " + title + " (" + toString(w) + "x" + toString(h) + ")]\n");
+    print("+");
+    int x = 0;
+    while (x < w) { print("-"); x = x + 1; }
+    print("+\n");
+
+    int y = 0;
+    while (y < h) {
+        print("|");
+        x = 0;
+        while (x < w) {
+            double v = mat[y * w + x];
+            if (v > 160.0) {
+                print("#");
+            } else if (v > 100.0) {
+                print("=");
+            } else if (v > 50.0) {
+                print("+");
+            } else if (v > 20.0) {
+                print(".");
+            } else {
+                print(" ");
+            }
+            x = x + 1;
+        }
+        print("|\n");
+        y = y + 1;
+    }
+    print("+");
+    x = 0;
+    while (x < w) { print("-"); x = x + 1; }
+    print("+\n");
+}
+
+void Main() {
+    print("==============================================================\n");
+    print("   HP-HL SAMPLES: COMPUTER VISION REAL-IMAGE DETECTOR (v0.1.0)\n");
+    print("   Processamento de Imagens Reais: Convolucoes 2D + Sobel + MaxPool\n");
+    print("==============================================================\n\n");
+
+    // 1. Carrega Imagem Real do Disco (suporta BMP e PPM)
+    string imagePath = "samples/cv_detector/assets/road_scene.bmp";
+    print("[1/5] Carregando imagem real de: '" + imagePath + "'...\n");
+    list<int> rawImg = img_load(imagePath);
+
+    if (rawImg.Length < 2) {
+        // Fallback para PPM se o BMP nao estiver disponivel
+        imagePath = "samples/cv_detector/assets/road_scene.ppm";
+        rawImg = img_load(imagePath);
+    }
+
+    if (rawImg.Length < 2) {
+        print("Erro: Nao foi possivel carregar o arquivo de imagem.\n");
+        return;
+    }
+
+    int width = rawImg[0];
+    int height = rawImg[1];
+    print("-> Imagem carregada com sucesso: " + toString(width) + "x" + toString(height) + " pixels (" + toString(width * height * 3) + " canais RGB)\n");
+
+    // Salva cópia PNG de referência no disco
+    list<int> rgbList = new list<int>();
+    list<double> lumaCanvas = new list<double>();
+
+    int pixelIndex = 2;
+    int totalPixels = width * height;
+    int p = 0;
+    while (p < totalPixels) {
+        int r = rawImg[pixelIndex];
+        int g = rawImg[pixelIndex + 1];
+        int b = rawImg[pixelIndex + 2];
+
+        rgbList.Add(r);
+        rgbList.Add(g);
+        rgbList.Add(b);
+
+        // Conversao de Luminancia Rec. 601 (Grayscale)
+        double luma = 0.299 * (double)r + 0.587 * (double)g + 0.114 * (double)b;
+        lumaCanvas.Add(luma);
+
+        pixelIndex = pixelIndex + 3;
+        p = p + 1;
+    }
+
+    img_png_save("samples/cv_detector/output_original.png", rgbList, width, height);
+    print("-> Salvo arquivo original em: 'samples/cv_detector/output_original.png'\n");
+
+    PrintAsciiHeatmap(lumaCanvas, width, height, "CENA REAL ORIGINAL (LUMINANCIA)");
+
+    // 2. Aplica Filtro Gaussiano 3x3 para Redução de Ruído
+    print("\n[2/5] Aplicando filtro de suavizacao Gaussiana 3x3...\n");
+    list<double> gaussK = GetGaussianBlur3x3();
+    int blurredW = width - 2;
+    int blurredH = height - 2;
+    list<double> blurred = new list<double>();
+    int i = 0;
+    while (i < blurredW * blurredH) { blurred.Add(0.0); i = i + 1; }
+    ApplyKernel3x3(lumaCanvas, width, height, gaussK, blurred);
+
+    // 3. Aplica Convoluções Sobel Horizontal (Gx) e Sobel Vertical (Gy)
+    print("[3/5] Computando gradientes direcionais via Kernels Sobel (Gx e Gy)...\n");
+    list<double> sobelH = GetSobelHorizontal();
+    list<double> sobelV = GetSobelVertical();
+
+    int edgeW = blurredW - 2;
+    int edgeH = blurredH - 2;
+    list<double> gx = new list<double>();
+    list<double> gy = new list<double>();
+    i = 0;
+    while (i < edgeW * edgeH) {
+        gx.Add(0.0);
+        gy.Add(0.0);
+        i = i + 1;
+    }
+
+    ApplyKernel3x3(blurred, blurredW, blurredH, sobelH, gx);
+    ApplyKernel3x3(blurred, blurredW, blurredH, sobelV, gy);
+
+    // Combina G = sqrt(Gx^2 + Gy^2)
+    list<double> edgeMagnitude = new list<double>();
+    list<int> edgeRgb = new list<int>();
+    i = 0;
+    while (i < edgeW * edgeH) {
+        double valX = gx[i];
+        double valY = gy[i];
+        double mag = sqrt(valX * valX + valY * valY);
+        if (mag > 255.0) mag = 255.0;
+        edgeMagnitude.Add(mag);
+
+        int byteVal = (int)mag;
+        if (byteVal > 255) byteVal = 255;
+        // Borda destacada em verde/branco no PNG
+        edgeRgb.Add(byteVal / 2); // R
+        edgeRgb.Add(byteVal);     // G (destaque)
+        edgeRgb.Add(byteVal / 2); // B
+        i = i + 1;
+    }
+
+    img_png_save("samples/cv_detector/output_edges_sobel.png", edgeRgb, edgeW, edgeH);
+    print("-> Salvo mapa de bordas em: 'samples/cv_detector/output_edges_sobel.png'\n");
+
+    PrintAsciiHeatmap(edgeMagnitude, edgeW, edgeH, "BORDAS DETECTADAS (SOBEL TOTAL Gx + Gy)");
+
+    // 4. Aplica Max Pooling 2x2 para Redução Dimensional e Concentração de Features
+    print("\n[4/5] Executando Max Pooling 2x2 para extracao de caracteristicas salientes...\n");
+    list<double> pooled = new list<double>();
+    MaxPool2D(edgeMagnitude, edgeW, edgeH, 2, pooled);
+    int poolW = edgeW / 2;
+    int poolH = edgeH / 2;
+
+    list<int> pooledRgb = new list<int>();
+    i = 0;
+    while (i < pooled.Length) {
+        int v = (int)pooled[i];
+        if (v > 255) v = 255;
+        pooledRgb.Add(v);
+        pooledRgb.Add(v);
+        pooledRgb.Add(v);
+        i = i + 1;
+    }
+
+    img_png_save("samples/cv_detector/output_features_pooled.png", pooledRgb, poolW, poolH);
+    print("-> Salvo mapa concentrado em: 'samples/cv_detector/output_features_pooled.png'\n");
+
+    PrintAsciiHeatmap(pooled, poolW, poolH, "CARACTERISTICAS CONCENTRADAS (MAX POOLING 2x2)");
+
+    // 5. Resumo e Conclusão
+    print("\n[5/5] Pipeline de Visao Computacional finalizado com sucesso!\n");
+    print("==============================================================\n");
+    print("  Estatisticas do Pipeline CV:\n");
+    print("  - Entrada Original : " + toString(width) + "x" + toString(height) + " pixels (" + imagePath + ")\n");
+    print("  - Mapa de Bordas   : " + toString(edgeW) + "x" + toString(edgeH) + " pixels (Filtro Sobel 3x3)\n");
+    print("  - Mapa Reduzido    : " + toString(poolW) + "x" + toString(poolH) + " features (MaxPool 2x2)\n");
+    print("  - Arquivos Gerados : output_original.png, output_edges_sobel.png, output_features_pooled.png\n");
+    print("==============================================================\n");
+}

@@ -1,0 +1,71 @@
+module math3d.AABB;
+
+import math3d.Vec3;
+import math3d.Ray;
+
+public struct AABB {
+  public Vec3 min;
+  public Vec3 max;
+
+  public AABB(Vec3 min, Vec3 max) {
+    this.min = min;
+    this.max = max;
+  }
+
+  public Vec3 GetCenter() {
+    return this.min.Add(this.max).Mul(0.5);
+  }
+
+  public Vec3 GetExtents() {
+    return this.max.Sub(this.min).Mul(0.5);
+  }
+
+  public bool ContainsPoint(Vec3 p) {
+    return (p.x >= this.min.x && p.x <= this.max.x &&
+            p.y >= this.min.y && p.y <= this.max.y &&
+            p.z >= this.min.z && p.z <= this.max.z);
+  }
+
+  public bool IntersectsAABB(AABB o) {
+    return (this.min.x <= o.max.x && this.max.x >= o.min.x &&
+            this.min.y <= o.max.y && this.max.y >= o.min.y &&
+            this.min.z <= o.max.z && this.max.z >= o.min.z);
+  }
+
+  public bool IntersectsRay(Ray ray) {
+    double tmin = -999999.0;
+    double tmax = 999999.0;
+
+    // Eixo X
+    if (ray.direction.x != 0.0) {
+      double tx1 = (this.min.x - ray.origin.x) / ray.direction.x;
+      double tx2 = (this.max.x - ray.origin.x) / ray.direction.x;
+      double minX = tx1 < tx2 ? tx1 : tx2;
+      double maxX = tx1 > tx2 ? tx1 : tx2;
+      if (minX > tmin) tmin = minX;
+      if (maxX < tmax) tmax = maxX;
+    }
+
+    // Eixo Y
+    if (ray.direction.y != 0.0) {
+      double ty1 = (this.min.y - ray.origin.y) / ray.direction.y;
+      double ty2 = (this.max.y - ray.origin.y) / ray.direction.y;
+      double minY = ty1 < ty2 ? ty1 : ty2;
+      double maxY = ty1 > ty2 ? ty1 : ty2;
+      if (minY > tmin) tmin = minY;
+      if (maxY < tmax) tmax = maxY;
+    }
+
+    // Eixo Z
+    if (ray.direction.z != 0.0) {
+      double tz1 = (this.min.z - ray.origin.z) / ray.direction.z;
+      double tz2 = (this.max.z - ray.origin.z) / ray.direction.z;
+      double minZ = tz1 < tz2 ? tz1 : tz2;
+      double maxZ = tz1 > tz2 ? tz1 : tz2;
+      if (minZ > tmin) tmin = minZ;
+      if (maxZ < tmax) tmax = maxZ;
+    }
+
+    return tmax >= tmin && tmax >= 0.0;
+  }
+}

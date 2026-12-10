@@ -1,0 +1,12 @@
+// erro_scratch_escape.hphl — MEM-009 (BUG-V2-013): referencia alocada em bloco scratch nao pode escapar
+class Node {
+    public int v;
+}
+
+void Main() {
+    Node escaped = null;
+    scratch {
+        Node local = new Node();
+        escaped = local;
+    }
+}

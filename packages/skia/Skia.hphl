@@ -1,0 +1,232 @@
+module skia.Skia;
+
+// ==== FFI Native Skia Bindings ====
+extern "hphl_skia" bool Hphl_Skia_Init(ptr hwnd, int width, int height);
+extern "hphl_skia" void Hphl_Skia_Resize(int width, int height);
+extern "hphl_skia" void Hphl_Skia_Clear(int argb);
+extern "hphl_skia" void Hphl_Skia_DrawCircle(double cx, double cy, double radius, ptr paint);
+extern "hphl_skia" void Hphl_Skia_DrawRect(double x, double y, double w, double h, ptr paint);
+extern "hphl_skia" void Hphl_Skia_DrawRoundRect(double x, double y, double w, double h, double rx, double ry, ptr paint);
+extern "hphl_skia" void Hphl_Skia_DrawLine(double x0, double y0, double x1, double y1, ptr paint);
+extern "hphl_skia" void Hphl_Skia_DrawText(string text, double x, double y, double fontSize, ptr paint);
+extern "hphl_skia" void Hphl_Skia_DrawPath(ptr path, ptr paint);
+extern "hphl_skia" void Hphl_Skia_Save();
+extern "hphl_skia" void Hphl_Skia_Restore();
+extern "hphl_skia" void Hphl_Skia_Translate(double dx, double dy);
+extern "hphl_skia" void Hphl_Skia_Scale(double sx, double sy);
+extern "hphl_skia" void Hphl_Skia_Rotate(double degrees, double px, double py);
+extern "hphl_skia" ptr  Hphl_Skia_CreatePaint();
+extern "hphl_skia" void Hphl_Skia_DestroyPaint(ptr paint);
+extern "hphl_skia" void Hphl_Skia_PaintSetColor(ptr paint, int argb);
+extern "hphl_skia" void Hphl_Skia_PaintSetAntiAlias(ptr paint, bool aa);
+extern "hphl_skia" void Hphl_Skia_PaintSetStroke(ptr paint, bool stroke, double strokeWidth);
+extern "hphl_skia" void Hphl_Skia_PaintSetLinearGradient(ptr paint, double x0, double y0, double x1, double y1, int c0, int c1);
+extern "hphl_skia" void Hphl_Skia_PaintSetRadialGradient(ptr paint, double cx, double cy, double radius, int c0, int c1);
+extern "hphl_skia" ptr  Hphl_Skia_CreatePath();
+extern "hphl_skia" void Hphl_Skia_DestroyPath(ptr path);
+extern "hphl_skia" void Hphl_Skia_PathReset(ptr path);
+extern "hphl_skia" void Hphl_Skia_PathMoveTo(ptr path, double x, double y);
+extern "hphl_skia" void Hphl_Skia_PathLineTo(ptr path, double x, double y);
+extern "hphl_skia" void Hphl_Skia_PathQuadTo(ptr path, double cx, double cy, double x, double y);
+extern "hphl_skia" void Hphl_Skia_PathCubicTo(ptr path, double c0x, double c0y, double c1x, double c1y, double x, double y);
+extern "hphl_skia" void Hphl_Skia_PathClose(ptr path);
+extern "hphl_skia" void Hphl_Skia_DrawPixels(ptr pixels, int srcW, int srcH, double dstX, double dstY, double dstW, double dstH);
+extern "hphl_skia" void Hphl_Skia_ClipRect(double x, double y, double w, double h);
+extern "hphl_skia" double Hphl_Skia_MeasureText(string text, double fontSize);
+extern "hphl_skia" bool Hphl_Skia_SaveImagePng(ptr pixels, int w, int h, string filePath);
+extern "hphl_skia" bool Hphl_Skia_DecodeImageMemory(ptr data, int length, ptr outW, ptr outH, ptr outPixels);
+extern "hphl_skia" bool Hphl_Skia_DecodeImageFile(string path, ptr outW, ptr outH, ptr outPixels);
+extern "hphl_skia" void Hphl_Skia_FreeBuffer(ptr buffer);
+extern "hphl_skia" void Hphl_Skia_Present(ptr hwnd);
+extern "hphl_skia" void Hphl_Skia_Shutdown();
+
+// ==== High-Level HP-HL Classes ====
+
+public class SkiaPaint {
+  public ptr handle;
+
+  public SkiaPaint() {
+    this.handle = Hphl_Skia_CreatePaint();
+  }
+
+  public void SetColor(int argb) {
+    if (this.handle != null) {
+      Hphl_Skia_PaintSetColor(this.handle, argb);
+    }
+  }
+
+  public void SetAntiAlias(bool aa) {
+    if (this.handle != null) {
+      Hphl_Skia_PaintSetAntiAlias(this.handle, aa);
+    }
+  }
+
+  public void SetStroke(bool stroke, double strokeWidth) {
+    if (this.handle != null) {
+      Hphl_Skia_PaintSetStroke(this.handle, stroke, strokeWidth);
+    }
+  }
+
+  public void SetLinearGradient(double x0, double y0, double x1, double y1, int c0, int c1) {
+    if (this.handle != null) {
+      Hphl_Skia_PaintSetLinearGradient(this.handle, x0, y0, x1, y1, c0, c1);
+    }
+  }
+
+  public void SetRadialGradient(double cx, double cy, double radius, int c0, int c1) {
+    if (this.handle != null) {
+      Hphl_Skia_PaintSetRadialGradient(this.handle, cx, cy, radius, c0, c1);
+    }
+  }
+
+  public void Destroy() {
+    if (this.handle != null) {
+      Hphl_Skia_DestroyPaint(this.handle);
+      this.handle = null;
+    }
+  }
+}
+
+public class SkiaPath {
+  public ptr handle;
+
+  public SkiaPath() {
+    this.handle = Hphl_Skia_CreatePath();
+  }
+
+  public void Reset() {
+    if (this.handle != null) Hphl_Skia_PathReset(this.handle);
+  }
+
+  public void MoveTo(double x, double y) {
+    if (this.handle != null) Hphl_Skia_PathMoveTo(this.handle, x, y);
+  }
+
+  public void LineTo(double x, double y) {
+    if (this.handle != null) Hphl_Skia_PathLineTo(this.handle, x, y);
+  }
+
+  public void QuadTo(double cx, double cy, double x, double y) {
+    if (this.handle != null) Hphl_Skia_PathQuadTo(this.handle, cx, cy, x, y);
+  }
+
+  public void CubicTo(double c0x, double c0y, double c1x, double c1y, double x, double y) {
+    if (this.handle != null) Hphl_Skia_PathCubicTo(this.handle, c0x, c0y, c1x, c1y, x, y);
+  }
+
+  public void Close() {
+    if (this.handle != null) Hphl_Skia_PathClose(this.handle);
+  }
+
+  public void Destroy() {
+    if (this.handle != null) {
+      Hphl_Skia_DestroyPath(this.handle);
+      this.handle = null;
+    }
+  }
+}
+
+public class SkiaCanvas {
+  public ptr hwnd;
+  public int width;
+  public int height;
+
+  public SkiaCanvas(ptr hwnd, int width, int height) {
+    this.hwnd = hwnd;
+    this.width = width;
+    this.height = height;
+    Hphl_Skia_Init(hwnd, width, height);
+  }
+
+  public void Resize(int width, int height) {
+    this.width = width;
+    this.height = height;
+    Hphl_Skia_Resize(width, height);
+  }
+
+  public void Clear(int argb) {
+    Hphl_Skia_Clear(argb);
+  }
+
+  public void DrawCircle(double cx, double cy, double radius, SkiaPaint paint) {
+    if (paint != null && paint.handle != null) {
+      Hphl_Skia_DrawCircle(cx, cy, radius, paint.handle);
+    }
+  }
+
+  public void DrawRect(double x, double y, double w, double h, SkiaPaint paint) {
+    if (paint != null && paint.handle != null) {
+      Hphl_Skia_DrawRect(x, y, w, h, paint.handle);
+    }
+  }
+
+  public void DrawRoundRect(double x, double y, double w, double h, double rx, double ry, SkiaPaint paint) {
+    if (paint != null && paint.handle != null) {
+      Hphl_Skia_DrawRoundRect(x, y, w, h, rx, ry, paint.handle);
+    }
+  }
+
+  public void DrawLine(double x0, double y0, double x1, double y1, SkiaPaint paint) {
+    if (paint != null && paint.handle != null) {
+      Hphl_Skia_DrawLine(x0, y0, x1, y1, paint.handle);
+    }
+  }
+
+  public void DrawText(string text, double x, double y, double fontSize, SkiaPaint paint) {
+    if (paint != null && paint.handle != null) {
+      Hphl_Skia_DrawText(text, x, y, fontSize, paint.handle);
+    }
+  }
+
+  public void DrawPath(SkiaPath path, SkiaPaint paint) {
+    if (path != null && path.handle != null && paint != null && paint.handle != null) {
+      Hphl_Skia_DrawPath(path.handle, paint.handle);
+    }
+  }
+
+  public void Save() {
+    Hphl_Skia_Save();
+  }
+
+  public void Restore() {
+    Hphl_Skia_Restore();
+  }
+
+  public void Translate(double dx, double dy) {
+    Hphl_Skia_Translate(dx, dy);
+  }
+
+  public void Rotate(double degrees, double px, double py) {
+    Hphl_Skia_Rotate(degrees, px, py);
+  }
+
+  public void Scale(double sx, double sy) {
+    Hphl_Skia_Scale(sx, sy);
+  }
+
+  public void DrawPixels(ptr pixels, int srcW, int srcH, double dstX, double dstY, double dstW, double dstH) {
+    if (pixels != null && srcW > 0 && srcH > 0) {
+      Hphl_Skia_DrawPixels(pixels, srcW, srcH, dstX, dstY, dstW, dstH);
+    }
+  }
+
+  public void ClipRect(double x, double y, double w, double h) {
+    Hphl_Skia_ClipRect(x, y, w, h);
+  }
+
+  public double MeasureText(string text, double fontSize) {
+    return Hphl_Skia_MeasureText(text, fontSize);
+  }
+
+  public bool SaveImagePng(ptr pixels, int w, int h, string filePath) {
+    return Hphl_Skia_SaveImagePng(pixels, w, h, filePath);
+  }
+
+  public void Present() {
+    Hphl_Skia_Present(this.hwnd);
+  }
+
+  public void Shutdown() {
+    Hphl_Skia_Shutdown();
+  }
+}

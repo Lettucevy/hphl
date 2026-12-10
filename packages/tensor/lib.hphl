@@ -1,0 +1,16 @@
+module tensor;
+
+import tensor.Random;
+import tensor.Ops;
+
+// Utilitários de Álgebra Linear e Tensores para HP-HL
+
+public double Clamp(double val, double minVal, double maxVal) {
+    if (val < minVal) return minVal;
+    if (val > maxVal) return maxVal;
+    return val;
+}
+
+public double Lerp(double a, double b, double t) {
+    return a + (b - a) * t;
+}

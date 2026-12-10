@@ -1,0 +1,79 @@
+module ide.services.Platform;
+
+extern int system(string cmd);
+
+public int SystemRun(string cmd) {
+  return system(cmd);
+}
+
+public class Path {
+  public Path() {}
+
+  public static string Separator() {
+    return path_sep();
+  }
+
+  public static string Join(string a, string b) {
+    return path_join(a, b);
+  }
+
+  public static string Normalize(string p) {
+    return path_normalize(p);
+  }
+
+  public static string Directory(string p) {
+    return path_dir(p);
+  }
+
+  public static string FileName(string p) {
+    return path_base(p);
+  }
+
+  public static string GetFileName(string p) {
+    return path_base(p);
+  }
+
+  public static string Extension(string p) {
+    return path_ext(p);
+  }
+
+  public static bool IsAbsolute(string p) {
+    return path_is_abs(p);
+  }
+}
+
+public class System {
+  public System() {}
+
+  public static string OsName() {
+    return os_name();
+  }
+
+  public static bool IsWindows() {
+    return os_name() == "windows";
+  }
+
+  public static bool IsLinux() {
+    return os_name() == "linux";
+  }
+
+  public static bool IsMac() {
+    return os_name() == "macos";
+  }
+
+  public static string GetEnv(string key) {
+    return env_var(key);
+  }
+
+  public static int SetEnv(string key, string val) {
+    return set_env(key, val);
+  }
+
+  public static void Sleep(int ms) {
+    sleep_ms(ms);
+  }
+
+  public static void Exit(int code) {
+    exit_prog(code);
+  }
+}

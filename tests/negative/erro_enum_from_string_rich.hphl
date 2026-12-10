@@ -1,0 +1,11 @@
+// FromString em enum rico: um nome de variante não basta para construir
+// uma variante que exige argumentos/payload.
+enum Msg {
+    Quit,
+    Move(int x, int y),
+    Write(string text),
+}
+
+void Main() {
+    Option<Msg> o = Msg.FromString("Quit");
+}

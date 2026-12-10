@@ -33,28 +33,27 @@ void Codegen::genAsyncCall(CallExpr* c) {
     int h = nextSlot_++; // slot temporário com o ponteiro do env
     long long dataOff = (long long)full.size() * 8;
     long long total = dataOff;
-    for (auto* a : full) total += arrBytes(a);
+    for (auto* a : full) total += (arrBytes(a) + 7) & ~7LL;
     genCallMalloc(total);
     emitText("movq %rax, " + slotRef(h));
     dataOff = (long long)full.size() * 8;
     for (size_t i = 0; i < full.size(); i++) {
       long long ab = arrBytes(full[i]);
       if (ab > 0) {
-        long long nq = ab / 8;
         genExpr(full[i]); // rax = base origem
         emitText("pushq %rsi");
         emitText("pushq %rdi");
         emitText("movq %rax, %rsi");
         emitText("movq " + slotRef(h) + ", %rax");
         emitText("leaq " + std::to_string(dataOff) + "(%rax), %rdi");
-        emitText("movq $" + std::to_string(nq) + ", %rcx");
-        emitText("rep movsq");
+        emitText("movq $" + std::to_string(ab) + ", %rcx");
+        emitText("rep movsb");
         emitText("popq %rdi");
         emitText("popq %rsi");
         emitText("movq " + slotRef(h) + ", %rax");
         emitText("leaq " + std::to_string(dataOff) + "(%rax), %r10");
         emitText("movq %r10, " + std::to_string(8 * i) + "(%rax)");
-        dataOff += ab;
+        dataOff += (ab + 7) & ~7LL;
       } else {
         genExpr(full[i]);
         if (isFloatType(full[i]->exprType)) emitText("movq %xmm0, %rax");
@@ -70,6 +69,12 @@ void Codegen::genAsyncCall(CallExpr* c) {
 }
 
 void Codegen::genCall(CallExpr* c) {
+  if (c->isRawFnCall) {
+    // FFI de funcao crua: `p(args)` com p ptr/fnptr (ex.: ponteiro de
+    // extensao Vulkan via vkGetDeviceProcAddr). ABI C, sem box/env.
+    genRawFnCall(c);
+    return;
+  }
   if (c->isPrint) {
     genPrint(c);
     return;
@@ -132,14 +137,18 @@ void Codegen::genCall(CallExpr* c) {
     genListAdd(c);
     return;
   }
+  if (c->isListPop) {
+    genListPop(c);
+    return;
+  }
   if (c->isMapPut) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
+    Type kt = *mem->object->exprType.elem;
+    Type vt = *mem->object->exprType.elem2;
     emitText("subq $32, %rsp");
     genExpr(mem->object.get()); emitText("movq %rax, (%rsp)");
-    genExpr(c->args[0].get()); emitText("movq %rax, 8(%rsp)");
-    genExpr(c->args[1].get());
-    if (isFloatType(c->args[1]->exprType)) emitText("movq %rax, 16(%rsp)");
-    else emitText("movq %rax, 16(%rsp)");
+    genExpr(c->args[0].get()); emitPackCollReg(kt); emitText("movq %rax, 8(%rsp)");
+    genExpr(c->args[1].get()); emitPackCollReg(vt); emitText("movq %rax, 16(%rsp)");
     emitText("movq (%rsp), %rcx"); emitText("movq 8(%rsp), %rdx"); emitText("movq 16(%rsp), %r8");
     emitRuntimeCall("hphl_map_put");
     emitText("addq $32, %rsp");
@@ -147,20 +156,22 @@ void Codegen::genCall(CallExpr* c) {
   }
   if (c->isMapGet) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
+    Type kt = *mem->object->exprType.elem;
     emitText("subq $16, %rsp");
     genExpr(mem->object.get()); emitText("movq %rax, (%rsp)");
-    genExpr(c->args[0].get()); emitText("movq %rax, 8(%rsp)");
+    genExpr(c->args[0].get()); emitPackCollReg(kt); emitText("movq %rax, 8(%rsp)");
     emitText("movq (%rsp), %rcx"); emitText("movq 8(%rsp), %rdx");
     emitRuntimeCall("hphl_map_get");
-    if (isFloatType(c->exprType)) emitText("movq %rax, %xmm0");
+    emitUnpackCollReg(c->exprType);
     emitText("addq $16, %rsp");
     return;
   }
   if (c->isMapContains) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
+    Type kt = *mem->object->exprType.elem;
     emitText("subq $16, %rsp");
     genExpr(mem->object.get()); emitText("movq %rax, (%rsp)");
-    genExpr(c->args[0].get()); emitText("movq %rax, 8(%rsp)");
+    genExpr(c->args[0].get()); emitPackCollReg(kt); emitText("movq %rax, 8(%rsp)");
     emitText("movq (%rsp), %rcx"); emitText("movq 8(%rsp), %rdx");
     emitRuntimeCall("hphl_map_contains");
     emitText("addq $16, %rsp");
@@ -168,9 +179,10 @@ void Codegen::genCall(CallExpr* c) {
   }
   if (c->isMapRemove) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
+    Type kt = *mem->object->exprType.elem;
     emitText("subq $16, %rsp");
     genExpr(mem->object.get()); emitText("movq %rax, (%rsp)");
-    genExpr(c->args[0].get()); emitText("movq %rax, 8(%rsp)");
+    genExpr(c->args[0].get()); emitPackCollReg(kt); emitText("movq %rax, 8(%rsp)");
     emitText("movq (%rsp), %rcx"); emitText("movq 8(%rsp), %rdx");
     emitRuntimeCall("hphl_map_remove");
     emitText("addq $16, %rsp");
@@ -179,6 +191,21 @@ void Codegen::genCall(CallExpr* c) {
   if (c->isMapClear) {
     auto mem = static_cast<MemberExpr*>(c->callee.get());
     genExpr(mem->object.get()); emitText("movq %rax, %rcx"); emitRuntimeCall("hphl_map_clear"); return;
+  }
+  if (c->isSetAdd || c->isSetContains || c->isSetRemove) {
+    auto mem = static_cast<MemberExpr*>(c->callee.get());
+    Type et = *mem->object->exprType.elem;
+    emitText("subq $16, %rsp");
+    genExpr(mem->object.get()); emitText("movq %rax, (%rsp)");
+    genExpr(c->args[0].get()); emitPackCollReg(et); emitText("movq %rax, 8(%rsp)");
+    emitText("movq (%rsp), %rcx"); emitText("movq 8(%rsp), %rdx");
+    emitRuntimeCall(c->isSetAdd ? "hphl_set_add" : (c->isSetContains ? "hphl_set_contains" : "hphl_set_remove"));
+    emitText("addq $16, %rsp");
+    return;
+  }
+  if (c->isSetClear) {
+    auto mem = static_cast<MemberExpr*>(c->callee.get());
+    genExpr(mem->object.get()); emitText("movq %rax, %rcx"); emitRuntimeCall("hphl_set_clear"); return;
   }
   if (c->isWait) {
     // t.Wait(): espera a conclusÃ£o e devolve o payload (task.remove)
@@ -372,6 +399,10 @@ void Codegen::genCall(CallExpr* c) {
     genEnumCtor(c->enumCtorEnum, c->enumCtorIndex, args);
     return;
   }
+  if (c->isEnumName) {
+    genExpr(c->args[0].get());
+    return;
+  }
   if (c->isFromInt) {
     genFromInt(c->fromIntEnum, c->args[0].get());
     return;
@@ -449,7 +480,22 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   args = full;
 
   std::string label = fnLabel(fn);
-  int total = (thisArg ? 1 : 0) + (int)args.size();
+
+  bool isExternSret = false;
+  int sretSlot = -1;
+  if (fn->isExtern && isStructType(fn->returnType)) {
+    int retSz = classSize(fn->returnType.name);
+    if (!(retSz == 1 || retSz == 2 || retSz == 4 || retSz == 8)) {
+      isExternSret = true;
+      sretSlot = nextSlot_++;
+      emitText("movq $" + std::to_string(retSz) + ", %rcx");
+      emitRuntimeCall("hphl_shared_alloc");
+      emitText("movq %rax, " + slotRef(sretSlot));
+    }
+  }
+
+  int argOffset = (thisArg ? 1 : 0) + (isExternSret ? 1 : 0);
+  int total = argOffset + (int)args.size();
   int stackArgs = total > 4 ? total - 4 : 0;
 
   // shadow space (32B) + stack args; alinhado a 16. Arg k>=4 fica em
@@ -457,22 +503,30 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   int bytes = (32 + stackArgs * 8 + 15) & ~15;
   emitText("subq $" + std::to_string(bytes) + ", %rsp");
 
-  // avalia this (posiÃ§Ã£o 0) e spill no shadow
+  if (isExternSret) {
+    emitText("movq " + slotRef(sretSlot) + ", %rax");
+    emitText("movq %rax, 0(%rsp)");
+  }
+  // avalia this e spill no shadow
   if (thisArg) {
     genExpr(thisArg);
-    emitText("movq %rax, 0(%rsp)");
+    int thisK = isExternSret ? 1 : 0;
+    if (thisK < 4) {
+      emitText("movq %rax, " + std::to_string(8 * thisK) + "(%rsp)");
+    } else {
+      emitText("movq %rax, " + std::to_string(32 + 8 * (thisK - 4)) + "(%rsp)");
+    }
   }
 
   // avalia args: reg args (k<4) spillam no shadow; stack args na Ã¡rea 32+8s
   for (size_t i = 0; i < args.size(); i++) {
     Expr* a = args[i];
-    Param* p = fn->params[i].get();
-    bool pf = isFloatType(p->type);
-    int k = (int)i + (thisArg ? 1 : 0);
-    if (p->isByRef()) {
-      // ref/out/in: passa o ENDEREÃ‡O do argumento (qualquer tipo em reg. inteiro)
+    Param* p = (i < fn->params.size()) ? fn->params[i].get() : nullptr;
+    bool pf = p ? isFloatType(p->type) : isFloatType(a->exprType);
+    int k = (int)i + argOffset;
+    bool isStructIn = p && p->byIn && isStructType(p->type);
+    if (p && p->isByRef() && !isStructIn) {
       if (p->byIn && !isAddressable(a)) {
-        // `in` com rvalue: materializa num temporÃ¡rio e passa o endereÃ§o
         int t = nextSlot_++;
         genExpr(a);
         emitText("movq %rax, " + slotRef(t));
@@ -488,8 +542,19 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
       continue;
     }
     genExpr(a);
-    if (isStructType(p->type))
-      genStructCopy(p->type); // struct por valor: cópia independente na callee
+    if (fn->isExtern) {
+      if (isStructType(a->exprType)) {
+        int sz = classSize(a->exprType.name);
+        if (sz == 1) emitText("movzbl (%rax), %eax");
+        else if (sz == 2) emitText("movzwl (%rax), %eax");
+        else if (sz == 4) emitText("movl (%rax), %eax");
+        else if (sz == 8) emitText("movq (%rax), %rax");
+        else genStructCopy(a->exprType);
+      }
+    } else {
+      if (p && isStructType(p->type) && !p->byIn)
+        genStructCopy(p->type); // struct por valor: cópia independente na callee
+    }
     if (pf && !isFloatType(a->exprType))
       emitText("cvtsi2sdq %rax, %xmm0"); // arg int p/ param float (FFI v2 fix)
     if (pf) {
@@ -508,17 +573,30 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   }
 
   // carrega registradores do shadow (depois de todos os genExpr)
-  if (thisArg) emitText("movq 0(%rsp), %rcx");
   const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
+  if (isExternSret) {
+    emitText("movq 0(%rsp), %rcx");
+  }
+  if (thisArg) {
+    int thisK = isExternSret ? 1 : 0;
+    if (thisK < 4) {
+      emitText("movq " + std::to_string(8 * thisK) + "(%rsp), " + regs[thisK]);
+    }
+  }
   for (size_t i = 0; i < args.size(); i++) {
-    int k = (int)i + (thisArg ? 1 : 0);
+    int k = (int)i + argOffset;
     if (k >= 4) continue;
-    if (fn->params[i]->isByRef()) {
+    Param* p = (i < fn->params.size()) ? fn->params[i].get() : nullptr;
+    if (p && p->isByRef()) {
       emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
       continue;
     }
-    if (isFloatType(fn->params[i]->type)) {
+    bool isFloat = p ? isFloatType(p->type) : isFloatType(args[i]->exprType);
+    if (isFloat) {
       emitText("movsd " + std::to_string(8 * k) + "(%rsp), %xmm" + std::to_string(k));
+      if (fn->isVarargs && (!p || i >= fn->params.size())) {
+        emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
+      }
     } else {
       emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
     }
@@ -543,6 +621,53 @@ void Codegen::genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* 
   } else {
     emitText("call " + label);
   }
+  if (isExternSret) {
+    emitText("movq " + slotRef(sretSlot) + ", %rax");
+  } else if (fn->isExtern) {
+    emitExternRetNormalize(fn->returnType);
+  }
+  emitText("addq $" + std::to_string(bytes) + ", %rsp");
+}
+
+// FFI de funcao crua: `p(args)` com p variavel/parametro/global ptr/fnptr.
+// ABI C puro (sem box {code,env}): o endereco do codigo e spilhado num slot
+// de frame antes de avaliar os args (genExpr pode clamar rax), e os args
+// seguem o ABI pelo SEU proprio tipo (float em xmmN, resto em reg. inteiro).
+// Retorno: rax (inteiro/ptr) ou xmm0 (float), conforme o exprType da chamada.
+void Codegen::genRawFnCall(CallExpr* c) {
+  int total = (int)c->args.size();
+  int stackArgs = total > 4 ? total - 4 : 0;
+  int bytes = (32 + stackArgs * 8 + 15) & ~15;
+  emitText("subq $" + std::to_string(bytes) + ", %rsp");
+
+  int fnSlot = nextSlot_++;
+  genExpr(c->callee.get()); // ponteiro da funcao em rax
+  emitText("movq %rax, " + slotRef(fnSlot));
+
+  for (size_t i = 0; i < c->args.size(); i++) {
+    bool fp = isFloatType(c->args[i]->exprType);
+    int k = (int)i;
+    genExpr(c->args[i].get());
+    if (fp) {
+      if (k < 4) emitText("movsd %xmm0, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movsd %xmm0, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    } else {
+      if (k < 4) emitText("movq %rax, " + std::to_string(8 * k) + "(%rsp)");
+      else emitText("movq %rax, " + std::to_string(32 + 8 * (k - 4)) + "(%rsp)");
+    }
+  }
+  const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
+  for (size_t i = 0; i < c->args.size(); i++) {
+    int k = (int)i;
+    if (k >= 4) continue;
+    if (isFloatType(c->args[i]->exprType)) {
+      emitText("movsd " + std::to_string(8 * k) + "(%rsp), %xmm" + std::to_string(k));
+    } else {
+      emitText("movq " + std::to_string(8 * k) + "(%rsp), " + regs[k]);
+    }
+  }
+  emitText("movq " + slotRef(fnSlot) + ", %r11");
+  emitText("call *%r11");
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 
@@ -629,7 +754,7 @@ bool Codegen::isAddressable(Expr* e) const {
       // getter num temporÃ¡rio; `ref/out` sÃ£o rejeitados na semÃ¢ntica
       auto* m = static_cast<MemberExpr*>(e);
       return !m->isProperty && !m->isEnumConst && !m->isArrayLength &&
-             !m->isListLength && !m->isModuleTypeRef && !m->isGlobalRef;
+             !m->isListLength && !m->isStringLength && !m->isModuleTypeRef && !m->isGlobalRef;
     }
     case ExprKind::Index:
       return true;

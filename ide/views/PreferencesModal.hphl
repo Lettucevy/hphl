@@ -1,0 +1,230 @@
+module ide.views.PreferencesModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class PreferencesModal {
+  public PreferencesModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "Preferências da IDE###PreferencesModal";
+
+    if (vm.showPreferences) {
+      ImGuiSetBoolSlot(9, true);
+      ImGuiOpenPopup(modalId);
+      vm.showPreferences = false;
+    }
+
+    if (ImGuiGetBoolSlot(9)) {
+      Hphl_igSetNextWindowSize(640.0, 620.0, 4);
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 9)) {
+      bool closePref = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(9)) {
+        closePref = true;
+      }
+
+      ImGuiTextColored(0.96, 0.96, 0.96, 1.0, vm.iconSettings + "  " + vm.i18n.T("pref_title"));
+      ImGuiSameLine();
+      ImGuiBadge("Ctrl+,", 0.78, 0.78, 0.78);
+      ImGuiSeparator();
+
+      bool scrollOpen = ImGuiBeginChild("##PrefsScrollBody", 0.0, -44.0, false);
+      if (scrollOpen) {
+        // Seção 1: Tema da Interface
+        ImGuiSectionHeader(vm.i18n.T("pref_theme"), 0.165, 0.792, 0.090);
+        if (ImGuiToggleButton(vm.i18n.T("theme_oled") + "##Th0", vm.preferences.theme == 0, 0.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.SetTheme(0);
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton(vm.i18n.T("theme_dark") + "##Th1", vm.preferences.theme == 1, 0.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.SetTheme(1);
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton(vm.i18n.T("theme_light") + "##Th2", vm.preferences.theme == 2, 0.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.SetTheme(2);
+        }
+        if (ImGuiToggleButton(vm.i18n.T("theme_classic") + "##Th3", vm.preferences.theme == 3, 0.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.SetTheme(3);
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton(vm.i18n.T("theme_slate") + "##Th4", vm.preferences.theme == 4, 0.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.SetTheme(4);
+        }
+
+        ImGuiSpacing();
+
+        // Seção 2: Idioma / Localização
+        ImGuiSectionHeader(vm.i18n.T("pref_lang"), 0.88, 0.88, 0.88);
+        int langIdx = 0;
+        if (vm.preferences.language == "en-US") langIdx = 1;
+        else if (vm.preferences.language == "es-ES") langIdx = 2;
+        int newLangIdx = ImGuiSegmented3("##PrefLangSeg", langIdx, "Português (pt-BR)", "English (en-US)", "Español (es-ES)");
+        if (newLangIdx != langIdx) {
+          if (newLangIdx == 0) vm.SetLanguage("pt-BR");
+          else if (newLangIdx == 1) vm.SetLanguage("en-US");
+          else vm.SetLanguage("es-ES");
+        }
+
+        ImGuiSpacing();
+
+        // Seção 3: Editor de Código & Visual
+        ImGuiSectionHeader(vm.i18n.T("pref_editor") + " & Visual", 0.90, 0.90, 0.90);
+
+        ImGuiTextDisabled(vm.i18n.T("pref_tabsize"));
+        int tabIdx = 0;
+        if (vm.preferences.tabSize == 4) tabIdx = 1;
+        else if (vm.preferences.tabSize == 8) tabIdx = 2;
+        int newTabIdx = ImGuiSegmented3("##PrefTabSeg", tabIdx, "2 " + vm.i18n.T("pref_spaces"), "4 " + vm.i18n.T("pref_spaces"), "8 " + vm.i18n.T("pref_spaces"));
+        if (newTabIdx != tabIdx) {
+          vm.preferences.tabSize = (newTabIdx == 0) ? 2 : (newTabIdx == 1 ? 4 : 8);
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+        ImGuiTextDisabled(vm.i18n.T("pref_fontsize"));
+        if (ImGuiToggleButton("14px##Fs14", vm.preferences.fontSize == 14, 58.0, 24.0, 0.92, 0.92, 0.92)) {
+          vm.preferences.fontSize = 14;
+          vm.SavePreferences();
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton("16px##Fs16", vm.preferences.fontSize == 16, 58.0, 24.0, 0.92, 0.92, 0.92)) {
+          vm.preferences.fontSize = 16;
+          vm.SavePreferences();
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton("18px##Fs18", vm.preferences.fontSize == 18, 58.0, 24.0, 0.92, 0.92, 0.92)) {
+          vm.preferences.fontSize = 18;
+          vm.SavePreferences();
+        }
+        ImGuiSameLine();
+        if (ImGuiToggleButton("20px##Fs20", vm.preferences.fontSize == 20, 58.0, 24.0, 0.92, 0.92, 0.92)) {
+          vm.preferences.fontSize = 20;
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+        bool nextAutoSave = ImGuiToggleSwitch("Salvar automaticamente antes de compilar (Auto-Save)##PrefAutoSave", vm.preferences.autoSaveOnBuild);
+        if (nextAutoSave != vm.preferences.autoSaveOnBuild) {
+          vm.preferences.autoSaveOnBuild = nextAutoSave;
+          vm.SavePreferences();
+        }
+
+        bool nextLineNums = ImGuiToggleSwitch("Exibir numeração de linhas no editor##PrefLineNums", vm.preferences.showLineNumbers);
+        if (nextLineNums != vm.preferences.showLineNumbers) {
+          vm.preferences.showLineNumbers = nextLineNums;
+          vm.SavePreferences();
+        }
+
+        bool nextWrap = ImGuiToggleSwitch("Quebra automática de linha (Word Wrap)##PrefWrap", vm.preferences.wordWrap);
+        if (nextWrap != vm.preferences.wordWrap) {
+          vm.preferences.wordWrap = nextWrap;
+          vm.SavePreferences();
+        }
+
+        bool nextGuides = ImGuiToggleSwitch("Guias de indentação verticais##PrefGuides", vm.preferences.indentGuides);
+        if (nextGuides != vm.preferences.indentGuides) {
+          vm.preferences.indentGuides = nextGuides;
+          vm.SavePreferences();
+        }
+
+        bool nextBrackets = ImGuiToggleSwitch("Destaque de chaves e parênteses##PrefBrackets", vm.preferences.bracketHighlight);
+        if (nextBrackets != vm.preferences.bracketHighlight) {
+          vm.preferences.bracketHighlight = nextBrackets;
+          vm.SavePreferences();
+        }
+
+        bool nextFmtSave = ImGuiToggleSwitch("Formatar automaticamente ao salvar (Format on Save)##PrefFmtSave", vm.preferences.formatOnSave);
+        if (nextFmtSave != vm.preferences.formatOnSave) {
+          vm.preferences.formatOnSave = nextFmtSave;
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+
+        // Seção 4: Inspetor Hover & Diagnósticos em Tempo Real
+        ImGuiSectionHeader("Inspetor Hover & Análise Semântica", 0.86, 0.86, 0.86);
+        ImGuiTextDisabled("Tempo de resposta do Hover (Debounce):");
+        int hovIdx = 1;
+        if (vm.preferences.hoverDelayMs <= 100) hovIdx = 0;
+        else if (vm.preferences.hoverDelayMs >= 300) hovIdx = 2;
+        int newHovIdx = ImGuiSegmented3("##PrefHovSeg", hovIdx, "100ms (Rápido)", "180ms (Equilibrado)", "300ms (Suave)");
+        if (newHovIdx != hovIdx) {
+          vm.preferences.hoverDelayMs = (newHovIdx == 0) ? 100 : (newHovIdx == 1 ? 180 : 300);
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+        bool nextLiveDiag = ImGuiToggleSwitch("Diagnósticos de erros em tempo real no editor##PrefLiveDiag", vm.preferences.liveDiagnostics);
+        if (nextLiveDiag != vm.preferences.liveDiagnostics) {
+          vm.preferences.liveDiagnostics = nextLiveDiag;
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+
+        // Seção 5: Terminal Integrado
+        ImGuiSectionHeader("Terminal Integrado", 0.84, 0.84, 0.84);
+        bool nextTermClear = ImGuiToggleSwitch("Limpar saída antes de executar o projeto (Clear on Run)##PrefTermClear", vm.preferences.terminalClearOnRun);
+        if (nextTermClear != vm.preferences.terminalClearOnRun) {
+          vm.preferences.terminalClearOnRun = nextTermClear;
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+        ImGuiTextDisabled("Limite de linhas no histórico do terminal:");
+        int histIdx = 1;
+        if (vm.preferences.terminalHistoryLimit <= 500) histIdx = 0;
+        else if (vm.preferences.terminalHistoryLimit >= 2000) histIdx = 2;
+        int newHistIdx = ImGuiSegmented3("##PrefHistSeg", histIdx, "500 linhas", "1000 linhas", "2000 linhas");
+        if (newHistIdx != histIdx) {
+          vm.preferences.terminalHistoryLimit = (newHistIdx == 0) ? 500 : (newHistIdx == 1 ? 1000 : 2000);
+          vm.SavePreferences();
+        }
+
+        ImGuiSpacing();
+
+        // Seção 6: Projeto Ativo
+        ImGuiSectionHeader("Configuração do Projeto Ativo", 0.82, 0.82, 0.82);
+        if (str_len(vm.project.rootPath) > 0) {
+          ImGuiText("Projeto: " + vm.project.name);
+          ImGuiTextDisabled(vm.project.rootPath);
+          if (ImGuiButton(vm.iconSettings + "  Abrir Configurações do Projeto (Alt+Enter)...", 380.0, 28.0)) {
+            vm.showProjectSettings = true;
+            closePref = true;
+          }
+        } else {
+          ImGuiTextDisabled("Nenhum projeto ativo carregado no momento.");
+        }
+
+        ImGuiSpacing();
+
+        // Seção 7: Atalhos de Teclado
+        ImGuiSectionHeader(vm.i18n.T("pref_hotkeys"), 0.80, 0.80, 0.80);
+        ImGuiTextDisabled("F5: Compilar e Executar  |  F7: Compilar  |  F9: Breakpoint");
+        ImGuiTextDisabled("F12: Ir para Definição  |  Shift+F12: Referências  |  Ctrl+R: Renomear");
+        ImGuiTextDisabled("Ctrl+,: Preferências  |  Alt+Enter: Configurações do Projeto");
+        ImGuiTextDisabled("Ctrl+Shift+P: Comandos  |  Ctrl+F: Localizar  |  Ctrl+H: Substituir");
+        ImGuiTextDisabled("Ctrl+Plus / Ctrl+Minus / Ctrl+0: Zoom do Editor");
+      }
+      ImGuiEndChild();
+
+      ImGuiSeparator();
+      if (ImGuiAccentButton(vm.i18n.T("btn_save_prefs"), 170.0, 30.0, 0.165, 0.792, 0.090)) {
+        vm.SavePreferences();
+        closePref = true;
+      }
+      ImGuiSameLine();
+      if (ImGuiButton(vm.i18n.T("btn_close"), 110.0, 30.0)) {
+        closePref = true;
+      }
+
+      if (closePref) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

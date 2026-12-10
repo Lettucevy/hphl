@@ -1,0 +1,58 @@
+// Regressão: IR exponencial em concatenação de string.
+//
+// Antes da correção, genHirBinary gerava os operandos duas vezes (no topo da
+// função e no ramo de concatenação), e o lado esquerdo de uma cadeia `a + b +
+// c` é outro nó de concatenação — então a duplicação se repetia por nível e o
+// IR crescia como 2^n.
+//
+// Este teste falha por TIMEOUT (não por asserção): o IR de LevelDoc.Save
+// chegou a 622 mil linhas e o -O2 não terminava em minutos.
+
+module main;
+
+class E {
+  public double a;
+  public double b;
+  public double c;
+
+  public E(double a, double b, double c) {
+    this.a = a;
+    this.b = b;
+    this.c = c;
+  }
+}
+
+// Cadeias de 1 a 12 operandos. Com o bug, cada termo dobra o IR.
+string C1(E e)  { return "x" + e.a; }
+string C2(E e)  { return "x" + e.a + e.b; }
+string C3(E e)  { return "x" + e.a + e.b + e.c; }
+string C4(E e)  { return C3(e) + e.a; }
+string C5(E e)  { return C4(e) + e.b; }
+string C6(E e)  { return C5(e) + e.c; }
+string C7(E e)  { return C6(e) + e.a; }
+string C8(E e)  { return C7(e) + e.b; }
+string C9(E e)  { return C8(e) + e.c; }
+string C10(E e) { return C9(e) + e.a; }
+string C11(E e) { return C10(e) + e.b; }
+string C12(E e) { return C11(e) + e.c; }
+
+// O mesmo padrao com numeros: nao deve duplicar operadores tambem.
+int Soma(E e) {
+  int s = 0;
+  s = s + 1;
+  s = s + 2;
+  s = s + 3;
+  s = s + 4;
+  s = s + 5;
+  s = s + 6;
+  return s;
+}
+
+void Main() {
+  E e = new E(1, 2, 3);
+  string s = C12(e);
+  print(s);
+  print("|");
+  print(Soma(e));
+  print("\n");
+}

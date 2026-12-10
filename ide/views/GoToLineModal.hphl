@@ -1,0 +1,66 @@
+module ide.views.GoToLineModal;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class GoToLineModal {
+  public GoToLineModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = vm.i18n.T("modal_goto_title") + "###GoToLineModal";
+
+    if (vm.showGoToLineModal) {
+      ImGuiSetBoolSlot(5, true);
+      ImGuiOpenPopup(modalId);
+      vm.goToLineFocusNeeded = true;
+      vm.showGoToLineModal = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 5)) {
+      bool closeModal = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(5)) {
+        closeModal = true;
+      }
+
+      int totalLines = 1;
+      if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+        totalLines = vm.tabs[vm.activeTab].GetTotalLines();
+      }
+
+      ImGuiSectionHeader(vm.i18n.T("lbl_goto_line_a") + toString(totalLines) + vm.i18n.T("lbl_goto_line_b"), 0.94, 0.94, 0.94);
+
+      if (vm.goToLineFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        vm.goToLineFocusNeeded = false;
+      }
+
+      // Slot 12 para texto de entrada da linha
+      ImGuiInputTextWithHint("##GoToLineInput", "Ex: 42", 12);
+      bool enterPressed = ImGuiIsKeyPressed(525, false);
+
+      ImGuiSpacing();
+      ImGuiSeparator();
+
+      if (ImGuiAccentButton(vm.i18n.T("btn_go"), 120.0, 26.0, 0.94, 0.94, 0.94) || enterPressed) {
+        string txt = ImGuiGetInputText(12);
+        int target = parse_int(txt);
+        if (target < 1) target = 1;
+        if (target > totalLines) target = totalLines;
+        vm.GoToLine(target);
+        closeModal = true;
+      }
+
+      ImGuiSameLine();
+      if (ImGuiButton(vm.i18n.T("btn_cancel"), 100.0, 26.0)) {
+        closeModal = true;
+      }
+
+      if (closeModal) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

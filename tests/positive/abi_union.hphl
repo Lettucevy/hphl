@@ -1,0 +1,63 @@
+// abi_union.hphl — ABI-002: Unions em HP-HL com layout C nativo e campos sobrepostos em offset 0
+
+extern "kernel32.dll" void OutputDebugStringA(string lpOutputString);
+
+union PodUnion {
+    int i;
+    float f;
+    u8 b;
+}
+
+union LargeUnion {
+    int i;
+    double d;
+    fixed u8 bytes[8];
+}
+
+extern int hphl_test_point_sum(PodUnion u);
+
+void Main() {
+    print("=== ABI-002: Unions ===\n");
+
+    // Validação de sizeof e alignof
+    print("sizeof(PodUnion): ");
+    print(sizeof(PodUnion));
+    print("\n");
+    assert(sizeof(PodUnion) == 4);
+    assert(alignof(PodUnion) == 4);
+
+    print("sizeof(LargeUnion): ");
+    print(sizeof(LargeUnion));
+    print("\n");
+    assert(sizeof(LargeUnion) == 8);
+    assert(alignof(LargeUnion) == 8);
+
+    // Validação de offsetof
+    assert(offsetof(PodUnion, i) == 0);
+    assert(offsetof(PodUnion, f) == 0);
+    assert(offsetof(PodUnion, b) == 0);
+
+    assert(offsetof(LargeUnion, i) == 0);
+    assert(offsetof(LargeUnion, d) == 0);
+    assert(offsetof(LargeUnion, bytes) == 0);
+
+    // Teste de sobreposição e type punning
+    PodUnion u;
+    u.i = 0x41424344;
+    print("u.i = 0x");
+    print(u.i);
+    print("\n");
+
+    print("u.b = ");
+    print((int)u.b);
+    print("\n");
+    assert((int)u.b == 0x44);
+
+    u.b = 0x7F;
+    print("u.b modificado: ");
+    print((int)u.b);
+    print("\n");
+    assert((int)u.b == 0x7F);
+
+    print("OK: abi_union\n");
+}

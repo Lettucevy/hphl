@@ -1,0 +1,4 @@
+// EDGE-005 / BUG-V2-016: continue fora de loop deve falhar
+void Main() {
+  continue;
+}

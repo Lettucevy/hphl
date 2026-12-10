@@ -1,0 +1,14 @@
+{
+  "name": "sql",
+  "version": "2.0.0",
+  "description": "Cross-platform SQL database package with native SQLite3 driver for HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "SQLite.hphl",
+    "Statement.hphl",
+    "Connection.hphl"
+  ],
+  "dependencies": []
+}

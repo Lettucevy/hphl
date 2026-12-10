@@ -1,0 +1,23 @@
+module vulkan;
+
+import vulkan.VkTypes;
+import vulkan.VkCore;
+import vulkan.VkMem;
+import vulkan.VkContext;
+import vulkan.VkRT;
+
+public VulkanContext CreateVulkanContext(ptr hwnd, string appName) {
+  VulkanContext ctx = new VulkanContext();
+  if (ctx.Init(hwnd, appName)) {
+    return ctx;
+  }
+  return null;
+}
+
+public VulkanContext CreateVulkanContextFromExisting(ptr instance, ptr physicalDevice, ptr device, ptr queue, int queueFamily) {
+  VulkanContext ctx = new VulkanContext();
+  if (ctx.InitFromExisting(instance, physicalDevice, device, queue, queueFamily)) {
+    return ctx;
+  }
+  return null;
+}

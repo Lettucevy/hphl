@@ -1,0 +1,43 @@
+// Smoke dos struct builders do frame path (swapchain -> pipeline).
+// Só CPU (mem_alloc/poke): nenhum call Vulkan, roda em todos os backends.
+// Valida que cada builder retorna ponteiro não-nulo sem crashar.
+
+module main;
+
+import vulkan.VkMem;
+
+void Main() {
+  int ok = 1;
+  if (VkAllocSwapchainCI(null, 2, 44, 0, 800, 600, 2) == null) ok = 0;
+  if (VkAllocImageViewCI(null, 44) == null) ok = 0;
+  if (VkAllocImageViewAspectCI(null, 126, 2) == null) ok = 0;
+  if (VkAllocImage2DCI(126, 800, 600, 8) == null) ok = 0;
+  if (VkAllocShaderModuleCI(64, null) == null) ok = 0;
+  if (VkAllocPipelineLayoutPushCI(1, 80) == null) ok = 0;
+  if (VkAllocShaderStageCI(1, null, null) == null) ok = 0;
+  if (VkAllocVertexInputMeshCI() == null) ok = 0;
+  if (VkAllocInputAssemblyCI() == null) ok = 0;
+  if (VkAllocViewport(800.0, 600.0) == null) ok = 0;
+  if (VkAllocScissor(800, 600) == null) ok = 0;
+  if (VkAllocViewportCI(null, null) == null) ok = 0;
+  if (VkAllocRasterCI() == null) ok = 0;
+  if (VkAllocRasterCullBackCI() == null) ok = 0;
+  if (VkAllocDepthStencilCI() == null) ok = 0;
+  if (VkAllocMultisampleCI() == null) ok = 0;
+  if (VkAllocBlendAttach() == null) ok = 0;
+  if (VkAllocColorBlendCI(null) == null) ok = 0;
+  if (VkAllocGraphicsPipelineDepthCI(null, null, null, null, null, null, null, null, null, null) == null) ok = 0;
+  if (VkAllocAttachDesc(44) == null) ok = 0;
+  if (VkAllocAttachDepthDesc() == null) ok = 0;
+  if (VkAllocAttachRef() == null) ok = 0;
+  if (VkAllocAttachDepthRef() == null) ok = 0;
+  if (VkAllocSubpassColorDepth(null, null) == null) ok = 0;
+  if (VkAllocRenderPassColorDepthCI(null, null) == null) ok = 0;
+  if (VkAllocFramebuffer2CI(null, null, null, 800, 600) == null) ok = 0;
+  if (VkAllocPassBeginColorDepth(null, null, 800, 600) == null) ok = 0;
+  if (VkAllocSubmitInfo(null, null, null, null) == null) ok = 0;
+  if (VkAllocPresentInfo(null, null, null) == null) ok = 0;
+  print("vulkan_structs=");
+  print(ok);
+  print("\nOK\n");
+}

@@ -1,0 +1,11 @@
+// erro_const_nonconst_call.hphl — v2 LANG-V2-003: constante global não pode chamar função não-const
+
+int RuntimeOnly(int x) {
+    return x + 1;
+}
+
+const int BAD = RuntimeOnly(41);
+
+void Main() {
+    print(BAD);
+}

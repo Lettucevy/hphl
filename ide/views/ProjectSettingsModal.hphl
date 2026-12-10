@@ -1,0 +1,368 @@
+module ide.views.ProjectSettingsModal;
+
+import window;
+import imgui;
+import ide.models.Project;
+import ide.models.ProjectTarget;
+import ide.viewmodels.IdeViewModel;
+
+// Diálogo Completo e Interativo de Configurações do Projeto (Visual Studio style):
+// Permite modificar alvos de compilação, backend, nível de otimização,
+// adicionar e remover pacotes e includes, e editar scripts pré/pós build,
+// persistindo tudo diretamente no manifesto hpproj.json.
+public class ProjectSettingsModal {
+  public int activeTab;
+  public int selectedTargetIdx;
+  public int lastLoadedTargetIdx;
+
+  public ProjectSettingsModal() {
+    this.activeTab = 0;
+    this.selectedTargetIdx = 0;
+    this.lastLoadedTargetIdx = -1;
+  }
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "Configurações do Projeto: " + vm.project.name + "###ProjectSettingsModal";
+
+    if (vm.showProjectSettings) {
+      ImGuiSetBoolSlot(8, true);
+      ImGuiOpenPopup(modalId);
+      vm.showProjectSettings = false;
+      this.selectedTargetIdx = vm.project.activeTargetIndex;
+      this.lastLoadedTargetIdx = -1;
+      ImGuiSetInputText(28, "");
+      ImGuiSetInputText(29, "");
+      ImGuiSetInputText(30, "");
+      ImGuiSetInputText(31, "");
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 8)) {
+      bool closeProjSettings = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(8)) {
+        closeProjSettings = true;
+      }
+
+      ImGuiTextColored(0.96, 0.96, 0.96, 1.0, vm.iconSettings + "  Configurações do Projeto: " + vm.project.name);
+      ImGuiSameLine();
+      ImGuiBadge(vm.project.version, 0.80, 0.80, 0.80);
+      ImGuiSeparator();
+
+      // Barra de Abas com Toggle Pills (highlight verde do ícone)
+      if (ImGuiToggleButton("Alvos (Targets)##Tab0", this.activeTab == 0, 0.0, 24.0, 0.165, 0.792, 0.090)) this.activeTab = 0;
+      ImGuiSameLine();
+      if (ImGuiToggleButton("Compilação##Tab1", this.activeTab == 1, 0.0, 24.0, 0.165, 0.792, 0.090)) this.activeTab = 1;
+      ImGuiSameLine();
+      if (ImGuiToggleButton("Pacotes & Includes##Tab2", this.activeTab == 2, 0.0, 24.0, 0.165, 0.792, 0.090)) this.activeTab = 2;
+      ImGuiSameLine();
+      if (ImGuiToggleButton("Pré/Pós-Build##Tab3", this.activeTab == 3, 0.0, 24.0, 0.165, 0.792, 0.090)) this.activeTab = 3;
+      ImGuiSameLine();
+      if (ImGuiToggleButton("Ambiente##Tab4", this.activeTab == 4, 0.0, 24.0, 0.165, 0.792, 0.090)) this.activeTab = 4;
+
+      ImGuiSeparator();
+
+      // ======================================================================
+      // Aba 0: Alvos do Projeto (Multi-Target: ProkionEditor, Player, Viewport)
+      // ======================================================================
+      if (this.activeTab == 0) {
+        ImGuiSectionHeader("Alvos de Compilação Configurados (" + toString(vm.project.targets.Length) + ")", 0.165, 0.792, 0.090);
+        ImGuiSpacing();
+
+        if (vm.project.targets.Length == 0) {
+          ImGuiTextDisabled("Nenhum alvo configurado. O projeto roda no modo de arquivo ativo único.");
+        } else {
+          for (int t = 0; t < vm.project.targets.Length; t++) {
+            ProjectTarget tgt = vm.project.targets[t];
+            bool isCurrent = (t == vm.project.activeTargetIndex);
+            bool isSel = (t == this.selectedTargetIdx);
+
+            string prefix = isCurrent ? (vm.iconPlay + " [ATIVO] ") : "   ";
+            string label = prefix + tgt.name + " (" + tgt.entryFile + ")##TgtBtn_" + toString(t);
+
+            if (isCurrent) ImGuiPushTextColor(0.165, 0.792, 0.090, 1.0);
+            if (ImGuiSelectable(label, isSel)) {
+              this.selectedTargetIdx = t;
+            }
+            if (isCurrent) ImGuiPopTextColor();
+          }
+
+          ImGuiSeparator();
+
+          if (this.selectedTargetIdx >= 0 && this.selectedTargetIdx < vm.project.targets.Length) {
+            ProjectTarget curTgt = vm.project.targets[this.selectedTargetIdx];
+
+            // Carregar buffers de texto quando trocar de seleção
+            if (this.lastLoadedTargetIdx != this.selectedTargetIdx) {
+              this.lastLoadedTargetIdx = this.selectedTargetIdx;
+              ImGuiSetInputText(25, curTgt.name);
+              ImGuiSetInputText(26, curTgt.entryFile);
+              ImGuiSetInputText(27, curTgt.outputExe);
+            }
+
+            ImGuiTextColored(0.40, 0.80, 1.0, 1.0, "Propriedades do Alvo Selecionado:");
+
+            ImGuiText("Nome do Alvo:");
+            ImGuiInputText("##EditTgtName", 25);
+            curTgt.name = ImGuiGetInputText(25);
+
+            ImGuiText("Arquivo de Entrada (Entry):");
+            ImGuiInputText("##EditTgtEntry", 26);
+            curTgt.entryFile = ImGuiGetInputText(26);
+
+            ImGuiText("Executável de Saída (Output):");
+            ImGuiInputText("##EditTgtOut", 27);
+            curTgt.outputExe = ImGuiGetInputText(27);
+
+            ImGuiSpacing();
+            ImGuiText("Backend:");
+            if (ImGuiRadioButton("LLVM AOT##TgtLlvm", curTgt.backend == "llvm")) curTgt.backend = "llvm";
+            ImGuiSameLine();
+            if (ImGuiRadioButton("x64 Nativo##TgtX64", curTgt.backend == "x64")) curTgt.backend = "x64";
+
+            ImGuiText("Otimização:");
+            if (ImGuiRadioButton("-O0##TgtO0", curTgt.optimization == 0)) curTgt.optimization = 0;
+            ImGuiSameLine();
+            if (ImGuiRadioButton("-O1##TgtO1", curTgt.optimization == 1)) curTgt.optimization = 1;
+            ImGuiSameLine();
+            if (ImGuiRadioButton("-O2##TgtO2", curTgt.optimization == 2)) curTgt.optimization = 2;
+            ImGuiSameLine();
+            if (ImGuiRadioButton("-O3##TgtO3", curTgt.optimization == 3)) curTgt.optimization = 3;
+
+            ImGuiSpacing();
+            if (ImGuiButton("Definir como Alvo Ativo (F5)##SetActTgt", 220.0, 26.0)) {
+              vm.project.activeTargetIndex = this.selectedTargetIdx;
+              vm.project.entryFile = curTgt.entryFile;
+              vm.statusMessage = "Alvo ativo alterado para: " + curTgt.name;
+            }
+            ImGuiSameLine();
+            if (ImGuiButton(vm.iconClose + " Remover Alvo##DelTgt", 140.0, 26.0)) {
+              vm.RemoveTarget(this.selectedTargetIdx);
+              this.selectedTargetIdx = 0;
+              this.lastLoadedTargetIdx = -1;
+            }
+          }
+        }
+
+        ImGuiDummy(0.0, 12.0);
+        ImGuiSeparator();
+        ImGuiTextColored(0.95, 0.80, 0.35, 1.0, "+ Criar Novo Alvo de Compilação:");
+        ImGuiInputTextWithHint("##NewTgtName", "Nome (Ex: ProkionPlayer)", 33);
+        ImGuiInputTextWithHint("##NewTgtEntry", "Arquivo de Entrada (Ex: src\\player\\main.hphl)", 34);
+        ImGuiInputTextWithHint("##NewTgtOut", "Saída (Ex: build\\bin\\player.exe)", 35);
+        if (ImGuiButton("+ Adicionar Novo Alvo ao Projeto", 240.0, 26.0)) {
+          string nName = ImGuiGetInputText(33);
+          string nEntry = ImGuiGetInputText(34);
+          string nOut = ImGuiGetInputText(35);
+          if (str_len(nName) > 0) {
+            vm.AddTarget(nName, nEntry, nOut);
+            ImGuiSetInputText(33, "");
+            ImGuiSetInputText(34, "");
+            ImGuiSetInputText(35, "");
+          }
+        }
+      }
+
+      // ======================================================================
+      // Aba 1: Compilação & Perfis (Debug vs Release)
+      // ======================================================================
+      else if (this.activeTab == 1) {
+        ImGuiSectionHeader("Configuração Ativa de Compilação", 0.94, 0.94, 0.94);
+        int cfgIdx = vm.project.activeConfig == "Release" ? 1 : 0;
+        int newCfg = ImGuiSegmented2("##ProjCfgSeg", cfgIdx, "Debug (-O0, Símbolos)", "Release (-O3, LTO)");
+        if (newCfg != cfgIdx) {
+          vm.project.activeConfig = (newCfg == 1) ? "Release" : "Debug";
+          vm.project.optimization = (newCfg == 1) ? 3 : 0;
+          vm.project.lto = (newCfg == 1);
+        }
+
+        ImGuiSpacing();
+        ImGuiSectionHeader("Backend Padrão", 0.88, 0.88, 0.88);
+        int bkIdx = vm.project.backend == "x64" ? 1 : 0;
+        int newBk = ImGuiSegmented2("##ProjBkSeg", bkIdx, "LLVM AOT (Produção)", "x64 Nativo (Rápido)");
+        if (newBk != bkIdx) {
+          vm.project.backend = (newBk == 1) ? "x64" : "llvm";
+        }
+
+        ImGuiSpacing();
+        ImGuiTextDisabled("Otimização do Compilador:");
+        if (ImGuiToggleButton("-O0##ProjO0", vm.project.optimization == 0, 56.0, 24.0, 0.92, 0.92, 0.92)) vm.project.optimization = 0;
+        ImGuiSameLine();
+        if (ImGuiToggleButton("-O1##ProjO1", vm.project.optimization == 1, 56.0, 24.0, 0.92, 0.92, 0.92)) vm.project.optimization = 1;
+        ImGuiSameLine();
+        if (ImGuiToggleButton("-O2##ProjO2", vm.project.optimization == 2, 56.0, 24.0, 0.92, 0.92, 0.92)) vm.project.optimization = 2;
+        ImGuiSameLine();
+        if (ImGuiToggleButton("-O3##ProjO3", vm.project.optimization == 3, 56.0, 24.0, 0.92, 0.92, 0.92)) vm.project.optimization = 3;
+
+        ImGuiSpacing();
+        vm.project.lto = ImGuiToggleSwitch("Link-Time Optimization (LTO)##ProjLto", vm.project.lto);
+      }
+
+      // ======================================================================
+      // Aba 2: Pacotes & Diretórios de Include (-I) Interativos
+      // ======================================================================
+      else if (this.activeTab == 2) {
+        ImGuiSectionHeader("Diretórios de Inclusão (-I) (" + toString(vm.project.includeDirs.Length) + ")", 0.165, 0.792, 0.090);
+        if (vm.project.includeDirs.Length == 0) {
+          ImGuiTextDisabled("Nenhum diretório extra configurado.");
+        } else {
+          for (int i = 0; i < vm.project.includeDirs.Length; i++) {
+            if (ImGuiSmallButton("X##DelInc_" + toString(i))) {
+              vm.RemoveIncludeDir(i);
+              break;
+            }
+            ImGuiSameLine();
+            ImGuiText("  - " + vm.project.includeDirs[i]);
+          }
+        }
+
+        ImGuiSpacing();
+        ImGuiInputTextWithHint("##NewIncludeDir", "Adicionar diretório de include (Ex: C:\\Projetos\\HPHL\\packages)", 28);
+        ImGuiSameLine();
+        if (ImGuiButton("+ Adicionar Include##AddIncBtn", 140.0, 24.0)) {
+          string incPath = ImGuiGetInputText(28);
+          if (str_len(incPath) > 0) {
+            vm.AddIncludeDir(incPath);
+            ImGuiSetInputText(28, "");
+          }
+        }
+
+        ImGuiSeparator();
+
+        ImGuiSectionHeader("Pacotes Vinculados ao Projeto (" + toString(vm.project.packages.Length) + ")", 0.165, 0.792, 0.090);
+        if (vm.project.packages.Length == 0) {
+          ImGuiTextDisabled("Nenhum pacote vinculado explicitamente.");
+        } else {
+          for (int p = 0; p < vm.project.packages.Length; p++) {
+            string pName = vm.project.packages[p];
+            if (ImGuiSmallButton("X##DelPkg_" + toString(p))) {
+              vm.UninstallPackage(pName);
+              break;
+            }
+            ImGuiSameLine();
+            ImGuiText("  - " + pName);
+          }
+        }
+
+        ImGuiSpacing();
+        ImGuiInputTextWithHint("##NewPkgName", "Adicionar pacote (Ex: math3d)", 29);
+        ImGuiSameLine();
+        if (ImGuiButton("+ Adicionar Pacote##AddPkgBtn", 140.0, 24.0)) {
+          string newPkg = ImGuiGetInputText(29);
+          if (str_len(newPkg) > 0) {
+            vm.InstallPackage(newPkg);
+            ImGuiSetInputText(29, "");
+          }
+        }
+
+        ImGuiDummy(0.0, 8.0);
+        if (ImGuiButton(vm.iconPackage + "  Abrir Gerenciador de Pacotes Completo (NuGet / Cargo)...", 420.0, 30.0)) {
+          vm.showPackageManager = true;
+          closeProjSettings = true;
+        }
+      }
+
+      // ======================================================================
+      // Aba 3: Scripts Pré/Pós-Build e Cópia Automática de DLLs Interativos
+      // ======================================================================
+      else if (this.activeTab == 3) {
+        ImGuiSectionHeader("Comandos Pré-Build (" + toString(vm.project.preBuildCommands.Length) + ")", 0.165, 0.792, 0.090);
+        if (vm.project.preBuildCommands.Length == 0) {
+          ImGuiTextDisabled("Nenhum script pré-build configurado.");
+        } else {
+          for (int b = 0; b < vm.project.preBuildCommands.Length; b++) {
+            if (ImGuiSmallButton("X##DelPre_" + toString(b))) {
+              vm.RemovePreBuildCommand(b);
+              break;
+            }
+            ImGuiSameLine();
+            ImGuiText("  - " + vm.project.preBuildCommands[b]);
+          }
+        }
+
+        ImGuiSpacing();
+        ImGuiInputTextWithHint("##NewPreCmd", "Adicionar comando pré-build (Ex: compile_shaders.bat)", 30);
+        ImGuiSameLine();
+        if (ImGuiButton("+ Adicionar Pre-Build##AddPreBtn", 160.0, 24.0)) {
+          string newPre = ImGuiGetInputText(30);
+          if (str_len(newPre) > 0) {
+            vm.AddPreBuildCommand(newPre);
+            ImGuiSetInputText(30, "");
+          }
+        }
+
+        if (vm.project.preBuildCommands.Length > 0) {
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.iconPlay + " Executar Agora##RunPreNow")) {
+            vm.ExecutePreBuildNow();
+          }
+        }
+
+        ImGuiSeparator();
+
+        ImGuiSectionHeader("Comandos Pós-Build (" + toString(vm.project.postBuildCommands.Length) + ")", 0.78, 0.78, 0.78);
+        if (vm.project.postBuildCommands.Length == 0) {
+          ImGuiTextDisabled("Nenhum script pós-build configurado.");
+        } else {
+          for (int b = 0; b < vm.project.postBuildCommands.Length; b++) {
+            if (ImGuiSmallButton("X##DelPost_" + toString(b))) {
+              vm.RemovePostBuildCommand(b);
+              break;
+            }
+            ImGuiSameLine();
+            ImGuiText("  - " + vm.project.postBuildCommands[b]);
+          }
+        }
+
+        ImGuiSpacing();
+        ImGuiInputTextWithHint("##NewPostCmd", "Adicionar comando pós-build", 31);
+        ImGuiSameLine();
+        if (ImGuiButton("+ Adicionar Post-Build##AddPostBtn", 160.0, 24.0)) {
+          string newPost = ImGuiGetInputText(31);
+          if (str_len(newPost) > 0) {
+            vm.AddPostBuildCommand(newPost);
+            ImGuiSetInputText(31, "");
+          }
+        }
+
+        ImGuiSeparator();
+
+        ImGuiSectionHeader("DLLs Nativas Sincronizadas (" + toString(vm.project.copyDllNames.Length) + ")", 0.78, 0.78, 0.78);
+        for (int d = 0; d < vm.project.copyDllNames.Length; d++) {
+          string dName = vm.project.copyDllNames[d];
+          string dPkg = (d < vm.project.copyDllPackages.Length) ? vm.project.copyDllPackages[d] : "";
+          ImGuiText("  - " + dName + "  [de: " + dPkg + "]");
+        }
+        ImGuiSpacing();
+        if (ImGuiAccentButton(vm.iconRefresh + " Sincronizar e Copiar DLLs Agora", 260.0, 26.0, 0.165, 0.792, 0.090)) {
+          vm.CopyProjectDllsNow();
+        }
+      }
+
+      // ======================================================================
+      // Aba 4: Variáveis de Ambiente
+      // ======================================================================
+      else if (this.activeTab == 4) {
+        ImGuiSectionHeader("Variáveis de Ambiente do Processo", 0.165, 0.792, 0.090);
+        ImGuiTextDisabled("Variáveis injetadas no ambiente de execução ao rodar o alvo (F5).");
+        ImGuiInputTextWithHint("##EnvVarsInput", "Ex: VK_LAYER_PATH=.;HPHL_DEBUG=1", 32);
+        vm.project.envVars = ImGuiGetInputText(32);
+      }
+
+      ImGuiSeparator();
+
+      // Botões Finais de Salvamento e Fechamento
+      if (ImGuiAccentButton("Salvar Configurações (hpproj.json)", 260.0, 28.0, 0.165, 0.792, 0.090)) {
+        vm.SaveProjectSettings();
+        closeProjSettings = true;
+      }
+      ImGuiSameLine();
+      if (ImGuiButton("Fechar", 100.0, 28.0)) {
+        closeProjSettings = true;
+      }
+
+      if (closeProjSettings) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

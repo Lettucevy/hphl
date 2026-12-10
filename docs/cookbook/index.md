@@ -25,7 +25,7 @@ A collection of common patterns and idioms in HP-HL. Each pattern has a short de
 
 **Problem:** you have a resource (file handle, mutex, network connection) that must be released when the work is done, even on errors.
 
-**Solution:** in HP-HL, GC handles most resources automatically. For explicit resources, use `try`/`finally`:
+**Solution:** in HP-HL, GC handles most memory automatically. For **deterministic cleanup** of explicit resources (files, mutexes, native handles), use **`defer`** (runs on scope exit in LIFO order; HP-HL does **not** have `finally`):
 
 ```hp-hl
 module cookbook.raii;
@@ -35,18 +35,14 @@ import std.io;
 class File {
     public string Path;
     public File(string path) { Path = path; open_handle(); }
-    ~File() { close_handle(); }   // GC finalizer (deterministic? no — use finally)
+    public void close_handle() { /* close */ }
     private void open_handle() { /* open(Path) */ }
-    private void close_handle() { /* close */ }
 }
 
 void CopyFile(string src, string dst) {
     File f = new File(src);
-    try {
-        // read+write
-    } finally {
-        f.close_handle();  // explicit cleanup before GC runs
-    }
+    defer f.close_handle();  // explicit cleanup when CopyFile returns
+    // read+write
 }
 
 void Main() {
@@ -54,7 +50,7 @@ void Main() {
 }
 ```
 
-> **Note:** HP-HL GC handles heap-allocated objects. For **deterministic cleanup** of external resources (file descriptors, sockets), use `try { } finally { }`. The `~Class()` destructor is a hint to the GC; use `finally` for guaranteed cleanup.
+> **Note:** HP-HL GC manages heap objects; use **`defer`** for deterministic release of OS/native resources (`finally` is not implemented).
 
 ---
 
@@ -161,7 +157,7 @@ void Main() {
 }
 ```
 
-> **Limitation:** generic interfaces have partial monomorphization in v0.93. The above example uses only concrete types and works fully.
+> **Note:** Both concrete and generic interfaces are supported (see [`../reference/language.md`](../reference/language.md#interfaces)).
 
 ---
 

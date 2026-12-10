@@ -1,0 +1,91 @@
+// x64_win64_callee_saved_spawn.hphl — regressao BUG-V2-042:
+// Na ABI Win64, %rdi, %rsi e %r12 sao callee-saved (nao-volateis).
+// hphl_worker_proc (compilado com -O3 em libhphl_rt.a) mantem LeaveCriticalSection
+// em %rdi atraves das chamadas hphl_task_run(). Antes do fix, rep stosq/movsq em
+// new Struct(...), arrays stack, copias de struct/array e genClassDestructor (%r12)
+// corrompiam %rdi/%rsi/%r12 sem salvar/restaurar, causando dep-exec (0xc0000005)
+// assim que a worker thread voltava ao loop principal.
+
+struct Vec3 {
+    public float x;
+    public float y;
+    public float z;
+
+    public Vec3(float x, float y, float z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+    }
+}
+
+class LocalOwner {
+    public list<int> items;
+
+    public LocalOwner(int seed) {
+        this.items = new list<int>();
+        this.items.Add(seed);
+        this.items.Add(seed + 1);
+    }
+}
+
+Vec3 MakeVec(int k) {
+    return new Vec3((float)k, (float)(k * 2), (float)(k * 3));
+}
+
+int ExerciseCalleeSaved(int seed) {
+    // 1. new Struct(...) -> rep stosq (%rdi)
+    Vec3 v = MakeVec(seed);
+    Vec3 v2 = new Vec3(v.x + 1.0, v.y + 2.0, v.z + 3.0);
+
+    // 2. Stack array uninitialized zeroing -> rep stosq (%rdi)
+    int[8] src;
+    src[0] = seed;
+    src[7] = seed + 7;
+
+    // 3. Stack array copy -> rep movsq (%rsi, %rdi)
+    int[8] dst;
+    dst = src;
+
+    // 4. Struct copy into list index -> rep movsq/movsb (%rsi, %rdi)
+    list<Vec3> pts = new list<Vec3>();
+    pts.Add(v);
+    pts.Add(v2);
+    pts[0] = v2;
+    pts[1] = v;
+
+    // 5. SoA element extraction -> rep stosq (%rdi)
+    soa Vec3[4] soaArr;
+    soaArr[0] = v;
+    soaArr[1] = v2;
+    Vec3 picked = soaArr[1];
+
+    // 6. shared class local destructor -> %r12 callee-saved
+    shared LocalOwner owner = new LocalOwner(seed);
+
+    int sum = dst[0] + dst[7] + owner.items[0] + owner.items[1];
+    sum = sum + (int)pts[0].x + (int)pts[1].y + (int)picked.z;
+    return sum;
+}
+
+void Main() {
+    int total = 0;
+    int expected = 0;
+    // Multiplas ondas curtas forcam workers em hphl_worker_proc a executar
+    // LeaveCriticalSection (cacheados em %rdi sob -O3) entre tarefas.
+    for (int wave = 0; wave < 8; wave++) {
+        list<task<int>> batch = new list<task<int>>();
+        for (int i = 0; i < 32; i++) {
+            int seed = wave * 32 + i + 1;
+            expected = expected + (10 * seed + 12);
+            task<int> t = spawn {
+                return ExerciseCalleeSaved(seed);
+            };
+            batch.Add(t);
+        }
+        for (int i = 0; i < batch.Length; i++) {
+            total = total + batch[i].Wait();
+        }
+    }
+    assert(total == expected);
+    println("x64_win64_callee_saved_spawn OK");
+}

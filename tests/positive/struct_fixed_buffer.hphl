@@ -1,0 +1,49 @@
+// tests/positive/struct_fixed_buffer.hphl
+// Valida buffers fixed em structs (layout em memória contígua e inline)
+
+[layout(C)]
+struct VkPipelineLayoutCreateInfo {
+    u32 sType;
+    fixed u32 PushConstantOffsets[8]; // 8 * 4 = 32 bytes contíguos dentro da própria struct
+}
+
+static_assert(sizeof(VkPipelineLayoutCreateInfo) == 36, "VkPipelineLayoutCreateInfo deve ter exatamente 36 bytes");
+
+struct DataPacket {
+    fixed int values[4];
+}
+
+void Main() {
+    VkPipelineLayoutCreateInfo info;
+    info.sType = 100;
+    for (int i = 0; i < 8; i++) {
+        info.PushConstantOffsets[i] = (u32)((i + 1) * 10);
+    }
+
+    print("sType=");
+    print(info.sType);
+    print("\n");
+
+    print("offsets=");
+    for (int i = 0; i < 8; i++) {
+        print(info.PushConstantOffsets[i]);
+        print(" ");
+    }
+    print("\n");
+
+    DataPacket pkt;
+    pkt.values[0] = 42;
+    pkt.values[1] = 84;
+    pkt.values[2] = 126;
+    pkt.values[3] = 168;
+
+    print("pkt=");
+    print(pkt.values[0]);
+    print(" ");
+    print(pkt.values[1]);
+    print(" ");
+    print(pkt.values[2]);
+    print(" ");
+    print(pkt.values[3]);
+    print("\nOK\n");
+}

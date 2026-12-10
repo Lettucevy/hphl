@@ -1,0 +1,179 @@
+// mem_unbox_adt_gc.hphl — MEM-001..MEM-004 + BUG-V2-008:
+// Verifies unboxed Span<T>, Tuple, Option<T> (PtrNiche/BoolNiche/TaggedStruct),
+// Result<T, E>, and Rich Enums under heavy GC pressure (minor + major GC).
+
+class Payload {
+    public int id;
+    public string label;
+    public Payload(int id, string label) {
+        this.id = id;
+        this.label = label;
+    }
+}
+
+enum Event {
+    Empty,
+    Tick(int frame),
+    Msg(Payload data, int priority, string tag),
+}
+
+class Holder {
+    public Option<Payload> optObj;
+    public Option<bool> optFlag;
+    public Option<int> optNum;
+    public Result<Payload, string> res;
+    public Event ev;
+
+    public Holder() {
+        this.optObj = None;
+        this.optFlag = None;
+        this.optNum = None;
+        this.res = Err("init");
+        this.ev = Event.Empty;
+    }
+}
+
+Option<Payload> maybeFind(int x) {
+    if (x % 2 == 0) {
+        return Some(new Payload(x, "even"));
+    }
+    return None;
+}
+
+Option<bool> maybeFlag(int x) {
+    if (x == 0) return None;
+    return Some(x > 0);
+}
+
+Result<Payload, string> makeResult(int x) {
+    if (x < 0) return Err("neg_" + x);
+    return Ok(new Payload(x * 10, "ok"));
+}
+
+Event makeEvent(int k) {
+    if (k == 0) return Event.Empty;
+    if (k == 1) return Event.Tick(99);
+    return Event.Msg(new Payload(k, "ev"), k + 1, "hi");
+}
+
+(Payload, int) makeTup() {
+    return (new Payload(55, "tup"), 123);
+}
+
+Option<int> makeOptInt(int i) {
+    if (i % 3 == 0) return None;
+    return Some(i);
+}
+
+Result<int, int> makeResInt(int i) {
+    if (i % 5 == 0) return Err(i);
+    return Ok(i + 1);
+}
+
+void triggerGc() {
+    for (int i = 0; i < 3000; i++) {
+        Payload junk = new Payload(i, "junk");
+    }
+    gc_minor();
+    gc_minor();
+    gc_minor();
+    gc_collect();
+}
+
+void Main() {
+    // 1. Local Option<Class> (PtrNiche), Option<bool> (BoolNiche), Option<int> (TaggedStruct)
+    Option<Payload> pSome = maybeFind(42);
+    Option<Payload> pNone = maybeFind(43);
+    Option<bool> bNone = maybeFlag(0);
+    Option<bool> bFalse = maybeFlag(-5);
+    Option<bool> bTrue = maybeFlag(5);
+    Option<int> iSome = Some(777);
+    Option<int> iNone = None;
+
+    // 2. Local Result<Payload, string> (Ok with GC object & Err with GC string)
+    Result<Payload, string> rOk = makeResult(7);
+    Result<Payload, string> rErr = makeResult(-3);
+
+    // 3. Local Rich Enum with GC payloads & Tuple with GC payload
+    Event eMsg = makeEvent(5);
+    Event eTick = makeEvent(1);
+    Event eEmpty = makeEvent(0);
+    var localTup = makeTup();
+
+    // 4. Class fields holding all unboxed ADT types (tests class GC bitmaps + write barriers)
+    Holder h = new Holder();
+    gc_minor();
+    gc_minor();
+    gc_minor(); // promote Holder to OLD generation
+    h.optObj = Some(new Payload(888, "field_opt"));
+    h.optFlag = Some(false);
+    h.optNum = Some(321);
+    h.res = Ok(new Payload(999, "field_res"));
+    h.ev = Event.Msg(new Payload(444, "field_ev"), 7, "evtag");
+
+    // Force heavy GC while ONLY these unboxed ADTs & Holder fields hold the Payloads
+    triggerGc();
+
+    // Verify all locals survived GC intact!
+    assert(pSome.is_some());
+    assert(pNone.is_none());
+    Payload pv = pSome.unwrap();
+    assert(pv.id == 42);
+    assert(pv.label == "even");
+
+    assert(bNone.is_none());
+    assert(bFalse.is_some() && bFalse.unwrap() == false);
+    assert(bTrue.is_some() && bTrue.unwrap() == true);
+
+    assert(iSome.is_some() && iSome.unwrap() == 777);
+    assert(iNone.is_none() && iNone.unwrap_or(-1) == -1);
+
+    assert(rOk.is_ok());
+    Payload rv = rOk.unwrap();
+    assert(rv.id == 70);
+    assert(rv.label == "ok");
+    assert(rErr.is_err());
+    assert(rErr.unwrap_err() == "neg_-3");
+
+    int evCheck = match (eMsg) {
+        Event.Empty => -1,
+        Event.Tick(f) => f,
+        Event.Msg(d, prio, tg) => d.id + prio,
+    };
+    assert(evCheck == 11);
+    assert(match (eTick) { Event.Empty => 0, Event.Tick(f) => f, Event.Msg(d, p, t) => 0 } == 99);
+    assert(match (eEmpty) { Event.Empty => 1, Event.Tick(f) => 0, Event.Msg(d, p, t) => 0 } == 1);
+
+    var (tp, tn) = localTup;
+    assert(tp.id == 55 && tp.label == "tup" && tn == 123);
+
+    // Verify all Holder OLD-gen fields referencing YOUNG-gen Payloads survived!
+    assert(h.optObj.is_some() && h.optObj.unwrap().id == 888);
+    assert(h.optFlag.is_some() && h.optFlag.unwrap() == false);
+    assert(h.optNum.is_some() && h.optNum.unwrap() == 321);
+    assert(h.res.is_ok() && h.res.unwrap().id == 999);
+    int hev = match (h.ev) {
+        Event.Empty => 0,
+        Event.Tick(f) => 0,
+        Event.Msg(d, prio, tg) => d.id + prio,
+    };
+    assert(hev == 451);
+
+    // 5. Hot loop creating 50,000 Option/Result/RichEnum/Tuple values (0 leaks!)
+    int sum = 0;
+    for (int i = 0; i < 50000; i++) {
+        Option<int> oi = makeOptInt(i);
+        Result<int, int> ri = makeResInt(i);
+        Event ev2 = (i % 2 == 0) ? Event.Empty : Event.Tick(i & 7);
+        int a = oi ?? 0;
+        int b = ri ?? 0;
+        int c = match (ev2) {
+            Event.Empty => 0,
+            Event.Tick(f) => f,
+            Event.Msg(d, p, t) => 0,
+        };
+        sum = sum + (a & 3) + (b & 3) + c;
+    }
+    assert(sum > 0);
+    print("mem_unbox_adt_gc OK\n");
+}

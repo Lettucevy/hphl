@@ -1,0 +1,35 @@
+// tests/positive/gc_control_builtins.hphl
+// Valida os builtins de controle manual do coletor de lixo:
+// gc_disable(), gc_enable(), gc_collect()
+
+class Node {
+    int val;
+    Node next;
+}
+
+void allocateSomeNodes(int count) {
+    for (int i = 0; i < count; i++) {
+        Node n = new Node();
+        n.val = i;
+    }
+}
+
+void Main() {
+    int startCollections = gc_collections();
+
+    // 1. Desabilita coletas automáticas do GC
+    gc_disable();
+
+    allocateSomeNodes(50);
+
+    // 2. Reabilita o GC
+    gc_enable();
+
+    // 3. Força ciclo de coleta explícito
+    gc_collect();
+
+    int endCollections = gc_collections();
+    assert(endCollections >= startCollections);
+
+    print("gc_control ok\n");
+}

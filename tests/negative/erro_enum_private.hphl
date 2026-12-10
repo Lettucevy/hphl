@@ -1,0 +1,8 @@
+// `private`/`protected` nao se aplicam a enum de nivel superior; v2 rejeita.
+private enum Escondido {
+    A,
+}
+
+void Main() {
+    print("nunca\n");
+}

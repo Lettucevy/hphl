@@ -1,0 +1,35 @@
+// audio/AudioDevice.hphl — Saída de Áudio Real no Sistema Operacional (WaveOut / WASAPI).
+//
+// FFI C ABI para audio.dll / libaudio.a.
+// Permite inicializar o dispositivo de som nativo do SO, enviar buffers PCM 16-bit
+// e sincronizar reprodução contínua sem travamentos.
+
+module audio.AudioDevice;
+
+extern "audio" int  Hphl_Audio_Init(int sampleRate, int channels);
+extern "audio" int  Hphl_Audio_Write(ptr pcm16, int frameCount);
+extern "audio" int  Hphl_Audio_IsActive();
+extern "audio" int  Hphl_Audio_GetQueuedFrames();
+extern "audio" void Hphl_Audio_Shutdown();
+
+public class AudioDevice {
+  public static int Init(int sampleRate, int channels) {
+    return Hphl_Audio_Init(sampleRate, channels);
+  }
+
+  public static int Write(ptr pcm16, int frameCount) {
+    return Hphl_Audio_Write(pcm16, frameCount);
+  }
+
+  public static bool IsActive() {
+    return Hphl_Audio_IsActive() != 0;
+  }
+
+  public static int GetQueuedFrames() {
+    return Hphl_Audio_GetQueuedFrames();
+  }
+
+  public static void Shutdown() {
+    Hphl_Audio_Shutdown();
+  }
+}

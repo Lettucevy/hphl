@@ -1,0 +1,136 @@
+﻿// net.hphl - pacote net: Socket/Addr tipados, binário e texto.
+import net;
+
+void Main() {
+  int bad = 0;
+
+  // 1. binário com NUL passa inteiro
+  int<64> got = LoopbackEcho(256);
+  if (got != 256) {
+    println("echo-binario-falhou");
+    bad = 1;
+  }
+  println("echo-binario=");
+  println(toString(got));
+  println(" bytes");
+
+  // 2. Addr como valor
+  Addr a = Addr.Loopback(5000);
+  Addr b = new Addr("127.0.0.1", 5000);
+  if (!a.Same(b)) {
+    println("addr-same");
+    bad = 1;
+  }
+  if (a.Same(new Addr("127.0.0.1", 5001))) {
+    println("addr-porta-diferente");
+    bad = 1;
+  }
+  if (!a.valid) {
+    println("addr-valido");
+    bad = 1;
+  }
+  if (new Addr("", 0).valid) {
+    println("addr-invalido-passa");
+    bad = 1;
+  }
+
+  // 3. texto ida e volta
+  Socket s = new Socket();
+  Socket t = new Socket();
+  if (s.Listen(41900) && t.Listen(41901)) {
+    Addr dest = Addr.Loopback(41901);
+    int<64> sent = s.SendText(dest, "PING-1");
+    Addr from = new Addr();
+    int rounds = 0;
+    string got = "";
+    while (rounds < 200 && got == "") {
+      rounds = rounds + 1;
+      got = t.RecvText(from);
+    }
+    if (sent <= 0 || got != "PING-1") {
+      println("texto-falhou");
+      bad = 1;
+    }
+    if (from.port != 41900) {
+      println("from-porta=");
+      println(toString(from.port));
+      bad = 1;
+    }
+    // resposta no caminho de volta pelo Addr que veio
+    t.SendText(from, "PONG");
+    Addr back = new Addr();
+    int r2 = 0;
+    string pong = "";
+    while (r2 < 200 && pong == "") {
+      r2 = r2 + 1;
+      pong = s.RecvText(back);
+    }
+    if (pong != "PONG") {
+      println("roundtrip-falhou");
+      bad = 1;
+    }
+    println("texto-roundtrip-ok");
+  } else {
+    println("listen-falhou");
+    bad = 1;
+  }
+  s.Close();
+  t.Close();
+
+  // 4. socket fechado não envia
+  Socket z = new Socket();
+  z.Close();
+  if (z.SendTo(null, 0, Addr.Loopback(1)) != -1) {
+    println("fechado-aceitou-envio");
+    bad = 1;
+  }
+  if (z.IsOpen()) {
+    println("fechado-diz-que-esta-aberto");
+    bad = 1;
+  }
+
+  // 5. recv sem pacote devolve 0 (non-blocking, não trava)
+  Socket q = new Socket();
+  q.Listen(41902);
+  Addr none = new Addr();
+  if (q.RecvText(none) != "") {
+    println("recv-vazio");
+    bad = 1;
+  }
+  q.Close();
+
+  // 6. datagrama maior que o buffer devolve -2, com from preenchido
+  Socket big = new Socket();
+  Socket small = new Socket();
+  if (big.Listen(41903) && small.Listen(41904)) {
+    ptr tx = mem_alloc(900);
+    int i = 0;
+    while (i < 900) { mem_poke_u8(tx, i, 65); i = i + 1; }
+    big.SendTo(tx, 900, Addr.Loopback(41904));
+    ptr rx = mem_alloc(100);
+    Addr src = new Addr();
+    int<64> n = small.RecvFrom(rx, 100, src);
+    if (n != -2) {
+      println("toobig=");
+      println(toString(n));
+      bad = 1;
+    }
+    if (src.port != 41903) {
+      println("toobig-sem-remetente=");
+      println(toString(src.port));
+      bad = 1;
+    }
+    mem_free(tx);
+    mem_free(rx);
+    println("toobig-ok");
+  } else {
+    println("listen-toobig-falhou");
+    bad = 1;
+  }
+  big.Close();
+  small.Close();
+
+  println("net-bad=");
+  println(toString(bad));
+  println("OK");
+}

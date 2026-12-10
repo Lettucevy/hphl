@@ -1,0 +1,45 @@
+// Variante de enum SEM qualificador no match: `SEG` resolve para a
+// variante. Antes do fix, o identificador solto virava BINDING (catch-all)
+// e o primeiro braco engolia todos os valores — silenciosamente.
+enum Dia {
+    SEG,
+    TER,
+    QUA,
+}
+
+enum Msg {
+    Texto(string s),
+    Num(int n),
+    Vazio,
+}
+
+string nome(Dia d) {
+    return match (d) {
+        SEG => "seg",
+        TER => "ter",
+        QUA => "qua",
+    };
+}
+
+string descreve(Msg m) {
+    return match (m) {
+        Texto(s) => s,
+        Num(n) => "num",
+        Vazio => "vazio",
+    };
+}
+
+void Main() {
+    print(nome(Dia.SEG));
+    print(" ");
+    print(nome(Dia.TER));
+    print(" ");
+    print(nome(Dia.QUA));
+    print("\n");
+    print(descreve(Msg.Texto("ok")));
+    print(" ");
+    print(descreve(Msg.Num(7)));
+    print(" ");
+    print(descreve(Msg.Vazio));
+    print("\n");
+}

@@ -1,0 +1,5 @@
+// Teste negativo: acesso a pista inválida em swizzle
+void Main() {
+  float<32, 2> v = { 1.0, 2.0 };
+  var p = v.z; // v tem apenas 2 pistas (x, y)
+}

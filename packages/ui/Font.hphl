@@ -1,0 +1,580 @@
+module ui.Font;
+
+public double GetCharWidth(char c, double scale) {
+  return 6.0 * scale;
+}
+
+public double GetTextWidth(string text, double scale) {
+  return str_len(text) * 6.0 * scale;
+}
+
+public double GetTextHeight(double scale) {
+  return 9.0 * scale;
+}
+
+// Retorna máscara de 5 colunas para a linha row (0..6) do caractere ASCII c
+public int GetGlyphRow(char c, int row) {
+  int code = (int)c;
+  if (row < 0 || row > 6) return 0;
+
+  // Espaço
+  if (code == 32) return 0;
+
+  // Dígitos 0-9
+  if (code == 48) { // '0'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1) return 17;
+    if (row == 2) return 19;
+    if (row == 3) return 21;
+    if (row == 4) return 25;
+    if (row == 5) return 17;
+    return 0;
+  }
+  if (code == 49) { // '1'
+    if (row == 0) return 4;
+    if (row == 1) return 12;
+    if (row >= 2 && row <= 5) return 4;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 50) { // '2'
+    if (row == 0) return 14;
+    if (row == 1) return 17;
+    if (row == 2) return 1;
+    if (row == 3) return 6;
+    if (row == 4) return 8;
+    if (row == 5) return 16;
+    if (row == 6) return 31;
+    return 0;
+  }
+  if (code == 51) { // '3'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1 || row == 5) return 17;
+    if (row == 2) return 1;
+    if (row == 3) return 6;
+    if (row == 4) return 1;
+    return 0;
+  }
+  if (code == 52) { // '4'
+    if (row == 0) return 2;
+    if (row == 1) return 6;
+    if (row == 2) return 10;
+    if (row == 3) return 18;
+    if (row == 4) return 31;
+    if (row == 5 || row == 6) return 2;
+    return 0;
+  }
+  if (code == 53) { // '5'
+    if (row == 0 || row == 6) return 31;
+    if (row == 1) return 16;
+    if (row == 2) return 30;
+    if (row == 3 || row == 4) return 1;
+    if (row == 5) return 17;
+    return 0;
+  }
+  if (code == 54) { // '6'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1) return 16;
+    if (row == 2) return 30;
+    if (row == 3 || row == 4 || row == 5) return 17;
+    return 0;
+  }
+  if (code == 55) { // '7'
+    if (row == 0) return 31;
+    if (row == 1) return 1;
+    if (row == 2) return 2;
+    if (row == 3) return 4;
+    if (row >= 4) return 8;
+    return 0;
+  }
+  if (code == 56) { // '8'
+    if (row == 0 || row == 3 || row == 6) return 14;
+    return 17;
+  }
+  if (code == 57) { // '9'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1 || row == 2) return 17;
+    if (row == 3) return 15;
+    if (row == 4 || row == 5) return 1;
+    return 0;
+  }
+
+  // Letras maiúsculas A-Z
+  if (code == 65) { // 'A'
+    if (row == 0) return 14;
+    if (row == 3) return 31;
+    return 17;
+  }
+  if (code == 66) { // 'B'
+    if (row == 0 || row == 3 || row == 6) return 30;
+    return 17;
+  }
+  if (code == 67) { // 'C'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1 || row == 5) return 17;
+    return 16;
+  }
+  if (code == 68) { // 'D'
+    if (row == 0 || row == 6) return 30;
+    return 17;
+  }
+  if (code == 69) { // 'E'
+    if (row == 0 || row == 6) return 31;
+    if (row == 3) return 30;
+    return 16;
+  }
+  if (code == 70) { // 'F'
+    if (row == 0) return 31;
+    if (row == 3) return 30;
+    return 16;
+  }
+  if (code == 71) { // 'G'
+    if (row == 0 || row == 6) return 14;
+    if (row == 1 || row == 5) return 17;
+    if (row == 2) return 16;
+    if (row == 3) return 23;
+    if (row == 4) return 17;
+    return 0;
+  }
+  if (code == 72) { // 'H'
+    if (row == 3) return 31;
+    return 17;
+  }
+  if (code == 73) { // 'I'
+    if (row == 0 || row == 6) return 14;
+    return 4;
+  }
+  if (code == 74) { // 'J'
+    if (row == 0) return 7;
+    if (row >= 1 && row <= 4) return 2;
+    if (row == 5) return 18;
+    if (row == 6) return 12;
+    return 0;
+  }
+  if (code == 75) { // 'K'
+    if (row == 0 || row == 6) return 17;
+    if (row == 1 || row == 5) return 18;
+    if (row == 2 || row == 4) return 20;
+    if (row == 3) return 24;
+    return 0;
+  }
+  if (code == 76) { // 'L'
+    if (row == 6) return 31;
+    return 16;
+  }
+  if (code == 77) { // 'M'
+    if (row == 0 || row == 4 || row == 5 || row == 6) return 17;
+    if (row == 1) return 27;
+    if (row == 2 || row == 3) return 21;
+    return 0;
+  }
+  if (code == 78) { // 'N'
+    if (row == 0 || row == 4 || row == 5 || row == 6) return 17;
+    if (row == 1) return 25;
+    if (row == 2) return 21;
+    if (row == 3) return 19;
+    return 0;
+  }
+  if (code == 79) { // 'O'
+    if (row == 0 || row == 6) return 14;
+    return 17;
+  }
+  if (code == 80) { // 'P'
+    if (row == 0 || row == 3) return 30;
+    if (row == 1 || row == 2) return 17;
+    return 16;
+  }
+  if (code == 81) { // 'Q'
+    if (row == 0) return 14;
+    if (row >= 1 && row <= 3) return 17;
+    if (row == 4) return 21;
+    if (row == 5) return 18;
+    if (row == 6) return 13;
+    return 0;
+  }
+  if (code == 82) { // 'R'
+    if (row == 0 || row == 3) return 30;
+    if (row == 1 || row == 2) return 17;
+    if (row == 4) return 20;
+    if (row == 5) return 18;
+    if (row == 6) return 17;
+    return 0;
+  }
+  if (code == 83) { // 'S'
+    if (row == 0 || row == 3 || row == 6) return 14;
+    if (row == 1 || row == 2) return 16;
+    return 1;
+  }
+  if (code == 84) { // 'T'
+    if (row == 0) return 31;
+    return 4;
+  }
+  if (code == 85) { // 'U'
+    if (row == 6) return 14;
+    return 17;
+  }
+  if (code == 86) { // 'V'
+    if (row <= 3) return 17;
+    if (row == 4 || row == 5) return 10;
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 87) { // 'W'
+    if (row <= 2 || row == 6) return 17;
+    if (row == 3 || row == 4) return 21;
+    if (row == 5) return 27;
+    return 0;
+  }
+  if (code == 88) { // 'X'
+    if (row == 0 || row == 6) return 17;
+    if (row == 1 || row == 5) return 10;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 4;
+    return 0;
+  }
+  if (code == 89) { // 'Y'
+    if (row == 0 || row == 1) return 17;
+    if (row == 2) return 10;
+    return 4;
+  }
+  if (code == 90) { // 'Z'
+    if (row == 0 || row == 6) return 31;
+    if (row == 1) return 1;
+    if (row == 2) return 2;
+    if (row == 3) return 4;
+    if (row == 4) return 8;
+    if (row == 5) return 16;
+    return 0;
+  }
+
+  // Letras minúsculas a-z
+  if (code == 97) { // 'a'
+    if (row < 2) return 0;
+    if (row == 2 || row == 4 || row == 6) return 15;
+    if (row == 3) return 1;
+    if (row == 5) return 17;
+    return 0;
+  }
+  if (code == 98) { // 'b'
+    if (row < 2) return 16;
+    if (row == 2) return 22;
+    if (row == 3 || row == 4 || row == 5) return 17;
+    if (row == 6) return 30;
+    return 0;
+  }
+  if (code == 99) { // 'c'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 14;
+    if (row == 3 || row == 5) return 17;
+    if (row == 4) return 16;
+    return 0;
+  }
+  if (code == 100) { // 'd'
+    if (row < 2) return 1;
+    if (row == 2) return 13;
+    if (row == 3 || row == 4 || row == 5) return 17;
+    if (row == 6) return 15;
+    return 0;
+  }
+  if (code == 101) { // 'e'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 14;
+    if (row == 3) return 17;
+    if (row == 4) return 31;
+    if (row == 5) return 16;
+    return 0;
+  }
+  if (code == 102) { // 'f'
+    if (row == 0) return 6;
+    if (row == 1 || row == 3 || row == 4 || row == 5 || row == 6) return 8;
+    if (row == 2) return 28;
+    return 0;
+  }
+  if (code == 103) { // 'g'
+    if (row < 2) return 0;
+    if (row == 2) return 15;
+    if (row == 3) return 17;
+    if (row == 4) return 15;
+    if (row == 5) return 1;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 104) { // 'h'
+    if (row < 2) return 16;
+    if (row == 2) return 22;
+    if (row >= 3) return 17;
+    return 0;
+  }
+  if (code == 105) { // 'i'
+    if (row == 0) return 4;
+    if (row == 1) return 0;
+    if (row == 2) return 12;
+    if (row >= 3 && row <= 5) return 4;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 106) { // 'j'
+    if (row == 0) return 2;
+    if (row == 1) return 0;
+    if (row == 2) return 6;
+    if (row >= 3 && row <= 4) return 2;
+    if (row == 5) return 18;
+    if (row == 6) return 12;
+    return 0;
+  }
+  if (code == 107) { // 'k'
+    if (row < 2) return 16;
+    if (row == 2 || row == 6) return 18;
+    if (row == 3 || row == 5) return 20;
+    if (row == 4) return 24;
+    return 0;
+  }
+  if (code == 108) { // 'l'
+    if (row == 0) return 12;
+    if (row >= 1 && row <= 5) return 4;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 109) { // 'm'
+    if (row < 2) return 0;
+    if (row == 2) return 26;
+    if (row == 3 || row == 4) return 21;
+    if (row == 5 || row == 6) return 17;
+    return 0;
+  }
+  if (code == 110) { // 'n'
+    if (row < 2) return 0;
+    if (row == 2) return 22;
+    if (row >= 3) return 17;
+    return 0;
+  }
+  if (code == 111) { // 'o'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 14;
+    if (row >= 3 && row <= 5) return 17;
+    return 0;
+  }
+  if (code == 112) { // 'p'
+    if (row < 2) return 0;
+    if (row == 2) return 22;
+    if (row == 3) return 25;
+    if (row == 4) return 30;
+    if (row >= 5) return 16;
+    return 0;
+  }
+  if (code == 113) { // 'q'
+    if (row < 2) return 0;
+    if (row == 2) return 13;
+    if (row == 3) return 19;
+    if (row == 4) return 15;
+    if (row >= 5) return 1;
+    return 0;
+  }
+  if (code == 114) { // 'r'
+    if (row < 2) return 0;
+    if (row == 2) return 22;
+    if (row == 3) return 25;
+    if (row >= 4) return 16;
+    return 0;
+  }
+  if (code == 115) { // 's'
+    if (row < 2) return 0;
+    if (row == 2 || row == 4 || row == 6) return 14;
+    if (row == 3) return 16;
+    if (row == 5) return 1;
+    return 0;
+  }
+  if (code == 116) { // 't'
+    if (row <= 1) return 8;
+    if (row == 2) return 28;
+    if (row >= 3 && row <= 5) return 8;
+    if (row == 6) return 6;
+    return 0;
+  }
+  if (code == 117) { // 'u'
+    if (row < 2) return 0;
+    if (row >= 2 && row <= 4) return 17;
+    if (row == 5) return 19;
+    if (row == 6) return 13;
+    return 0;
+  }
+  if (code == 118) { // 'v'
+    if (row < 2) return 0;
+    if (row == 2 || row == 3) return 17;
+    if (row == 4 || row == 5) return 10;
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 119) { // 'w'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 17;
+    if (row == 3 || row == 4) return 21;
+    if (row == 5) return 27;
+    return 0;
+  }
+  if (code == 120) { // 'x'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 17;
+    if (row == 3 || row == 5) return 10;
+    if (row == 4) return 4;
+    return 0;
+  }
+  if (code == 121) { // 'y'
+    if (row < 2) return 0;
+    if (row == 2 || row == 3) return 17;
+    if (row == 4) return 15;
+    if (row == 5) return 1;
+    if (row == 6) return 14;
+    return 0;
+  }
+  if (code == 122) { // 'z'
+    if (row < 2) return 0;
+    if (row == 2 || row == 6) return 31;
+    if (row == 3) return 2;
+    if (row == 4) return 4;
+    if (row == 5) return 8;
+    return 0;
+  }
+
+  // Pontuação e símbolos
+  if (code == 46) { // '.'
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 44) { // ','
+    if (row == 5) return 4;
+    if (row == 6) return 8;
+    return 0;
+  }
+  if (code == 58) { // ':'
+    if (row == 2 || row == 5) return 4;
+    return 0;
+  }
+  if (code == 59) { // ';'
+    if (row == 2 || row == 4) return 4;
+    if (row == 5) return 8;
+    return 0;
+  }
+  if (code == 45) { // '-'
+    if (row == 3) return 14;
+    return 0;
+  }
+  if (code == 43) { // '+'
+    if (row == 3) return 31;
+    if (row >= 1 && row <= 5) return 4;
+    return 0;
+  }
+  if (code == 61) { // '='
+    if (row == 2 || row == 4) return 31;
+    return 0;
+  }
+  if (code == 95) { // '_'
+    if (row == 6) return 31;
+    return 0;
+  }
+  if (code == 47) { // '/'
+    if (row == 6) return 16;
+    if (row == 5) return 8;
+    if (row == 4 || row == 3) return 4;
+    if (row == 2) return 2;
+    if (row == 1) return 1;
+    return 0;
+  }
+  if (code == 92) { // '\'
+    if (row == 0) return 16;
+    if (row == 1) return 8;
+    if (row == 2 || row == 3) return 4;
+    if (row == 4) return 2;
+    if (row == 5) return 1;
+    return 0;
+  }
+  if (code == 60) { // '<'
+    if (row == 1 || row == 5) return 2;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 8;
+    return 0;
+  }
+  if (code == 62) { // '>'
+    if (row == 1 || row == 5) return 8;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 2;
+    return 0;
+  }
+  if (code == 40) { // '('
+    if (row == 0 || row == 6) return 2;
+    if (row == 1 || row == 5) return 4;
+    if (row >= 2 && row <= 4) return 8;
+    return 0;
+  }
+  if (code == 41) { // ')'
+    if (row == 0 || row == 6) return 8;
+    if (row == 1 || row == 5) return 4;
+    if (row >= 2 && row <= 4) return 2;
+    return 0;
+  }
+  if (code == 91) { // '['
+    if (row == 0 || row == 6) return 14;
+    return 8;
+  }
+  if (code == 93) { // ']'
+    if (row == 0 || row == 6) return 14;
+    return 2;
+  }
+  if (code == 123) { // '{'
+    if (row == 0 || row == 6) return 2;
+    if (row == 1 || row == 5) return 4;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 8;
+    return 0;
+  }
+  if (code == 125) { // '}'
+    if (row == 0 || row == 6) return 8;
+    if (row == 1 || row == 5) return 4;
+    if (row == 2 || row == 4) return 4;
+    if (row == 3) return 2;
+    return 0;
+  }
+  if (code == 34) { // '"'
+    if (row <= 2) return 10;
+    return 0;
+  }
+  if (code == 39) { // '\''
+    if (row <= 1) return 4;
+    if (row == 2) return 8;
+    return 0;
+  }
+  if (code == 33) { // '!'
+    if (row <= 4) return 4;
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 63) { // '?'
+    if (row == 0) return 14;
+    if (row == 1) return 17;
+    if (row == 2) return 1;
+    if (row == 3) return 2;
+    if (row == 4) return 4;
+    if (row == 6) return 4;
+    return 0;
+  }
+  if (code == 42) { // '*'
+    if (row == 1 || row == 3) return 21;
+    if (row == 2) return 14;
+    return 0;
+  }
+  if (code == 124) { // '|'
+    return 4;
+  }
+  if (code == 37) { // '%'
+    if (row == 0) return 25;
+    if (row == 1) return 26;
+    if (row == 2) return 2;
+    if (row == 3) return 4;
+    if (row == 4) return 8;
+    if (row == 5) return 11;
+    if (row == 6) return 19;
+    return 0;
+  }
+
+  return 0;
+}

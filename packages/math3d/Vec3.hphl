@@ -1,0 +1,75 @@
+module math3d.Vec3;
+
+public struct Vec3 {
+  public double x;
+  public double y;
+  public double z;
+
+  public Vec3(double x, double y, double z) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+
+  public Vec3 Add(Vec3 o) {
+    return new Vec3(this.x + o.x, this.y + o.y, this.z + o.z);
+  }
+
+  public Vec3 Sub(Vec3 o) {
+    return new Vec3(this.x - o.x, this.y - o.y, this.z - o.z);
+  }
+
+  public Vec3 Mul(double s) {
+    return new Vec3(this.x * s, this.y * s, this.z * s);
+  }
+
+  public Vec3 Div(double s) {
+    if (s == 0.0) return new Vec3(0.0, 0.0, 0.0);
+    double inv = 1.0 / s;
+    return new Vec3(this.x * inv, this.y * inv, this.z * inv);
+  }
+
+  public double Dot(Vec3 o) {
+    return this.x * o.x + this.y * o.y + this.z * o.z;
+  }
+
+  public Vec3 Cross(Vec3 o) {
+    return new Vec3(
+      this.y * o.z - this.z * o.y,
+      this.z * o.x - this.x * o.z,
+      this.x * o.y - this.y * o.x
+    );
+  }
+
+  public double LengthSq() {
+    return this.x * this.x + this.y * this.y + this.z * this.z;
+  }
+
+  public double Length() {
+    return sqrt(this.LengthSq());
+  }
+
+  public Vec3 Normalize() {
+    double l = this.Length();
+    if (l <= 0.000001) return new Vec3(0.0, 0.0, 0.0);
+    double inv = 1.0 / l;
+    return new Vec3(this.x * inv, this.y * inv, this.z * inv);
+  }
+
+  public double Distance(Vec3 o) {
+    return this.Sub(o).Length();
+  }
+
+  public Vec3 Lerp(Vec3 o, double t) {
+    return new Vec3(
+      this.x + (o.x - this.x) * t,
+      this.y + (o.y - this.y) * t,
+      this.z + (o.z - this.z) * t
+    );
+  }
+
+  public Vec3 Reflect(Vec3 normal) {
+    double d = this.Dot(normal) * 2.0;
+    return this.Sub(normal.Mul(d));
+  }
+}

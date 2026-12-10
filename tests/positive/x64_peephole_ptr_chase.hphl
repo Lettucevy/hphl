@@ -1,0 +1,58 @@
+// x64_peephole_ptr_chase.hphl — regressao BUG-V2-040:
+// Peephole R5 em dbg.cpp apagava `movq 16(%rdx), %rdx` consecutivo em --release
+// (sem null checks entre derefs), quebrando pointer-chasing `a.next.next` quando
+// dois objetos encadeados tinham o campo no mesmo offset.
+
+class Inner {
+  public int pad0;
+  public list<int> items; // mesmo offset que Holder.inner
+
+  public Inner() {
+    this.pad0 = 11;
+    this.items = new list<int>();
+    this.items.Add(100);
+    this.items.Add(200);
+    this.items.Add(300);
+  }
+}
+
+class Holder {
+  public int pad0;
+  public Inner inner; // mesmo offset que Inner.items
+
+  public Holder() {
+    this.pad0 = 7;
+    this.inner = new Inner();
+  }
+
+  public int ReadNested(int idx) {
+    return this.inner.items[idx];
+  }
+}
+
+class Chain {
+  public int tag;
+  public Chain next;
+
+  public Chain(int t, Chain n) {
+    this.tag = t;
+    this.next = n;
+  }
+}
+
+void Main() {
+  Holder h = new Holder();
+  assert(h.ReadNested(0) == 100);
+  assert(h.ReadNested(1) == 200);
+  assert(h.ReadNested(2) == 300);
+
+  Chain c3 = new Chain(30, null);
+  Chain c2 = new Chain(20, c3);
+  Chain c1 = new Chain(10, c2);
+  Chain c0 = new Chain(5, c1);
+  assert(c0.next.next.next.tag == 30);
+  assert(c0.next.next.tag == 20);
+  assert(c0.next.tag == 10);
+
+  println("x64_peephole_ptr_chase OK");
+}

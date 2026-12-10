@@ -1,0 +1,20 @@
+module ide.models.GitStatus;
+
+public class GitStatus {
+  public bool isRepo;
+  public string branch;
+  public list<string> modifiedFiles;
+  public list<string> untrackedFiles;
+  public list<string> stagedFiles;
+
+  public GitStatus() {
+    this.isRepo = false;
+    this.branch = "-";
+    list<string> m;
+    this.modifiedFiles = m;
+    list<string> u;
+    this.untrackedFiles = u;
+    list<string> s;
+    this.stagedFiles = s;
+  }
+}

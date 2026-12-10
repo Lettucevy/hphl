@@ -1,0 +1,57 @@
+// extern_int_ret.hphl - FFI: normalizacao do retorno `int` de extern C.
+//
+// O ABI C so' define o registrador da largura declarada no retorno (eax para
+// `int`); os bits altos de rax ficam indefinidos. `int` na linguagem e' um
+// slot de 64 bits com semantica assinada, entao o compilador precisa
+// sign-estender na fronteira. Sem isso um valor negativo chegava
+// zero-extendido (0x00000000C4653674 em vez de 0xFFFFFFFFC4653674) e
+// `res == -1000001004` nunca casava — foi o que quebrava o resize do caminho
+// forward (VkResult OUT_OF_DATE = -1000001004 virava erro desconhecido).
+//
+// Regressao cobre os DOIS backends (x64 e llvm) e o caminho AST do x64.
+extern "msvcrt" int atoi(string s);
+
+void testNegative() {
+    int m1 = atoi("-1");
+    assert(m1 == -1);
+    assert(m1 < 0);
+
+    // O valor real que o Vulkan devolve em OUT_OF_DATE.
+    int outOfDate = atoi("-1000001004");
+    assert(outOfDate == -1000001004);
+    assert(outOfDate < 0);
+
+    // O padrao de erro real: comparar contra a constante negativa.
+    if (outOfDate == -1000001004) {
+        // ok
+    } else {
+        assert(false);
+    }
+}
+
+void testPositiveStillOk() {
+    int p = atoi("42");
+    assert(p == 42);
+    assert(p > 0);
+
+    int zero = atoi("0");
+    assert(zero == 0);
+}
+
+void testArithmeticOnExternResult() {
+    int n = atoi("-50");
+    assert(n + 50 == 0);
+    assert(0 - n == 50);
+    assert(n / 5 == -10);
+
+    int s = atoi("-12345");
+    assert(toString(s) == "-12345");
+}
+
+void Main() {
+    testNegative();
+    testPositiveStillOk();
+    testArithmeticOnExternResult();
+
+    print("extern_int_ret passed!\n");
+}

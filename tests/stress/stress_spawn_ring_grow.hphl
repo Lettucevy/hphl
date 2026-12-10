@@ -1,0 +1,32 @@
+// stress_spawn_ring_grow.hphl — GATE-003 / BUG-V2-021 / BUG-V2-022
+// Testa crescimento de ring-buffer apos wrap-around + capturas GC em spawn.
+derive Sendable class Box {
+    public int v;
+    public Box(int v) { this.v = v; }
+}
+
+atomic int gTotal = 0;
+
+void Main() {
+    // Fase 1: aquecer ring buffer para avancar hphl_q_head > 0
+    for (int round = 0; round < 4; round++) {
+        list<task<int>> batch = new list<task<int>>();
+        int count = 200 + round * 400;
+        for (int i = 0; i < count; i++) {
+            Box b = new Box(i + 1);
+            task<int> t = spawn {
+                return b.v;
+            };
+            batch.Add(t);
+        }
+        int s = 0;
+        for (int i = 0; i < batch.Length; i++) {
+            s = s + batch[i].Wait();
+        }
+        int expected = (count * (count + 1)) / 2;
+        assert(s == expected);
+        gTotal = gTotal + s;
+    }
+    assert(gTotal > 0);
+    print("stress_spawn_ring_grow OK\n");
+}

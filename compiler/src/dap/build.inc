@@ -278,7 +278,7 @@ bool compileForDebug(const std::string& input, const std::string& outExe,
     std::string runtimeObj = ensureRuntimeObj(gcc, runtime);
     if (!runtimeObj.empty()) cmd += " \"" + runtimeObj + "\"";
     else if (!runtime.empty()) cmd += " \"" + runtime + "\"";
-    cmd += " -lws2_32 -lwsock32 -lbcrypt -lz";
+    cmd += " -lws2_32 -lwsock32 -lmswsock -lbcrypt -lz";
     cmd += dapNativeLibDirFlags(semantic.externLibs());
     for (auto& lib : semantic.externLibs()) cmd += " -l" + lib;
     std::string gccOutput;

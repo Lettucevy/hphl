@@ -1,0 +1,19 @@
+// ModEnums.hphl - internal enum visibility (v2)
+// `internal` is visible inside the module; `public` is visible to importers.
+
+module ModEnums;
+
+internal enum Secret {
+    A,
+    B,
+}
+
+public enum Open {
+    X,
+    Y,
+}
+
+public int secretTag() {
+    Secret s = Secret.A;
+    return (int)s;
+}

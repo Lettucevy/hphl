@@ -1,2 +1,3 @@
-HPHL_RUNTIME_ABI_VERSION = 100
-# Stable ABI v1.0.0 — qualquer mudança incompatível requer major bump
+HPHL_RUNTIME_ABI_VERSION = 200
+# Runtime ABI v200 (1.8.0-dev pre-release — 8B GC header, 20-bit classId)
+# Any incompatible runtime layout change requires a major ABI bump.

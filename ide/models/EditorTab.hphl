@@ -1,0 +1,162 @@
+module ide.models.EditorTab;
+
+import imgui;
+
+public class EditorTab {
+  public string filePath;
+  public string title;
+  public CodeEditor editor;
+  public bool dirty;
+  public ptr openFlag;
+
+  public EditorTab(string path, string title) {
+    this.filePath = path;
+    this.title = title;
+    this.editor = new CodeEditor();
+    this.dirty = false;
+    this.openFlag = mem_alloc(4);
+    mem_poke_i32(this.openFlag, 0, 1);
+  }
+
+  public void LoadFromFile() {
+    if (file_exists(this.filePath)) {
+      string content = read_file(this.filePath);
+      this.editor.SetText(content);
+    } else {
+      string initial = "// Novo modulo HP-HL\nmodule main;\n\nvoid Main() {\n  print(\"Hello from HP-HL IDE!\\n\");\n}\n";
+      this.editor.SetText(initial);
+    }
+    this.dirty = false;
+    // SetText marca o documento como alterado. Sem limpar, a aba recién
+    // carregada dispara compilação de diagnósticos logo no start, travando a
+    // UI por vários segundos.
+    this.editor.ClearTextChanged();
+  }
+
+  public void SaveToFile() {
+    string content = this.editor.GetText();
+    write_file(this.filePath, content);
+    this.dirty = false;
+  }
+
+  public string GetText() {
+    return this.editor.GetText();
+  }
+
+  public void Render(double w, double h) {
+    this.editor.Render(this.title, w, h);
+    if (this.editor.IsModified()) {
+      this.dirty = true;
+    }
+  }
+
+  public void SetFontScale(double scale) {
+    this.editor.SetFontScale(scale);
+  }
+
+  public void InsertText(string text) {
+    this.editor.InsertText(text);
+  }
+
+  public void SetCursor(int line, int col) {
+    this.editor.SetCursorPosition(line, col);
+  }
+
+  public int GetCursorLine() {
+    return this.editor.GetCursorLine();
+  }
+
+  public int GetCursorColumn() {
+    return this.editor.GetCursorColumn();
+  }
+
+  public int GetTotalLines() {
+    return this.editor.GetTotalLines();
+  }
+
+  public void ClearErrorMarkers() {
+    this.editor.ClearErrorMarkers();
+  }
+
+  public void AddErrorMarker(int line, string msg) {
+    this.editor.AddErrorMarker(line, msg);
+  }
+
+  public void ToggleBreakpoint(int line) {
+    this.editor.ToggleBreakpoint(line);
+  }
+
+  public void Undo() {
+    this.editor.Undo();
+  }
+
+  public void Redo() {
+    this.editor.Redo();
+  }
+
+  public void Copy() {
+    this.editor.Copy();
+  }
+
+  public void Cut() {
+    this.editor.Cut();
+  }
+
+  public void Paste() {
+    this.editor.Paste();
+  }
+
+  public void SelectAll() {
+    this.editor.SelectAll();
+  }
+
+  public void SetSelection(int startLine, int startCol, int endLine, int endCol) {
+    this.editor.SetSelection(startLine, startCol, endLine, endCol);
+  }
+
+  public string GetSelectedText() {
+    return this.editor.GetSelectedText();
+  }
+
+  public int GetContextAction() {
+    return this.editor.GetContextAction();
+  }
+
+  public double GetCursorScreenPosX() {
+    return this.editor.GetCursorScreenPosX();
+  }
+
+  public double GetCursorScreenPosY() {
+    return this.editor.GetCursorScreenPosY();
+  }
+
+  // ==== Multi-cursor ====
+  public int GetExtraCaretCount() {
+    return this.editor.GetExtraCaretCount();
+  }
+
+  public void ClearExtraCarets() {
+    this.editor.ClearExtraCarets();
+  }
+
+  public void RemoveLastExtraCaret() {
+    this.editor.RemoveLastExtraCaret();
+  }
+
+  // ==== Rename (Ctrl+R) ====
+  public string GetRenameTarget() {
+    return this.editor.GetRenameTarget();
+  }
+
+  public int RenameSymbol(string oldName, string newName) {
+    return this.editor.RenameSymbol(oldName, newName);
+  }
+
+  public void Close() {
+    this.editor.Close();
+    if (this.openFlag != null) {
+      mem_free(this.openFlag);
+      this.openFlag = null;
+    }
+  }
+}

@@ -1,0 +1,81 @@
+enum Status {
+    Pending,
+    Active,
+    Done,
+    Cancelled
+}
+
+enum Priority : u8 {
+    Low = 1,
+    Medium = 5,
+    High = 10
+}
+
+enum RichMsg {
+    Quit,
+    Move(int x, int y),
+    Write(string text)
+}
+
+void Main() {
+    // 1. e.Name() and e.ToString()
+    Status s = Status.Active;
+    assert(s.Name() == "Active");
+    assert(s.ToString() == "Active");
+    assert(toString(s) == "Active");
+
+    Priority p = Priority.High;
+    assert(p.Name() == "High");
+    assert(p.ToString() == "High");
+
+    // Rich enum e.Name()
+    RichMsg m1 = RichMsg.Quit;
+    RichMsg m2 = RichMsg.Move(10, 20);
+    assert(m1.Name() == "Quit");
+    assert(m2.Name() == "Move");
+
+    // 2. Enum.FromString(str)
+    Option<Status> opt1 = Status.FromString("Done");
+    assert(opt1.is_some());
+    assert(opt1.unwrap() == Status.Done);
+
+    Option<Status> opt2 = Status.FromString("Pending");
+    assert(opt2.is_some());
+    assert(opt2.unwrap() == Status.Pending);
+
+    Option<Status> optInvalid = Status.FromString("Unknown");
+    assert(optInvalid.is_none());
+
+    Option<Status> optEmpty = Status.FromString("");
+    assert(optEmpty.is_none());
+
+    // FromString on enum with explicit base
+    Option<Priority> prioOpt = Priority.FromString("Medium");
+    assert(prioOpt.is_some());
+    assert(prioOpt.unwrap() == Priority.Medium);
+
+    Option<Priority> prioBad = Priority.FromString("High2");
+    assert(prioBad.is_none());
+
+    // 3. Enum.Names()
+    var names = Status.Names();
+    assert(names.Length == 4);
+    assert(names[0] == "Pending");
+    assert(names[1] == "Active");
+    assert(names[2] == "Done");
+    assert(names[3] == "Cancelled");
+
+    var prioNames = Priority.Names();
+    assert(prioNames.Length == 3);
+    assert(prioNames[0] == "Low");
+    assert(prioNames[1] == "Medium");
+    assert(prioNames[2] == "High");
+
+    var richNames = RichMsg.Names();
+    assert(richNames.Length == 3);
+    assert(richNames[0] == "Quit");
+    assert(richNames[1] == "Move");
+    assert(richNames[2] == "Write");
+
+    print("enum serialization ok\n");
+}

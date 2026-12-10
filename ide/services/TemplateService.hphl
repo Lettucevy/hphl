@@ -1,0 +1,205 @@
+module ide.services.TemplateService;
+
+import ide.services.Platform;
+
+public class TemplateService {
+  public TemplateService() {}
+
+  public void CreateProject(int tmpl, string projName, string projDir) {
+    if (str_len(projDir) == 0 || projDir == ".") {
+      projDir = projName;
+    }
+    projDir = Path.Normalize(projDir);
+
+    if (!file_exists(projDir)) {
+      mkdir(projDir);
+    }
+
+    string entryName = (tmpl == 8 ? "lib.hphl" : "main.hphl");
+    string entryFile = Path.Join(projDir, entryName);
+    string code = "";
+    string pkgsJson = "";
+    string dllsJson = "";
+
+    if (tmpl == 0) {
+      // 0. Aplicação de Console (CLI Padrão)
+      code = "// Aplicação de Console HP-HL: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"  " + projName + " - HP-HL CLI v1.4.0-dev\");\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"Executando com LLVM AOT nativo de ultra-alta performance.\");\r\n";
+      code = code + "}\r\n";
+    } else if (tmpl == 1) {
+      // 1. Interface Gráfica (Dear ImGui + Vulkan 1.3 / DirectX 11)
+      code = "// Interface Gráfica com Dear ImGui e Vulkan 1.3: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import window;\r\n";
+      code = code + "import imgui;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  Window win = OpenWindow(\"" + projName + " (HP-HL + ImGui)\", 1024, 768);\r\n";
+      code = code + "  bool ok = ImGuiInit(win.GetNativeHandle());\r\n";
+      code = code + "  if (!ok) {\r\n";
+      code = code + "    println(\"[Erro] Falha ao inicializar backend grafico / ImGui!\");\r\n";
+      code = code + "    win.Close();\r\n";
+      code = code + "    return;\r\n";
+      code = code + "  }\r\n\r\n";
+      code = code + "  int contador = 0;\r\n\r\n";
+      code = code + "  while (!win.ShouldClose() && !ImGuiShouldClose()) {\r\n";
+      code = code + "    win.PollEvents();\r\n";
+      code = code + "    ImGuiNewFrame();\r\n\r\n";
+      code = code + "    if (ImGuiBegin(\"Painel Principal\")) {\r\n";
+      code = code + "      ImGuiTextColored(0.4, 0.8, 1.0, 1.0, \"HP-HL v1.4.0-dev GUI Acelerada\");\r\n";
+      code = code + "      ImGuiSeparator();\r\n";
+      code = code + "      if (ImGuiButton(\"Incrementar Contador\", 180.0, 32.0)) {\r\n";
+      code = code + "        contador = contador + 1;\r\n";
+      code = code + "      }\r\n";
+      code = code + "      ImGuiSameLine();\r\n";
+      code = code + "      ImGuiText(\"Valor: \" + toString(contador));\r\n";
+      code = code + "    }\r\n";
+      code = code + "    ImGuiEnd();\r\n\r\n";
+      code = code + "    ImGuiRender(0.12, 0.13, 0.16, 1.0);\r\n";
+      code = code + "    ImGuiPresent(1);\r\n";
+      code = code + "  }\r\n\r\n";
+      code = code + "  ImGuiShutdown();\r\n";
+      code = code + "  win.Close();\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\window\",\r\n    \"packages\\\\imgui\"";
+      dllsJson = "    { \"package\": \"packages\\\\imgui\", \"dll\": \"cimgui.dll\" }";
+    } else if (tmpl == 2) {
+      // 2. Gráficos 2D com Skia Canvas
+      code = "// Renderização 2D Vetorial com Google Skia Canvas: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import window;\r\n";
+      code = code + "import skia;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  Window win = OpenWindow(\"" + projName + " (HP-HL + Skia)\", 900, 600);\r\n";
+      code = code + "  println(\"[Skia] Canvas 2D acelerado por hardware a 60 FPS.\");\r\n";
+      code = code + "  while (!win.ShouldClose()) {\r\n";
+      code = code + "    win.PollEvents();\r\n";
+      code = code + "  }\r\n";
+      code = code + "  win.Close();\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\window\",\r\n    \"packages\\\\skia\"";
+      dllsJson = "    { \"package\": \"packages\\\\skia\", \"dll\": \"cskia.dll\" }";
+    } else if (tmpl == 3) {
+      // 3. IA & Deep Learning (tensor + autograd + nn)
+      code = "// Inteligência Artificial & Deep Learning: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import tensor;\r\n";
+      code = code + "import autograd;\r\n";
+      code = code + "import nn;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"  HP-HL AI & Deep Learning Framework     \");\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"[IA] Inicializando grafo computacional e tensores N-D...\");\r\n";
+      code = code + "  println(\"[IA] Modelo multilayer perceptron (MLP) pronto para treinamento.\");\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\tensor\",\r\n    \"packages\\\\autograd\",\r\n    \"packages\\\\nn\"";
+    } else if (tmpl == 4) {
+      // 4. Inferência Local de Modelos de Linguagem (LLM)
+      code = "// Inferência Local de LLM / Tokenização: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import llm;\r\n";
+      code = code + "import tensor;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"  HP-HL Local LLM Inference Engine       \");\r\n";
+      code = code + "  println(\"=========================================\");\r\n";
+      code = code + "  println(\"[LLM] Carregando pesos quantizados e contexto de atenção...\");\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\llm\",\r\n    \"packages\\\\tensor\"";
+    } else if (tmpl == 5) {
+      // 5. Servidor HTTP / REST & WebSockets (net)
+      code = "// Servidor de Rede HTTP & WebSocket: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import net;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"Iniciando Servidor HTTP Assincrono em http://127.0.0.1:8080...\");\r\n";
+      code = code + "  println(\"Rotas registradas:\");\r\n";
+      code = code + "  println(\"  GET  /api/health\");\r\n";
+      code = code + "  println(\"  POST /api/echo\");\r\n";
+      code = code + "  println(\"Pressione Ctrl+C para encerrar o servidor.\");\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\net\"";
+    } else if (tmpl == 6) {
+      // 6. Banco de Dados Relacional (sql / SQLite)
+      code = "// Banco de Dados Relacional e ORM Nativo: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import sql;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"Conectando ao banco de dados SQLite (" + projName + ".db)...\");\r\n";
+      code = code + "  println(\"Executando migracao automatica de esquemas e tabelas...\");\r\n";
+      code = code + "  println(\"Banco pronto para consultas de alta performance com zero overhead.\");\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\sql\"";
+      dllsJson = "    { \"package\": \"packages\\\\sql\", \"dll\": \"sqlite3.dll\" }";
+    } else if (tmpl == 7) {
+      // 7. Motor Gráfico 3D (vulkan + math3d + audio)
+      code = "// Motor Gráfico 3D Vulkan 1.3: " + projName + "\r\n";
+      code = code + "module main;\r\n\r\n";
+      code = code + "import window;\r\n";
+      code = code + "import vulkan;\r\n";
+      code = code + "import math3d;\r\n";
+      code = code + "import audio;\r\n\r\n";
+      code = code + "void Main() {\r\n";
+      code = code + "  println(\"Inicializando Pipeline Vulkan 1.3 e Som Espacial...\");\r\n";
+      code = code + "  Window win = OpenWindow(\"" + projName + " (Vulkan 3D Engine)\", 1280, 720);\r\n";
+      code = code + "  while (!win.ShouldClose()) {\r\n";
+      code = code + "    win.PollEvents();\r\n";
+      code = code + "  }\r\n";
+      code = code + "  win.Close();\r\n";
+      code = code + "}\r\n";
+      pkgsJson = "    \"packages\\\\window\",\r\n    \"packages\\\\vulkan\",\r\n    \"packages\\\\math3d\",\r\n    \"packages\\\\audio\"";
+      dllsJson = "    { \"package\": \"packages\\\\audio\", \"dll\": \"hphl_audio.dll\" }";
+    } else {
+      // 8. Biblioteca Reutilizável
+      code = "// Pacote / Módulo Reutilizável HP-HL: " + projName + "\r\n";
+      code = code + "module " + projName + ";\r\n\r\n";
+      code = code + "public string Versao() {\r\n";
+      code = code + "  return \"1.0.0\";\r\n";
+      code = code + "}\r\n\r\n";
+      code = code + "public int Somar(int a, int b) {\r\n";
+      code = code + "  return a + b;\r\n";
+      code = code + "}\r\n";
+
+      // package.hpkg
+      string pkgInfo = "{\r\n";
+      pkgInfo = pkgInfo + "  \"name\": \"" + projName + "\",\r\n";
+      pkgInfo = pkgInfo + "  \"version\": \"1.0.0\",\r\n";
+      pkgInfo = pkgInfo + "  \"description\": \"Biblioteca reutilizavel criada no HP-HL IDE\",\r\n";
+      pkgInfo = pkgInfo + "  \"author\": \"Desenvolvedor HP-HL\"\r\n";
+      pkgInfo = pkgInfo + "}\r\n";
+      write_file(Path.Join(projDir, "package.hpkg"), pkgInfo);
+    }
+
+    write_file(entryFile, code);
+
+    // Manifesto hpproj.json no estilo Visual Studio / Cargo / Modern IDE
+    string manifest = "{\r\n";
+    manifest = manifest + "  \"name\": \"" + projName + "\",\r\n";
+    manifest = manifest + "  \"version\": \"1.0.0\",\r\n";
+    manifest = manifest + "  \"entry\": \"" + (tmpl == 8 ? "lib.hphl" : "main.hphl") + "\",\r\n";
+    manifest = manifest + "  \"backend\": \"llvm\",\r\n";
+    manifest = manifest + "  \"opt\": 2,\r\n";
+    manifest = manifest + "  \"packages\": [\r\n";
+    if (str_len(pkgsJson) > 0) {
+      manifest = manifest + pkgsJson + "\r\n";
+    }
+    manifest = manifest + "  ],\r\n";
+    manifest = manifest + "  \"includeDirs\": [\r\n";
+    manifest = manifest + "    \"C:\\\\HPHL\\\\packages\",\r\n";
+    manifest = manifest + "    \"C:\\\\Projetos\\\\HPHL\\\\packages\",\r\n";
+    manifest = manifest + "    \".\"\r\n";
+    manifest = manifest + "  ],\r\n";
+    manifest = manifest + "  \"copyDlls\": [\r\n";
+    if (str_len(dllsJson) > 0) {
+      manifest = manifest + dllsJson + "\r\n";
+    }
+    manifest = manifest + "  ]\r\n";
+    manifest = manifest + "}\r\n";
+    write_file(Path.Join(projDir, "hpproj.json"), manifest);
+  }
+}

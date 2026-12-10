@@ -1,0 +1,5 @@
+// EDGE-004 / BUG-V2-012: literal fora do intervalo de u8 (256) deve falhar
+void Main() {
+  u8 b = 256;
+  print(b);
+}

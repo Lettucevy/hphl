@@ -1,0 +1,6 @@
+// EDGE-004 / BUG-V2-012: narrowing implícito i64 -> i32 deve falhar
+void Main() {
+  int<64> big = 5000000000;
+  int small = big;
+  print(small);
+}

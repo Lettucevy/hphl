@@ -1,0 +1,9 @@
+// Pop em lista vazia deve gerar panic com diagnóstico (Índice -1 fora dos
+// limites), em vez de ler antes do buffer.
+
+void Main() {
+  list<int> xs;
+  print("inicio\n");
+  int bad = xs.Pop();
+  print("depois\n");
+}

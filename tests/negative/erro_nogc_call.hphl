@@ -1,0 +1,15 @@
+// tests/negative/erro_nogc_call.hphl
+// Deve falhar: função [[no_gc]] não pode chamar função normal sem [[no_gc]]
+
+void regularFunc() {
+    print("hello\n");
+}
+
+[[no_gc]]
+void nogcFunc() {
+    regularFunc();
+}
+
+void Main() {
+    nogcFunc();
+}

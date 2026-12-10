@@ -1,0 +1,7 @@
+package {
+  name: "meshoptimizer",
+  version: "1.0.0",
+  description: "Meshlet generation, cluster LOD hierarchy and geometry simplification for HP-HL",
+  author: "velaface",
+  license: "MIT"
+}

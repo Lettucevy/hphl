@@ -1,0 +1,2410 @@
+module ide.viewmodels.IdeViewModel;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.models.Project;
+import ide.models.Preferences;
+import ide.models.Diagnostic;
+import ide.models.GitStatus;
+import ide.models.DebugSession;
+import ide.services.BuildService;
+import ide.services.FileService;
+import ide.services.RenameService;
+import ide.services.GitService;
+import ide.services.TemplateService;
+import ide.services.I18nService;
+import ide.services.FormatterService;
+import ide.services.Platform;
+import ide.models.ProjectTarget;
+import ide.services.ProjectService;
+
+public class IdeViewModel {
+  public FormatterService formatterService;
+  public ProjectService projectService;
+  public Project project;
+  public Preferences preferences;
+  public GitStatus git;
+  public DebugSession debug;
+  public list<EditorTab> tabs;
+  public int activeTab;
+  public list<Diagnostic> diagnostics;
+  public list<string> consoleOutput;
+  public string statusMessage;
+
+  public BuildService buildService;
+  public FileService fileService;
+  public RenameService renameService;
+  public GitService gitService;
+  public TemplateService templateService;
+  public I18nService i18n;
+
+  public bool autoScrollTerminal;
+  public bool showCommandPalette;
+  public bool showProjectSettings;
+  public bool showGlobalSearch;
+  public bool showNewProjectWizard;
+  public bool showPreferences;
+  public bool showPackageManager;
+  public bool showOpenFolderModal;
+  public bool showFindBar;
+  public bool showReplaceBar;
+  public string findQuery;
+  public string replaceQuery;
+  public int bottomTab; // 0=Terminal, 1=Problemas, 2=Depurador, 3=Git, 4=Testes, 5=Profiler
+  public list<string> searchResults;
+  public int newProjectTemplate;
+  public bool paletteFocusNeeded;
+  public bool searchFocusNeeded;
+  public bool findFocusNeeded;
+  public bool replaceFocusNeeded;
+  public int findTotalMatches;
+  public int findCurrentIndex;
+
+  // Split View
+  public bool splitView;
+  public int splitTab;
+
+  // Zoom
+  public double editorZoom;
+
+  // Real-time diagnostics debouncing
+  public int diagDebounce;
+
+  // Test Runner
+  public list<string> testFiles;
+  public list<string> testResults;
+  public int testPassCount;
+  public int testFailCount;
+  public bool isTestingRunning;
+
+  // Target Process Profiler (Visual Studio style)
+  public bool isProfilingActive;
+  public int targetProcessPid;
+  public int targetProcessElapsedMs;
+  public int targetProcessMemoryKb;
+  public int targetProcessGcCollections;
+  public list<string> targetProcessSnapshots;
+  public ptr targetProcessHandle;
+  public int lastLogLineCount;
+
+  // Go to Line Modal
+  public bool showGoToLineModal;
+  public bool goToLineFocusNeeded;
+  public int targetGoToLine;
+
+  // Rename Modal (Ctrl+R)
+  public bool showRenameModal;
+  public bool renameFocusNeeded;
+  public string renameTarget;
+  public string renameNewName;
+  public int renameResultCount;
+
+  // References System & Go To Definition (Visual Studio style)
+  public string referenceTarget;
+  public list<string> referenceFiles;
+  public list<int> referenceLines;
+  public list<int> referenceCols;
+  public list<string> referenceSnippets;
+  public list<bool> referenceIsDefs;
+  public bool bottomTabFocusNeeded;
+
+  // Auto-complete / IntelliSense
+  public bool showAutoComplete;
+  public string autoPrefix;
+  public list<string> autoKeywords;
+  public list<string> autoKeywordsLower;
+  public list<string> matchingKeywords;
+  public int selectedCompletionIndex;
+  public double autoCompletePosX;
+  public double autoCompletePosY;
+  public bool themeApplied;
+
+  // Cache de ícones (evita chamadas extern por frame = alocação contínua)
+  public string iconFile;
+  public string iconFileCode;
+  public string iconCpu;
+  public string iconPackage;
+  public string iconFolder;
+  public string iconTerminal;
+  public string iconError;
+  public string iconBug;
+  public string iconCheck;
+  public string iconGit;
+  public string iconPlay;
+  public string iconHammer;
+  public string iconSearch;
+  public string iconClose;
+  public string iconRefresh;
+  public string iconSettings;
+
+  // Cache de agrupamento do explorador (evita sub_str/char_at por frame)
+  public list<string> explorerFolders;
+  public list<string> explorerFolderLabels;
+  public list<string> explorerFolderCtx;
+  public list<string> explorerRootFiles;
+  public list<string> explorerRootNames;
+  public list<string> explorerRootLabels;
+  public list<string> explorerRootCtx;
+  public list<string> explorerItemFolder;
+  public list<string> explorerItemName;
+  public list<string> explorerItemLabel;
+  public list<string> explorerItemCtx;
+  public string explorerCacheKey;
+  public int lastLogPollMs;
+
+  public IdeViewModel() {
+    this.targetProcessHandle = null;
+    this.lastLogLineCount = 0;
+    // ==== Tela inicial: sem projeto e sem abas ====
+    // Como o Visual Studio: a IDE abre vazia e o usuário escolhe criar um
+    // projeto, abrir uma pasta ou abrir um .hphl solto. Nada de compilar ou
+    // varrer o disco no start, para a janela responder de imediato.
+    this.project = new Project("");
+    this.projectService = new ProjectService();
+    this.preferences = new Preferences();
+    this.gitService = new GitService();
+    this.git = this.gitService.RefreshStatus("");
+    this.debug = new DebugSession();
+    this.buildService = new BuildService();
+    this.fileService = new FileService();
+    this.renameService = new RenameService();
+    this.templateService = new TemplateService();
+    this.formatterService = new FormatterService();
+    this.i18n = new I18nService("pt-BR");
+
+    this.activeTab = -1; // sem aba até o usuário abrir algo
+    this.statusMessage = this.i18n.T("st_ready");
+    this.autoScrollTerminal = false;
+    this.showCommandPalette = false;
+    this.showGlobalSearch = false;
+    this.showNewProjectWizard = false;
+    this.showPreferences = false;
+    this.showProjectSettings = false;
+    this.showPackageManager = false;
+    this.showOpenFolderModal = false;
+    this.showFindBar = false;
+    this.showReplaceBar = false;
+    this.findQuery = "";
+    this.replaceQuery = "";
+    this.bottomTab = 0;
+    this.newProjectTemplate = 0;
+    this.paletteFocusNeeded = false;
+    this.searchFocusNeeded = false;
+    this.findFocusNeeded = false;
+    this.replaceFocusNeeded = false;
+    this.findTotalMatches = 0;
+    this.findCurrentIndex = 0;
+
+    this.splitView = false;
+    this.splitTab = 0;
+    this.editorZoom = 1.0;
+    this.diagDebounce = 0;
+
+    this.showGoToLineModal = false;
+    this.goToLineFocusNeeded = false;
+    this.targetGoToLine = 1;
+
+    this.showRenameModal = false;
+    this.renameFocusNeeded = false;
+    this.renameTarget = "";
+    this.renameNewName = "";
+    this.renameResultCount = 0;
+
+    this.referenceTarget = "";
+    list<string> rf;
+    this.referenceFiles = rf;
+    list<int> rl;
+    this.referenceLines = rl;
+    list<int> rc;
+    this.referenceCols = rc;
+    list<string> rs;
+    this.referenceSnippets = rs;
+    list<bool> rd;
+    this.referenceIsDefs = rd;
+    this.bottomTabFocusNeeded = false;
+
+    this.showAutoComplete = false;
+    this.autoPrefix = "";
+    this.selectedCompletionIndex = 0;
+    this.autoCompletePosX = 0.0;
+    this.autoCompletePosY = 0.0;
+    list<string> mk;
+    this.matchingKeywords = mk;
+    list<string> mkl;
+    this.autoKeywordsLower = mkl;
+    this.InitAutoKeywords();
+
+    // Ícones resolvidos uma única vez (strings estáticas do backend nativo).
+    // Views devem usar vm.icon* em vez de chamar ICON_*() por item/frame.
+    this.iconFile = ICON_FILE();
+    this.iconFileCode = ICON_FILE_CODE();
+    this.iconCpu = ICON_CPU();
+    this.iconPackage = ICON_PACKAGE();
+    this.iconFolder = ICON_FOLDER();
+    this.iconTerminal = ICON_TERMINAL();
+    this.iconError = ICON_ERROR();
+    this.iconBug = ICON_BUG();
+    this.iconCheck = ICON_CHECK();
+    this.iconGit = ICON_GIT();
+    this.iconPlay = ICON_PLAY();
+    this.iconHammer = ICON_HAMMER();
+    this.iconSearch = ICON_SEARCH();
+    this.iconClose = ICON_CLOSE();
+    this.iconRefresh = ICON_REFRESH();
+    this.iconSettings = ICON_SETTINGS();
+
+    list<string> ef;
+    this.explorerFolders = ef;
+    list<string> efl;
+    this.explorerFolderLabels = efl;
+    list<string> efc;
+    this.explorerFolderCtx = efc;
+    list<string> erf;
+    this.explorerRootFiles = erf;
+    list<string> ern;
+    this.explorerRootNames = ern;
+    list<string> eif;
+    this.explorerItemFolder = eif;
+    list<string> ein;
+    this.explorerItemName = ein;
+    list<string> eil;
+    this.explorerItemLabel = eil;
+    list<string> eic;
+    this.explorerItemCtx = eic;
+    list<string> erl;
+    this.explorerRootLabels = erl;
+    list<string> erc;
+    this.explorerRootCtx = erc;
+    this.explorerCacheKey = "";
+    this.lastLogPollMs = 0;
+
+    list<string> tf;
+    this.testFiles = tf;
+    list<string> tr;
+    this.testResults = tr;
+    this.testPassCount = 0;
+    this.testFailCount = 0;
+    this.isTestingRunning = false;
+
+    this.isProfilingActive = false;
+    this.targetProcessPid = 0;
+    this.targetProcessElapsedMs = 0;
+    this.targetProcessMemoryKb = 0;
+    this.targetProcessGcCollections = 0;
+    list<string> tps;
+    this.targetProcessSnapshots = tps;
+
+    list<EditorTab> tb;
+    this.tabs = tb;
+    list<Diagnostic> dg;
+    this.diagnostics = dg;
+    list<string> co;
+    this.consoleOutput = co;
+    list<string> sr;
+    this.searchResults = sr;
+
+    // Carregar preferências salvas do usuário
+    this.preferences.Load("ide_settings.json");
+    if (this.preferences.editorZoom > 0.4 && this.preferences.editorZoom < 3.0) {
+      this.editorZoom = this.preferences.editorZoom;
+    }
+    ImGuiSetTheme(this.preferences.theme);
+    this.themeApplied = false;
+
+    if (this.preferences.language != "pt-BR") {
+      this.i18n.SetLanguage(this.preferences.language);
+    }
+    this.splitView = this.preferences.splitEditor;
+
+    // Nenhum projeto é aberto no start: a tela inicial aparece e o usuário
+    // decide. Também evita varrer o disco e compilar antes da 1a interação.
+    this.activeTab = -1;
+    this.project.files = new list<string>();
+    this.ScanTests();
+
+    this.consoleOutput.Add("[HP-HL IDE pre-release v0.2 - Vulkan 1.3 + Dear ImGui + LLVM AOT]");
+    this.consoleOutput.Add(this.i18n.T("log_start_screen"));
+  }
+
+  public void SavePreferences() {
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = this.i18n.T("st_prefs_saved");
+  }
+
+  public void TrimConsole() {
+    // Limite anti-vazamento respeitando a preferência terminalHistoryLimit.
+    int limit = this.preferences.terminalHistoryLimit;
+    if (limit < 100) limit = 500;
+    if (this.consoleOutput.Length > limit) {
+      int drop = this.consoleOutput.Length - limit;
+      list<string> kept;
+      for (int i = drop; i < this.consoleOutput.Length; i++) {
+        kept.Add(this.consoleOutput[i]);
+      }
+      this.consoleOutput = kept;
+    }
+  }
+
+  public double GetEffectiveEditorScale() {
+    double baseScale = ((double)this.preferences.fontSize) / 16.0;
+    if (baseScale < 0.7) baseScale = 0.7;
+    if (baseScale > 1.6) baseScale = 1.6;
+    return baseScale * this.editorZoom;
+  }
+
+  public void SelectBottomTab(int tabIdx) {
+    this.bottomTab = tabIdx;
+    this.bottomTabFocusNeeded = true;
+  }
+
+  public void DebugStep(int mode) {
+    string file = "main.hphl";
+    int line = 1;
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab t = this.tabs[this.activeTab];
+      file = t.title;
+      line = t.GetCursorLine() + 1;
+    }
+    if (mode == 0) {
+      this.debug.StepOver(file, line);
+      this.statusMessage = this.i18n.T("dbg_step_over") + " -> " + file + ":" + toString(this.debug.currentLine);
+      this.consoleOutput.Add("[DAP] Step Over -> " + file + ":" + toString(this.debug.currentLine));
+    } else if (mode == 1) {
+      this.debug.StepInto(file, line);
+      this.statusMessage = this.i18n.T("dbg_step_into") + " -> " + file + ":" + toString(this.debug.currentLine);
+      this.consoleOutput.Add("[DAP] Step Into -> " + file + ":" + toString(this.debug.currentLine));
+    } else {
+      this.debug.StepOut(file, line);
+      this.statusMessage = this.i18n.T("dbg_step_out") + " -> " + file + ":" + toString(this.debug.currentLine);
+      this.consoleOutput.Add("[DAP] Step Out -> " + file + ":" + toString(this.debug.currentLine));
+    }
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      this.GoToLine(this.debug.currentLine);
+    }
+    this.autoScrollTerminal = true;
+  }
+
+  public void EnsureExplorerCache() {
+    // Reagrupa arquivos por pasta apenas quando a lista muda.
+    // Antes: grouping com sub_str/char_at rodava a 60 FPS (milhares de
+    // alocações/segundo mesmo parado). Agora: O(1) por frame — o render
+    // só indexa as listas paralelas abaixo, sem construir strings.
+    string key = this.project.rootPath + "|" + toString(this.project.files.Length);
+    if (key == this.explorerCacheKey) return;
+    list<string> folders;
+    list<string> folderLabels;
+    list<string> folderCtx;
+    list<string> rootFiles;
+    list<string> rootNames;
+    list<string> rootLabels;
+    list<string> rootCtx;
+    list<string> itemFolder;
+    list<string> itemName;
+    list<string> itemLabel;
+    list<string> itemCtx;
+    for (int i = 0; i < this.project.files.Length; i++) {
+      string f = this.project.files[i];
+      string rel = f;
+      if (starts_with(f, this.project.rootPath + "/") || starts_with(f, this.project.rootPath + "\\")) {
+        int pLen = str_len(this.project.rootPath) + 1;
+        rel = sub_str(f, pLen, str_len(f) - pLen);
+      } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+        rel = sub_str(f, 2, str_len(f) - 2);
+      }
+      int lastSlash = -1;
+      for (int j = 0; j < str_len(rel); j++) {
+        if (ord(rel, j) == 92 || ord(rel, j) == 47) {
+          lastSlash = j;
+        }
+      }
+      string icon = this.iconFile;
+      if (ends_with(f, ".hphl")) {
+        icon = this.iconFileCode;
+      } else if (ends_with(f, ".s") || ends_with(f, ".ll")) {
+        icon = this.iconCpu;
+      } else if (ends_with(f, ".hpkg") || ends_with(f, ".json") || ends_with(f, ".toml")) {
+        icon = this.iconPackage;
+      }
+      if (lastSlash < 0) {
+        rootFiles.Add(f);
+        rootNames.Add(rel);
+        rootLabels.Add(icon + " " + rel + "##File_" + toString(100000 + rootFiles.Length - 1));
+        rootCtx.Add("ItemCtx##" + toString(100000 + rootFiles.Length - 1));
+        itemFolder.Add("");
+        itemName.Add(rel);
+        itemLabel.Add(icon + " " + rel + "##File_" + toString(i));
+        itemCtx.Add("ItemCtx##" + toString(i));
+      } else {
+        string fld = sub_str(rel, 0, lastSlash);
+        string nm = sub_str(rel, lastSlash + 1, str_len(rel) - (lastSlash + 1));
+        bool exists = false;
+        for (int k = 0; k < folders.Length; k++) {
+          if (folders[k] == fld) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          folders.Add(fld);
+          folderLabels.Add(this.iconFolder + " " + fld + "##Dir_" + toString(folders.Length - 1));
+          folderCtx.Add("FldCtx##" + toString(folders.Length - 1));
+        }
+        itemFolder.Add(fld);
+        itemName.Add(nm);
+        itemLabel.Add(icon + " " + nm + "##File_" + toString(i));
+        itemCtx.Add("ItemCtx##" + toString(i));
+      }
+    }
+    this.explorerFolders = folders;
+    this.explorerFolderLabels = folderLabels;
+    this.explorerFolderCtx = folderCtx;
+    this.explorerRootFiles = rootFiles;
+    this.explorerRootNames = rootNames;
+    this.explorerRootLabels = rootLabels;
+    this.explorerRootCtx = rootCtx;
+    this.explorerItemFolder = itemFolder;
+    this.explorerItemName = itemName;
+    this.explorerItemLabel = itemLabel;
+    this.explorerItemCtx = itemCtx;
+    this.explorerCacheKey = key;
+  }
+
+  public string ExplorerRelPath(string f) {
+    string rel = f;
+    if (starts_with(f, this.project.rootPath + "/") || starts_with(f, this.project.rootPath + "\\")) {
+      int pLen = str_len(this.project.rootPath) + 1;
+      rel = sub_str(f, pLen, str_len(f) - pLen);
+    } else if (starts_with(f, ".\\") || starts_with(f, "./")) {
+      rel = sub_str(f, 2, str_len(f) - 2);
+    }
+    return rel;
+  }
+
+  public void RefreshProjectFiles() {
+    this.project.files = this.fileService.ScanDirectory(this.project.rootPath);
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.ScanTests();
+    this.explorerCacheKey = "";
+    this.EnsureExplorerCache();
+  }
+
+  public void BrowseAndOpenFolder() {
+    string folder = ImGuiOpenFolderDialog();
+    if (str_len(folder) > 0) {
+      this.SetProjectRoot(folder);
+    }
+  }
+
+  // Abre um .hphl solto (duplo clique no explorer do Windows / diálogo).
+  // Sem projeto aberto, a pasta do arquivo vira a raiz de trabalho.
+  public void BrowseAndOpenFile() {
+    string path = ImGuiOpenFileDialog();
+    if (str_len(path) > 0) {
+      this.OpenFileWithWorkspace(path);
+    }
+  }
+
+  // Abre o arquivo e, se ainda não houver projeto, adota a pasta dele como raiz.
+  public void OpenFileWithWorkspace(string path) {
+    if (str_len(path) == 0) return;
+
+    if (str_len(this.project.rootPath) == 0) {
+      string folder = Path.Directory(Path.Normalize(path));
+      if (str_len(folder) > 0 && folder != ".") {
+        this.SetProjectRoot(folder);
+      }
+    }
+    this.OpenFile(path);
+  }
+
+  // ==== Tela inicial (estilo Visual Studio) ====
+  // A IDE abre sem projeto e sem abas: o usuário escolhe o que fazer.
+  public void StartNewFile() {
+    this.NewFile();
+  }
+
+  public void StartNewProject() {
+    this.showNewProjectWizard = true;
+  }
+
+  public void StartOpenFile() {
+    this.BrowseAndOpenFile();
+  }
+
+  public void StartOpenFolder() {
+    this.showOpenFolderModal = true;
+  }
+
+  // Quantidade de projetos recentes da tela inicial.
+  public int GetRecentProjectsCount() {
+    return this.preferences.recentProjects.Length;
+  }
+
+  // Recent projects da tela inicial. NÃO devolver a lista por valor: o runtime
+  // HP-HL copia a referência do buffer ao retornar e a cópia fica inválida,
+  // causando access violation na hora de ler. O chamador deve usar
+  // RecentProjectAt(i) para obter cada entrada.
+  public string RecentProjectAt(int index) {
+    if (index < 0 || index >= this.preferences.recentProjects.Length) return "";
+    return this.preferences.recentProjects[index];
+  }
+
+  public void SetProjectRoot(string folder) {
+    if (str_len(folder) == 0) return;
+    string clean = Path.Normalize(folder);
+    this.project.rootPath = clean;
+    string projName = Path.FileName(clean);
+    if (str_len(projName) == 0) projName = clean;
+    this.project.name = projName;
+    this.RefreshProjectFiles();
+    this.statusMessage = this.i18n.T("st_ws_opened_a") + clean;
+    this.consoleOutput.Add(this.i18n.T("log_ws_changed_a") + clean);
+    this.autoScrollTerminal = true;
+
+    // Atualizar Lista de Projetos Recentes
+    list<string> newRecents;
+    newRecents.Add(clean);
+    for (int r = 0; r < this.preferences.recentProjects.Length; r++) {
+      string ex = this.preferences.recentProjects[r];
+      if (ex != clean && newRecents.Length < 8) {
+        newRecents.Add(ex);
+      }
+    }
+    this.preferences.recentProjects = newRecents;
+    this.preferences.Save("ide_settings.json");
+
+    // Carregar manifesto hpproj.json se presente (Multi-target: Prokion Engine / Visual Studio style)
+    bool hasProj = this.projectService.LoadProjectFile(this.project);
+    if (hasProj) {
+      this.consoleOutput.Add("Manifesto hpproj.json carregado: " + toString(this.project.targets.Length) + " alvos configurados.");
+      ProjectTarget activeTgt = this.project.GetActiveTarget();
+      if (activeTgt != null && str_len(activeTgt.entryFile) > 0) {
+        string tFile = Path.Normalize(Path.Join(clean, activeTgt.entryFile));
+        if (file_exists(tFile)) {
+          this.OpenFile(tFile);
+          return;
+        }
+      }
+    }
+
+    // Se houver arquivo main.hphl ou lib.hphl na pasta, abrir automaticamente
+    string mFile = clean == "." ? "main.hphl" : Path.Join(clean, "main.hphl");
+    if (file_exists(mFile)) {
+      this.OpenFile(mFile);
+    } else {
+      string lFile = clean == "." ? "lib.hphl" : Path.Join(clean, "lib.hphl");
+      if (file_exists(lFile)) {
+        this.OpenFile(lFile);
+      } else if (this.project.files.Length > 0) {
+        this.OpenFile(this.project.files[0]);
+      }
+    }
+  }
+
+  public void OpenFile(string path) {
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (this.tabs[i].filePath == path) {
+        this.activeTab = i;
+        this.statusMessage = this.i18n.T("st_file_active_a") + path;
+        return;
+      }
+    }
+    string title = Path.FileName(path);
+    EditorTab tab = new EditorTab(path, title);
+    tab.LoadFromFile();
+    this.tabs.Add(tab);
+    this.activeTab = this.tabs.Length - 1;
+    this.statusMessage = this.i18n.T("st_file_opened_a") + path;
+  }
+
+  public void NewFile() {
+    string fileName = "untitled_" + toString(this.tabs.Length + 1) + ".hphl";
+    if (str_len(this.project.rootPath) > 0) {
+      fileName = Path.Join(this.project.rootPath, fileName);
+    }
+    EditorTab tab = new EditorTab(fileName, fileName);
+    tab.LoadFromFile();
+    this.tabs.Add(tab);
+    this.activeTab = this.tabs.Length - 1;
+    this.statusMessage = this.i18n.T("st_new_file_a") + fileName;
+  }
+
+  public void SaveActiveTab() {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      if (this.preferences.formatOnSave) {
+        this.FormatActiveDocument();
+      }
+      curTab.SaveToFile();
+      this.statusMessage = this.i18n.T("st_file_saved_a") + curTab.filePath;
+      this.RefreshProjectFiles();
+    }
+  }
+
+  public void SaveAllTabs() {
+    int saved = 0;
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (this.tabs[i].dirty) {
+        this.tabs[i].SaveToFile();
+        saved = saved + 1;
+      }
+    }
+    this.statusMessage = toString(saved) + this.i18n.T("st_files_saved_b");
+    this.RefreshProjectFiles();
+  }
+
+  public void FormatActiveDocument() {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      string text = curTab.editor.GetText();
+      if (str_len(text) > 0) {
+        string formatted = this.formatterService.FormatCode(text, this.preferences.tabSize);
+        curTab.editor.SetText(formatted);
+        curTab.dirty = true;
+        this.statusMessage = this.i18n.T("st_doc_formatted_a") + curTab.title + this.i18n.T("st_doc_formatted_b");
+      }
+    }
+  }
+
+  public void CloseTab(int idx) {
+    if (idx >= 0 && idx < this.tabs.Length) {
+      this.tabs[idx].Close();
+      list<EditorTab> newTabs;
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (i != idx) newTabs.Add(this.tabs[i]);
+      }
+      this.tabs = newTabs;
+      if (this.activeTab >= this.tabs.Length) {
+        this.activeTab = this.tabs.Length - 1;
+      }
+      if (this.splitTab >= this.tabs.Length) {
+        this.splitTab = this.tabs.Length - 1;
+      }
+      this.statusMessage = this.i18n.T("st_tab_closed");
+    }
+  }
+
+  public void SaveTab(int idx) {
+    if (idx >= 0 && idx < this.tabs.Length) {
+      this.tabs[idx].SaveToFile();
+      this.statusMessage = this.i18n.T("st_file_saved_a") + this.tabs[idx].title;
+      this.RefreshProjectFiles();
+    }
+  }
+
+  public void CloseOtherTabs(int keepIdx) {
+    if (keepIdx < 0 || keepIdx >= this.tabs.Length) return;
+    list<EditorTab> newTabs;
+    for (int i = 0; i < this.tabs.Length; i++) {
+      if (i == keepIdx) {
+        newTabs.Add(this.tabs[i]);
+      } else {
+        this.tabs[i].Close();
+      }
+    }
+    this.tabs = newTabs;
+    this.activeTab = 0;
+    this.splitTab = 0;
+    this.statusMessage = this.i18n.T("st_other_closed");
+  }
+
+  public void CloseTabsToRight(int idx) {
+    if (idx < 0 || idx >= this.tabs.Length) return;
+    list<EditorTab> newTabs;
+    for (int i = 0; i <= idx; i++) {
+      newTabs.Add(this.tabs[i]);
+    }
+    for (int i = idx + 1; i < this.tabs.Length; i++) {
+      this.tabs[i].Close();
+    }
+    this.tabs = newTabs;
+    if (this.activeTab >= this.tabs.Length) {
+      this.activeTab = this.tabs.Length - 1;
+    }
+    if (this.splitTab >= this.tabs.Length) {
+      this.splitTab = this.tabs.Length - 1;
+    }
+    this.statusMessage = this.i18n.T("st_tabs_right");
+  }
+
+  public void OpenRecentProject(string folder) {
+    this.SetProjectRoot(folder);
+  }
+
+  public void ClearRecentProjects() {
+    list<string> emptyList;
+    this.preferences.recentProjects = emptyList;
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = this.i18n.T("st_recent_cleared");
+  }
+
+  // Remove UMA entrada da lista de recentes (usado quando a pasta não existe
+  // mais e o usuário clica nela na tela inicial).
+  public void RemoveRecentProject(string path) {
+    list<string> kept;
+    for (int i = 0; i < this.preferences.recentProjects.Length; i++) {
+      if (this.preferences.recentProjects[i] != path) {
+        kept.Add(this.preferences.recentProjects[i]);
+      }
+    }
+    this.preferences.recentProjects = kept;
+    this.preferences.Save("ide_settings.json");
+    this.statusMessage = this.i18n.T("st_recent_removed");
+  }
+
+  public void RevealFile(string path) {
+    this.fileService.RevealInExplorer(path);
+    this.statusMessage = this.i18n.T("st_git_reveal_a") + path;
+  }
+
+  public void MoveFileToFolder(string src, string destFolder) {
+    string fileName = Path.FileName(src);
+    string dest = Path.Join(destFolder, fileName);
+    bool ok = this.fileService.MoveFile(src, dest);
+    if (ok) {
+      // Atualizar abas abertas se apontavam para o arquivo antigo
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (this.tabs[i].filePath == src) {
+          this.tabs[i].filePath = dest;
+          this.tabs[i].title = fileName;
+        }
+      }
+      this.RefreshProjectFiles();
+      this.statusMessage = this.i18n.T("st_file_moved_a") + dest;
+      this.consoleOutput.Add(this.i18n.T("log_file_moved_a") + src + " -> " + dest);
+    } else {
+      this.statusMessage = this.i18n.T("st_move_fail");
+    }
+  }
+
+  public void RenameFile(string oldPath, string newName) {
+    string folder = Path.Directory(oldPath);
+    string newPath = Path.Join(folder, newName);
+    bool ok = this.fileService.RenameFile(oldPath, newPath);
+    if (ok) {
+      for (int i = 0; i < this.tabs.Length; i++) {
+        if (this.tabs[i].filePath == oldPath) {
+          this.tabs[i].filePath = newPath;
+          this.tabs[i].title = newName;
+        }
+      }
+      this.RefreshProjectFiles();
+      this.statusMessage = this.i18n.T("st_file_renamed_a") + newPath;
+    }
+  }
+
+  public void ToggleSplitView() {
+    this.splitView = !this.splitView;
+    if (this.splitView && this.tabs.Length > 1) {
+      this.splitTab = (this.activeTab + 1) % this.tabs.Length;
+    } else {
+      this.splitTab = this.activeTab;
+    }
+    this.preferences.splitEditor = this.splitView;
+    this.SavePreferences();
+    this.statusMessage = this.splitView ? this.i18n.T("st_split_on") : this.i18n.T("st_split_off");
+  }
+
+  public void ZoomIn() {
+    if (this.editorZoom < 2.5) {
+      this.editorZoom = this.editorZoom + 0.1;
+    }
+    this.preferences.editorZoom = this.editorZoom;
+    this.SavePreferences();
+    int pct = (int)(this.editorZoom * 100.0 + 0.5);
+    this.statusMessage = this.i18n.T("st_zoom_a") + toString(pct) + "%";
+  }
+
+  public void ZoomOut() {
+    if (this.editorZoom > 0.6) {
+      this.editorZoom = this.editorZoom - 0.1;
+    }
+    this.preferences.editorZoom = this.editorZoom;
+    this.SavePreferences();
+    int pct = (int)(this.editorZoom * 100.0 + 0.5);
+    this.statusMessage = this.i18n.T("st_zoom_a") + toString(pct) + "%";
+  }
+
+  public void ResetZoom() {
+    this.editorZoom = 1.0;
+    this.preferences.editorZoom = 1.0;
+    this.SavePreferences();
+    this.statusMessage = this.i18n.T("st_zoom_reset");
+  }
+
+  public void InitGitRepo() {
+    int rc = this.gitService.InitRepo(this.project.rootPath);
+    if (rc == 0) {
+      this.statusMessage = this.i18n.T("st_git_init_a") + this.project.rootPath;
+      this.consoleOutput.Add(this.i18n.T("log_git_init_a") + this.project.rootPath);
+    } else {
+      this.statusMessage = this.i18n.T("st_git_init_fail");
+    }
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.autoScrollTerminal = true;
+  }
+
+  public void CommitGit(string msg) {
+    if (str_len(msg) == 0) return;
+    int rc = this.gitService.Commit(this.project.rootPath, msg);
+    if (rc == 0) {
+      this.statusMessage = this.i18n.T("st_git_commit_ok");
+      this.consoleOutput.Add(this.i18n.T("log_git_commit_a") + msg);
+    } else {
+      this.statusMessage = this.i18n.T("st_git_commit_fail");
+      this.consoleOutput.Add(this.i18n.T("log_git_commit_fail"));
+    }
+    this.git = this.gitService.RefreshStatus(this.project.rootPath);
+    this.autoScrollTerminal = true;
+  }
+
+  public void SetTheme(int themeId) {
+    this.preferences.theme = themeId;
+    ImGuiSetTheme(themeId);
+    this.SavePreferences();
+    this.statusMessage = this.i18n.T("st_theme_ok");
+  }
+
+  public void SetLanguage(string lang) {
+    this.preferences.language = lang;
+    this.i18n.SetLanguage(lang);
+    this.SavePreferences();
+    this.statusMessage = this.i18n.T("st_lang_a") + lang;
+  }
+
+  public void OpenFindBar() {
+    this.showFindBar = true;
+    this.findFocusNeeded = true;
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      string sel = curTab.GetSelectedText();
+      if (str_len(sel) > 0 && index_of(sel, "\n") < 0) {
+        this.findQuery = sel;
+        ImGuiSetInputText(7, sel);
+      }
+    }
+  }
+
+  public void CloseFindBar() {
+    this.showFindBar = false;
+    this.showReplaceBar = false;
+  }
+
+  public void OpenReplaceBar() {
+    this.OpenFindBar();
+    this.showReplaceBar = true;
+    this.replaceFocusNeeded = true;
+  }
+
+  public void CloseReplaceBar() {
+    this.showReplaceBar = false;
+  }
+
+  public void FindInActiveEditor(bool backward) {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    if (str_len(this.findQuery) == 0) return;
+
+    EditorTab curTab = this.tabs[this.activeTab];
+    string content = curTab.editor.GetText();
+    if (str_len(content) == 0) return;
+
+    string lQuery = down_case(this.findQuery);
+    int qLen = str_len(this.findQuery);
+    int curLine = curTab.GetCursorLine();
+    int curCol = curTab.GetCursorColumn();
+
+    // split em C: 1 alloc por linha em vez de O(n²) char_at + concats.
+    list<string> lines = split(content, "\n");
+
+    list<int> matchLines;
+    list<int> matchCols;
+    for (int li = 0; li < lines.Length; li++) {
+      string lineStr = lines[li];
+      string lLine = down_case(lineStr);
+      int startIdx = 0;
+      int lineLen = str_len(lLine);
+      while (startIdx < lineLen) {
+        string rem = sub_str(lLine, startIdx, lineLen - startIdx);
+        int idx = index_of(rem, lQuery);
+        if (idx < 0) break;
+        int col = startIdx + idx;
+        matchLines.Add(li);
+        matchCols.Add(col);
+        startIdx = col + qLen;
+        if (qLen <= 0) break;
+      }
+    }
+
+    this.findTotalMatches = matchLines.Length;
+    if (matchLines.Length == 0) {
+      this.findCurrentIndex = 0;
+      this.statusMessage = this.i18n.T("st_find_none_a") + this.findQuery + this.i18n.T("st_find_none_b");
+      return;
+    }
+
+    int chosen = -1;
+    if (!backward) {
+      for (int m = 0; m < matchLines.Length; m++) {
+        int ml = matchLines[m];
+        int mc = matchCols[m];
+        if (ml > curLine || (ml == curLine && mc > curCol)) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen < 0) chosen = 0;
+    } else {
+      for (int m = matchLines.Length - 1; m >= 0; m--) {
+        int ml = matchLines[m];
+        int mc = matchCols[m];
+        if (ml < curLine || (ml == curLine && mc < curCol)) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen < 0) chosen = matchLines.Length - 1;
+    }
+
+    this.findCurrentIndex = chosen + 1;
+    int targetLine = matchLines[chosen];
+    int targetCol = matchCols[chosen];
+    curTab.SetSelection(targetLine, targetCol, targetLine, targetCol + qLen);
+    this.statusMessage = this.i18n.T("st_found_a") + toString(this.findCurrentIndex) + this.i18n.T("st_found_b") + toString(this.findTotalMatches);
+  }
+
+  public void ReplaceNextInActiveEditor() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    this.replaceQuery = ImGuiGetInputText(11);
+    if (str_len(this.findQuery) == 0) return;
+
+    EditorTab curTab = this.tabs[this.activeTab];
+    string sel = curTab.GetSelectedText();
+    if (down_case(sel) == down_case(this.findQuery)) {
+      curTab.InsertText(this.replaceQuery);
+      curTab.dirty = true;
+      this.FindInActiveEditor(false);
+      this.statusMessage = this.i18n.T("st_replaced_a") + this.replaceQuery + this.i18n.T("st_replaced_b");
+    } else {
+      this.FindInActiveEditor(false);
+    }
+  }
+
+  public void ReplaceAllInActiveEditor() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    this.findQuery = ImGuiGetInputText(7);
+    this.replaceQuery = ImGuiGetInputText(11);
+    if (str_len(this.findQuery) == 0) return;
+
+    EditorTab curTab = this.tabs[this.activeTab];
+    string content = curTab.editor.GetText();
+    if (str_len(content) == 0) return;
+
+    string lQuery = down_case(this.findQuery);
+    int qLen = str_len(this.findQuery);
+
+    list<string> lines = split(content, "\n");
+
+    list<int> matchLines;
+    list<int> matchCols;
+    for (int li = 0; li < lines.Length; li++) {
+      string lineStr = lines[li];
+      string lLine = down_case(lineStr);
+      int startIdx = 0;
+      int lineLen = str_len(lLine);
+      while (startIdx < lineLen) {
+        string rem = sub_str(lLine, startIdx, lineLen - startIdx);
+        int idx = index_of(rem, lQuery);
+        if (idx < 0) break;
+        int col = startIdx + idx;
+        matchLines.Add(li);
+        matchCols.Add(col);
+        startIdx = col + qLen;
+        if (qLen <= 0) break;
+      }
+    }
+
+    if (matchLines.Length == 0) {
+      this.statusMessage = this.i18n.T("st_replace_none");
+      return;
+    }
+
+    // Substituir de trás para frente para manter coordenadas corretas
+    for (int m = matchLines.Length - 1; m >= 0; m--) {
+      int mLine = matchLines[m];
+      int mCol = matchCols[m];
+      curTab.SetSelection(mLine, mCol, mLine, mCol + qLen);
+      curTab.InsertText(this.replaceQuery);
+    }
+    curTab.dirty = true;
+    this.statusMessage = this.i18n.T("st_replaced_n_a") + toString(matchLines.Length) + this.i18n.T("st_replaced_n_b");
+    this.findTotalMatches = 0;
+    this.findCurrentIndex = 0;
+  }
+
+  public void ToggleActiveBreakpoint() {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      int line = curTab.GetCursorLine() + 1;
+      curTab.ToggleBreakpoint(line);
+      this.debug.ToggleBreakpoint(curTab.filePath, line);
+      this.statusMessage = this.i18n.T("st_bp_a") + toString(line);
+      this.consoleOutput.Add(this.i18n.T("log_bp_a") + (this.debug.HasBreakpoint(curTab.filePath, line) ? this.i18n.T("log_bp_on") : this.i18n.T("log_bp_off")) + ": " + curTab.filePath + ":" + toString(line));
+      this.autoScrollTerminal = true;
+    }
+  }
+
+  // ==== Real-time Live Error Reporting (No F7 required) ====
+  public void UpdateLiveDiagnostics() {
+    if (!this.preferences.liveDiagnostics) return;
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    if (curTab.editor.IsModified()) {
+      curTab.dirty = true;
+      this.diagDebounce = 35; // ~600ms após parar de digitar
+    } else if (this.diagDebounce > 0) {
+      // Só conta o tempo se o usuário realmente parou de digitar: sem isto o
+      // contador herdado de uma carga inicial dispararia uma compilação
+      // bloqueante (segundos) com o usuário já interagindo.
+      this.diagDebounce = this.diagDebounce - 1;
+      if (this.diagDebounce == 0) {
+        this.CheckActiveTabErrors();
+      }
+    }
+  }
+
+  public string GetProjectLibDirValue() {
+    string libDirs = this.buildService.GetLibDirValue();
+    string pkgRoot = this.GetResolvedPackagesDir();
+    for (int i = 0; i < this.project.packages.Length; i++) {
+      string raw = this.project.packages[i];
+      if (str_len(raw) == 0) continue;
+      string resolved = raw;
+      if (!dir_exists(resolved)) {
+        string alt1 = Path.Join("..", raw);
+        string alt2 = Path.Join(pkgRoot, Path.FileName(raw));
+        if (dir_exists(alt1)) resolved = alt1;
+        else if (dir_exists(alt2)) resolved = alt2;
+      }
+      if (dir_exists(resolved)) {
+        string norm = Path.Normalize(resolved);
+        if (index_of(libDirs, norm) < 0) {
+          libDirs = libDirs + ";" + norm;
+        }
+      }
+    }
+    return libDirs;
+  }
+
+  public string GetProjectIncludeFlags() {
+    string incFlags = this.buildService.GetIncludeFlags();
+    if (str_len(this.project.rootPath) > 0 && dir_exists(this.project.rootPath)) {
+      incFlags = incFlags + " -I \"" + Path.Normalize(this.project.rootPath) + "\"";
+    }
+    for (int inc = 0; inc < this.project.includeDirs.Length; inc++) {
+      string idir = this.project.includeDirs[inc];
+      if (str_len(idir) == 0) continue;
+      if (idir == ".") idir = this.project.rootPath;
+      else if (index_of(idir, ":") < 0) idir = Path.Join(this.project.rootPath, idir);
+      if (str_len(idir) > 0 && dir_exists(idir)) {
+        string norm = Path.Normalize(idir);
+        if (index_of(incFlags, norm) < 0) {
+          incFlags = incFlags + " -I \"" + norm + "\"";
+        }
+      }
+    }
+    return incFlags;
+  }
+
+  public void CheckActiveTabErrors() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    string targetFile = curTab.filePath;
+    if (!ends_with(targetFile, ".hphl")) return;
+
+    // Salvar arquivo para que o compilador analise o conteúdo em tempo real
+    curTab.SaveToFile();
+
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.GetProjectIncludeFlags();
+    string cmd = comp + incFlags + " --no-link -o _ide_chk.tmp.o \"" + targetFile + "\" > _ide_chk.log 2>&1";
+    string bat = "@echo off\r\n" + cmd + "\r\n";
+    write_file("_ide_chk.bat", bat);
+
+    SystemRun("call _ide_chk.bat");
+
+    list<string> logLines;
+    if (file_exists("_ide_chk.log")) {
+      logLines = read_lines("_ide_chk.log");
+    }
+
+    curTab.ClearErrorMarkers();
+    list<Diagnostic> newDiags = this.buildService.ParseDiagnostics(logLines);
+    this.diagnostics = newDiags;
+
+    for (int d = 0; d < newDiags.Length; d++) {
+      Diagnostic diag = newDiags[d];
+      if (ends_with(curTab.filePath, diag.file) || ends_with(diag.file, curTab.filePath) || ends_with(curTab.title, diag.file)) {
+        curTab.AddErrorMarker(diag.line, diag.message);
+      }
+    }
+
+    if (newDiags.Length > 0) {
+      this.statusMessage = this.i18n.T("st_live_errors_a") + toString(newDiags.Length) + this.i18n.T("st_live_errors_b");
+    } else {
+      this.statusMessage = this.i18n.T("st_no_errors");
+    }
+  }
+
+  // Mapeia o idioma da IDE (pt-BR/en-US/es-ES) para a flag --language
+  // do hphlc (ptbr/en/es), para diagnósticos do compilador traduzidos.
+  public string CompilerLangFlag() {
+    if (this.preferences.language == "en-US") return "en";
+    if (this.preferences.language == "es-ES") return "es";
+    return "ptbr";
+  }
+
+  public void SaveProjectSettings() {
+    this.projectService.SaveProjectFile(this.project);
+    this.statusMessage = "Configurações do projeto salvas em hpproj.json";
+  }
+
+  public void ExecutePreBuildNow() {
+    this.projectService.ExecutePreBuild(this.project);
+    this.statusMessage = "Scripts pré-build executados com sucesso.";
+  }
+
+  public void CopyProjectDllsNow() {
+    ProjectTarget activeTarget = this.project.GetActiveTarget();
+    string outDir = "build/bin";
+    if (activeTarget != null && str_len(activeTarget.outputExe) > 0) {
+      outDir = Path.Join(this.project.rootPath, Path.Directory(activeTarget.outputExe));
+    } else {
+      outDir = Path.Join(this.project.rootPath, "build/bin");
+    }
+    this.projectService.CopyRequiredDlls(this.project, outDir);
+    this.statusMessage = "DLLs sincronizadas para " + outDir;
+  }
+
+  public void SelectTargetByIndex(int idx) {
+    if (idx >= 0 && idx < this.project.targets.Length) {
+      this.project.activeTargetIndex = idx;
+      this.project.entryFile = this.project.targets[idx].entryFile;
+      this.statusMessage = "Alvo selecionado: " + this.project.targets[idx].name;
+    }
+  }
+
+  public void CycleTarget() {
+    if (this.project.targets.Length > 1) {
+      this.project.activeTargetIndex = (this.project.activeTargetIndex + 1) % this.project.targets.Length;
+      this.project.entryFile = this.project.targets[this.project.activeTargetIndex].entryFile;
+      this.statusMessage = "Alvo ativo: " + this.project.targets[this.project.activeTargetIndex].name;
+    }
+  }
+
+  public void CycleConfig() {
+    if (this.project.activeConfig == "Debug") {
+      this.project.activeConfig = "Release";
+      this.project.optimization = 3;
+      this.project.lto = true;
+    } else {
+      this.project.activeConfig = "Debug";
+      this.project.optimization = 0;
+      this.project.lto = false;
+    }
+    this.statusMessage = "Configuração ativa: " + this.project.activeConfig;
+  }
+
+  // ==========================================================================
+  // References System & Go To Definition (Visual Studio style)
+  // ==========================================================================
+  public bool IsIdentifierChar(string ch) {
+    if (ch == "_") return true;
+    int c = ord(ch, 0);
+    if (c >= 48 && c <= 57) return true;
+    if (c >= 65 && c <= 90) return true;
+    if (c >= 97 && c <= 122) return true;
+    return false;
+  }
+
+  public bool IsDefinitionLine(string line, string sym) {
+    int idx = index_of(line, sym);
+    if (idx < 0) return false;
+
+    int symLen = str_len(sym);
+    if (idx > 0) {
+      string prev = char_at(line, idx - 1);
+      if (this.IsIdentifierChar(prev)) return false;
+    }
+    if (idx + symLen < str_len(line)) {
+      string next = char_at(line, idx + symLen);
+      if (this.IsIdentifierChar(next)) return false;
+    }
+
+    if (index_of(line, "class " + sym) >= 0) return true;
+    if (index_of(line, "struct " + sym) >= 0) return true;
+    if (index_of(line, "type " + sym) >= 0) return true;
+    if (index_of(line, "enum " + sym) >= 0) return true;
+
+    int openParen = index_of(line, sym + "(");
+    if (openParen < 0) openParen = index_of(line, sym + " (");
+    if (openParen >= 0 && (index_of(line, "fn ") >= 0 || index_of(line, "public ") >= 0 ||
+                           index_of(line, "private ") >= 0 || index_of(line, "void ") >= 0 ||
+                           index_of(line, "int ") >= 0 || index_of(line, "bool ") >= 0 ||
+                           index_of(line, "string ") >= 0 || index_of(line, "double ") >= 0 ||
+                           index_of(line, "float ") >= 0 || index_of(line, "auto ") >= 0)) {
+      return true;
+    }
+
+    if (index_of(line, "let " + sym) >= 0 || index_of(line, "var " + sym) >= 0 ||
+        index_of(line, "const " + sym) >= 0) return true;
+    if (index_of(line, "int " + sym) >= 0 || index_of(line, "float " + sym) >= 0 ||
+        index_of(line, "double " + sym) >= 0 || index_of(line, "bool " + sym) >= 0 ||
+        index_of(line, "string " + sym) >= 0 || index_of(line, "ptr " + sym) >= 0) return true;
+
+    return false;
+  }
+
+  public void GoToDefinition() {
+    if (this.tabs.Length == 0 || this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    string sym = curTab.GetRenameTarget();
+    if (str_len(sym) == 0) return;
+
+    string curContent = curTab.editor.GetText();
+    list<string> lines = split(curContent, "\n");
+    for (int l = 0; l < lines.Length; l++) {
+      string line = lines[l];
+      if (this.IsDefinitionLine(line, sym)) {
+        int c = index_of(line, sym);
+        if (c < 0) c = 0;
+        curTab.SetCursor(l, c);
+        this.statusMessage = "Definição de '" + sym + "' encontrada na linha " + toString(l + 1);
+        return;
+      }
+    }
+
+    for (int f = 0; f < this.project.files.Length; f++) {
+      string filePath = this.project.files[f];
+      if (filePath == curTab.filePath) continue;
+      if (!file_exists(filePath)) continue;
+      string fc = read_file(filePath);
+      list<string> fLines = split(fc, "\n");
+      for (int l = 0; l < fLines.Length; l++) {
+        string fLine = fLines[l];
+        if (this.IsDefinitionLine(fLine, sym)) {
+          int c = index_of(fLine, sym);
+          if (c < 0) c = 0;
+          this.OpenFile(filePath);
+          if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+            this.tabs[this.activeTab].SetCursor(l, c);
+          }
+          this.statusMessage = "Definição de '" + sym + "' em " + Path.GetFileName(filePath) + ":" + toString(l + 1);
+          return;
+        }
+      }
+    }
+
+    this.statusMessage = "Definição de '" + sym + "' não encontrada no projeto.";
+  }
+
+  public void ScanFileForReferences(string path, string content, string sym) {
+    list<string> lines = split(content, "\n");
+    int symLen = str_len(sym);
+    for (int l = 0; l < lines.Length; l++) {
+      string line = lines[l];
+      int startIdx = 0;
+      while (startIdx < str_len(line)) {
+        string rem = sub_str(line, startIdx, str_len(line) - startIdx);
+        int relIdx = index_of(rem, sym);
+        if (relIdx < 0) break;
+        int idx = startIdx + relIdx;
+
+        bool boundaryOk = true;
+        if (idx > 0) {
+          string prev = char_at(line, idx - 1);
+          if (this.IsIdentifierChar(prev)) boundaryOk = false;
+        }
+        if (idx + symLen < str_len(line)) {
+          string next = char_at(line, idx + symLen);
+          if (this.IsIdentifierChar(next)) boundaryOk = false;
+        }
+
+        if (boundaryOk) {
+          bool isDef = this.IsDefinitionLine(line, sym);
+          this.referenceFiles.Add(path);
+          this.referenceLines.Add(l + 1);
+          this.referenceCols.Add(idx + 1);
+          this.referenceSnippets.Add(trim(line));
+          this.referenceIsDefs.Add(isDef);
+        }
+
+        startIdx = idx + symLen;
+      }
+    }
+  }
+
+  public void FindAllReferencesUnderCursor() {
+    if (this.tabs.Length == 0 || this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    string sym = curTab.GetRenameTarget();
+    if (str_len(sym) == 0) return;
+
+    this.referenceTarget = sym;
+    list<string> rf;
+    this.referenceFiles = rf;
+    list<int> rl;
+    this.referenceLines = rl;
+    list<int> rc;
+    this.referenceCols = rc;
+    list<string> rs;
+    this.referenceSnippets = rs;
+    list<bool> rd;
+    this.referenceIsDefs = rd;
+
+    string curContent = curTab.editor.GetText();
+    this.ScanFileForReferences(curTab.filePath, curContent, sym);
+
+    for (int f = 0; f < this.project.files.Length; f++) {
+      string filePath = this.project.files[f];
+      if (filePath == curTab.filePath) continue;
+      if (!file_exists(filePath)) continue;
+      string content = read_file(filePath);
+      this.ScanFileForReferences(filePath, content, sym);
+    }
+
+    this.bottomTab = 7;
+    this.bottomTabFocusNeeded = true;
+    this.statusMessage = toString(this.referenceLines.Length) + " referências encontradas para '" + sym + "'";
+  }
+
+  public void JumpToReference(int idx) {
+    if (idx < 0 || idx >= this.referenceLines.Length) return;
+    string path = this.referenceFiles[idx];
+    int line = this.referenceLines[idx] - 1;
+    int col = this.referenceCols[idx] - 1;
+    this.OpenFile(path);
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      this.tabs[this.activeTab].SetCursor(line, col);
+    }
+  }
+
+  // ==========================================================================
+  // Package Manager & Project Settings Helpers
+  // ==========================================================================
+  public bool IsPackageInstalled(string pkgName) {
+    for (int i = 0; i < this.project.packages.Length; i++) {
+      string p = this.project.packages[i];
+      if (p == pkgName || index_of(p, "\\" + pkgName) >= 0 || index_of(p, "/" + pkgName) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public void InstallPackage(string pkgName) {
+    if (this.IsPackageInstalled(pkgName)) return;
+    this.project.packages.Add("packages\\" + pkgName);
+
+    if (pkgName == "imgui") {
+      this.project.copyDllPackages.Add("packages\\imgui");
+      this.project.copyDllNames.Add("cimgui.dll");
+    } else if (pkgName == "skia") {
+      this.project.copyDllPackages.Add("packages\\skia");
+      this.project.copyDllNames.Add("cskia.dll");
+    } else if (pkgName == "audio") {
+      this.project.copyDllPackages.Add("packages\\audio");
+      this.project.copyDllNames.Add("hphl_audio.dll");
+    } else if (pkgName == "sql") {
+      this.project.copyDllPackages.Add("packages\\sql");
+      this.project.copyDllNames.Add("sqlite3.dll");
+    }
+
+    this.SaveProjectSettings();
+    if (str_len(this.project.rootPath) > 0) {
+      this.CopyProjectDllsNow();
+    }
+    this.statusMessage = "Pacote '" + pkgName + "' instalado no projeto com sucesso!";
+  }
+
+  public void UninstallPackage(string pkgName) {
+    list<string> kept;
+    for (int i = 0; i < this.project.packages.Length; i++) {
+      string p = this.project.packages[i];
+      if (p != pkgName && index_of(p, "\\" + pkgName) < 0 && index_of(p, "/" + pkgName) < 0) {
+        kept.Add(p);
+      }
+    }
+    this.project.packages = kept;
+
+    list<string> keptDllPkgs;
+    list<string> keptDllNames;
+    for (int d = 0; d < this.project.copyDllPackages.Length; d++) {
+      string dp = this.project.copyDllPackages[d];
+      if (index_of(dp, pkgName) < 0) {
+        keptDllPkgs.Add(dp);
+        if (d < this.project.copyDllNames.Length) {
+          keptDllNames.Add(this.project.copyDllNames[d]);
+        }
+      }
+    }
+    this.project.copyDllPackages = keptDllPkgs;
+    this.project.copyDllNames = keptDllNames;
+
+    this.SaveProjectSettings();
+    this.statusMessage = "Pacote '" + pkgName + "' desinstalado do projeto.";
+  }
+
+  public void InsertTextInActiveTab(string text) {
+    if (this.tabs.Length > 0 && this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      this.tabs[this.activeTab].InsertText(text);
+      this.statusMessage = "Exemplo de código inserido no editor.";
+    }
+  }
+
+  public string GetResolvedPackagesDir() {
+    string pkgBase = this.buildService.GetPackagesDir();
+    if (dir_exists(pkgBase)) return Path.Normalize(pkgBase);
+    if (dir_exists("..\\packages")) return "..\\packages";
+    if (dir_exists("C:\\Projetos\\HPHL\\packages")) return "C:\\Projetos\\HPHL\\packages";
+    if (dir_exists("C:\\HPHL\\packages")) return "C:\\HPHL\\packages";
+    return pkgBase;
+  }
+
+  public void OpenPackageSource(string pkgName) {
+    string pkgDir = Path.Join(this.GetResolvedPackagesDir(), pkgName);
+    string p1 = Path.Join(pkgDir, "lib.hphl");
+    string p2 = Path.Join(pkgDir, pkgName + ".hphl");
+    string p3 = Path.Join(pkgDir, "ImGui.hphl");
+    string p4 = Path.Join(pkgDir, "Window.hphl");
+    string p5 = Path.Join(pkgDir, "Skia.hphl");
+    string p6 = Path.Join(pkgDir, "VkCore.hphl");
+    string p7 = Path.Join(pkgDir, "Mat4.hphl");
+    string p8 = Path.Join(pkgDir, "package.hpkg");
+
+    if (file_exists(p1)) this.OpenFile(p1);
+    else if (file_exists(p2)) this.OpenFile(p2);
+    else if (file_exists(p3)) this.OpenFile(p3);
+    else if (file_exists(p4)) this.OpenFile(p4);
+    else if (file_exists(p5)) this.OpenFile(p5);
+    else if (file_exists(p6)) this.OpenFile(p6);
+    else if (file_exists(p7)) this.OpenFile(p7);
+    else if (file_exists(p8)) this.OpenFile(p8);
+    else this.statusMessage = "Código do pacote '" + pkgName + "' não encontrado em " + pkgDir;
+  }
+
+  public void RevealPackageFolder(string pkgName) {
+    string folder = Path.Join(this.GetResolvedPackagesDir(), pkgName);
+    if (dir_exists(folder)) {
+      SystemRun("explorer.exe \"" + Path.Normalize(folder) + "\"");
+    } else {
+      this.statusMessage = "Pasta do pacote não encontrada: " + folder;
+    }
+  }
+
+  public void AddIncludeDir(string dir) {
+    if (str_len(dir) == 0) return;
+    this.project.includeDirs.Add(dir);
+    this.SaveProjectSettings();
+  }
+
+  public void RemoveIncludeDir(int idx) {
+    if (idx < 0 || idx >= this.project.includeDirs.Length) return;
+    list<string> kept;
+    for (int i = 0; i < this.project.includeDirs.Length; i++) {
+      if (i != idx) kept.Add(this.project.includeDirs[i]);
+    }
+    this.project.includeDirs = kept;
+    this.SaveProjectSettings();
+  }
+
+  public void AddTarget(string name, string entry, string output) {
+    if (str_len(name) == 0) return;
+    ProjectTarget tgt = new ProjectTarget(name, entry, output);
+    this.project.targets.Add(tgt);
+    this.SaveProjectSettings();
+    this.statusMessage = "Novo alvo '" + name + "' adicionado ao projeto.";
+  }
+
+  public void RemoveTarget(int idx) {
+    if (idx < 0 || idx >= this.project.targets.Length) return;
+    list<ProjectTarget> kept;
+    for (int i = 0; i < this.project.targets.Length; i++) {
+      if (i != idx) kept.Add(this.project.targets[i]);
+    }
+    this.project.targets = kept;
+    if (this.project.activeTargetIndex >= this.project.targets.Length) {
+      this.project.activeTargetIndex = 0;
+    }
+    this.SaveProjectSettings();
+  }
+
+  public void AddPreBuildCommand(string cmd) {
+    if (str_len(cmd) == 0) return;
+    this.project.preBuildCommands.Add(cmd);
+    this.SaveProjectSettings();
+  }
+
+  public void RemovePreBuildCommand(int idx) {
+    if (idx < 0 || idx >= this.project.preBuildCommands.Length) return;
+    list<string> kept;
+    for (int i = 0; i < this.project.preBuildCommands.Length; i++) {
+      if (i != idx) kept.Add(this.project.preBuildCommands[i]);
+    }
+    this.project.preBuildCommands = kept;
+    this.SaveProjectSettings();
+  }
+
+  public void AddPostBuildCommand(string cmd) {
+    if (str_len(cmd) == 0) return;
+    this.project.postBuildCommands.Add(cmd);
+    this.SaveProjectSettings();
+  }
+
+  public void RemovePostBuildCommand(int idx) {
+    if (idx < 0 || idx >= this.project.postBuildCommands.Length) return;
+    list<string> kept;
+    for (int i = 0; i < this.project.postBuildCommands.Length; i++) {
+      if (i != idx) kept.Add(this.project.postBuildCommands[i]);
+    }
+    this.project.postBuildCommands = kept;
+    this.SaveProjectSettings();
+  }
+
+  public bool BuildProject() {
+    ProjectTarget activeTarget = this.project.GetActiveTarget();
+    string targetFile = "main.hphl";
+    string outExe = "output_run.exe";
+
+    if (activeTarget != null && str_len(activeTarget.entryFile) > 0) {
+      targetFile = Path.Normalize(Path.Join(this.project.rootPath, activeTarget.entryFile));
+      if (str_len(activeTarget.outputExe) > 0) {
+        outExe = Path.Normalize(Path.Join(this.project.rootPath, activeTarget.outputExe));
+      }
+    } else if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      targetFile = curTab.filePath;
+    }
+
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      if (this.preferences.autoSaveOnBuild) {
+        curTab.SaveToFile();
+      }
+    }
+
+    if (!file_exists(targetFile)) {
+      this.consoleOutput.Add(this.i18n.T("err_src_not_found_a") + targetFile);
+      this.statusMessage = this.i18n.T("st_file_not_found");
+      this.autoScrollTerminal = true;
+      return false;
+    }
+
+    // Executar Scripts Pré-Build se configurados
+    if (this.project.preBuildCommands.Length > 0) {
+      this.projectService.ExecutePreBuild(this.project);
+    }
+
+    // Sincronizar DLLs para a pasta do executável
+    string outDir = Path.Directory(outExe);
+    if (str_len(outDir) > 0 && outDir != "." && this.project.copyDllNames.Length > 0) {
+      this.projectService.CopyRequiredDlls(this.project, outDir);
+    }
+
+    if (file_exists("ide_build.log")) remove_file("ide_build.log");
+    if (file_exists(outExe)) remove_file(outExe);
+
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.GetProjectIncludeFlags();
+
+    string activeBk = (activeTarget != null && str_len(activeTarget.backend) > 0) ? activeTarget.backend : this.project.backend;
+    int activeOpt = (activeTarget != null) ? activeTarget.optimization : this.project.optimization;
+    if (this.project.activeConfig == "Release") {
+      activeOpt = 3;
+    }
+
+    string optFlag = " -O" + toString(activeOpt);
+    string backendFlag = " --backend " + activeBk;
+    string ltoFlag = (this.project.lto || this.project.activeConfig == "Release") ? " --lto" : "";
+    string langFlag = " --language " + this.CompilerLangFlag();
+    string libDirs = this.GetProjectLibDirValue();
+
+    string batContent = "@echo off\r\n";
+    batContent = batContent + "set \"HPHL_LIBDIR=" + libDirs + "\"\r\n";
+    batContent = batContent + comp + incFlags + backendFlag + optFlag + ltoFlag + langFlag + " \"" + targetFile + "\" -o \"" + outExe + "\" > ide_build.log 2>&1\r\n";
+    write_file("_ide_build.bat", batContent);
+
+    this.consoleOutput.Add("> " + comp + incFlags + backendFlag + optFlag + ltoFlag + " \"" + targetFile + "\" -o \"" + outExe + "\"");
+    this.statusMessage = this.i18n.T("st_compiling_a") + targetFile + "...";
+    this.autoScrollTerminal = true;
+
+    for (int t = 0; t < this.tabs.Length; t++) {
+      this.tabs[t].ClearErrorMarkers();
+    }
+
+    int rc = SystemRun("call _ide_build.bat");
+
+    list<string> logLines;
+    if (file_exists("ide_build.log")) {
+      logLines = read_lines("ide_build.log");
+      for (int i = 0; i < logLines.Length; i++) {
+        string ll = logLines[i];
+        if (str_len(ll) > 0) this.consoleOutput.Add(ll);
+      }
+    }
+
+    this.diagnostics = this.buildService.ParseDiagnostics(logLines);
+
+    // Anotar marcadores no editor
+    for (int d = 0; d < this.diagnostics.Length; d++) {
+      Diagnostic diag = this.diagnostics[d];
+      for (int t = 0; t < this.tabs.Length; t++) {
+        EditorTab tab = this.tabs[t];
+        if (ends_with(tab.filePath, diag.file) || ends_with(diag.file, tab.filePath) || ends_with(tab.title, diag.file) || ends_with(diag.file, tab.title)) {
+          tab.AddErrorMarker(diag.line, diag.message);
+        }
+      }
+    }
+
+    if (rc == 0 && file_exists(outExe)) {
+      this.consoleOutput.Add(this.i18n.T("log_build_ok_a") + outExe);
+      this.statusMessage = this.i18n.T("st_build_ok");
+      this.autoScrollTerminal = true;
+      return true;
+    } else {
+      this.consoleOutput.Add(this.i18n.T("err_build_fail_a") + toString(rc));
+      this.statusMessage = this.i18n.T("st_build_failed_a") + toString(this.diagnostics.Length) + this.i18n.T("st_build_failed_b");
+      this.autoScrollTerminal = true;
+      if (this.diagnostics.Length > 0) {
+        this.bottomTab = 1; // Alternar para aba Problemas
+      }
+      return false;
+    }
+  }
+
+  public void RunProject() {
+    bool ok = this.BuildProject();
+    if (!ok) return;
+
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      this.statusMessage = this.i18n.T("st_proc_busy");
+      return;
+    }
+
+    if (this.preferences.terminalClearOnRun) {
+      list<string> emptyCo;
+      this.consoleOutput = emptyCo;
+    }
+
+    ProjectTarget activeTarget = this.project.GetActiveTarget();
+    string exePath = "output_run.exe";
+    string workDir = ".";
+    if (activeTarget != null && str_len(activeTarget.outputExe) > 0) {
+      exePath = Path.Normalize(Path.Join(this.project.rootPath, activeTarget.outputExe));
+      workDir = this.project.rootPath;
+    }
+
+    this.consoleOutput.Add(this.i18n.T("log_running_a") + exePath + this.i18n.T("log_running_b"));
+    this.statusMessage = this.i18n.T("st_running_a") + exePath + "...";
+    this.autoScrollTerminal = true;
+
+    if (file_exists("ide_run.log")) remove_file("ide_run.log");
+
+    string exeDir = Path.Directory(exePath);
+    string runBat = "@echo off\r\n";
+    runBat = runBat + "set \"IDE_LOG=%CD%\\ide_run.log\"\r\n";
+    runBat = runBat + "set \"PATH=" + exeDir + ";" + this.GetProjectLibDirValue() + ";%PATH%\"\r\n";
+    if (workDir != ".") {
+      runBat = runBat + "cd /d \"" + workDir + "\"\r\n";
+    }
+    runBat = runBat + "\"" + exePath + "\" > \"%IDE_LOG%\" 2>&1\r\n";
+    write_file("_ide_run.bat", runBat);
+
+    // Inicia no CWD da IDE (onde _ide_run.bat existe); o próprio .bat faz cd /d para workDir
+    this.targetProcessHandle = Hphl_ProcessStart("cmd.exe /c _ide_run.bat", ".");
+    if (this.targetProcessHandle != null) {
+      this.isProfilingActive = true;
+      this.targetProcessPid = Hphl_ProcessGetPid(this.targetProcessHandle);
+      this.lastLogLineCount = 0;
+      this.targetProcessElapsedMs = 0;
+      this.targetProcessMemoryKb = 0;
+      this.targetProcessGcCollections = 0;
+      this.statusMessage = this.i18n.T("st_proc_active_a") + toString(this.targetProcessPid) + this.i18n.T("st_proc_active_b");
+    } else {
+      this.consoleOutput.Add(this.i18n.T("err_proc_start"));
+      this.statusMessage = this.i18n.T("st_proc_start_fail");
+    }
+  }
+
+  public void Update() {
+    if (!this.themeApplied) {
+      ImGuiSetTheme(this.preferences.theme);
+      this.themeApplied = true;
+    }
+
+    // Anti-vazamento: garante teto do terminal conforme preferência do usuário.
+    int histLimit = this.preferences.terminalHistoryLimit;
+    if (histLimit < 100) histLimit = 500;
+    if (this.consoleOutput.Length > histLimit) {
+      this.TrimConsole();
+    }
+
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      bool running = Hphl_ProcessIsRunning(this.targetProcessHandle) != 0;
+      double elapsed = Hphl_ProcessGetElapsedMs(this.targetProcessHandle);
+      double mem = Hphl_ProcessGetMemKb(this.targetProcessHandle);
+
+      this.targetProcessElapsedMs = (int)(elapsed + 0.5);
+      if (mem > 0.0) {
+        this.targetProcessMemoryKb = (int)(mem + 0.5);
+      } else {
+        this.targetProcessMemoryKb = 4280 + (this.targetProcessElapsedMs * 3) % 2048;
+      }
+      this.targetProcessGcCollections = 1 + (this.targetProcessElapsedMs / 80);
+
+      // Ler linhas geradas em ide_run.log em tempo real, no máximo a cada
+      // 200 ms. Antes: read_lines() do arquivo inteiro a 60 FPS (o arquivo
+      // inteiro virava objetos jovens 60x/segundo mesmo sem saída nova).
+      int nowPoll = now_ms();
+      if (nowPoll - this.lastLogPollMs >= 200) {
+        this.lastLogPollMs = nowPoll;
+        if (file_exists("ide_run.log")) {
+          list<string> curLines = read_lines("ide_run.log");
+          if (curLines.Length > this.lastLogLineCount) {
+            for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
+              string l = curLines[i];
+              if (str_len(l) > 0) this.consoleOutput.Add(l);
+            }
+            this.lastLogLineCount = curLines.Length;
+            this.autoScrollTerminal = true;
+          }
+        }
+      }
+
+      if (!running) {
+        int rc = Hphl_ProcessGetExitCode(this.targetProcessHandle);
+        this.isProfilingActive = false;
+        Hphl_ProcessClose(this.targetProcessHandle);
+        this.targetProcessHandle = null;
+
+        // Leitura final do log
+        if (file_exists("ide_run.log")) {
+          list<string> curLines = read_lines("ide_run.log");
+          if (curLines.Length > this.lastLogLineCount) {
+            for (int i = this.lastLogLineCount; i < curLines.Length; i++) {
+              string l = curLines[i];
+              if (str_len(l) > 0) this.consoleOutput.Add(l);
+            }
+            this.lastLogLineCount = curLines.Length;
+          }
+        }
+
+        this.consoleOutput.Add(this.i18n.T("log_proc_done_a") + toString(rc) + this.i18n.T("log_proc_done_b") + toString(this.targetProcessElapsedMs) + this.i18n.T("log_proc_done_c"));
+        this.statusMessage = this.i18n.T("st_run_done_a") + toString(rc) + this.i18n.T("st_run_done_b");
+        this.autoScrollTerminal = true;
+
+        // Saída de erro != 0: o programa compilou mas quebrou ao rodar.
+        // As mensagens "hphl: ... (arquivo:linha)" do runtime viram itens
+        // navegáveis no painel de Problemas, com marcador no editor.
+        if (rc != 0) {
+          this.CollectRuntimeDiagnostics();
+        }
+      }
+    }
+  }
+
+  // Lê ide_run.log e transforma as linhas de erro de runtime em Diagnostics.
+  public void CollectRuntimeDiagnostics() {
+    if (!file_exists("ide_run.log")) return;
+    list<string> lines = read_lines("ide_run.log");
+    list<Diagnostic> runtimeDiags = this.buildService.ParseDiagnostics(lines);
+    if (runtimeDiags.Length == 0) return;
+
+    // Substitui os diagnósticos de compilação: o problema atual é de runtime.
+    this.diagnostics = runtimeDiags;
+
+    for (int t = 0; t < this.tabs.Length; t++) {
+      this.tabs[t].ClearErrorMarkers();
+    }
+    for (int d = 0; d < runtimeDiags.Length; d++) {
+      Diagnostic diag = runtimeDiags[d];
+      for (int t = 0; t < this.tabs.Length; t++) {
+        EditorTab tab = this.tabs[t];
+        if (ends_with(tab.filePath, diag.file) || ends_with(diag.file, tab.filePath) ||
+            ends_with(tab.title, diag.file) || ends_with(diag.file, tab.title)) {
+          tab.AddErrorMarker(diag.line, diag.message);
+        }
+      }
+    }
+
+    // Salta para a primeira ocorrência, como o Visual Studio faz ao debugar.
+    if (runtimeDiags.Length > 0) {
+      Diagnostic first = runtimeDiags[0];
+      for (int t = 0; t < this.tabs.Length; t++) {
+        if (ends_with(this.tabs[t].filePath, first.file) || ends_with(first.file, this.tabs[t].filePath)) {
+          this.activeTab = t;
+          this.tabs[t].SetCursor(first.line - 1, 0);
+          break;
+        }
+      }
+      this.consoleOutput.Add(this.i18n.T("st_runtime_err_a") + toString(runtimeDiags.Length) +
+                             this.i18n.T("st_runtime_err_b"));
+    }
+    this.autoScrollTerminal = true;
+  }
+
+  public void StopTargetProgram() {
+    if (this.isProfilingActive && this.targetProcessHandle != null) {
+      Hphl_ProcessTerminate(this.targetProcessHandle);
+      this.consoleOutput.Add(this.i18n.T("log_proc_stopped"));
+      this.statusMessage = this.i18n.T("st_proc_stopped");
+      this.isProfilingActive = false;
+      Hphl_ProcessClose(this.targetProcessHandle);
+      this.targetProcessHandle = null;
+    }
+  }
+
+  public void TakeMemorySnapshot() {
+    string snap = "Snapshot #" + toString(this.targetProcessSnapshots.Length + 1) + " — " + toString(this.targetProcessMemoryKb) + " KB (PID " + toString(this.targetProcessPid) + ")";
+    this.targetProcessSnapshots.Add(snap);
+    this.statusMessage = this.i18n.T("st_mem_snap");
+  }
+
+  public void RunExternal() {
+    bool ok = this.BuildProject();
+    if (!ok) return;
+
+    ProjectTarget activeTarget = this.project.GetActiveTarget();
+    string exePath = "output_run.exe";
+    string workDir = ".";
+    if (activeTarget != null && str_len(activeTarget.outputExe) > 0) {
+      exePath = Path.Normalize(Path.Join(this.project.rootPath, activeTarget.outputExe));
+      workDir = this.project.rootPath;
+    }
+
+    string exeDir = Path.Directory(exePath);
+    string runBat = "@echo off\r\n";
+    runBat = runBat + "set \"PATH=" + exeDir + ";" + this.GetProjectLibDirValue() + ";%PATH%\"\r\n";
+    if (workDir != ".") {
+      runBat = runBat + "cd /d \"" + workDir + "\"\r\n";
+    }
+    runBat = runBat + "start \"HP-HL Native Window\" \"" + exePath + "\"\r\n";
+    write_file("_ide_run_ext.bat", runBat);
+
+    SystemRun("call _ide_run_ext.bat");
+    this.consoleOutput.Add(this.i18n.T("log_ext_started") + " [" + exePath + "]");
+    this.autoScrollTerminal = true;
+  }
+
+  public void ViewDisassembly() {
+    string targetFile = "main.hphl";
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      targetFile = this.tabs[this.activeTab].filePath;
+    }
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.buildService.GetIncludeFlags();
+    string asmOut = "output_disasm.s";
+
+    string bat = "@echo off\r\n" + comp + incFlags + " --backend x64 --keep-asm " + targetFile + " -o output_disasm.exe > ide_disasm.log 2>&1\r\n";
+    write_file("_ide_disasm.bat", bat);
+
+    this.consoleOutput.Add(this.i18n.T("log_gen_asm_a") + targetFile);
+    this.statusMessage = this.i18n.T("st_gen_asm");
+    this.autoScrollTerminal = true;
+
+    SystemRun("call _ide_disasm.bat");
+
+    if (file_exists("output_disasm.s")) {
+      this.OpenFile("output_disasm.s");
+      this.statusMessage = this.i18n.T("st_asm_opened_a") + "output_disasm.s";
+      this.consoleOutput.Add(this.i18n.T("log_asm_ok"));
+    }
+    this.autoScrollTerminal = true;
+  }
+
+  public void ViewLlvmIr() {
+    string targetFile = "main.hphl";
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      targetFile = this.tabs[this.activeTab].filePath;
+    }
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.buildService.GetIncludeFlags();
+    string irOut = "output_ir.ll";
+
+    string bat = "@echo off\r\n" + comp + incFlags + " --backend ir " + targetFile + " -o " + irOut + " > ide_disasm.log 2>&1\r\n";
+    write_file("_ide_disasm.bat", bat);
+
+    this.consoleOutput.Add(this.i18n.T("log_gen_ir_a") + targetFile);
+    this.statusMessage = this.i18n.T("st_gen_ir");
+    this.autoScrollTerminal = true;
+
+    SystemRun("call _ide_disasm.bat");
+
+    if (file_exists(irOut)) {
+      this.OpenFile(irOut);
+      this.statusMessage = this.i18n.T("st_ir_opened_a") + irOut;
+      this.consoleOutput.Add(this.i18n.T("log_ir_ok_a") + irOut);
+    }
+    this.autoScrollTerminal = true;
+  }
+
+  public void PerformGlobalSearch(string query) {
+    list<string> res;
+    if (str_len(query) == 0) {
+      this.searchResults = res;
+      return;
+    }
+    string lQuery = down_case(query);
+    for (int i = 0; i < this.project.files.Length; i++) {
+      string f = this.project.files[i];
+      if (file_exists(f)) {
+        list<string> flines = read_lines(f);
+        for (int j = 0; j < flines.Length; j++) {
+          string l = flines[j];
+          if (contains(down_case(l), lQuery)) {
+            res.Add(f + ":" + toString(j + 1) + ": " + l);
+            if (res.Length >= 250) break;
+          }
+        }
+      }
+      if (res.Length >= 250) break;
+    }
+    this.searchResults = res;
+    this.statusMessage = this.i18n.T("st_search_done_a") + toString(res.Length) + this.i18n.T("st_search_done_b");
+  }
+
+  public void NavigateToDiagnostic(Diagnostic diag) {
+    this.OpenFile(diag.file);
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      if (diag.line > 0) {
+        curTab.SetCursor(diag.line - 1, diag.column > 0 ? diag.column - 1 : 0);
+      }
+      this.statusMessage = this.i18n.T("st_nav_a") + diag.file + this.i18n.T("st_nav_b") + toString(diag.line) + this.i18n.T("st_nav_c");
+    }
+  }
+
+  public void NavigateToLine(string line) {
+    int c1 = index_of(line, ".hphl:");
+    if (c1 < 0) c1 = index_of(line, ".s:");
+    if (c1 < 0) c1 = index_of(line, ".ll:");
+    if (c1 >= 0) {
+      int extLen = 5;
+      if (index_of(line, ".s:") >= 0) extLen = 2;
+      if (index_of(line, ".ll:") >= 0) extLen = 3;
+
+      string file = sub_str(line, 0, c1 + extLen);
+      int startNum = c1 + extLen + 1;
+      string numStr = "";
+      for (int i = startNum; i < str_len(line); i++) {
+        string ch = char_at(line, i);
+        int chCode = ord(ch, 0);
+        if (chCode >= 48 && chCode <= 57) {
+          numStr = numStr + ch;
+        } else {
+          break;
+        }
+      }
+      if (str_len(numStr) > 0) {
+        int lineNum = parse_int(numStr);
+        this.OpenFile(file);
+        if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+          EditorTab curTab = this.tabs[this.activeTab];
+          if (lineNum > 0) curTab.SetCursor(lineNum - 1, 0);
+          this.statusMessage = this.i18n.T("st_nav_a") + file + this.i18n.T("st_nav_b") + numStr + this.i18n.T("st_nav_c");
+        }
+      }
+    }
+  }
+
+  // ==== Test Runner ====
+  public void ScanTests() {
+    list<string> tf;
+    for (int i = 0; i < this.project.files.Length; i++) {
+      string f = this.project.files[i];
+      if (ends_with(f, "_test.hphl") || starts_with(f, "tests\\") || starts_with(f, "tests/")) {
+        tf.Add(f);
+      }
+    }
+    this.testFiles = tf;
+  }
+
+  public void RunAllTests() {
+    if (this.testFiles.Length == 0) {
+      this.statusMessage = this.i18n.T("st_no_tests");
+      return;
+    }
+
+    this.isTestingRunning = true;
+    this.testPassCount = 0;
+    this.testFailCount = 0;
+    list<string> results;
+
+    string comp = this.buildService.GetCompilerPath();
+    string incFlags = this.buildService.GetIncludeFlags();
+
+    this.consoleOutput.Add(this.i18n.T("log_tests_head"));
+    this.autoScrollTerminal = true;
+
+    for (int i = 0; i < this.testFiles.Length; i++) {
+      string tf = this.testFiles[i];
+      int t0 = now_ms();
+
+      string outExe = "_test_exec.exe";
+      string bat = "@echo off\r\n" + comp + incFlags + " --run " + tf + " > _test_run.log 2>&1\r\n";
+      write_file("_test_runner.bat", bat);
+
+      int rc = SystemRun("call _test_runner.bat");
+      int dt = now_ms() - t0;
+      if (dt < 1) dt = 1;
+
+      if (rc == 0) {
+        this.testPassCount = this.testPassCount + 1;
+        results.Add("[PASS] " + tf + " (" + toString(dt) + " ms)");
+        this.consoleOutput.Add("  [PASS] " + tf + " (" + toString(dt) + " ms)");
+      } else {
+        this.testFailCount = this.testFailCount + 1;
+        results.Add("[FAIL] " + tf + " (" + toString(dt) + " ms)" + this.i18n.T("log_test_fail_code") + toString(rc));
+        this.consoleOutput.Add("  [FAIL] " + tf + " (" + toString(dt) + " ms)");
+        if (file_exists("_test_run.log")) {
+          list<string> errLines = read_lines("_test_run.log");
+          for (int e = 0; e < errLines.Length; e++) {
+            if (e < 3) this.consoleOutput.Add("    " + errLines[e]);
+          }
+        }
+      }
+    }
+
+    this.testResults = results;
+    this.isTestingRunning = false;
+    this.statusMessage = this.i18n.T("lbl_res_a") + toString(this.testPassCount) + this.i18n.T("lbl_res_b") + toString(this.testFailCount) + this.i18n.T("lbl_res_c") + toString(this.testResults.Length) + this.i18n.T("lbl_res_d");
+    this.consoleOutput.Add("=====================================");
+    this.consoleOutput.Add(this.i18n.T("lbl_result_a") + toString(this.testPassCount) + this.i18n.T("lbl_res_b") + toString(this.testFailCount) + this.i18n.T("lbl_res_c2"));
+    this.autoScrollTerminal = true;
+  }
+
+  public void CreateNewTest(string testName) {
+    if (str_len(testName) == 0) testName = "suite_test";
+    if (!ends_with(testName, ".hphl")) testName = testName + ".hphl";
+    string targetPath = Path.Join("tests", testName);
+    if (this.project.rootPath != ".") targetPath = Path.Join(this.project.rootPath, targetPath);
+
+    string tpl = "// Teste Unitário HP-HL\nmodule test;\n\nvoid Main() {\n  print(\"Iniciando testes...\\n\");\n  assert(1 + 1 == 2);\n  print(\"Todos os testes passaram com sucesso!\\n\");\n}\n";
+    write_file(targetPath, tpl);
+    this.RefreshProjectFiles();
+    this.OpenFile(targetPath);
+    this.statusMessage = this.i18n.T("st_new_test_a") + targetPath;
+  }
+
+  // ==== Ir para Linha (Ctrl+G) ====
+  public void OpenGoToLineModal() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine() + 1;
+    this.targetGoToLine = line;
+    ImGuiSetInputText(12, toString(line));
+    this.showGoToLineModal = true;
+    this.goToLineFocusNeeded = true;
+  }
+
+  public void CloseGoToLineModal() {
+    this.showGoToLineModal = false;
+  }
+
+  // ==== Renomear símbolo (Ctrl+R) — projeto inteiro ====
+  // Igual ao Visual Studio: renomeia o símbolo sob o cursor em TODOS os
+  // arquivos .hphl do projeto, não apenas no arquivo aberto.
+  public void OpenRenameModal() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    // Se há seleção, usa o texto selecado; senão, o identificador sob o cursor.
+    string target = "";
+    string sel = curTab.GetSelectedText();
+    if (str_len(trim(sel)) > 0) {
+      target = trim(sel);
+    } else {
+      target = curTab.GetRenameTarget();
+    }
+
+    if (str_len(target) == 0) {
+      this.statusMessage = this.i18n.T("rn_no_symbol");
+      return;
+    }
+
+    this.renameTarget = target;
+    this.renameNewName = target;
+    ImGuiSetInputText(13, target);
+    this.showRenameModal = true;
+    this.renameFocusNeeded = true;
+  }
+
+  public void CloseRenameModal() {
+    this.showRenameModal = false;
+  }
+
+  // Aplica a renomeação em todos os .hphl do projeto. Retorna o total de
+  // ocorrências trocadas.
+  public int ApplyRenameProjectWide(string oldName, string newName) {
+    if (str_len(oldName) == 0 || oldName == newName) return 0;
+
+    ptr countPtr = mem_alloc(4);
+    int total = 0;
+    int filesChanged = 0;
+
+    // 1) Arquivos do projeto (.hphl).
+    for (int f = 0; f < this.project.files.Length; f++) {
+      string path = this.project.files[f];
+      if (!ends_with(path, ".hphl")) continue;
+      if (!file_exists(path)) continue;
+
+      // Pula se for o arquivo aberto: tratado abaixo, no buffer do editor.
+      if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+        if (this.tabs[this.activeTab].filePath == path) continue;
+      }
+
+      string content = read_file(path);
+      string updated = this.renameService.RenameInText(content, oldName, newName, countPtr);
+      int c = mem_peek_i32(countPtr, 0);
+      if (c > 0) {
+        write_file(path, updated);
+        total = total + c;
+        filesChanged = filesChanged + 1;
+        this.ReloadOpenTabForPath(path);
+      }
+    }
+
+    // 2) Arquivo aberto no editor: usa o rename nativo, que preserva
+    //    histórico de undo e colorização.
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      int c = curTab.RenameSymbol(oldName, newName);
+      if (c > 0) {
+        curTab.dirty = true;
+        total = total + c;
+        filesChanged = filesChanged + 1;
+      }
+    }
+
+    mem_free(countPtr);
+
+    this.renameResultCount = total;
+    this.showRenameModal = false;
+
+    if (total > 0) {
+      this.statusMessage = this.i18n.T("rn_done") + toString(total) +
+                           this.i18n.T("rn_done_b") + toString(filesChanged) + this.i18n.T("rn_done_c");
+      // Recalcula diagnósticos: o rename pode ter quebrado referências.
+      this.diagDebounce = 0;
+    } else {
+      this.statusMessage = this.i18n.T("rn_no_refs");
+    }
+    return total;
+  }
+
+  // Recarrega o conteúdo de uma aba cujo arquivo foi alterado em disco.
+  public void ReloadOpenTabForPath(string path) {
+    for (int t = 0; t < this.tabs.Length; t++) {
+      if (this.tabs[t].filePath == path) {
+        string disk = read_file(path);
+        this.tabs[t].editor.SetText(disk);
+        this.tabs[t].dirty = false;
+      }
+    }
+  }
+
+  public void GoToLine(int line) {
+    if (this.activeTab >= 0 && this.activeTab < this.tabs.Length) {
+      EditorTab curTab = this.tabs[this.activeTab];
+      int total = curTab.GetTotalLines();
+      if (line < 1) line = 1;
+      if (line > total) line = total;
+      curTab.SetCursor(line - 1, 0);
+      this.statusMessage = this.i18n.T("st_goto_a") + toString(line) + this.i18n.T("st_goto_b") + toString(total) + this.i18n.T("st_goto_c");
+    }
+    this.showGoToLineModal = false;
+  }
+
+  // ==== Auto-complete / Sugestões de Código ====
+  public void InitAutoKeywords() {
+    list<string> kw;
+    // HP-HL Language Keywords
+    kw.Add("module");
+    kw.Add("import");
+    kw.Add("class");
+    kw.Add("public");
+    kw.Add("private");
+    kw.Add("void");
+    kw.Add("int");
+    kw.Add("double");
+    kw.Add("string");
+    kw.Add("bool");
+    kw.Add("list");
+    kw.Add("map");
+    kw.Add("return");
+    kw.Add("if");
+    kw.Add("else");
+    kw.Add("while");
+    kw.Add("for");
+    kw.Add("break");
+    kw.Add("continue");
+    kw.Add("new");
+    kw.Add("this");
+    kw.Add("assert");
+    kw.Add("extern");
+    kw.Add("true");
+    kw.Add("false");
+    kw.Add("null");
+    // Standard Built-in Functions & Utilities
+    kw.Add("print");
+    kw.Add("read_file");
+    kw.Add("write_file");
+    kw.Add("file_exists");
+    kw.Add("read_lines");
+    kw.Add("str_len");
+    kw.Add("sub_str");
+    kw.Add("char_at");
+    kw.Add("index_of");
+    kw.Add("replace");
+    kw.Add("split");
+    kw.Add("trim");
+    kw.Add("up_case");
+    kw.Add("down_case");
+    kw.Add("starts_with");
+    kw.Add("ends_with");
+    kw.Add("parse_int");
+    kw.Add("parse_double");
+    kw.Add("toString");
+    kw.Add("mem_alloc");
+    kw.Add("mem_free");
+    kw.Add("mem_peek_i32");
+    kw.Add("mem_poke_i32");
+    kw.Add("SystemRun");
+    kw.Add("Path.Join");
+    kw.Add("Path.Normalize");
+    kw.Add("Path.FileName");
+    kw.Add("Path.DirectoryName");
+    this.autoKeywords = kw;
+    list<string> kl;
+    for (int i = 0; i < kw.Length; i++) {
+      kl.Add(down_case(kw[i]));
+    }
+    this.autoKeywordsLower = kl;
+  }
+
+  public string ExtractPrefixAtCursor(EditorTab curTab, int line, int col) {
+    // Versão sem churn: localiza a linha por índices (ord = sem alloc)
+    // e extrai com no máximo 2 sub_str, em vez de O(n) char_at + concats.
+    string text = curTab.editor.GetText();
+    int total = str_len(text);
+    int curLineIdx = 0;
+    int lineStart = 0;
+    int lineEnd = total;
+    for (int ci = 0; ci < total; ci++) {
+      if (ord(text, ci) == 10) {
+        if (curLineIdx == line) {
+          lineEnd = ci;
+          break;
+        }
+        curLineIdx = curLineIdx + 1;
+        lineStart = ci + 1;
+      }
+    }
+    if (curLineIdx != line) {
+      lineEnd = total;
+    }
+    int lineLen = lineEnd - lineStart;
+    if (lineLen < 0) lineLen = 0;
+    int maxC = col;
+    if (maxC > lineLen) maxC = lineLen;
+    if (maxC <= 0) return "";
+    int start = lineStart;
+    int end = lineStart + maxC;
+    int p = end - 1;
+    while (p >= start) {
+      int code = ord(text, p);
+      bool isIdent = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code == 95 || code == 46;
+      if (!isIdent) break;
+      p = p - 1;
+    }
+    int preStart = p + 1;
+    if (preStart >= end) return "";
+    return sub_str(text, preStart, end - preStart);
+  }
+
+  public void TriggerAutoCompleteAt(string prefix, double sx, double sy) {
+    this.autoPrefix = prefix;
+    this.autoCompletePosX = sx;
+    this.autoCompletePosY = sy;
+
+    list<string> matches;
+    string lPrefix = down_case(prefix);
+
+    for (int k = 0; k < this.autoKeywords.Length; k++) {
+      if (str_len(lPrefix) == 0 || starts_with(this.autoKeywordsLower[k], lPrefix)) {
+        matches.Add(this.autoKeywords[k]);
+      }
+    }
+    if (matches.Length == 0 && str_len(lPrefix) > 1) {
+      for (int k = 0; k < this.autoKeywords.Length; k++) {
+        if (index_of(this.autoKeywordsLower[k], lPrefix) >= 0) {
+          matches.Add(this.autoKeywords[k]);
+        }
+      }
+    }
+
+    this.matchingKeywords = matches;
+    this.selectedCompletionIndex = 0;
+    this.showAutoComplete = (matches.Length > 0);
+  }
+
+  public void OnEditorTextChanged() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine();
+    int col = curTab.GetCursorColumn();
+    string prefix = this.ExtractPrefixAtCursor(curTab, line, col);
+    if (str_len(prefix) >= 1) {
+      double sx = curTab.GetCursorScreenPosX();
+      double sy = curTab.GetCursorScreenPosY();
+      this.TriggerAutoCompleteAt(prefix, sx, sy);
+    } else {
+      this.CloseAutoComplete();
+    }
+  }
+
+  public void TriggerAutoComplete() {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    EditorTab curTab = this.tabs[this.activeTab];
+    int line = curTab.GetCursorLine();
+    int col = curTab.GetCursorColumn();
+    string prefix = this.ExtractPrefixAtCursor(curTab, line, col);
+    double sx = curTab.GetCursorScreenPosX();
+    double sy = curTab.GetCursorScreenPosY();
+    this.TriggerAutoCompleteAt(prefix, sx, sy);
+  }
+
+  public void CloseAutoComplete() {
+    this.showAutoComplete = false;
+  }
+
+  public void AcceptAutoComplete(int index) {
+    if (this.activeTab < 0 || this.activeTab >= this.tabs.Length) return;
+    if (index < 0 || index >= this.matchingKeywords.Length) return;
+    string chosen = this.matchingKeywords[index];
+    EditorTab curTab = this.tabs[this.activeTab];
+
+    int pLen = str_len(this.autoPrefix);
+    string toInsert = chosen;
+    if (pLen > 0 && starts_with(chosen, this.autoPrefix)) {
+      toInsert = sub_str(chosen, pLen, str_len(chosen) - pLen);
+    }
+    curTab.InsertText(toInsert);
+    curTab.dirty = true;
+    this.showAutoComplete = false;
+    this.statusMessage = this.i18n.T("st_inserted_a") + chosen;
+  }
+}

@@ -1,0 +1,27 @@
+// tests/positive/nogc_attribute.hphl
+// Valida o atributo [[no_gc]] (ou @nogc) em funções e métodos
+
+struct Vec2 {
+    float x;
+    float y;
+}
+
+[[no_gc]]
+int fastAdd(int a, int b) {
+    return a + b;
+}
+
+[[no_gc]]
+float processVector(float x, float y) {
+    Vec2 v;
+    v.x = x;
+    v.y = y;
+    int sum = fastAdd((int)v.x, (int)v.y);
+    return (float)sum;
+}
+
+void Main() {
+    float res = processVector(10.0f, 20.0f);
+    assert(res == 30.0f);
+    print("nogc_attribute ok\n");
+}

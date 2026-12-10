@@ -1,0 +1,17 @@
+{
+  "name": "nn",
+  "version": "1.0.0",
+  "description": "High-performance neural network layers, activation functions, and batched inference for HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Activations.hphl",
+    "Serialization.hphl",
+    "Optimizers.hphl",
+    "ONNX.hphl"
+  ],
+  "dependencies": [
+    "tensor"
+  ]
+}

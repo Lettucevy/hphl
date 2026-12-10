@@ -1,0 +1,1355 @@
+module vulkan.VkMem;
+
+import vulkan.VkTypes;
+
+public ptr VkAllocAppInfo(string appName, int<64> apiVer) {
+  VkApplicationInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkApplicationInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_APPLICATION_INFO();
+  info.pApplicationName = appName;
+  info.applicationVersion = 1;
+  info.engineVersion = 1;
+  info.apiVersion = (u32)apiVer;
+  ptr p = mem_alloc(sizeof(VkApplicationInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkApplicationInfo));
+
+  return p;
+}
+
+public ptr VkAllocInstCI(ptr appInfo, int extCount, ptr ppExt) {
+  VkInstanceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkInstanceCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO();
+  info.pApplicationInfo = appInfo;
+  info.enabledExtensionCount = (u32)extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkInstanceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkInstanceCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocInstCILayers(ptr appInfo, int extCount, ptr ppExt, int layerCount, ptr ppLayers) {
+  VkInstanceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkInstanceCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO();
+  info.pApplicationInfo = appInfo;
+  info.enabledLayerCount = (u32)layerCount;
+  info.ppEnabledLayerNames = ppLayers;
+  info.enabledExtensionCount = (u32)extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkInstanceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkInstanceCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocWin32SurfaceCI(ptr hinst, ptr hwnd) {
+  VkWin32SurfaceCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkWin32SurfaceCreateInfoKHR));
+  info.sType = (u32)VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR();
+  info.hinstance = hinst;
+  info.hwnd = hwnd;
+  ptr p = mem_alloc(sizeof(VkWin32SurfaceCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkWin32SurfaceCreateInfoKHR));
+
+  return p;
+}
+
+public ptr VkAllocPlatformSurfaceCI(int group, ptr display, ptr handle) {
+  int st = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR();
+  if (group == 1) st = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR();
+  if (group == 2) st = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT();
+  VkPlatformSurfaceCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPlatformSurfaceCreateInfoKHR));
+  info.sType = (u32)st;
+  info.display = display;
+  info.handle = handle;
+  ptr p = mem_alloc(sizeof(VkPlatformSurfaceCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPlatformSurfaceCreateInfoKHR));
+
+  return p;
+}
+
+public ptr VkAllocDevQueueCI(int qfi, ptr pPriority) {
+  VkDeviceQueueCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDeviceQueueCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO();
+  info.queueFamilyIndex = (u32)qfi;
+  info.queueCount = 1;
+  info.pQueuePriorities = pPriority;
+  ptr p = mem_alloc(sizeof(VkDeviceQueueCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDeviceQueueCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocDevCI(ptr qci, int extCount, ptr ppExt) {
+  return VkAllocDevCINext(qci, extCount, ppExt, null);
+}
+
+public ptr VkAllocDevCINext(ptr qci, int extCount, ptr ppExt, ptr pNextChain) {
+  VkDeviceCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDeviceCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO();
+  info.pNext = pNextChain;
+  info.queueCreateInfoCount = 1;
+  info.pQueueCreateInfos = qci;
+  info.enabledExtensionCount = (u32)extCount;
+  info.ppEnabledExtensionNames = ppExt;
+  ptr p = mem_alloc(sizeof(VkDeviceCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDeviceCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocRayQueryFeatures(ptr pNext) {
+  VkPhysicalDeviceRayQueryFeaturesKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+  info.sType = 1000348013;
+  info.pNext = pNext;
+  info.rayQuery = 1;
+  ptr p = mem_alloc(sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPhysicalDeviceRayQueryFeaturesKHR));
+
+  return p;
+}
+
+public ptr VkAllocBufferDeviceAddressFeatures(ptr pNext) {
+  VkPhysicalDeviceBufferDeviceAddressFeaturesKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+  info.sType = 1000257000;
+  info.pNext = pNext;
+  info.bufferDeviceAddress = 1;
+  ptr p = mem_alloc(sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR));
+
+  return p;
+}
+
+public ptr VkAllocCommandPoolFlagsCI(int qfi, int flags) {
+  VkCommandPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandPoolCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO();
+  info.flags = (u32)flags;
+  info.queueFamilyIndex = (u32)qfi;
+  ptr p = mem_alloc(sizeof(VkCommandPoolCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandPoolCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocCommandPoolCI(int qfi) {
+  VkCommandPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandPoolCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO();
+  info.flags = 2;
+  info.queueFamilyIndex = (u32)qfi;
+  ptr p = mem_alloc(sizeof(VkCommandPoolCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandPoolCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocCommandBufferAI(ptr pool, int count) {
+  VkCommandBufferAllocateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandBufferAllocateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO();
+  info.commandPool = pool;
+  info.level = 0;
+  info.commandBufferCount = (u32)count;
+  ptr p = mem_alloc(sizeof(VkCommandBufferAllocateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandBufferAllocateInfo));
+
+  return p;
+}
+
+public ptr VkAllocCommandBufferBI() {
+  VkCommandBufferBeginInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkCommandBufferBeginInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO();
+  ptr p = mem_alloc(sizeof(VkCommandBufferBeginInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkCommandBufferBeginInfo));
+
+  return p;
+}
+
+public ptr VkAllocFenceCI(bool signaled) {
+  VkFenceCreateInfo info;
+  mem_zero(addr_of(info), sizeof(VkFenceCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_FENCE_CREATE_INFO();
+  if (signaled) {
+    info.flags = 1;
+  }
+  ptr p = mem_alloc(sizeof(VkFenceCreateInfo));
+  mem_copy(p, addr_of(info), sizeof(VkFenceCreateInfo));
+  return p;
+}
+
+public ptr VkAllocSemaphoreCI() {
+  VkSemaphoreCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSemaphoreCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO();
+  ptr p = mem_alloc(sizeof(VkSemaphoreCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSemaphoreCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocBufferCI(int<64> sizeBytes, int usage) {
+  VkBufferCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkBufferCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO();
+  info.size = (u64)sizeBytes;
+  info.usage = (u32)usage;
+  info.sharingMode = 0;
+  ptr p = mem_alloc(sizeof(VkBufferCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkBufferCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocMemoryAI(int<64> sizeBytes, int memTypeIndex) {
+  VkMemoryAllocateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkMemoryAllocateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO();
+  info.allocationSize = (u64)sizeBytes;
+  info.memoryTypeIndex = (u32)memTypeIndex;
+  ptr p = mem_alloc(sizeof(VkMemoryAllocateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkMemoryAllocateInfo));
+
+  return p;
+}
+
+public ptr VkAllocMemoryAIFlags(int<64> sizeBytes, int memTypeIndex, int flags) {
+  VkMemoryAllocateAIFlagsData d;
+  mem_zero(addr_of(d), sizeof(VkMemoryAllocateAIFlagsData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO();
+  d.allocationSize = (u64)sizeBytes;
+  d.memoryTypeIndex = (u32)memTypeIndex;
+  ptr p = mem_alloc(sizeof(VkMemoryAllocateAIFlagsData));
+  int<64> base = p;
+  d.pNext = (ptr)(base + offsetof(VkMemoryAllocateAIFlagsData, flagsSType));
+  d.flagsSType = 1000060000;
+  d.flags = (u32)flags;
+  mem_copy(p, addr_of(d), sizeof(VkMemoryAllocateAIFlagsData));
+  return p;
+}
+
+public ptr VkAllocSwapchainCI2(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage) {
+  return VkAllocSwapchainCI2Old(surface, imgCount, fmt, cs, w, h, present, imageUsage, null);
+}
+
+public ptr VkAllocSwapchainCI2Old(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present, int imageUsage, ptr oldSwap) {
+  VkSwapchainCreateInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkSwapchainCreateInfoKHR));
+  info.sType = (u32)VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR();
+  info.surface = surface;
+  info.minImageCount = (u32)imgCount;
+  info.imageFormat = (u32)fmt;
+  info.imageColorSpace = (u32)cs;
+  info.imageExtentWidth = (u32)w;
+  info.imageExtentHeight = (u32)h;
+  info.imageArrayLayers = 1;
+  info.imageUsage = (u32)imageUsage;
+  info.preTransform = 1;
+  info.compositeAlpha = 1;
+  info.presentMode = (u32)present;
+  info.clipped = 1;
+  info.oldSwapchain = oldSwap;
+  ptr p = mem_alloc(sizeof(VkSwapchainCreateInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkSwapchainCreateInfoKHR));
+
+  return p;
+}
+
+public ptr VkAllocSwapchainCI(ptr surface, int imgCount, int fmt, int cs, int w, int h, int present) {
+  return VkAllocSwapchainCI2(surface, imgCount, fmt, cs, w, h, present, 16);
+}
+
+public ptr VkAllocImageViewCI(ptr image, int fmt) {
+  return VkAllocImageViewAspectCI(image, fmt, 1);
+}
+
+public ptr VkAllocImageViewAspectCI(ptr image, int fmt, int aspect) {
+  return VkAllocImageViewMipCI(image, fmt, aspect, 0, 1);
+}
+
+public ptr VkAllocImageViewMipCI(ptr image, int fmt, int aspect, int baseMip, int levelCount) {
+  VkImageViewCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkImageViewCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO();
+  info.image = image;
+  info.viewType = 1;
+  info.format = (u32)fmt;
+  info.subresourceAspectMask = (u32)aspect;
+  info.subresourceBaseMipLevel = (u32)baseMip;
+  info.subresourceLevelCount = (u32)levelCount;
+  info.subresourceLayerCount = 1;
+  ptr p = mem_alloc(sizeof(VkImageViewCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkImageViewCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocImage2DCI(int fmt, int w, int h, int usage) {
+  return VkAllocImage2DCI2(fmt, w, h, usage, 0);
+}
+
+public ptr VkAllocImage2DCI2(int fmt, int w, int h, int usage, int tiling) {
+  return VkAllocImageMipCI(fmt, w, h, 1, usage, tiling);
+}
+
+public ptr VkAllocImageMipCI(int fmt, int w, int h, int mips, int usage, int tiling) {
+  VkImageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkImageCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO();
+  info.imageType = 1;
+  info.format = (u32)fmt;
+  info.extentWidth = (u32)w;
+  info.extentHeight = (u32)h;
+  info.extentDepth = 1;
+  info.mipLevels = (u32)mips;
+  info.arrayLayers = 1;
+  info.samples = 1;
+  info.tiling = (u32)tiling;
+  info.usage = (u32)usage;
+  ptr p = mem_alloc(sizeof(VkImageCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkImageCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocShaderModuleCI(int<64> codeSize, ptr code) {
+  VkShaderModuleCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkShaderModuleCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO();
+  info.codeSize = (u64)codeSize;
+  info.pCode = code;
+  ptr p = mem_alloc(sizeof(VkShaderModuleCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkShaderModuleCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocPipelineLayoutPushCI(int stageFlags, int size) {
+  VkPipelineLayoutPushCIData d;
+  mem_zero(addr_of(d), sizeof(VkPipelineLayoutPushCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO();
+  d.pushConstantRangeCount = 1;
+  ptr p = mem_alloc(sizeof(VkPipelineLayoutPushCIData));
+  int<64> base = p;
+  d.pPushConstantRanges = (ptr)(base + offsetof(VkPipelineLayoutPushCIData, stageFlags));
+  d.stageFlags = (u32)stageFlags;
+  d.offset = 0;
+  d.size = (u32)size;
+  mem_copy(p, addr_of(d), sizeof(VkPipelineLayoutPushCIData));
+  return p;
+}
+
+public ptr VkAllocShaderStageCI(int stage, ptr mod, ptr name) {
+  VkPipelineShaderStageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO();
+  info.stage = (u32)stage;
+  info.module_ = mod;
+  info.pName = name;
+  ptr p = mem_alloc(sizeof(VkPipelineShaderStageCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocVertexInputMeshCI() {
+  VkVertexInputMeshCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 1;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = (ptr)(base + offsetof(VkVertexInputMeshCIData, b0_binding));
+  d.vertexAttributeDescriptionCount = 2;
+  d.pVertexAttributeDescriptions = (ptr)(base + offsetof(VkVertexInputMeshCIData, a0_location));
+
+  d.b0_binding = 0;
+  d.b0_stride = 24;
+  d.b0_inputRate = 0;
+
+  d.a0_location = 0;
+  d.a0_binding = 0;
+  d.a0_format = 106; // VK_FORMAT_R32G32B32_SFLOAT
+  d.a0_offset = 0;
+
+  d.a1_location = 1;
+  d.a1_binding = 0;
+  d.a1_format = 106;
+  d.a1_offset = 12;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshCIData));
+  return p;
+}
+
+public ptr VkAllocVertexInputMeshInstancedCI() {
+  VkVertexInputMeshInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshInstancedCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = (ptr)(base + offsetof(VkVertexInputMeshInstancedCIData, b0_binding));
+  d.vertexAttributeDescriptionCount = 6;
+  d.pVertexAttributeDescriptions = (ptr)(base + offsetof(VkVertexInputMeshInstancedCIData, a0_loc));
+
+  d.b0_binding = 0;
+  d.b0_stride = 24;
+  d.b0_inputRate = 0;
+  d.b1_binding = 1;
+  d.b1_stride = 64;
+  d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 3; d.a2_bind = 1; d.a2_fmt = 109; d.a2_off = 0;
+  d.a3_loc = 4; d.a3_bind = 1; d.a3_fmt = 109; d.a3_off = 16;
+  d.a4_loc = 5; d.a4_bind = 1; d.a4_fmt = 109; d.a4_off = 32;
+  d.a5_loc = 6; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshInstancedCIData));
+  return p;
+}
+
+public ptr VkAllocVertexInputMeshNrmAoInstancedCI() {
+  VkVertexInputMeshNrmAoInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshNrmAoInstancedCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshNrmAoInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = (ptr)(base + offsetof(VkVertexInputMeshNrmAoInstancedCIData, b0_binding));
+  d.vertexAttributeDescriptionCount = 9;
+  d.pVertexAttributeDescriptions = (ptr)(base + offsetof(VkVertexInputMeshNrmAoInstancedCIData, a0_loc));
+
+  d.b0_binding = 0; d.b0_stride = 44; d.b0_inputRate = 0;
+  d.b1_binding = 1; d.b1_stride = 64; d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 106; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 0; d.a3_fmt = 103; d.a3_off = 36;
+  d.a4_loc = 4; d.a4_bind = 0; d.a4_fmt = 103; d.a4_off = 40;
+  d.a5_loc = 5; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 0;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 16;
+  d.a7_loc = 7; d.a7_bind = 1; d.a7_fmt = 109; d.a7_off = 32;
+  d.a8_loc = 8; d.a8_bind = 1; d.a8_fmt = 109; d.a8_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshNrmAoInstancedCIData));
+  return p;
+}
+
+public ptr VkAllocVertexInputMeshTexBakedInstancedCI() {
+  VkVertexInputMeshTexBakedInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputMeshTexBakedInstancedCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputMeshTexBakedInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = (ptr)(base + offsetof(VkVertexInputMeshTexBakedInstancedCIData, b0_binding));
+  d.vertexAttributeDescriptionCount = 10;
+  d.pVertexAttributeDescriptions = (ptr)(base + offsetof(VkVertexInputMeshTexBakedInstancedCIData, a0_loc));
+
+  d.b0_binding = 0; d.b0_stride = 52; d.b0_inputRate = 0;
+  d.b1_binding = 1; d.b1_stride = 64; d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 106; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 0; d.a3_fmt = 107; d.a3_off = 36;
+  d.a4_loc = 4; d.a4_bind = 0; d.a4_fmt = 103; d.a4_off = 44;
+  d.a5_loc = 5; d.a5_bind = 0; d.a5_fmt = 103; d.a5_off = 48;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 0;
+  d.a7_loc = 7; d.a7_bind = 1; d.a7_fmt = 109; d.a7_off = 16;
+  d.a8_loc = 8; d.a8_bind = 1; d.a8_fmt = 109; d.a8_off = 32;
+  d.a9_loc = 9; d.a9_bind = 1; d.a9_fmt = 109; d.a9_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputMeshTexBakedInstancedCIData));
+  return p;
+}
+
+public ptr VkAllocInputAssemblyCI() {
+  VkPipelineInputAssemblyStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineInputAssemblyStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO();
+  info.topology = 3;
+  ptr p = mem_alloc(sizeof(VkPipelineInputAssemblyStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineInputAssemblyStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocViewportCI(ptr viewport, ptr scissor) {
+  VkPipelineViewportStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineViewportStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO();
+  info.viewportCount = 1;
+  info.pViewports = viewport;
+  info.scissorCount = 1;
+  info.pScissors = scissor;
+  ptr p = mem_alloc(sizeof(VkPipelineViewportStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineViewportStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocViewport(float<64> w, float<64> h) {
+  VkViewport vp;
+
+  mem_zero(addr_of(vp), sizeof(VkViewport));
+  vp.x = 0.0;
+  vp.y = 0.0;
+  vp.width = (float)w;
+  vp.height = (float)h;
+  vp.minDepth = 0.0;
+  vp.maxDepth = 1.0;
+  ptr p = mem_alloc(sizeof(VkViewport));
+
+  mem_copy(p, addr_of(vp), sizeof(VkViewport));
+
+  return p;
+}
+
+public ptr VkAllocScissor(int w, int h) {
+  VkRect2D sc;
+
+  mem_zero(addr_of(sc), sizeof(VkRect2D));
+  sc.offsetX = 0;
+  sc.offsetY = 0;
+  sc.extentWidth = (u32)w;
+  sc.extentHeight = (u32)h;
+  ptr p = mem_alloc(sizeof(VkRect2D));
+
+  mem_copy(p, addr_of(sc), sizeof(VkRect2D));
+
+  return p;
+}
+
+public ptr VkAllocRasterCI() {
+  VkPipelineRasterizationStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO();
+  info.polygonMode = 0;
+  info.cullMode = 0;
+  info.frontFace = 1;
+  info.lineWidth = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocRasterCullBackCI() {
+  VkPipelineRasterizationStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO();
+  info.polygonMode = 0;
+  info.cullMode = 2;
+  info.frontFace = 0;
+  info.lineWidth = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineRasterizationStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocDepthStencilCI() {
+  VkPipelineDepthStencilStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+  info.sType = 25;
+  info.depthTestEnable = 1;
+  info.depthWriteEnable = 1;
+  info.depthCompareOp = 1;
+  info.maxDepthBounds = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocDepthStencilNoWriteCI() {
+  VkPipelineDepthStencilStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+  info.sType = 25;
+  info.depthTestEnable = 1;
+  info.depthWriteEnable = 0;
+  info.depthCompareOp = 1;
+  info.maxDepthBounds = 1.0;
+  ptr p = mem_alloc(sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineDepthStencilStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocMultisampleCI() {
+  VkPipelineMultisampleStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineMultisampleStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO();
+  info.rasterizationSamples = 1;
+  ptr p = mem_alloc(sizeof(VkPipelineMultisampleStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineMultisampleStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocBlendAttach() {
+  VkPipelineColorBlendAttachmentState att;
+
+  mem_zero(addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+  att.blendEnable = 0;
+  att.srcColorBlendFactor = 2;
+  att.dstColorBlendFactor = 1;
+  att.srcAlphaBlendFactor = 2;
+  att.dstAlphaBlendFactor = 1;
+  att.colorWriteMask = 15;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendAttachmentState));
+
+  mem_copy(p, addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+
+  return p;
+}
+
+public ptr VkAllocBlendAttachAlpha() {
+  VkPipelineColorBlendAttachmentState att;
+
+  mem_zero(addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+  att.blendEnable = 1;
+  att.srcColorBlendFactor = 6;
+  att.dstColorBlendFactor = 7;
+  att.srcAlphaBlendFactor = 6;
+  att.dstAlphaBlendFactor = 7;
+  att.colorWriteMask = 15;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendAttachmentState));
+
+  mem_copy(p, addr_of(att), sizeof(VkPipelineColorBlendAttachmentState));
+
+  return p;
+}
+
+public ptr VkAllocColorBlendCI(ptr attach) {
+  VkPipelineColorBlendStateCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineColorBlendStateCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO();
+  info.logicOp = 3;
+  info.attachmentCount = 1;
+  info.pAttachments = attach;
+  ptr p = mem_alloc(sizeof(VkPipelineColorBlendStateCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineColorBlendStateCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocGraphicsPipelineDepthCI(ptr stages, ptr vi, ptr ia, ptr vpci, ptr rast, ptr ms, ptr depth, ptr blend, ptr layout, ptr pass) {
+  VkGraphicsPipelineCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkGraphicsPipelineCreateInfo));
+  info.sType = 28;
+  info.stageCount = 2;
+  info.pStages = stages;
+  info.pVertexInputState = vi;
+  info.pInputAssemblyState = ia;
+  info.pViewportState = vpci;
+  info.pRasterizationState = rast;
+  info.pMultisampleState = ms;
+  info.pDepthStencilState = depth;
+  info.pColorBlendState = blend;
+  info.layout = layout;
+  info.renderPass = pass;
+  info.subpass = 0;
+  info.basePipelineIndex = -1;
+  ptr p = mem_alloc(sizeof(VkGraphicsPipelineCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkGraphicsPipelineCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocAttachDesc(int fmt) {
+  return VkAllocAttachDescFinal(fmt, 1000001002);
+}
+
+public ptr VkAllocAttachDepthDesc() {
+  return VkAllocAttachDepthDescFinal(3);
+}
+
+public ptr VkAllocAttachDescFinal(int fmt, int finalLayout) {
+  VkAttachmentDescription desc;
+
+  mem_zero(addr_of(desc), sizeof(VkAttachmentDescription));
+  desc.format = (u32)fmt;
+  desc.samples = 1;
+  desc.loadOp = 1;
+  desc.storeOp = 0;
+  desc.stencilLoadOp = 1;
+  desc.stencilStoreOp = 1;
+  desc.initialLayout = 0;
+  desc.finalLayout = (u32)finalLayout;
+  ptr p = mem_alloc(sizeof(VkAttachmentDescription));
+
+  mem_copy(p, addr_of(desc), sizeof(VkAttachmentDescription));
+
+  return p;
+}
+
+public ptr VkAllocAttachDepthDescFinal(int finalLayout) {
+  VkAttachmentDescription desc;
+
+  mem_zero(addr_of(desc), sizeof(VkAttachmentDescription));
+  desc.format = 126;
+  desc.samples = 1;
+  desc.loadOp = 1;
+  desc.storeOp = 0;
+  desc.stencilLoadOp = 1;
+  desc.stencilStoreOp = 1;
+  desc.initialLayout = 0;
+  desc.finalLayout = (u32)finalLayout;
+  ptr p = mem_alloc(sizeof(VkAttachmentDescription));
+
+  mem_copy(p, addr_of(desc), sizeof(VkAttachmentDescription));
+
+  return p;
+}
+
+public ptr VkAllocAttachRef() {
+  VkAttachmentReference attRef;
+
+  mem_zero(addr_of(attRef), sizeof(VkAttachmentReference));
+  attRef.attachment = 0;
+  attRef.layout = 2;
+  ptr p = mem_alloc(sizeof(VkAttachmentReference));
+
+  mem_copy(p, addr_of(attRef), sizeof(VkAttachmentReference));
+
+  return p;
+}
+
+public ptr VkAllocAttachDepthRef() {
+  VkAttachmentReference attRef;
+
+  mem_zero(addr_of(attRef), sizeof(VkAttachmentReference));
+  attRef.attachment = 1;
+  attRef.layout = 3;
+  ptr p = mem_alloc(sizeof(VkAttachmentReference));
+
+  mem_copy(p, addr_of(attRef), sizeof(VkAttachmentReference));
+
+  return p;
+}
+
+public ptr VkAllocSubpassColorDepth(ptr colorRef, ptr depthRef) {
+  VkSubpassDescription sub;
+
+  mem_zero(addr_of(sub), sizeof(VkSubpassDescription));
+  sub.pipelineBindPoint = 0;
+  sub.colorAttachmentCount = 1;
+  sub.pColorAttachments = colorRef;
+  sub.pDepthStencilAttachment = depthRef;
+  ptr p = mem_alloc(sizeof(VkSubpassDescription));
+
+  mem_copy(p, addr_of(sub), sizeof(VkSubpassDescription));
+
+  return p;
+}
+
+public ptr VkAllocRenderPassColorDepthCI(ptr attachArr, ptr subpass) {
+  VkRenderPassCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkRenderPassCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO();
+  info.attachmentCount = 2;
+  info.pAttachments = attachArr;
+  info.subpassCount = 1;
+  info.pSubpasses = subpass;
+  ptr p = mem_alloc(sizeof(VkRenderPassCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkRenderPassCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocFramebuffer2CI(ptr pass, ptr colorView, ptr depthView, int w, int h) {
+  VkFramebuffer2CIData d;
+  mem_zero(addr_of(d), sizeof(VkFramebuffer2CIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO();
+  d.renderPass = pass;
+  d.attachmentCount = 2;
+  ptr p = mem_alloc(sizeof(VkFramebuffer2CIData));
+  int<64> base = p;
+  d.pAttachments = (ptr)(base + offsetof(VkFramebuffer2CIData, colorView));
+  d.width = (u32)w;
+  d.height = (u32)h;
+  d.layers = 1;
+  d.colorView = colorView;
+  d.depthView = depthView;
+  mem_copy(p, addr_of(d), sizeof(VkFramebuffer2CIData));
+  return p;
+}
+
+public ptr VkAllocBufferImageCopy(int w, int h) {
+  return VkAllocBufferImageCopyAspect(w, h, 1);
+}
+
+public ptr VkAllocBufferImageCopyAspect(int w, int h, int aspect) {
+  VkBufferImageCopy copy;
+
+  mem_zero(addr_of(copy), sizeof(VkBufferImageCopy));
+  copy.imageSubresourceAspectMask = (u32)aspect;
+  copy.imageSubresourceLayerCount = 1;
+  copy.imageExtentWidth = (u32)w;
+  copy.imageExtentHeight = (u32)h;
+  copy.imageExtentDepth = 1;
+  ptr p = mem_alloc(sizeof(VkBufferImageCopy));
+
+  mem_copy(p, addr_of(copy), sizeof(VkBufferImageCopy));
+
+  return p;
+}
+
+public ptr VkAllocImageBarrier(ptr image, int oldLayout, int newLayout, int srcAccess, int dstAccess) {
+  VkImageMemoryBarrier bar;
+
+  mem_zero(addr_of(bar), sizeof(VkImageMemoryBarrier));
+  bar.sType = 45;
+  bar.srcAccessMask = (u32)srcAccess;
+  bar.dstAccessMask = (u32)dstAccess;
+  bar.oldLayout = (u32)oldLayout;
+  bar.newLayout = (u32)newLayout;
+  bar.srcQueueFamilyIndex = (u32)(-1);
+  bar.dstQueueFamilyIndex = (u32)(-1);
+  bar.image = image;
+  bar.subresourceAspectMask = 1;
+  bar.subresourceLevelCount = 1;
+  bar.subresourceLayerCount = 1;
+  ptr p = mem_alloc(sizeof(VkImageMemoryBarrier));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(bar), sizeof(VkImageMemoryBarrier));
+
+  return p;
+}
+
+public ptr VkAllocPassBeginColorDepth(ptr pass, ptr fb, int w, int h) {
+  VkRenderPassBeginColorDepthData d;
+  mem_zero(addr_of(d), sizeof(VkRenderPassBeginColorDepthData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO();
+  d.renderPass = pass;
+  d.framebuffer = fb;
+  d.renderAreaExtentWidth = (u32)w;
+  d.renderAreaExtentHeight = (u32)h;
+  d.clearValueCount = 2;
+  ptr p = mem_alloc(sizeof(VkRenderPassBeginColorDepthData));
+  int<64> base = p;
+  d.pClearValues = (ptr)(base + offsetof(VkRenderPassBeginColorDepthData, c0_0));
+  d.c0_0 = 0.08;
+  d.c0_1 = 0.09;
+  d.c0_2 = 0.14;
+  d.c0_3 = 1.0;
+  d.c1_0 = 1.0;
+  mem_copy(p, addr_of(d), sizeof(VkRenderPassBeginColorDepthData));
+  return p;
+}
+
+public ptr VkAllocSubmitInfo(ptr<VkSemaphore> waitSem, ptr<u32> waitMask, ptr<VkCommandBuffer> cmd, ptr<VkSemaphore> sigSem) {
+  VkSubmitInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSubmitInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_SUBMIT_INFO();
+  info.waitSemaphoreCount = 1;
+  info.pWaitSemaphores = waitSem;
+  info.pWaitDstStageMask = waitMask;
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = cmd;
+  info.signalSemaphoreCount = 1;
+  info.pSignalSemaphores = sigSem;
+  ptr p = mem_alloc(sizeof(VkSubmitInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSubmitInfo));
+
+  return p;
+}
+
+public ptr VkAllocSubmitInfoNoSem(ptr<VkCommandBuffer> cmd) {
+  VkSubmitInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSubmitInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_SUBMIT_INFO();
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = cmd;
+  ptr p = mem_alloc(sizeof(VkSubmitInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSubmitInfo));
+
+  return p;
+}
+
+public ptr VkAllocPresentInfo(ptr<VkSemaphore> waitSem, ptr<VkSwapchainKHR> swap, ptr<u32> imgIdx) {
+  VkPresentInfoKHR info;
+
+  mem_zero(addr_of(info), sizeof(VkPresentInfoKHR));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PRESENT_INFO_KHR();
+  info.waitSemaphoreCount = 1;
+  info.pWaitSemaphores = waitSem;
+  info.swapchainCount = 1;
+  info.pSwapchains = swap;
+  info.pImageIndices = imgIdx;
+  ptr p = mem_alloc(sizeof(VkPresentInfoKHR));
+
+  mem_copy(p, addr_of(info), sizeof(VkPresentInfoKHR));
+
+  return p;
+}
+
+public ptr VkAllocSamplerCI() {
+  VkSamplerCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSamplerCreateInfo));
+  info.sType = 31;
+  info.magFilter = 1;
+  info.minFilter = 1;
+  info.mipmapMode = 1;
+  info.maxAnisotropy = 1.0;
+  ptr p = mem_alloc(sizeof(VkSamplerCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSamplerCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocSamplerPointCI() {
+  VkSamplerCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkSamplerCreateInfo));
+  info.sType = 31;
+  info.addressModeU = 2;
+  info.addressModeV = 2;
+  info.addressModeW = 2;
+  info.maxAnisotropy = 1.0;
+  info.maxLod = 16.0;
+  ptr p = mem_alloc(sizeof(VkSamplerCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkSamplerCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocDescriptorSetLayoutBinding(int binding, int descriptorType, int stageFlags) {
+  VkDescriptorSetLayoutBinding b;
+
+  mem_zero(addr_of(b), sizeof(VkDescriptorSetLayoutBinding));
+  b.binding = (u32)binding;
+  b.descriptorType = (u32)descriptorType;
+  b.descriptorCount = 1;
+  b.stageFlags = (u32)stageFlags;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetLayoutBinding));
+
+  mem_copy(p, addr_of(b), sizeof(VkDescriptorSetLayoutBinding));
+
+  return p;
+}
+
+public ptr VkAllocDescriptorSetLayoutCI(int bindingCount, ptr pBindings) {
+  VkDescriptorSetLayoutCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDescriptorSetLayoutCreateInfo));
+  info.sType = 32;
+  info.bindingCount = (u32)bindingCount;
+  info.pBindings = pBindings;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetLayoutCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkDescriptorSetLayoutCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocDescriptorPoolCI(int maxSets, int type, int count) {
+  VkDescriptorPoolCIData d;
+  mem_zero(addr_of(d), sizeof(VkDescriptorPoolCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO();
+  d.flags = 1;
+  d.maxSets = (u32)maxSets;
+  d.poolSizeCount = 1;
+  ptr p = mem_alloc(sizeof(VkDescriptorPoolCIData));
+  int<64> base = p;
+  d.pPoolSizes = (ptr)(base + offsetof(VkDescriptorPoolCIData, poolType));
+  d.poolType = (u32)type;
+  d.poolCount = (u32)count;
+  mem_copy(p, addr_of(d), sizeof(VkDescriptorPoolCIData));
+  return p;
+}
+
+public ptr VkAllocDescriptorSetAI(ptr pool, ptr pSetLayout) {
+  VkDescriptorSetAIData d;
+  mem_zero(addr_of(d), sizeof(VkDescriptorSetAIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO();
+  d.descriptorPool = pool;
+  d.descriptorSetCount = 1;
+  d.setLayout = pSetLayout;
+  ptr p = mem_alloc(sizeof(VkDescriptorSetAIData));
+  int<64> base = p;
+  d.pSetLayouts = (ptr)(base + offsetof(VkDescriptorSetAIData, setLayout));
+  mem_copy(p, addr_of(d), sizeof(VkDescriptorSetAIData));
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetImage(ptr dstSet, int binding, ptr sampler, ptr view, int imageLayout) {
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = (u32)binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 1;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
+  int<64> base = p;
+  d.pImageInfo = (ptr)(base + offsetof(VkWriteDescriptorSetImageData, sampler));
+  d.sampler = sampler;
+  d.imageView = view;
+  d.imageLayout = (u32)imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetStorageImage(ptr dstSet, int binding, ptr view, int imageLayout) {
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = (u32)binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 3;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
+  int<64> base = p;
+  d.pImageInfo = (ptr)(base + offsetof(VkWriteDescriptorSetImageData, sampler));
+  d.imageView = view;
+  d.imageLayout = (u32)imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetSampledImage(ptr dstSet, int binding, int element, ptr view, int imageLayout) {
+  VkWriteDescriptorSetImageData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = (u32)binding;
+  d.dstArrayElement = (u32)element;
+  d.descriptorCount = 1;
+  d.descriptorType = 2;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetImageData));
+  int<64> base = p;
+  d.pImageInfo = (ptr)(base + offsetof(VkWriteDescriptorSetImageData, sampler));
+  d.imageView = view;
+  d.imageLayout = (u32)imageLayout;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetImageData));
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetAS(ptr dstSet, int binding, ptr accel) {
+  VkWriteDescriptorSetASData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetASData));
+  d.sType = 35; // VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetASData));
+  int<64> base = p;
+  d.pNext = (ptr)(base + offsetof(VkWriteDescriptorSetASData, asSType));
+  d.dstSet = dstSet;
+  d.dstBinding = (u32)binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 1000150000;
+  d.asSType = 1000150007;
+  d.asCount = 1;
+  d.pAccelerationStructures = (ptr)(base + offsetof(VkWriteDescriptorSetASData, accelHandle));
+  d.accelHandle = accel;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetASData));
+  return p;
+}
+
+public ptr VkAllocQueryPoolCI(int count) {
+  return VkAllocQueryPoolCIT(1000150000, count);
+}
+
+public ptr VkAllocQueryPoolCIT(int queryType, int count) {
+  VkQueryPoolCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkQueryPoolCreateInfo));
+  info.sType = 11;
+  info.queryType = (u32)queryType;
+  info.queryCount = (u32)count;
+  ptr p = mem_alloc(sizeof(VkQueryPoolCreateInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkQueryPoolCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocWriteDescriptorSetBuffer(ptr dstSet, int binding, ptr buffer, int<64> offset, int<64> range) {
+  VkWriteDescriptorSetBufferData d;
+  mem_zero(addr_of(d), sizeof(VkWriteDescriptorSetBufferData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET();
+  d.dstSet = dstSet;
+  d.dstBinding = (u32)binding;
+  d.descriptorCount = 1;
+  d.descriptorType = 7;
+  ptr p = mem_alloc(sizeof(VkWriteDescriptorSetBufferData));
+  int<64> base = p;
+  d.pBufferInfo = (ptr)(base + offsetof(VkWriteDescriptorSetBufferData, buffer));
+  d.buffer = buffer;
+  d.offset = (u64)offset;
+  d.range = (u64)range;
+  mem_copy(p, addr_of(d), sizeof(VkWriteDescriptorSetBufferData));
+  return p;
+}
+
+public ptr VkAllocComputeStageCI(ptr mod) {
+  VkPipelineShaderStageCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO();
+  info.stage = 32;
+  info.module_ = mod;
+  info.pName = "main";
+  ptr p = mem_alloc(sizeof(VkPipelineShaderStageCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkPipelineShaderStageCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocComputePipelineCI(ptr stageCI, ptr layout) {
+  VkComputePipelineCreateInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkComputePipelineCreateInfo));
+  info.sType = (u32)VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO();
+  mem_copy(addr_of(info.stageSType), stageCI, 48);
+  info.layout = layout;
+  info.basePipelineIndex = -1;
+  ptr p = mem_alloc(sizeof(VkComputePipelineCreateInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkComputePipelineCreateInfo));
+
+  return p;
+}
+
+public ptr VkAllocImageMemoryBarrier2(int<64> srcStage, int<64> srcAccess, int<64> dstStage, int<64> dstAccess, int oldLayout, int newLayout, int srcQfam, int dstQfam, ptr image, int aspect, int baseMip, int levelCount, int baseLayer, int layerCount) {
+  VkImageMemoryBarrier2 bar;
+
+  mem_zero(addr_of(bar), sizeof(VkImageMemoryBarrier2));
+  bar.sType = 1000314002;
+  bar.srcStageMask = (u64)srcStage;
+  bar.srcAccessMask = (u64)srcAccess;
+  bar.dstStageMask = (u64)dstStage;
+  bar.dstAccessMask = (u64)dstAccess;
+  bar.oldLayout = (u32)oldLayout;
+  bar.newLayout = (u32)newLayout;
+  bar.srcQueueFamilyIndex = (u32)srcQfam;
+  bar.dstQueueFamilyIndex = (u32)dstQfam;
+  bar.image = image;
+  bar.subresourceAspectMask = (u32)aspect;
+  bar.subresourceBaseMipLevel = (u32)baseMip;
+  bar.subresourceLevelCount = (u32)levelCount;
+  bar.subresourceBaseArrayLayer = (u32)baseLayer;
+  bar.subresourceLayerCount = (u32)layerCount;
+  ptr p = mem_alloc(sizeof(VkImageMemoryBarrier2));
+
+  mem_copy(p, addr_of(bar), sizeof(VkImageMemoryBarrier2));
+
+  return p;
+}
+
+public ptr VkAllocDependencyInfo(int imgCount, ptr pImgBars) {
+  VkDependencyInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDependencyInfo));
+  info.sType = 1000314003;
+  info.imageMemoryBarrierCount = (u32)imgCount;
+  info.pImageMemoryBarriers = pImgBars;
+  ptr p = mem_alloc(sizeof(VkDependencyInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDependencyInfo));
+
+  return p;
+}
+
+public ptr VkAllocDependencyInfoMem(ptr pMemBar) {
+  VkDependencyInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkDependencyInfo));
+  info.sType = 1000314003;
+  info.memoryBarrierCount = 1;
+  info.pMemoryBarriers = pMemBar;
+  ptr p = mem_alloc(sizeof(VkDependencyInfo));
+
+  mem_copy(p, addr_of(info), sizeof(VkDependencyInfo));
+
+  return p;
+}
+
+public ptr VkAllocMemoryBarrier2(int<64> srcStage, int<64> srcAccess, int<64> dstStage, int<64> dstAccess) {
+  VkMemoryBarrier2 bar;
+
+  mem_zero(addr_of(bar), sizeof(VkMemoryBarrier2));
+  bar.sType = 1000314000;
+  bar.srcStageMask = (u64)srcStage;
+  bar.srcAccessMask = (u64)srcAccess;
+  bar.dstStageMask = (u64)dstStage;
+  bar.dstAccessMask = (u64)dstAccess;
+  ptr p = mem_alloc(sizeof(VkMemoryBarrier2));
+
+  mem_copy(p, addr_of(bar), sizeof(VkMemoryBarrier2));
+
+  return p;
+}
+
+public ptr VkAllocRenderingAttachmentInfo(ptr view, int loadOp, int storeOp, int layout) {
+  VkRenderingAttachmentInfo att;
+
+  mem_zero(addr_of(att), sizeof(VkRenderingAttachmentInfo));
+  att.sType = 1000044001;
+  att.imageView = view;
+  att.imageLayout = (u32)layout;
+  att.loadOp = (u32)loadOp;
+  att.storeOp = (u32)storeOp;
+  ptr p = mem_alloc(sizeof(VkRenderingAttachmentInfo));
+
+  mem_copy(p, addr_of(att), sizeof(VkRenderingAttachmentInfo));
+
+  return p;
+}
+
+public ptr VkAllocRenderingInfo(ptr colorAtt, int w, int h, ptr depthAtt) {
+  VkRenderingInfo info;
+
+  mem_zero(addr_of(info), sizeof(VkRenderingInfo));
+  info.sType = 1000044000;
+  info.renderAreaWidth = (u32)w;
+  info.renderAreaHeight = (u32)h;
+  info.layerCount = 1;
+  info.colorAttachmentCount = 1;
+  info.pColorAttachments = colorAtt;
+  info.pDepthAttachment = depthAtt;
+  ptr p = mem_alloc(sizeof(VkRenderingInfo));
+  int<64> base = p;
+
+  mem_copy(p, addr_of(info), sizeof(VkRenderingInfo));
+
+  return p;
+}
+
+public ptr VkAllocPipelineLayoutSetsPushCI(int setCount, ptr pSetLayouts, int stageFlags, int pushSize) {
+  VkPipelineLayoutSetsPushCIData d;
+  mem_zero(addr_of(d), sizeof(VkPipelineLayoutSetsPushCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO();
+  d.setLayoutCount = (u32)setCount;
+  d.pSetLayouts = pSetLayouts;
+  ptr p = mem_alloc(sizeof(VkPipelineLayoutSetsPushCIData));
+  int<64> base = p;
+  if (pushSize > 0) {
+    d.pushConstantRangeCount = 1;
+    d.pPushConstantRanges = (ptr)(base + offsetof(VkPipelineLayoutSetsPushCIData, pushStageFlags));
+    d.pushStageFlags = (u32)stageFlags;
+    d.pushOffset = 0;
+    d.pushSize = (u32)pushSize;
+  }
+  mem_copy(p, addr_of(d), sizeof(VkPipelineLayoutSetsPushCIData));
+  return p;
+}
+
+public ptr VkAllocVertexInputTexturedMeshInstancedCI() {
+  VkVertexInputTexturedMeshInstancedCIData d;
+  mem_zero(addr_of(d), sizeof(VkVertexInputTexturedMeshInstancedCIData));
+  d.sType = (u32)VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO();
+  d.vertexBindingDescriptionCount = 2;
+  ptr p = mem_alloc(sizeof(VkVertexInputTexturedMeshInstancedCIData));
+  int<64> base = p;
+  d.pVertexBindingDescriptions = (ptr)(base + offsetof(VkVertexInputTexturedMeshInstancedCIData, b0_binding));
+  d.vertexAttributeDescriptionCount = 7;
+  d.pVertexAttributeDescriptions = (ptr)(base + offsetof(VkVertexInputTexturedMeshInstancedCIData, a0_loc));
+
+  d.b0_binding = 0;
+  d.b0_stride = 32;
+  d.b0_inputRate = 0;
+  d.b1_binding = 1;
+  d.b1_stride = 64;
+  d.b1_inputRate = 1;
+
+  d.a0_loc = 0; d.a0_bind = 0; d.a0_fmt = 106; d.a0_off = 0;
+  d.a1_loc = 1; d.a1_bind = 0; d.a1_fmt = 106; d.a1_off = 12;
+  d.a2_loc = 2; d.a2_bind = 0; d.a2_fmt = 103; d.a2_off = 24;
+  d.a3_loc = 3; d.a3_bind = 1; d.a3_fmt = 109; d.a3_off = 0;
+  d.a4_loc = 4; d.a4_bind = 1; d.a4_fmt = 109; d.a4_off = 16;
+  d.a5_loc = 5; d.a5_bind = 1; d.a5_fmt = 109; d.a5_off = 32;
+  d.a6_loc = 6; d.a6_bind = 1; d.a6_fmt = 109; d.a6_off = 48;
+
+  mem_copy(p, addr_of(d), sizeof(VkVertexInputTexturedMeshInstancedCIData));
+  return p;
+}

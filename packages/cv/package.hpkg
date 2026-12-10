@@ -1,0 +1,15 @@
+{
+  "name": "cv",
+  "version": "0.1.0",
+  "description": "Computer Vision foundation for HP-HL: 2D Convolutions, Sobel edge detectors, Gaussian blur, and Spatial Pooling",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Filters.hphl",
+    "Pooling.hphl"
+  ],
+  "dependencies": [
+    "tensor"
+  ]
+}

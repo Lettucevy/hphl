@@ -1,0 +1,27 @@
+// tests/positive/volatile_mmio.hphl
+// Valida os builtins de acesso de memória volatile e barreira (RT-005)
+
+void Main() {
+    ptr p = mem_alloc(64);
+    assert(p != null);
+
+    mem_poke_volatile_u8(p, 0, 0xEF);
+    mem_poke_volatile_u16(p, 2, 0x1234);
+    mem_poke_volatile_u32(p, 4, 0xCAFEBABE);
+    mem_poke_volatile_u64(p, 8, 0x1122334455667788);
+
+    mem_barrier();
+
+    int v8 = mem_peek_volatile_u8(p, 0);
+    int v16 = mem_peek_volatile_u16(p, 2);
+    int v32 = mem_peek_volatile_u32(p, 4);
+    int v64 = mem_peek_volatile_u64(p, 8);
+
+    assert(v8 == 0xEF);
+    assert(v16 == 0x1234);
+    assert(v32 == 0xCAFEBABE);
+    assert(v64 == 0x1122334455667788);
+
+    mem_free(p);
+    print("volatile_mmio ok\n");
+}

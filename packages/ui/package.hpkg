@@ -1,0 +1,21 @@
+{
+  "name": "ui",
+  "version": "2.0.0",
+  "description": "Official cross-platform general-purpose immediate/retained 2D GUI library for HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Font.hphl",
+    "DrawList.hphl",
+    "Style.hphl",
+    "Context.hphl",
+    "Controls.hphl",
+    "Containers.hphl",
+    "Renderer.hphl"
+  ],
+  "dependencies": [
+    "math3d",
+    "window"
+  ]
+}

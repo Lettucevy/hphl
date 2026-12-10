@@ -1,0 +1,73 @@
+// tests/positive/scratch_frame_arena.hphl
+// Valida o bloco de scratchpad escopado (`scratch { ... }`) com reset O(1) de bump pointer.
+
+int testEarlyReturnInScratch(int x) {
+    scratch {
+        list<int> temp;
+        for (int i = 0; i < 50; i++) {
+            temp.Add(i + x);
+        }
+        if (x > 0) {
+            return temp[10];
+        }
+    }
+    return -1;
+}
+
+void Main() {
+    print("Testing scratch block...\n");
+
+    // 1. Mark inicial antes do bloco
+    ptr markStart = scratch_mark();
+
+    // 2. Bloco scratch com lista dinâmica e cálculos
+    int sum = 0;
+    scratch {
+        list<int> numbers;
+        for (int i = 0; i < 1000; i++) {
+            numbers.Add(i);
+        }
+        assert(numbers.Length == 1000);
+        for (int i = 0; i < numbers.Length; i++) {
+            sum += numbers[i];
+        }
+    }
+    assert(sum == 499500);
+
+    // 3. Verifica que a memória foi resetada para o mark original (O(1) bump reset)
+    ptr markAfter = scratch_mark();
+    assert(markStart == markAfter);
+
+    // 4. Blocos aninhados de scratchpad
+    scratch {
+        list<int> outerList;
+        outerList.Add(10);
+        outerList.Add(20);
+
+        ptr markInnerBefore = scratch_mark();
+        scratch {
+            list<int> innerList;
+            for (int k = 0; k < 200; k++) {
+                innerList.Add(k * 3);
+            }
+            assert(innerList.Length == 200);
+        }
+        ptr markInnerAfter = scratch_mark();
+        assert(markInnerBefore == markInnerAfter);
+
+        assert(outerList.Length == 2);
+        assert(outerList[0] == 10);
+        assert(outerList[1] == 20);
+    }
+
+    // 5. Early return dentro de bloco scratch
+    int res = testEarlyReturnInScratch(100);
+    assert(res == 110);
+
+    // Verifica que mesmo após early return, a arena de scratch permanece íntegra
+    ptr markFinal = scratch_mark();
+    assert(markStart == markFinal);
+
+    print("scratch_frame_arena: OK\n");
+    print("OK\n");
+}

@@ -1,0 +1,13 @@
+module sql;
+
+import sql.SQLite;
+import sql.Statement;
+import sql.Connection;
+
+public Connection OpenDatabase(string path) {
+  Connection conn = new Connection();
+  if (conn.Open(path)) {
+    return conn;
+  }
+  return null;
+}

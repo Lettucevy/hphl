@@ -1,0 +1,70 @@
+// addr_of.hphl - endereco de lvalue de array para FFI (mem_poke_*/mem_peek_*).
+//
+// Regressao: o backend LLVM tratava array local como `alloca ptr` (o slot
+// guarda o ponteiro do bloco de dados) e devolvia o endereco DA CELULA em vez
+// do endereco dos DADOS. O runtime escrevia por cima do ponteiro e a leitura
+// seguinte (`a[0]`) desreferenciava o valor escrito -> ACCESS VIOLATION.
+// Parametro array por valor nao tinha slot: addr_of devolvia string vazia.
+extern "kernel32" int lstrlenA(ptr s);
+
+int[1] gCnt;
+
+class Holder {
+  public int[2] data;
+  public Holder() {
+    this.data[0] = 0;
+    this.data[1] = 0;
+  }
+}
+
+void Bump(ptr p) {
+  mem_poke_u32(p, 0, mem_peek_u32(p, 0) + 1);
+}
+
+// Elemento de array int ocupa 4 bytes na memória (ADR-0003).
+int Sum2(int[2] a) {
+  return mem_peek_u32(addr_of(a), 0) + mem_peek_u32(addr_of(a), 4);
+}
+
+void Main() {
+    int bad = 0;
+
+    int[1] loc;
+    mem_poke_u32(addr_of(loc), 0, 10);
+    Bump(addr_of(loc));
+    if (loc[0] != 11) { println("local-falhou"); bad = 1; }
+
+    mem_poke_u32(addr_of(gCnt), 0, 20);
+    Bump(addr_of(gCnt));
+    if (gCnt[0] != 21) { println("global-falhou"); bad = 1; }
+
+    Holder h = new Holder();
+    mem_poke_u32(addr_of(h.data[0]), 0, 30);
+    Bump(addr_of(h.data[0]));
+    if (h.data[0] != 31) { println("campo-falhou"); bad = 1; }
+
+    int[4] arr;
+    mem_poke_u32(addr_of(arr[2]), 0, 40);
+    Bump(addr_of(arr[2]));
+    if (arr[2] != 41) { println("elemento-falhou"); bad = 1; }
+
+    int[2] par;
+    par[0] = 3;
+    par[1] = 4;
+    if (Sum2(par) != 7) { println("parametro-falhou"); bad = 1; }
+
+    // addr_of tambem serve para buffer opaco: o endereco do ponteiro lido
+    // de dentro do buffer tem de ser utilizavel como string C.
+    ptr buf = mem_alloc(8);
+    mem_poke_ptr(buf, 0, "hello");
+    ptr s = mem_peek_ptr(buf, 0);
+    if (lstrlenA(s) != 5) { println("peek-local-falhou"); bad = 1; }
+    // ...e INLINE, sem intermediario. Era este o caso que gerava IR invalido
+    // (`i64` num slot `ptr`) e falhava so no backend LLVM.
+    if (lstrlenA(mem_peek_ptr(buf, 0)) != 5) { println("peek-inline-falhou"); bad = 1; }
+    mem_free(buf);
+
+    println("addr-of-bad=");
+    println(toString(bad));
+    println("addr-of-done");
+}

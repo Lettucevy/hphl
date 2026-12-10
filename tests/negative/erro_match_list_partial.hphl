@@ -1,0 +1,12 @@
+// EDGE-001 / BUG-V2-009: [0, ..r] não cobre [9, 1] — match não exaustivo
+int F(list<int> xs) {
+  return match (xs) {
+    [] => 0,
+    [0, ..r] => 1
+  };
+}
+void Main() {
+  list<int> xs;
+  xs.Add(9);
+  print(F(xs));
+}

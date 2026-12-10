@@ -332,7 +332,7 @@ if ($built -gt 0 -or -not (Test-Path $exe)) {
     $ldflags = @("-std=c++17", "-O2")
     if ($Debug) { $ldflags = @("-std=c++17", "-O0", "-g") }
     $objs = Get-ChildItem -Path (Join-Path $CompilerDir "build") -Filter *.o | ForEach-Object { $_.FullName }
-    & $Gxx @ldflags -o $exe @objs -lLLVM-22 -lwinhttp -lbcrypt -lcrypt32 -lws2_32 -lwsock32 -ladvapi32 -luserenv -lz 2>&1 | Out-Null
+    & $Gxx @ldflags -o $exe @objs -lLLVM-22 -lwinhttp -lbcrypt -lcrypt32 -lws2_32 -lwsock32 -liphlpapi -ladvapi32 -luserenv -lz 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL: link" -ForegroundColor Red
         exit 1

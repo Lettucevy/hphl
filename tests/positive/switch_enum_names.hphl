@@ -1,0 +1,55 @@
+// switch_enum_names.hphl - v2: `case` labels by variant name (`Dia.QUA`),
+// including a fully qualified `main.Dia.QUA`. Integer tags still work.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+  QUA = 10,
+  QUI,
+}
+
+enum Outro {
+  A,
+  B,
+}
+
+void Main() {
+  Dia d = Dia.QUA;
+
+  int seen = -1;
+  switch (d) {
+    case Dia.SEG: seen = 0; break;
+    case Dia.TER: seen = 1; break;
+    case Dia.QUA: seen = 10; break;
+    case Dia.QUI: seen = 11; break;
+    default: seen = -2; break;
+  }
+  assert(seen == 10);
+
+  // Fully qualified by module.
+  switch (d) {
+    case main.Dia.SEG: seen = 0; break;
+    case main.Dia.QUA: seen = 100; break;
+    default: seen = -1; break;
+  }
+  assert(seen == 100);
+
+  // Integer tags remain accepted.
+  switch (d) {
+    case 10: seen = 200; break;
+    default: seen = -1; break;
+  }
+  assert(seen == 200);
+
+  // Negative label on an integer switch.
+  int n = -3;
+  switch (n) {
+    case -4: seen = 40; break;
+    case -3: seen = 30; break;
+    default: seen = 0; break;
+  }
+  assert(seen == 30);
+
+  print("switch-enum-names ok\n");
+}

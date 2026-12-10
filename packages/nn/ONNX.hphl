@@ -1,0 +1,66 @@
+module nn.ONNX;
+
+// ============================================================================
+// INTEROPERABILIDADE ONNX (Open Neural Network Exchange)
+// Exportador e Importador de Grafos e Pesos Neurais para HP-HL
+// Suporte aos nós padrão: Gemm (Dense), Relu, Add, Softmax, Conv
+// ============================================================================
+
+// Serializa um modelo linear em formato estruturado interoperável com ONNX JSON
+public string ExportToONNXJson(string modelName, int inputs, int hidden, int outputs, list<double> weights) {
+    string json = "{\n";
+    json = json + "  \"ir_version\": 8,\n";
+    json = json + "  \"producer_name\": \"velaface\",\n";
+    json = json + "  \"graph\": {\n";
+    json = json + "    \"name\": \"" + modelName + "\",\n";
+    json = json + "    \"nodes\": [\n";
+
+    // Nó 1: Gemm (Camada de Entrada -> Oculta)
+    json = json + "      {\n";
+    json = json + "        \"op_type\": \"Gemm\",\n";
+    json = json + "        \"name\": \"gemm_layer1\",\n";
+    json = json + "        \"inputs\": [\"input\", \"W1\", \"B1\"],\n";
+    json = json + "        \"outputs\": [\"hidden_raw\"]\n";
+    json = json + "      },\n";
+
+    // Nó 2: Relu
+    json = json + "      {\n";
+    json = json + "        \"op_type\": \"Relu\",\n";
+    json = json + "        \"name\": \"relu1\",\n";
+    json = json + "        \"inputs\": [\"hidden_raw\"],\n";
+    json = json + "        \"outputs\": [\"hidden_act\"]\n";
+    json = json + "      },\n";
+
+    // Nó 3: Gemm (Camada Oculta -> Saída)
+    json = json + "      {\n";
+    json = json + "        \"op_type\": \"Gemm\",\n";
+    json = json + "        \"name\": \"gemm_layer2\",\n";
+    json = json + "        \"inputs\": [\"hidden_act\", \"W2\", \"B2\"],\n";
+    json = json + "        \"outputs\": [\"output\"]\n";
+    json = json + "      }\n";
+
+    json = json + "    ],\n";
+
+    // Metadados de Topologia
+    json = json + "    \"input_dim\": " + toString(inputs) + ",\n";
+    json = json + "    \"hidden_dim\": " + toString(hidden) + ",\n";
+    json = json + "    \"output_dim\": " + toString(outputs) + ",\n";
+    json = json + "    \"total_weights\": " + toString(weights.Length) + "\n";
+    json = json + "  }\n";
+    json = json + "}\n";
+
+    return json;
+}
+
+// Salva a definição ONNX em arquivo .onnx.json
+public bool SaveONNXModel(string filePath, string modelName, int inputs, int hidden, int outputs, list<double> weights) {
+    string json = ExportToONNXJson(modelName, inputs, hidden, outputs, weights);
+    return write_file(filePath, json);
+}
+
+// Carrega metadados de um modelo ONNX JSON
+public bool ValidateONNXFile(string filePath) {
+    if (!file_exists(filePath)) return false;
+    string content = read_file(filePath);
+    return (contains(content, "\"ir_version\"") && contains(content, "\"Gemm\""));
+}

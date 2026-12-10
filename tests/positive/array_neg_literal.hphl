@@ -1,0 +1,25 @@
+// Regressão: literais negativos em inicializador de ARRAY global.
+// Ambos os coletores (x64 `collectArrayValues`, llvm `collectArrayBytes`)
+// só tratavam IntLit/FloatLit/BoolLit/CharLit/StringLit — um `-N` (Unary)
+// caía no default zero. Caso real: SPIR-V embarcado como int[] tinha
+// exatamente um negativo (o -1.0f) e o programa rodava com dado corrompido.
+int[6] W = { 7, -11, 42, -1082130432, 12345, 0 };
+
+void CheckNeg(string label, int ok) {
+  if (ok == 0) {
+    print("FAIL ");
+    print(label);
+    print("\n");
+    exit_prog(1);
+  }
+}
+
+void Main() {
+  CheckNeg("W0", W[0] == 7);
+  CheckNeg("W1", W[1] == -11);
+  CheckNeg("W2", W[2] == 42);
+  CheckNeg("W3", W[3] == -1082130432);
+  CheckNeg("W4", W[4] == 12345);
+  CheckNeg("W5", W[5] == 0);
+  print("ok\n");
+}

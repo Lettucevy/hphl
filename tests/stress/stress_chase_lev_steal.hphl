@@ -1,0 +1,101 @@
+// stress_chase_lev_steal.hphl — RT-V2-003
+// Estressa o Chase-Lev lock-free work-stealing deque:
+// 1. Fork-join recursivo dentro de workers (push/pop_local/steal + Wait cooperativo)
+// 2. Rajada de 3000 sub-tasks a partir de um worker (crescimento dinamico > 2048)
+// 3. Capturas GC em sub-tasks sob work-stealing + channel + parallel aninhado
+derive Sendable class Payload {
+    public int x;
+    public Payload(int x) { this.x = x; }
+}
+
+atomic int gParAcc = 0;
+
+int fibTask(int n) {
+    if (n <= 1) return n;
+    if (n <= 5) {
+        return fibTask(n - 1) + fibTask(n - 2);
+    }
+    task<int> a = spawn { return fibTask(n - 1); };
+    task<int> b = spawn { return fibTask(n - 2); };
+    return a.Wait() + b.Wait();
+}
+
+int runBurst() {
+    int N = 3000;
+    list<task<int>> sub = new list<task<int>>();
+    for (int i = 1; i <= N; i++) {
+        Payload p = new Payload(i);
+        task<int> t = spawn {
+            return p.x;
+        };
+        sub.Add(t);
+    }
+    int total = 0;
+    for (int i = 0; i < sub.Length; i++) {
+        total = total + sub[i].Wait();
+    }
+    return total;
+}
+
+void Main() {
+    // 1) Fork-join recursivo disparado dentro de um worker
+    task<int> rootFib = spawn { return fibTask(16); };
+    int f16 = rootFib.Wait();
+    assert(f16 == 987);
+
+    // 2) Rajada > 2048 sub-tasks a partir de um worker (forca resize do Chase-Lev)
+    task<int> burst = spawn { return runBurst(); };
+    int burstSum = burst.Wait();
+    assert(burstSum == (3000 * 3001) / 2);
+
+    // 3) Parallel aninhado com multiplas ondas de work-stealing
+    gParAcc = 0;
+    parallel {
+        for (int w = 0; w < 8; w++) {
+            int baseW = w;
+            spawn {
+                parallel {
+                    for (int k = 0; k < 64; k++) {
+                        int val = baseW * 100 + k;
+                        spawn {
+                            gParAcc += val;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    int expectedPar = 0;
+    for (int w = 0; w < 8; w++) {
+        for (int k = 0; k < 64; k++) {
+            expectedPar = expectedPar + (w * 100 + k);
+        }
+    }
+    assert(gParAcc == expectedPar);
+
+    // 4) Channel com crescimento sob multiplos produtores
+    channel<int> ch = new channel<int>(4);
+    parallel {
+        for (int p = 0; p < 4; p++) {
+            int pid = p;
+            spawn {
+                for (int i = 1; i <= 50; i++) {
+                    ch.Send(pid * 100 + i);
+                }
+            }
+        }
+    }
+    int chSum = 0;
+    for (int i = 0; i < 200; i++) {
+        chSum = chSum + ch.Receive();
+    }
+    int expectedCh = 0;
+    for (int p = 0; p < 4; p++) {
+        for (int i = 1; i <= 50; i++) {
+            expectedCh = expectedCh + (p * 100 + i);
+        }
+    }
+    assert(chSum == expectedCh);
+
+    print("stress_chase_lev_steal OK\n");
+}

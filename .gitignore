@@ -19,6 +19,16 @@ compiler/build/
 # LLVM IR gerado pelo backend (--backend ir/llvm)
 *.ll
 
+# Bitcode do runtime p/ --lto (cache como o runtime.o)
+*.bc
+imgui.ini
+ide_settings.json
+*.log
+ide/*.log
+ide/untitled*.hphl
+_ide_*.bat
+output_run.exe
+
 # Saída da suite de testes
 tests/_out/
 tests/_out_ir/
@@ -113,8 +123,24 @@ POST_RELEASE_ROADMAP.md
 DOCSLOCAIS/
 docs/DOCSLOCAIS/
 
+# Benchmarks
+bench/definitive/csharp/bin/
+bench/definitive/csharp/obj/
+*.class
+
+# Scratch / temporary
+scratch/
+build/
+test_vk.hphl
+_tmp_*
+*.ppm
+img_rt.ppm
+teste.txt
+
 # Distribuição e pacotes gerados
 dist/
+*.msi
+*.wixpdb
 *.png
 !assets/*.png
 !assets/*.jpg

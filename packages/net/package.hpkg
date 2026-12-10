@@ -1,0 +1,15 @@
+{
+  "name": "net",
+  "version": "1.0.0",
+  "description": "UDP/TCP networking for HP-HL: typed Socket/Addr, binary and text transports",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Addr.hphl",
+    "Socket.hphl",
+    "Tcp.hphl",
+    "Route.hphl"
+  ],
+  "dependencies": []
+}

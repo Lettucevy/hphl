@@ -1,0 +1,115 @@
+module math3d.Quat;
+
+import math3d.Vec3;
+import math3d.Mat4;
+
+public struct Quat {
+  public double x;
+  public double y;
+  public double z;
+  public double w;
+
+  public Quat(double x, double y, double z, double w) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+  }
+
+  public static Quat Identity() {
+    return new Quat(0.0, 0.0, 0.0, 1.0);
+  }
+
+  public static Quat FromAxisAngle(Vec3 axis, double rad) {
+    Vec3 a = axis.Normalize();
+    double half = rad * 0.5;
+    double s = sin(half);
+    return new Quat(a.x * s, a.y * s, a.z * s, cos(half));
+  }
+
+  public static Quat FromEuler(double pitch, double yaw, double roll) {
+    double p = pitch * 0.5;
+    double y = yaw * 0.5;
+    double r = roll * 0.5;
+
+    double sp = sin(p); double cp = cos(p);
+    double sy = sin(y); double cy = cos(y);
+    double sr = sin(r); double cr = cos(r);
+
+    return new Quat(
+      sp * cy * cr - cp * sy * sr,
+      cp * sy * cr + sp * cy * sr,
+      cp * cy * sr - sp * sy * cr,
+      cp * cy * cr + sp * sy * sr
+    );
+  }
+
+  public Quat Mul(Quat o) {
+    return new Quat(
+      this.w*o.x + this.x*o.w + this.y*o.z - this.z*o.y,
+      this.w*o.y - this.x*o.z + this.y*o.w + this.z*o.x,
+      this.w*o.z + this.x*o.y - this.y*o.x + this.z*o.w,
+      this.w*o.w - this.x*o.x - this.y*o.y - this.z*o.z
+    );
+  }
+
+  public double LengthSq() {
+    return this.x*this.x + this.y*this.y + this.z*this.z + this.w*this.w;
+  }
+
+  public double Length() {
+    return sqrt(this.LengthSq());
+  }
+
+  public Quat Normalize() {
+    double l = this.Length();
+    if (l <= 0.000001) return new Quat(0.0, 0.0, 0.0, 1.0);
+    double inv = 1.0 / l;
+    return new Quat(this.x * inv, this.y * inv, this.z * inv, this.w * inv);
+  }
+
+  public Mat4 ToMat4() {
+    double xx = this.x * this.x;
+    double yy = this.y * this.y;
+    double zz = this.z * this.z;
+    double xy = this.x * this.y;
+    double xz = this.x * this.z;
+    double yz = this.y * this.z;
+    double wx = this.w * this.x;
+    double wy = this.w * this.y;
+    double wz = this.w * this.z;
+
+    return new Mat4(
+      1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz),       2.0 * (xz + wy),       0.0,
+      2.0 * (xy + wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx),       0.0,
+      2.0 * (xz - wy),       2.0 * (yz + wx),       1.0 - 2.0 * (xx + yy), 0.0,
+      0.0,                   0.0,                   0.0,                   1.0
+    );
+  }
+
+  public Quat Slerp(Quat target, double t) {
+    double cosOmega = this.x*target.x + this.y*target.y + this.z*target.z + this.w*target.w;
+    Quat end = target;
+    if (cosOmega < 0.0) {
+      cosOmega = -cosOmega;
+      end = new Quat(-end.x, -end.y, -end.z, -end.w);
+    }
+
+    double k0 = 1.0 - t;
+    double k1 = t;
+    if (cosOmega < 0.9999) {
+      double sinOmega = sqrt(1.0 - cosOmega * cosOmega);
+      double omega = atan2(sinOmega, cosOmega);
+      double oneOverSinOmega = 1.0 / sinOmega;
+      k0 = sin((1.0 - t) * omega) * oneOverSinOmega;
+      k1 = sin(t * omega) * oneOverSinOmega;
+    }
+
+    return new Quat(
+      this.x * k0 + end.x * k1,
+      this.y * k0 + end.y * k1,
+      this.z * k0 + end.z * k1,
+      this.w * k0 + end.w * k1
+    ).Normalize();
+  }
+}

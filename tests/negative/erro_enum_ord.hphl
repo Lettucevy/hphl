@@ -1,6 +1,6 @@
 // erro: enum sem derive Comparable não pode usar < / >
 enum Cor {
-  Vermelh,
+  Vermelho,
   Azul,
 }
 

@@ -1,0 +1,44 @@
+module vulkan.VkSurfaceWin32;
+
+// ==========================================================================
+// Superfície Vulkan no Windows.
+//
+// UM MÓDULO POR PLATAFORMA, e o motivo é o link — não a legibilidade.
+//
+// glfwGetWin32Window, glfwGetX11Window, glfwGetWaylandWindow e
+// glfwGetCocoaWindow NÃO são funções multiplataforma dentro da libglfw3.
+// Cada uma é compilada junto com o backend do seu SO: o getter do X11 vive
+// em src/x11_window.c, o do Wayland em src/wayland_window.c, e assim por
+// diante. Numa libglfw3 compilada só para Windows, os símbolos dos outros
+// três não existem no .a.
+//
+// Se um único módulo referenciasse os quatro, o link de QUALQUER programa
+// que usasse o package falharia com "undefined reference to
+// glfwGetX11Window" — mesmo o código X11 jamais sendo executado. Separar por
+// plataforma faz cada módulo referenciar só o getter que o build atual tem.
+// É a mesma estrutura que o próprio GLFW e o Vulkan loader adoptam.
+//
+// A platform-specific fica atrás de uma função só; o VkContext escolhe qual
+// módulo chamar em runtime (glfwGetPlatform responde isso, e ele é
+// realmente multiplataforma).
+// ==========================================================================
+
+import window.Glfw;
+import vulkan.VkMem;
+
+// glfwGetWin32Window vem por window.Glfw (já declarado lá); redeclarar com a
+// mesma aridade é erro de compilador.
+
+// Cria a VkSurfaceKHR Win32. `native` é o HWND (o que o
+// window.Window.GetNativeHandle devolve). Se vier a janela GLFW em vez do
+// HWND, glfwGetWin32Window trataria o HWND como GLFWwindow* e leria lixo —
+// daí o cuidado de não aceitar ambos. `hInstance` pode ser null: a spec
+// aceita e o Vulkan se descobre sozinho. Devolve 1 em sucesso.
+public int VkSurfaceCreateWin32(ptr instance, ptr native, ptr outSurface) {
+  if (instance == null || native == null) return 0;
+  ptr ci = VkAllocWin32SurfaceCI(null, native);
+  int res = vkCreateWin32SurfaceKHR(instance, ci, null, outSurface);
+  mem_free(ci);
+  if (res != 0) return 0; // VK_SUCCESS == 0
+  return 1;
+}

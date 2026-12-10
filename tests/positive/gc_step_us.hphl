@@ -1,0 +1,63 @@
+// gc_step_us.hphl — GC-005: Incremental Major GC frame-pacing in microseconds
+class Node {
+    public int id;
+    public Node next;
+    public string tag;
+
+    public Node(int id, string tag) {
+        this.id = id;
+        this.tag = tag;
+        this.next = null;
+    }
+
+    public void SetNext(Node n) {
+        next = n; // tests isThisField write barrier during incremental marking
+    }
+}
+
+void Main() {
+    list<Node> survivors = new list<Node>();
+    list<Node> garbage = new list<Node>();
+
+    for (int i = 0; i < 4000; i++) {
+        Node n = new Node(i, "keep");
+        if (i < 1000) {
+            survivors.Add(n);
+        } else {
+            garbage.Add(n);
+        }
+    }
+
+    // Promove todos para OLD (3 minor GCs com GC_PROMO_AGE=2)
+    gc_minor();
+    gc_minor();
+    gc_minor();
+
+    // Solta o lixo na geracao OLD
+    garbage = new list<Node>();
+
+    // Avanca o Major GC incremental em fatias de 150us enquanto muta objetos OLD
+    int steps = 0;
+    bool done = false;
+    while (!done && steps < 500) {
+        // Cria objeto YOUNG e grava num objeto OLD no meio da marcacao incremental
+        Node fresh = new Node(90000 + steps, "young_mut");
+        survivors[steps % 1000].SetNext(fresh);
+        survivors[(steps + 7) % 1000].next = new Node(80000 + steps, "member_mut");
+        done = gc_step_us(150);
+        steps = steps + 1;
+    }
+    assert(done);
+
+    // Verifica que todos os survivors e suas referencias jovens/old continuam intactos
+    int total = 0;
+    for (int i = 0; i < survivors.Length; i++) {
+        assert(survivors[i].id == i);
+        total = total + survivors[i].id;
+        if (survivors[i].next != null) {
+            assert(survivors[i].next.id >= 80000);
+        }
+    }
+    assert(total == 499500);
+    print("gc_step_us OK\n");
+}

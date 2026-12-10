@@ -1,0 +1,46 @@
+module math3d.Vec4;
+
+public struct Vec4 {
+  public double x;
+  public double y;
+  public double z;
+  public double w;
+
+  public Vec4(double x, double y, double z, double w) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+  }
+
+  public Vec4 Add(Vec4 o) {
+    return new Vec4(this.x + o.x, this.y + o.y, this.z + o.z, this.w + o.w);
+  }
+
+  public Vec4 Sub(Vec4 o) {
+    return new Vec4(this.x - o.x, this.y - o.y, this.z - o.z, this.w - o.w);
+  }
+
+  public Vec4 Mul(double s) {
+    return new Vec4(this.x * s, this.y * s, this.z * s, this.w * s);
+  }
+
+  public double Dot(Vec4 o) {
+    return this.x * o.x + this.y * o.y + this.z * o.z + this.w * o.w;
+  }
+
+  public double LengthSq() {
+    return this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
+  }
+
+  public double Length() {
+    return sqrt(this.LengthSq());
+  }
+
+  public Vec4 Normalize() {
+    double l = this.Length();
+    if (l <= 0.000001) return new Vec4(0.0, 0.0, 0.0, 0.0);
+    double inv = 1.0 / l;
+    return new Vec4(this.x * inv, this.y * inv, this.z * inv, this.w * inv);
+  }
+}

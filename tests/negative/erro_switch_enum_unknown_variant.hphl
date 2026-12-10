@@ -1,0 +1,13 @@
+// variante inexistente no label do switch: erro (v2).
+enum Dia {
+    SEG,
+    TER,
+}
+
+void Main() {
+    Dia d = Dia.SEG;
+    switch (d) {
+        case Dia.NAO_EXISTE: print("nunca\n"); break;
+        default: break;
+    }
+}

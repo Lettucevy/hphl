@@ -1,0 +1,17 @@
+// tests/positive/lock_mutex.hphl
+// Valida `lock (m) { ... }` com primitivas `mutex` (RAII Scoped Lock)
+
+shared int total = 0;
+
+void Main() {
+    mutex m;
+    parallel {
+        { for (int k = 0; k < 25; k++) { lock (m) { total++; } } }
+        { for (int k = 0; k < 25; k++) { lock (m) { total++; } } }
+        { for (int k = 0; k < 25; k++) { lock (m) { total++; } } }
+        { for (int k = 0; k < 25; k++) { lock (m) { total++; } } }
+    }
+    print("lock_mutex=");
+    print(total);
+    print("\nOK\n");
+}

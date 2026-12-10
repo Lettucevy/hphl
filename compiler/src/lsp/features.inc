@@ -285,7 +285,6 @@ JsonValue LspServer::documentSymbol(const JsonValue& params) {
       kids.push(symbolEntry(p->name, 7, p.get()));
     for (auto& m : cd->methods)
       kids.push(symbolEntry(m->name, m->isConstructor ? 9 : 6, m.get()));
-    for (auto& e : cd->enums) kids.push(symbolEntry(e->name, 10, e.get()));
     if (kids.size() > 0) c["children"] = kids;
     arr.push(c);
   }

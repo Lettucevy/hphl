@@ -1,0 +1,11 @@
+// rich_enum_eq_no_derive.hphl - comparacao ==/!= em enum rico sem 'derive Equatable' deve falhar
+enum Cursor {
+  Live,
+  Frozen(int index),
+}
+
+void Main() {
+  Cursor a = Cursor.Frozen(1);
+  Cursor b = Cursor.Frozen(2);
+  bool eq = a == b;
+}

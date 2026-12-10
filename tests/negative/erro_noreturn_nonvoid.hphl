@@ -1,0 +1,8 @@
+// LANG-V2-004: função [[noreturn]] com tipo de retorno não-void deve falhar
+[[noreturn]] int BadNoReturnType() {
+  panic("boom");
+}
+
+void Main() {
+  print(BadNoReturnType());
+}

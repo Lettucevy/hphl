@@ -1,0 +1,106 @@
+// stress_net_iocp_concurrent.hphl — RT-V2-006 / BUG-V2-023
+// Estressa IOCP/epoll + resolucao DNS thread-safe (getaddrinfo) em 128 conexoes
+// TCP assincronas concorrentes (4 ondas x 32 simultaneas) sem vazamento de
+// OVERLAPPED / HphlTask / handles.
+module main;
+
+import net;
+
+void Main() {
+    TcpSocket listener = new TcpSocket();
+    if (!listener.Listen(0, 128)) {
+        panic("falha no listen");
+    }
+    int port = listener.Port();
+    assert(port > 0);
+
+    // 4 ondas x 32 conexoes simultaneas = 128 conexoes IOCP + getaddrinfo("localhost") MT
+    for (int wave = 0; wave < 4; wave++) {
+        int BATCH = 32;
+        list<task<int>> acceptTasks = new list<task<int>>();
+        list<task<int<64>>> connectTasks = new list<task<int<64>>>();
+        list<TcpSocket> clients = new list<TcpSocket>();
+        list<TcpSocket> servers = new list<TcpSocket>();
+
+        // 1) Arma 32 AcceptEx simultaneos no IOCP
+        for (int i = 0; i < BATCH; i++) {
+            task<int> acc = listener.AcceptFdAsync();
+            assert(acc != null);
+            acceptTasks.Add(acc);
+        }
+
+        // 2) Dispara 32 clientes conectando concorrentemente em "localhost" (getaddrinfo MT!)
+        for (int i = 0; i < BATCH; i++) {
+            int p = port;
+            task<int<64>> ct = spawn {
+                TcpSocket tmp = new TcpSocket();
+                if (!tmp.Connect("localhost", p)) {
+                    tmp.Close();
+                    return (int<64>)(-1);
+                }
+                int<64> rawFd = tmp.fd;
+                return rawFd;
+            };
+            connectTasks.Add(ct);
+        }
+
+        // 3) Coleta os 32 pares conectados (client + server)
+        for (int i = 0; i < BATCH; i++) {
+            int<64> cfd = connectTasks[i].Wait();
+            assert(cfd >= (int<64>)0);
+            TcpSocket cli = new TcpSocket();
+            cli.Adopt(cfd);
+            clients.Add(cli);
+
+            int sfd = acceptTasks[i].Wait();
+            assert(sfd >= 0);
+            TcpSocket srv = new TcpSocket();
+            srv.Adopt((int<64>)sfd);
+            servers.Add(srv);
+        }
+
+        // 4) Dispara 32 RecvAsync + 32 SendAsync simultaneos (64 OVERLAPPED em voo!)
+        list<ptr> txBufs = new list<ptr>();
+        list<ptr> rxBufs = new list<ptr>();
+        list<task<int>> sendTasks = new list<task<int>>();
+        list<task<int>> recvTasks = new list<task<int>>();
+
+        for (int i = 0; i < BATCH; i++) {
+            ptr tx = mem_alloc(32);
+            ptr rx = mem_alloc(32);
+            int tag = (wave * 32 + i) & 255;
+            for (int k = 0; k < 16; k++) {
+                mem_poke_u8(tx, k, (tag + k) & 255);
+                mem_poke_u8(rx, k, 0);
+            }
+            txBufs.Add(tx);
+            rxBufs.Add(rx);
+            recvTasks.Add(servers[i].RecvAsync(rx, 16));
+            sendTasks.Add(clients[i].SendAsync(tx, 16));
+        }
+
+        // 5) Verifica todos os 32 envios/recebimentos e fecha tudo limpo
+        int totalSum = 0;
+        for (int i = 0; i < BATCH; i++) {
+            int sn = sendTasks[i].Wait();
+            int rn = recvTasks[i].Wait();
+            assert(sn == 16 && rn == 16);
+            int b0 = (int)mem_peek_u8(rxBufs[i], 0);
+            int b1 = (int)mem_peek_u8(rxBufs[i], 1);
+            assert(b1 == ((b0 + 1) & 255));
+            totalSum = totalSum + b0;
+            mem_free(txBufs[i]);
+            mem_free(rxBufs[i]);
+            clients[i].Close();
+            servers[i].Close();
+        }
+        int expectedSum = 0;
+        for (int i = 0; i < BATCH; i++) {
+            expectedSum = expectedSum + ((wave * 32 + i) & 255);
+        }
+        assert(totalSum == expectedSum);
+    }
+
+    listener.Close();
+    print("stress_net_iocp_concurrent OK\n");
+}

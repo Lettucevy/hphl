@@ -1,0 +1,31 @@
+// tests/positive/atomic_cas.hphl
+// Testa primitivas Compare-And-Swap (atomic_cas / atomic_cas_bool / atomic_load / atomic_store)
+
+void Main() {
+    ptr p = mem_alloc(8);
+    atomic_store(p, 42);
+    int v = atomic_load(p);
+    assert(v == 42);
+
+    // CAS falha se o valor esperado não bate
+    bool swapped1 = atomic_cas(p, 99, 100);
+    assert(!swapped1);
+    assert(atomic_load(p) == 42);
+
+    // CAS tem sucesso se o valor esperado bate
+    bool swapped2 = atomic_cas(p, 42, 100);
+    assert(swapped2);
+    assert(atomic_load(p) == 100);
+
+    // Incremento atômico
+    atomic_add(p, 23);
+    assert(atomic_load(p) == 123);
+
+    // atomic_cas_val retorna o valor anterior
+    int oldVal = atomic_cas_val(p, 123, 200);
+    assert(oldVal == 123);
+    assert(atomic_load(p) == 200);
+
+    mem_free(p);
+    print("atomic_cas=OK\n");
+}

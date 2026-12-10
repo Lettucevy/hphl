@@ -1,0 +1,10 @@
+// EDGE-005 / BUG-V2-014: função não-void sem return em todos os caminhos deve falhar
+int Compute(bool flag) {
+  if (flag) {
+    return 10;
+  }
+}
+
+void Main() {
+  print(Compute(true));
+}

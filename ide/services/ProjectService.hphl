@@ -1,0 +1,406 @@
+module ide.services.ProjectService;
+
+import ide.services.Platform;
+import ide.models.Project;
+import ide.models.ProjectTarget;
+
+public class ProjectService {
+  public ProjectService() {}
+
+  // Helper para extrair valor de string JSON: "key": "value"
+  public string ExtractJsonString(string json, string key) {
+    string pattern = "\"" + key + "\":";
+    int pos = index_of(json, pattern);
+    if (pos < 0) {
+      pattern = "\"" + key + "\" :";
+      pos = index_of(json, pattern);
+    }
+    if (pos < 0) return "";
+    int startVal = pos + str_len(pattern);
+    int q1 = -1;
+    for (int i = startVal; i < str_len(json); i++) {
+      string c = sub_str(json, i, 1);
+      if (c == "\"") {
+        if (q1 < 0) q1 = i + 1;
+        else {
+          return sub_str(json, q1, i - q1);
+        }
+      }
+    }
+    return "";
+  }
+
+  // Helper para extrair inteiro JSON: "key": 123
+  public int ExtractJsonInt(string json, string key, int defaultVal) {
+    string pattern = "\"" + key + "\":";
+    int pos = index_of(json, pattern);
+    if (pos < 0) {
+      pattern = "\"" + key + "\" :";
+      pos = index_of(json, pattern);
+    }
+    if (pos < 0) return defaultVal;
+    int startVal = pos + str_len(pattern);
+    string numStr = "";
+    bool reading = false;
+    for (int i = startVal; i < str_len(json); i++) {
+      string c = sub_str(json, i, 1);
+      if (c == "0" || c == "1" || c == "2" || c == "3" || c == "4" ||
+          c == "5" || c == "6" || c == "7" || c == "8" || c == "9") {
+        numStr = numStr + c;
+        reading = true;
+      } else if (reading) {
+        break;
+      } else if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+        continue;
+      } else {
+        break;
+      }
+    }
+    if (str_len(numStr) > 0) return parse_int(numStr);
+    return defaultVal;
+  }
+
+  // Helper para carregar projeto a partir de hpproj.json
+  public bool LoadProjectFile(Project proj) {
+    if (str_len(proj.rootPath) == 0) return false;
+    string path = Path.Join(proj.rootPath, "hpproj.json");
+    if (!file_exists(path)) {
+      proj.hasProjectFile = false;
+      return false;
+    }
+
+    string content = read_file(path);
+    if (str_len(content) == 0) return false;
+
+    proj.hasProjectFile = true;
+    string pName = this.ExtractJsonString(content, "name");
+    if (str_len(pName) > 0) proj.name = pName;
+
+    string pVer = this.ExtractJsonString(content, "version");
+    if (str_len(pVer) > 0) proj.version = pVer;
+
+    string pDesc = this.ExtractJsonString(content, "description");
+    if (str_len(pDesc) > 0) proj.description = pDesc;
+
+    string pActiveCfg = this.ExtractJsonString(content, "activeConfiguration");
+    if (str_len(pActiveCfg) > 0) proj.activeConfig = pActiveCfg;
+
+    string pActiveTgt = this.ExtractJsonString(content, "activeTarget");
+
+    // Limpar listas existentes
+    proj.targets = new list<ProjectTarget>();
+    proj.packages = new list<string>();
+    proj.includeDirs = new list<string>();
+    proj.preBuildCommands = new list<string>();
+    proj.postBuildCommands = new list<string>();
+    proj.copyDllPackages = new list<string>();
+    proj.copyDllNames = new list<string>();
+
+    // Parse de alvos (targets)
+    int tStart = index_of(content, "\"targets\":");
+    if (tStart >= 0) {
+      int bOpen = index_of(content, "[");
+      int bClose = index_of(content, "]");
+      if (bOpen > tStart && bClose > bOpen) {
+        string tBody = sub_str(content, bOpen + 1, bClose - bOpen - 1);
+        list<string> tBlocks = new list<string>();
+        int curStart = -1;
+        int depth = 0;
+        for (int i = 0; i < str_len(tBody); i++) {
+          string c = sub_str(tBody, i, 1);
+          if (c == "{") {
+            if (depth == 0) curStart = i;
+            depth = depth + 1;
+          } else if (c == "}") {
+            depth = depth - 1;
+            if (depth == 0 && curStart >= 0) {
+              tBlocks.Add(sub_str(tBody, curStart, i - curStart + 1));
+              curStart = -1;
+            }
+          }
+        }
+
+        for (int b = 0; b < tBlocks.Length; b++) {
+          string block = tBlocks[b];
+          string tName = this.ExtractJsonString(block, "name");
+          string tEntry = this.ExtractJsonString(block, "entry");
+          string tOut = this.ExtractJsonString(block, "output");
+          string tDesc = this.ExtractJsonString(block, "description");
+          string tBackend = this.ExtractJsonString(block, "backend");
+          int tOpt = this.ExtractJsonInt(block, "opt", 0);
+
+          if (str_len(tName) > 0) {
+            ProjectTarget tgt = new ProjectTarget(tName, tEntry, tOut);
+            tgt.description = tDesc;
+            if (str_len(tBackend) > 0) tgt.backend = tBackend;
+            tgt.optimization = tOpt;
+            proj.targets.Add(tgt);
+          }
+        }
+      }
+    }
+
+    // Parse de packages
+    int pkgPos = index_of(content, "\"packages\":");
+    if (pkgPos >= 0) {
+      int pOpen = index_of(content, "[");
+      // encontrar o [ logo após pkgPos
+      for (int i = pkgPos; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "[") {
+          pOpen = i;
+          break;
+        }
+      }
+      int pClose = -1;
+      for (int i = pOpen + 1; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "]") {
+          pClose = i;
+          break;
+        }
+      }
+      if (pOpen >= 0 && pClose > pOpen) {
+        string pBody = sub_str(content, pOpen + 1, pClose - pOpen - 1);
+        int q1 = -1;
+        for (int i = 0; i < str_len(pBody); i++) {
+          if (sub_str(pBody, i, 1) == "\"") {
+            if (q1 < 0) q1 = i + 1;
+            else {
+              string item = sub_str(pBody, q1, i - q1);
+              if (str_len(item) > 0) proj.packages.Add(item);
+              q1 = -1;
+            }
+          }
+        }
+      }
+    }
+
+    // Parse de includeDirs
+    int incPos = index_of(content, "\"includeDirs\":");
+    if (incPos >= 0) {
+      int iOpen = -1;
+      for (int i = incPos; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "[") {
+          iOpen = i;
+          break;
+        }
+      }
+      int iClose = -1;
+      for (int i = iOpen + 1; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "]") {
+          iClose = i;
+          break;
+        }
+      }
+      if (iOpen >= 0 && iClose > iOpen) {
+        string iBody = sub_str(content, iOpen + 1, iClose - iOpen - 1);
+        int q1 = -1;
+        for (int i = 0; i < str_len(iBody); i++) {
+          if (sub_str(iBody, i, 1) == "\"") {
+            if (q1 < 0) q1 = i + 1;
+            else {
+              string item = sub_str(iBody, q1, i - q1);
+              if (str_len(item) > 0) proj.includeDirs.Add(item);
+              q1 = -1;
+            }
+          }
+        }
+      }
+    }
+
+    // Parse de preBuild
+    int prePos = index_of(content, "\"preBuild\":");
+    if (prePos >= 0) {
+      int pbOpen = -1;
+      for (int i = prePos; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "[") {
+          pbOpen = i;
+          break;
+        }
+      }
+      int pbClose = -1;
+      for (int i = pbOpen + 1; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "]") {
+          pbClose = i;
+          break;
+        }
+      }
+      if (pbOpen >= 0 && pbClose > pbOpen) {
+        string pbBody = sub_str(content, pbOpen + 1, pbClose - pbOpen - 1);
+        int q1 = -1;
+        for (int i = 0; i < str_len(pbBody); i++) {
+          if (sub_str(pbBody, i, 1) == "\"") {
+            if (q1 < 0) q1 = i + 1;
+            else {
+              string cmd = sub_str(pbBody, q1, i - q1);
+              if (str_len(cmd) > 0) proj.preBuildCommands.Add(cmd);
+              q1 = -1;
+            }
+          }
+        }
+      }
+    }
+
+    // Parse de copyDlls: objetos com { "package": "...", "dll": "..." }
+    int dllPos = index_of(content, "\"copyDlls\":");
+    if (dllPos >= 0) {
+      int dOpen = -1;
+      for (int i = dllPos; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "[") {
+          dOpen = i;
+          break;
+        }
+      }
+      int dClose = -1;
+      for (int i = dOpen + 1; i < str_len(content); i++) {
+        if (sub_str(content, i, 1) == "]") {
+          dClose = i;
+          break;
+        }
+      }
+      if (dOpen >= 0 && dClose > dOpen) {
+        string dBody = sub_str(content, dOpen + 1, dClose - dOpen - 1);
+        list<string> dBlocks = new list<string>();
+        int curStart = -1;
+        int depth = 0;
+        for (int i = 0; i < str_len(dBody); i++) {
+          string c = sub_str(dBody, i, 1);
+          if (c == "{") {
+            if (depth == 0) curStart = i;
+            depth = depth + 1;
+          } else if (c == "}") {
+            depth = depth - 1;
+            if (depth == 0 && curStart >= 0) {
+              dBlocks.Add(sub_str(dBody, curStart, i - curStart + 1));
+              curStart = -1;
+            }
+          }
+        }
+
+        for (int b = 0; b < dBlocks.Length; b++) {
+          string block = dBlocks[b];
+          string dPkg = this.ExtractJsonString(block, "package");
+          string dName = this.ExtractJsonString(block, "dll");
+          if (str_len(dName) > 0) {
+            proj.copyDllPackages.Add(dPkg);
+            proj.copyDllNames.Add(dName);
+          }
+        }
+      }
+    }
+
+    // Definir alvo ativo
+    if (str_len(pActiveTgt) > 0) {
+      proj.SetActiveTargetByName(pActiveTgt);
+    } else if (proj.targets.Length > 0) {
+      proj.activeTargetIndex = 0;
+      proj.entryFile = proj.targets[0].entryFile;
+    }
+
+    return true;
+  }
+
+  // Helper para salvar projeto em hpproj.json
+  public void SaveProjectFile(Project proj) {
+    if (str_len(proj.rootPath) == 0) return;
+    string path = Path.Join(proj.rootPath, "hpproj.json");
+
+    string json = "{\r\n";
+    json = json + "  \"name\": \"" + proj.name + "\",\r\n";
+    json = json + "  \"version\": \"" + proj.version + "\",\r\n";
+    json = json + "  \"description\": \"" + proj.description + "\",\r\n";
+
+    ProjectTarget activeTgt = proj.GetActiveTarget();
+    if (activeTgt != null) {
+      json = json + "  \"activeTarget\": \"" + activeTgt.name + "\",\r\n";
+    }
+    json = json + "  \"activeConfiguration\": \"" + proj.activeConfig + "\",\r\n";
+
+    // Targets
+    json = json + "  \"targets\": [\r\n";
+    for (int t = 0; t < proj.targets.Length; t++) {
+      ProjectTarget tgt = proj.targets[t];
+      json = json + "    {\r\n";
+      json = json + "      \"name\": \"" + tgt.name + "\",\r\n";
+      json = json + "      \"entry\": \"" + tgt.entryFile + "\",\r\n";
+      json = json + "      \"output\": \"" + tgt.outputExe + "\",\r\n";
+      json = json + "      \"description\": \"" + tgt.description + "\",\r\n";
+      json = json + "      \"backend\": \"" + tgt.backend + "\",\r\n";
+      json = json + "      \"opt\": " + toString(tgt.optimization) + "\r\n";
+      json = json + "    }" + (t + 1 < proj.targets.Length ? "," : "") + "\r\n";
+    }
+    json = json + "  ],\r\n";
+
+    // Packages
+    json = json + "  \"packages\": [\r\n";
+    for (int p = 0; p < proj.packages.Length; p++) {
+      json = json + "    \"" + proj.packages[p] + "\"" + (p + 1 < proj.packages.Length ? "," : "") + "\r\n";
+    }
+    json = json + "  ],\r\n";
+
+    // IncludeDirs
+    json = json + "  \"includeDirs\": [\r\n";
+    for (int i = 0; i < proj.includeDirs.Length; i++) {
+      json = json + "    \"" + proj.includeDirs[i] + "\"" + (i + 1 < proj.includeDirs.Length ? "," : "") + "\r\n";
+    }
+    json = json + "  ],\r\n";
+
+    // PreBuild
+    json = json + "  \"preBuild\": [\r\n";
+    for (int b = 0; b < proj.preBuildCommands.Length; b++) {
+      json = json + "    \"" + proj.preBuildCommands[b] + "\"" + (b + 1 < proj.preBuildCommands.Length ? "," : "") + "\r\n";
+    }
+    json = json + "  ],\r\n";
+
+    // CopyDlls
+    json = json + "  \"copyDlls\": [\r\n";
+    for (int d = 0; d < proj.copyDllNames.Length; d++) {
+      string pkg = (d < proj.copyDllPackages.Length) ? proj.copyDllPackages[d] : "";
+      string dll = proj.copyDllNames[d];
+      json = json + "    { \"package\": \"" + pkg + "\", \"dll\": \"" + dll + "\" }" + (d + 1 < proj.copyDllNames.Length ? "," : "") + "\r\n";
+    }
+    json = json + "  ]\r\n";
+    json = json + "}\r\n";
+
+    write_file(path, json);
+    proj.hasProjectFile = true;
+  }
+
+  // Executa os scripts de pré-build configurados no diretório raiz do projeto
+  public void ExecutePreBuild(Project proj) {
+    if (proj.preBuildCommands.Length == 0) return;
+    string bat = "@echo off\r\n";
+    if (str_len(proj.rootPath) > 0 && proj.rootPath != ".") {
+      bat = bat + "cd /d \"" + Path.Normalize(proj.rootPath) + "\"\r\n";
+    }
+    for (int i = 0; i < proj.preBuildCommands.Length; i++) {
+      string cmd = proj.preBuildCommands[i];
+      if (str_len(cmd) > 0) {
+        bat = bat + cmd + "\r\n";
+      }
+    }
+    write_file("_ide_prebuild.bat", bat);
+    SystemRun("call _ide_prebuild.bat");
+  }
+
+  // Copia as DLLs dependentes dos pacotes para a pasta de saída do alvo (ex: build/bin/)
+  public void CopyRequiredDlls(Project proj, string targetOutputDir) {
+    if (!dir_exists(targetOutputDir)) {
+      mkdir(targetOutputDir);
+    }
+    for (int i = 0; i < proj.copyDllNames.Length; i++) {
+      string pkg = (i < proj.copyDllPackages.Length) ? proj.copyDllPackages[i] : "";
+      string dll = proj.copyDllNames[i];
+      string src = Path.Join(pkg, dll);
+      if (!file_exists(src)) {
+        string alt1 = Path.Join("..", src);
+        string alt2 = Path.Join("C:\\Projetos\\HPHL", src);
+        if (file_exists(alt1)) src = alt1;
+        else if (file_exists(alt2)) src = alt2;
+      }
+      string dst = Path.Join(targetOutputDir, dll);
+      if (file_exists(src)) {
+        SystemRun("cmd.exe /c copy /Y \"" + Path.Normalize(src) + "\" \"" + Path.Normalize(dst) + "\" > nul 2>&1");
+      }
+    }
+  }
+}

@@ -1,0 +1,226 @@
+module ide.IdeApp;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+import ide.views.ToolbarView;
+import ide.views.ExplorerView;
+import ide.views.EditorView;
+import ide.views.BottomPanelView;
+import ide.views.StatusBarView;
+import ide.views.MenuView;
+import ide.views.PreferencesModal;
+import ide.views.NewProjectModal;
+import ide.views.OpenFolderModal;
+import ide.views.CommandPaletteModal;
+import ide.views.GlobalSearchModal;
+import ide.views.PackageManagerModal;
+import ide.views.GoToLineModal;
+import ide.views.RenameModal;
+import ide.views.StartScreenView;
+import ide.views.AutoCompletePopup;
+import ide.views.ProjectSettingsModal;
+
+public class IdeApp {
+  public IdeViewModel vm;
+
+  // Visual Views
+  public ToolbarView toolbarView;
+  public ExplorerView explorerView;
+  public EditorView editorView;
+  public BottomPanelView bottomPanelView;
+  public StatusBarView statusBarView;
+  public MenuView menuView;
+
+  // Dialogs & Modals
+  public PreferencesModal preferencesModal;
+  public ProjectSettingsModal projectSettingsModal;
+  public NewProjectModal newProjectModal;
+  public OpenFolderModal openFolderModal;
+  public CommandPaletteModal commandPaletteModal;
+  public GlobalSearchModal globalSearchModal;
+  public PackageManagerModal packageManagerModal;
+  public GoToLineModal goToLineModal;
+  public RenameModal renameModal;
+  public StartScreenView startScreenView;
+  public AutoCompletePopup autoCompletePopup;
+
+  public IdeApp() {
+    this.vm = new IdeViewModel();
+
+    this.toolbarView = new ToolbarView();
+    this.explorerView = new ExplorerView();
+    this.editorView = new EditorView();
+    this.bottomPanelView = new BottomPanelView();
+    this.statusBarView = new StatusBarView();
+    this.menuView = new MenuView();
+
+    this.preferencesModal = new PreferencesModal();
+    this.projectSettingsModal = new ProjectSettingsModal();
+    this.newProjectModal = new NewProjectModal();
+    this.openFolderModal = new OpenFolderModal();
+    this.commandPaletteModal = new CommandPaletteModal();
+    this.globalSearchModal = new GlobalSearchModal();
+    this.packageManagerModal = new PackageManagerModal();
+    this.goToLineModal = new GoToLineModal();
+    this.renameModal = new RenameModal();
+    this.startScreenView = new StartScreenView();
+    this.autoCompletePopup = new AutoCompletePopup();
+  }
+
+  public void HandleShortcuts(Window win) {
+    bool ctrl = win.input.IsKeyDown(KEY_CONTROL());
+    bool shift = win.input.IsKeyDown(KEY_SHIFT());
+    bool alt = win.input.IsKeyDown(KEY_ALT());
+
+    for (int i = 0; i < win.input.pressedKeys.Length; i++) {
+      int vk = win.input.pressedKeys[i];
+      if (vk == KEY_F5()) {
+        if (ctrl) this.vm.RunExternal();
+        else this.vm.RunProject();
+      } else if (vk == KEY_F7()) {
+        this.vm.BuildProject();
+      } else if (vk == KEY_F9()) {
+        this.vm.ToggleActiveBreakpoint();
+      } else if (alt && vk == 13) {
+        this.vm.showProjectSettings = true;
+      } else if (ctrl && shift && vk == KEY_B()) {
+        this.vm.showPackageManager = true;
+      } else if (ctrl && shift && vk == KEY_P()) {
+        this.vm.showCommandPalette = true;
+      } else if (ctrl && shift && vk == KEY_F()) {
+        this.vm.showGlobalSearch = true;
+      } else if (ctrl && !shift && vk == KEY_F()) {
+        this.vm.OpenFindBar();
+      } else if (ctrl && !shift && vk == KEY_H()) {
+        this.vm.OpenReplaceBar();
+      } else if (ctrl && !shift && vk == KEY_G()) {
+        this.vm.OpenGoToLineModal();
+      } else if (ctrl && !shift && !alt && vk == 82) { // Ctrl+R = Renomear símbolo
+        this.vm.OpenRenameModal();
+      } else if (ctrl && vk == KEY_SPACE()) {
+        this.vm.TriggerAutoComplete();
+      } else if (ctrl && (vk == 220 || vk == 226)) {
+        this.vm.ToggleSplitView();
+      } else if (ctrl && (vk == 187 || vk == 107)) { // Ctrl + Plus / NumPlus
+        this.vm.ZoomIn();
+      } else if (ctrl && (vk == 189 || vk == 109)) { // Ctrl + Minus / NumMinus
+        this.vm.ZoomOut();
+      } else if (ctrl && (vk == 48 || vk == 96)) { // Ctrl + 0 / Num0
+        this.vm.ResetZoom();
+      } else if (vk == KEY_ESCAPE()) {
+        if (this.vm.showAutoComplete) this.vm.CloseAutoComplete();
+        else if (this.vm.showGoToLineModal) this.vm.CloseGoToLineModal();
+        else if (this.vm.showReplaceBar) this.vm.CloseReplaceBar();
+        else if (this.vm.showFindBar) this.vm.CloseFindBar();
+      } else if (ctrl && vk == KEY_D()) {
+        this.vm.ViewDisassembly();
+      } else if (ctrl && shift && vk == KEY_S()) {
+        this.vm.SaveAllTabs();
+      } else if (ctrl && vk == KEY_S()) {
+        this.vm.SaveActiveTab();
+      } else if (shift && alt && vk == KEY_F()) {
+        this.vm.FormatActiveDocument();
+      } else if (ctrl && shift && vk == KEY_N()) {
+        this.vm.showNewProjectWizard = true;
+      } else if (ctrl && vk == KEY_N()) {
+        this.vm.NewFile();
+      } else if (ctrl && shift && vk == KEY_O()) { // Ctrl+Shift+O = abrir pasta/projeto
+        this.vm.BrowseAndOpenFolder();
+      } else if (ctrl && !shift && vk == KEY_O()) {
+        this.vm.BrowseAndOpenFile();
+      } else if (ctrl && !shift && vk == 188) { // Ctrl+, = Preferências da IDE
+        this.vm.showPreferences = true;
+      } else if (vk == KEY_F12() || vk == 123) {
+        if (shift) this.vm.FindAllReferencesUnderCursor();
+        else this.vm.GoToDefinition();
+      } else if (ctrl && vk == KEY_W()) {
+        this.vm.CloseTab(this.vm.activeTab);
+      }
+    }
+
+    // Ctrl + Roda do Mouse para Zoom no Editor
+    if (ctrl && win.input.scrollDelta != 0.0) {
+      if (win.input.scrollDelta > 0.0) {
+        this.vm.ZoomIn();
+      } else {
+        this.vm.ZoomOut();
+      }
+    }
+  }
+
+  public void Render(Window win) {
+    this.HandleShortcuts(win);
+
+    // Atualização de processos em segundo plano (Profiler e terminal assíncronos)
+    this.vm.Update();
+
+    // Verificação de erros em segundo plano em tempo real (instantâneo, sem precisar apertar F7)
+    this.vm.UpdateLiveDiagnostics();
+
+    // DockSpace com layout padrão profissional (Topo: Toolbar, Esquerda: Arquivos, Centro: Editor, Baixo: Terminal)
+    ImGuiDockSpaceWithDefaultLayout("HphlMainDockSpace");
+
+    // Sem projeto e sem abas: mostra a tela inicial (estilo Visual Studio) e
+    // não desenha editor/explorer/terminal.
+    bool onStartScreen = (str_len(this.vm.project.rootPath) == 0 && this.vm.tabs.Length == 0);
+    if (onStartScreen) {
+      this.startScreenView.Render(this.vm, win);
+    }
+
+    // Diálogos & Modais
+    this.preferencesModal.Render(this.vm, win);
+    this.projectSettingsModal.Render(this.vm, win);
+    this.newProjectModal.Render(this.vm, win);
+    this.openFolderModal.Render(this.vm, win);
+    this.commandPaletteModal.Render(this.vm, win);
+    this.globalSearchModal.Render(this.vm, win);
+    this.packageManagerModal.Render(this.vm, win);
+    this.goToLineModal.Render(this.vm, win);
+    this.renameModal.Render(this.vm, win);
+    this.autoCompletePopup.Render(this.vm, win);
+
+    // Menu Principal Superior
+    this.menuView.Render(this.vm);
+
+    if (onStartScreen) {
+      // Na tela inicial só o menu e os modais ficam ativos (Ctrl+N, Ctrl+O...).
+      return;
+    }
+
+    // Barra de Ferramentas (sem botões redundantes)
+    this.toolbarView.Render(this.vm);
+
+    // Explorador de Arquivos (pasta do projeto dinâmica)
+    this.explorerView.Render(this.vm);
+
+    // Editor de Código (suporta tela única, zoom dinâmico e tela dividida)
+    this.editorView.Render(this.vm, win);
+
+    // Painel Inferior (Terminal com auto-scroll, Problemas, Depurador DAP, Git, Testes, Profiler de Processo)
+    this.bottomPanelView.Render(this.vm, win);
+
+    // Barra de Status Fixa no Rodapé
+    this.statusBarView.Render(this.vm, win);
+
+    // Dispatch de ações despachadas pelo TextEditor ou teclado
+    int ctxAct = 0;
+    string dispatchPath = "";
+    int dispatchLine = 0;
+    if (this.vm.tabs.Length > 0 && this.vm.activeTab >= 0 && this.vm.activeTab < this.vm.tabs.Length) {
+      EditorTab dispatchTab = this.vm.tabs[this.vm.activeTab];
+      ctxAct = dispatchTab.GetContextAction();
+      dispatchPath = dispatchTab.filePath;
+      dispatchLine = dispatchTab.GetCursorLine() + 1;
+    }
+    if (ctxAct == 1) this.vm.FormatActiveDocument();
+    else if (ctxAct == 2) this.vm.OpenGoToLineModal();
+    else if (ctxAct == 3) this.vm.TriggerAutoComplete();
+    else if (ctxAct == 4) this.vm.debug.ToggleBreakpoint(dispatchPath, dispatchLine);
+    else if (ctxAct == 5) this.vm.OpenFindBar();
+    else if (ctxAct == 6) this.vm.OpenReplaceBar();
+    else if (ctxAct == 7) this.vm.GoToDefinition();
+    else if (ctxAct == 8) this.vm.FindAllReferencesUnderCursor();
+  }
+}

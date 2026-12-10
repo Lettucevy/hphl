@@ -52,21 +52,108 @@ string ImportTarget(string line) {
     return nm;
 }
 
+string NormalizePath(string p) {
+    string[64] segs;
+    int sc = 0;
+    int n = str_len(p);
+    int start = 0;
+    for (int i = 0; i <= n; i++) {
+        bool sep = (i == n);
+        if (!sep) {
+            string ch = sub_str(p, i, 1);
+            if (ch == "/" || ch == "\\") sep = true;
+        }
+        if (sep) {
+            string seg = sub_str(p, start, i - start);
+            if (seg == "" || seg == ".") {
+                // skip
+            } else if (seg == "..") {
+                if (sc > 0 && segs[sc - 1] != "..") {
+                    sc = sc - 1;
+                } else if (sc < 64) {
+                    segs[sc] = "..";
+                    sc = sc + 1;
+                }
+            } else if (sc < 64) {
+                segs[sc] = seg;
+                sc = sc + 1;
+            }
+            start = i + 1;
+        }
+    }
+    string res = "";
+    for (int k = 0; k < sc; k++) {
+        if (k > 0) res = res + "/";
+        res = res + segs[k];
+    }
+    return res;
+}
+
+string SanitizeModId(string p) {
+    string res = "__mod_";
+    int n = str_len(p);
+    for (int i = 0; i < n; i++) {
+        string ch = sub_str(p, i, 1);
+        int c = ord(ch);
+        bool ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+        if (ok) res = res + ch;
+        else res = res + "_";
+    }
+    return res;
+}
+
+string ExtractDeclaredMod(string src) {
+    int n = str_len(src);
+    int start = 0;
+    for (int i = 0; i <= n; i++) {
+        if (i == n || sub_str(src, i, 1) == "\n") {
+            string line = sub_str(src, start, i - start);
+            string t = TrimLeft(line);
+            if (starts_with(t, "module ")) {
+                string rest = TrimLeft(sub_str(t, 7, str_len(t) - 7));
+                string nm = "";
+                for (int j = 0; j < str_len(rest); j++) {
+                    string ch = sub_str(rest, j, 1);
+                    if (ch == " " || ch == "\t" || ch == ";" || ch == "\r" || ch == "\n") break;
+                    nm = nm + ch;
+                }
+                if (nm != "") return nm;
+            }
+            start = i + 1;
+        }
+    }
+    return "";
+}
+
 string ResolveImport(string dir, string target) {
     if (target == "") return "";
-    if (contains(target, "/") || contains(target, "\\")) return target;
-    if (contains(target, ".hphl")) return dir + "/" + target;
-    return dir + "/" + target + ".hphl";
+    string c1 = NormalizePath(dir + "/" + target);
+    if (file_exists(c1)) return c1;
+    if (!contains(target, ".hphl")) {
+        string c2 = NormalizePath(dir + "/" + target + ".hphl");
+        if (file_exists(c2)) return c2;
+    }
+    string c3 = NormalizePath(target);
+    if (file_exists(c3)) return c3;
+    if (!contains(target, ".hphl")) {
+        string c4 = NormalizePath(target + ".hphl");
+        if (file_exists(c4)) return c4;
+    }
+    return "";
 }
 
 string LoadMerged(string path) {
-    string key = "|" + path + "|";
+    string norm = NormalizePath(path);
+    if (norm == "") norm = path;
+    string key = "|" + norm + "|";
     if (contains(gVisited, key)) return "";
     gVisited = gVisited + key;
-    string src = read_file(path);
+    string src = read_file(norm);
     if (src == "") return "";
-    string dir = DirOf(path);
-    string merged = "";
+    string dir = DirOf(norm);
+    string fileMod = ExtractDeclaredMod(src);
+    if (fileMod == "") fileMod = SanitizeModId(norm);
+    string merged = "module " + fileMod + ";\n";
     int n = str_len(src);
     int start = 0;
     for (int i = 0; i <= n; i++) {
@@ -79,7 +166,10 @@ string LoadMerged(string path) {
                 merged = merged + line + "\n";
                 string target = ImportTarget(line);
                 string full = ResolveImport(dir, target);
-                if (full != "") merged = merged + LoadMerged(full);
+                if (full != "") {
+                    merged = merged + LoadMerged(full);
+                    merged = merged + "module " + fileMod + ";\n";
+                }
             } else {
                 merged = merged + line + "\n";
             }
@@ -106,8 +196,7 @@ void Main() {
     gVisited = "";
     string src = LoadMerged(srcpath);
     if (src == "") {
-        println("[sh] fonte não encontrado: " + srcpath);
-        return;
+        panic("[sh] fonte nao encontrado: " + srcpath);
     }
     Parser p = new Parser(new Lexer(src));
     println("[sh] parse: iniciando");
@@ -116,15 +205,16 @@ void Main() {
     string dump = "";
     Decl dd = prog;
     while (dd != null) {
-        dump = dump + "[d] kind=" + dd.kind + " name=" + dd.name + " ret=" + dd.retType + "\n";
+        dump = dump + "[d] kind=" + (int)dd.kind + " name=" + dd.name + " ret=" + dd.retType + "\n";
         dd = dd.next;
     }
     write_file("selfhost_dump.txt", dump);
     Semantic sem = new Semantic();
     int errs = sem.CheckProgram(prog);
     if (errs > 0) {
-        println("[sh] semantica: " + errs + " erro(s)");
-        return;
+        // Erro de compilacao precisa sair com codigo != 0; antes o driver
+        // retornava 0 e um script podia tratar a falha como sucesso.
+        panic("[sh] semantica: " + errs + " erro(s)");
     }
     println("[sh] semantica OK");
     CG cg = new CG();

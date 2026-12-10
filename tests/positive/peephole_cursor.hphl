@@ -1,0 +1,83 @@
+// peephole_cursor.hphl - R4 nao pode dobrar um CURSOR (peephole x64)
+//
+// Regressoes para R4 (`leaq MEM, %r ... mov SRC, (%r)` -> `mov SRC, MEM`).
+//
+// A regra assumia que `(%r)` e sempre o MESMO endereco. Nao e: na copia de
+// bloco inline o registrador e um cursor que avanca a cada elemento, e o
+// `addq $8, %reg` vem DEPOIS do store. A dobra reescrevia o store para o
+// offset base, entao todos os elementos iam parar no mesmo slot:
+//
+//     leaq -24(%rbp), %rdx        ; cursor do destino
+//     .Lacp_0:
+//     movq (%rcx), %r10
+//     movq %r10, (%rdx)            ; R4 reescrevia -> movq %r10, -72(%rbp)
+//     addq $8, %rdx
+//     jne .Lacp_0
+//
+// Sintoma 1: `int[3] cp = arr` deixava cp[0] == arr[2] e cp[2] == lixo.
+// Sintoma 2: `arr?[0]` devolvia 30 em vez de 10, porque o lowering desugara
+//            o `?[]` para temp array + copia, e a copia era a que estava
+//            corrompida. Foi o `opt_index.hphl` existente que expôs isto
+//            quando o harness passou a EXECUTAR os testes.
+
+int bad = 0;
+
+void Check(string what, bool ok) {
+  if (!ok) {
+    println("falhou: ");
+    println(what);
+    bad = 1;
+  }
+}
+
+void Main() {
+  int[3] arr;
+  arr[0] = 10;
+  arr[1] = 20;
+  arr[2] = 30;
+
+  // copia de array inline: o cursor que R4 destruia
+  int[3] cp = arr;
+  Check("cp[0]", cp[0] == 10);
+  Check("cp[1]", cp[1] == 20);
+  Check("cp[2]", cp[2] == 30);
+
+  // ?[] passa pelo mesmo caminho (temp + copia)
+  Option<int> o0 = arr?[0];
+  Option<int> o2 = arr?[2];
+  Check("?[0] some", o0.IsSome);
+  Check("?[0]", o0.Value == 10);
+  Check("?[2] some", o2.IsSome);
+  Check("?[2]", o2.Value == 30);
+
+  // e o array de origem continua intacto
+  Check("arr[0]", arr[0] == 10);
+  Check("arr[2]", arr[2] == 30);
+
+  // array de float tambem passa pelo cursor (movsd, nao movq)
+  float[3] fs;
+  fs[0] = 1.5;
+  fs[1] = 2.5;
+  fs[2] = 3.5;
+  float[3] fcp = fs;
+  Check("fcp[0]", fcp[0] == 1.5);
+  Check("fcp[2]", fcp[2] == 3.5);
+
+  // copia de string em array: `string[2]` tem ponteiro, nao inline
+  string[2] ss;
+  ss[0] = "a";
+  ss[1] = "bb";
+  Check("ss[1]", ss[1] == "bb");
+
+  // aloca entre as operacoes para pegar eventual corrupcao de frame
+  string warm = toString(1234);
+  Check("cp[1] pos-aloc", cp[1] == 20);
+  Check("fcp[1] pos-aloc", fcp[1] == 2.5);
+  Check("warm", warm == "1234");
+
+  println("peephole-cursor-bad=");
+  println(toString(bad));
+  if (bad == 0) {
+    println("OK");
+  }
+}

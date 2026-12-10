@@ -1,4 +1,14 @@
-// Auto-generated from codegen.cpp
+// ============================================================================
+// IMPORTANTE — ver o aviso em expr_hir.cpp
+// ============================================================================
+// Este arquivo implementa o caminho AST (Expr*) do backend x64. Ele coexiste
+// com expr_hir.cpp (caminho HIR) e AMBOS são usados: funções sem corpo HIR —
+// instâncias de genéricos, helpers `derive`, tarefas sintéticas — são
+// geradas por aqui via genFunction(). Ver o bloco de comentário no topo de
+// expr_hir.cpp para o critério exato de escolha e para a lista de políticas
+// que precisam ser replicadas nos dois lados.
+// ============================================================================
+
 #include "codegen.h"
 #include <cstdio>
 #include <functional>
@@ -13,6 +23,14 @@ extern "C" int hphl_set_class_desc(int size, int nbytes, const unsigned char* bm
 
 namespace hphl {
 void Codegen::genExpr(Expr* e) {
+  genExprRaw(e);
+  // UInt < 64 precisa voltar a [0, 2^W) em TODO ponto de valor — o caminho
+  // AST também é usado por funções sintéticas (instâncias genéricas, helpers
+  // derive, tasks) e sofreria do mesmo `u32 x = a << 26` com 58 bits.
+  emitUIntNormalize(e->exprType);
+}
+
+void Codegen::genExprRaw(Expr* e) {
   switch (e->kind) {
     case ExprKind::IntLit: {
       auto ex = static_cast<IntLitExpr*>(e);
@@ -32,8 +50,20 @@ void Codegen::genExpr(Expr* e) {
     }
     case ExprKind::StringLit: {
       auto ex = static_cast<StringLitExpr*>(e);
-      std::string lbl = internString(ex->value);
-      emitText("leaq " + lbl + "(%rip), %rax");
+      if (ex->isByteString) {
+        std::string lbl = internByteString(ex->value);
+        genPolicyAlloc(StoragePolicy::Heap, 16);
+        int spanSlot = nextSlot_++;
+        emitText("movq %rax, " + slotRef(spanSlot));
+        emitText("leaq " + lbl + "(%rip), %r11");
+        emitText("movq " + slotRef(spanSlot) + ", %r10");
+        emitText("movq %r11, (%r10)");
+        emitText("movq $" + std::to_string(ex->value.size()) + ", 8(%r10)");
+        emitText("movq " + slotRef(spanSlot) + ", %rax");
+      } else {
+        std::string lbl = internString(ex->value);
+        emitText("leaq " + lbl + "(%rip), %rax");
+      }
       break;
     }
     case ExprKind::CharLit: {
@@ -141,6 +171,9 @@ void Codegen::genExpr(Expr* e) {
           } else {
             emitText("movq " + std::to_string(l->tlsOffset) + "(%rax), %rax");
           }
+        } else if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups " + l->globalLabel + "(%rip), %xmm0");
+          else emitText("vmovups " + l->globalLabel + "(%rip), %ymm0");
         } else if (isFloatType(l->type)) {
           emitText("movsd " + l->globalLabel + "(%rip), %xmm0");
         } else {
@@ -149,7 +182,10 @@ void Codegen::genExpr(Expr* e) {
       } else if (l->byRef) {
         // parÃ¢metro ref/out/in: o slot guarda o endereÃ§o da variÃ¡vel do caller
         emitText("movq " + slotRef(l->slot) + ", %rcx");
-        if (isFloatType(l->type)) {
+        if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups (%rcx), %xmm0");
+          else emitText("vmovups (%rcx), %ymm0");
+        } else if (isFloatType(l->type)) {
           emitText("movsd (%rcx), %xmm0");
         } else {
           emitText("movq (%rcx), %rax");
@@ -170,7 +206,10 @@ void Codegen::genExpr(Expr* e) {
           emitText("movq (%rcx), %rax");
         }
       } else {
-        if (isFloatType(l->type)) {
+        if (l->type.isVector()) {
+          if (l->type.totalBits() <= 128) emitText("movups " + slotRefMem(l->slot) + ", %xmm0");
+          else emitText("vmovups " + slotRefMem(l->slot) + ", %ymm0");
+        } else if (isFloatType(l->type)) {
           emitText("movsd " + slotRef(l->slot) + ", %xmm0");
         } else {
           emitText("movq " + slotRef(l->slot) + ", %rax");
@@ -180,6 +219,11 @@ void Codegen::genExpr(Expr* e) {
     }
     case ExprKind::Member: {
       auto ex = static_cast<MemberExpr*>(e);
+      if (ex->isVectorSwizzle) {
+        genExpr(ex->object.get());
+        emitVectorSwizzle(ex->swizzleIndices, ex->object->exprType);
+        break;
+      }
       if (ex->isProperty) {
         // M_RV1 A4: propriedade estatica nao recebe `this`
         std::vector<Expr*> noargs;
@@ -222,10 +266,15 @@ void Codegen::genExpr(Expr* e) {
         break;
       }
       if (ex->isListLength) {
-        // list.Length: tamanho dinÃ¢mico consultado no runtime
+        // list.Length: count inline no offset 0 de HphlList
+        genExpr(ex->object.get());
+        emitText("movq (%rax), %rax");
+        break;
+      }
+      if (ex->isStringLength) {
         genExpr(ex->object.get());
         emitText("movq %rax, %rcx");
-        emitRuntimeCall("hphl_list_len");
+        emitRuntimeCall("hphl_str_len");
         break;
       }
       if (ex->isMapLength) {
@@ -313,10 +362,54 @@ void Codegen::genExpr(Expr* e) {
       }
       genExpr(ex->object.get());
       emitText("movq %rax, %rdx");
-      if (isFloatType(ex->exprType)) {
-        emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+      bool isLayoutC = false;
+      if (ex->object && ex->object->exprType.kind == Type::Kind::Class) {
+        auto it = sem_.classes().find(ex->object->exprType.name);
+        if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+          isLayoutC = true;
+      }
+      if (isLayoutC) {
+        if (isFloatType(ex->exprType)) {
+          if (ex->exprType.bits == 32) {
+            emitText("movss " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+        } else if (ex->exprType.kind == Type::Kind::Int) {
+          if (ex->exprType.bits <= 8) emitText("movsbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 16) emitText("movswl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 32) emitText("movl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        } else if (ex->exprType.kind == Type::Kind::UInt) {
+          if (ex->exprType.bits <= 8) emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 16) emitText("movzwl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 32) emitText("movl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        } else if (ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char) {
+          emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+        } else {
+          emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        }
       } else {
-        emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        if (isFloatType(ex->exprType)) {
+          if (ex->exprType.bits == 32) {
+            emitText("movss " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else emitText("movsd " + std::to_string(ex->fieldOffset) + "(%rdx), %xmm0");
+        } else if (ex->exprType.kind == Type::Kind::Int) {
+          if (ex->exprType.bits <= 8) emitText("movsbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 16) emitText("movswl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 32) emitText("movslq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+          else emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        } else if (ex->exprType.kind == Type::Kind::UInt) {
+          if (ex->exprType.bits <= 8) emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 16) emitText("movzwl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else if (ex->exprType.bits <= 32) emitText("movl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+          else emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        } else if (ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char) {
+          emitText("movzbl " + std::to_string(ex->fieldOffset) + "(%rdx), %eax");
+        } else {
+          emitText("movq " + std::to_string(ex->fieldOffset) + "(%rdx), %rax");
+        }
       }
       break;
     }
@@ -344,12 +437,32 @@ void Codegen::genExpr(Expr* e) {
         break;
       }
       if (ex->object->exprType.kind == Type::Kind::List) {
-        genListIndexAddr(ex); // list: valida o Ã­ndice e calcula o endereÃ§o
-        if (ex->exprType.kind == Type::Kind::Array) break; // sub-array: endereÃ§o
+        genListIndexAddr(ex); // list: valida o índice e calcula o endereço
+        if (ex->exprType.kind == Type::Kind::Array) break; // sub-array: endereço
         if (isFloatType(ex->exprType)) {
-          emitText("movsd (%rax), %xmm0");
+          if (ex->exprType.bits <= 32) {
+            emitText("movss (%rax), %xmm0");
+            emitText("cvtss2sd %xmm0, %xmm0");
+          } else {
+            emitText("movsd (%rax), %xmm0");
+          }
+        } else if (ex->exprType.isVector()) {
+          if (ex->exprType.totalBits() <= 128) emitText("movups (%rax), %xmm0");
+          else emitText("vmovups (%rax), %ymm0");
         } else {
-          emitText("movq (%rax), %rax");
+          int b = ex->exprType.bits;
+          if (ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char || b <= 8) {
+            if (ex->exprType.kind == Type::Kind::UInt || ex->exprType.kind == Type::Kind::Char || ex->exprType.kind == Type::Kind::Bool) emitText("movzbl (%rax), %eax");
+            else emitText("movsbl (%rax), %eax");
+          } else if (b <= 16) {
+            if (ex->exprType.kind == Type::Kind::UInt) emitText("movzwl (%rax), %eax");
+            else emitText("movswl (%rax), %eax");
+          } else if (b <= 32 || ex->exprType.kind == Type::Kind::Enum) {
+            if (ex->exprType.kind == Type::Kind::UInt) emitText("movl (%rax), %eax");
+            else emitText("movslq (%rax), %rax");
+          } else {
+            emitText("movq (%rax), %rax");
+          }
         }
         break;
       }
@@ -370,10 +483,44 @@ void Codegen::genExpr(Expr* e) {
       }
       break;
     }
-    case ExprKind::ArrayLit:
-      // literal sÃ³ Ã© consumido como inicializador de declaraÃ§Ã£o (genVarDecl)
+    case ExprKind::ArrayLit: {
+      auto al = static_cast<ArrayLitExpr*>(e);
+      if (al->exprType.isVector()) {
+        int slots = (typeSize(al->exprType) + 7) / 8;
+        int tSlot = nextSlot_;
+        nextSlot_ += slots;
+        int topSlot = tSlot + slots - 1;
+        int elemBytes = al->exprType.bits / 8;
+        for (size_t i = 0; i < al->elements.size(); i++) {
+          genExpr(al->elements[i].get());
+          int byteOffset = (int)i * elemBytes;
+          std::string memRef = (byteOffset == 0) ? slotRefMem(topSlot) : ("-" + std::to_string(8 * (topSlot + 1) - byteOffset) + "(%rbp)");
+          if (al->exprType.kind == Type::Kind::Float) {
+            if (al->exprType.bits == 32) {
+              if (isFloatType(al->elements[i]->exprType)) emitText("cvtsd2ss %xmm0, %xmm0");
+              else emitText("cvtsi2ss %eax, %xmm0");
+              emitText("movss %xmm0, " + memRef);
+            } else {
+              if (!isFloatType(al->elements[i]->exprType)) emitText("cvtsi2sd %rax, %xmm0");
+              emitText("movsd %xmm0, " + memRef);
+            }
+          } else {
+            if (elemBytes == 1) emitText("movb %al, " + memRef);
+            else if (elemBytes == 2) emitText("movw %ax, " + memRef);
+            else if (elemBytes == 4) emitText("movl %eax, " + memRef);
+            else emitText("movq %rax, " + memRef);
+          }
+        }
+        if (al->exprType.totalBits() <= 128) {
+          emitText("movups " + slotRefMem(topSlot) + ", %xmm0");
+        } else {
+          emitText("vmovups " + slotRefMem(topSlot) + ", %ymm0");
+        }
+        break;
+      }
       emitText("xorl %eax, %eax");
       break;
+    }
     case ExprKind::TupleLit: {
       // M10.1b: aloca o bloco e grava os elementos; handle em rax
       auto ex = static_cast<TupleLitExpr*>(e);
@@ -427,6 +574,70 @@ void Codegen::genExpr(Expr* e) {
         genCallInternal(m->propSet, args, m->object.get());
         break;
       }
+      if (ex->target->kind == ExprKind::Member &&
+          static_cast<MemberExpr*>(ex->target.get())->isVectorSwizzle) {
+        auto* mem = static_cast<MemberExpr*>(ex->target.get());
+        int elemBytes = mem->object->exprType.bits / 8;
+        int lane = mem->swizzleIndices.empty() ? 0 : mem->swizzleIndices[0];
+        int byteOffset = lane * elemBytes;
+
+        genExpr(ex->value.get());
+        int vSlot = nextSlot_++;
+        if (mem->exprType.kind == Type::Kind::Float) {
+          if (!isFloatType(ex->value->exprType)) {
+            if (mem->exprType.bits == 32) emitText("cvtsi2ss %eax, %xmm0");
+            else emitText("cvtsi2sd %rax, %xmm0");
+          }
+          if (mem->exprType.bits == 32) emitText("movss %xmm0, " + slotRef(vSlot));
+          else emitText("movsd %xmm0, " + slotRef(vSlot));
+        } else {
+          emitText("movq %rax, " + slotRef(vSlot));
+        }
+
+        genAddr(mem->object.get());
+        if (byteOffset != 0) {
+          emitText("addq $" + std::to_string(byteOffset) + ", %rax");
+        }
+
+        if (ex->op == AssignOp::Plain) {
+          if (mem->exprType.kind == Type::Kind::Float) {
+            if (mem->exprType.bits == 32) {
+              emitText("movss " + slotRef(vSlot) + ", %xmm0");
+              if (isFloatType(ex->value->exprType)) emitText("cvtsd2ss %xmm0, %xmm0");
+              emitText("movss %xmm0, (%rax)");
+            } else {
+              emitText("movsd " + slotRef(vSlot) + ", %xmm0");
+              emitText("movsd %xmm0, (%rax)");
+            }
+          } else {
+            emitText("movq " + slotRef(vSlot) + ", %rdx");
+            if (elemBytes == 1) emitText("movb %dl, (%rax)");
+            else if (elemBytes == 2) emitText("movw %dx, (%rax)");
+            else if (elemBytes == 4) emitText("movl %edx, (%rax)");
+            else emitText("movq %rdx, (%rax)");
+          }
+        }
+        break;
+      }
+      if (ex->op == AssignOp::Plain && ex->target->kind == ExprKind::Ident && ex->target->exprType.isVector()) {
+        auto* vt = static_cast<IdentExpr*>(ex->target.get());
+        Local* tl = (!vt->isProperty) ? findLocal(vt->name) : nullptr;
+        if (tl) {
+          genExpr(ex->value.get());
+          if (tl->isGlobal && tl->tlsOffset < 0) {
+            if (tl->type.totalBits() <= 128) emitText("movups %xmm0, " + tl->globalLabel + "(%rip)");
+            else emitText("vmovups %ymm0, " + tl->globalLabel + "(%rip)");
+          } else if (tl->byRef) {
+            emitText("movq " + slotRef(tl->slot) + ", %rcx");
+            if (tl->type.totalBits() <= 128) emitText("movups %xmm0, (%rcx)");
+            else emitText("vmovups %ymm0, (%rcx)");
+          } else if (!tl->isGlobal && tl->tlsOffset < 0 && !isRegSlot(tl->slot)) {
+            if (tl->type.totalBits() <= 128) emitText("movups %xmm0, " + slotRefMem(tl->slot));
+            else emitText("vmovups %ymm0, " + slotRefMem(tl->slot));
+          }
+          break;
+        }
+      }
       // M10.4: MOVE entre referÃªncias politizadas (`b = a`) â€” copia o
       // PONTEIRO do slot da origem para o slot do destino e remove o slot
       // da origem da limpeza do epÃ­logo (evita double free por aliasing);
@@ -438,18 +649,52 @@ void Codegen::genExpr(Expr* e) {
         Local* tl = findLocal(tgtId->name);
         Local* sl = findLocal(srcId->name);
         auto isRefPtr = [this](const Local* l) {
-          return l && isPointerPolicy(l->policy) &&
-                 (l->type.kind == Type::Kind::Class ||
+          return l && !l->isGlobal && l->slot >= 0 && isPointerPolicy(l->policy) &&
+                 ((l->type.kind == Type::Kind::Class && !isStructType(l->type)) ||
                   l->type.kind == Type::Kind::List ||
                   l->type.kind == Type::Kind::Map ||
                   l->type.kind == Type::Kind::Array);
         };
         if (tl && sl && isRefPtr(tl) && isRefPtr(sl) &&
             tl->slot != sl->slot) {
+          bool srcOwned = tl->type.kind != Type::Kind::List ||
+                          listSlotOwned(sl->slot);
           genExpr(ex->value.get()); // rax = bloco da origem
           emitText("movq %rax, " + slotRef(tl->slot));
           releaseEscapeSlot(sl->slot);
+          // a fonte era dona e transferiu a posse para o destino
+          if (tl->type.kind == Type::Kind::List) {
+            if (srcOwned) markListSlotOwned(tl->slot);
+            else markListSlotBorrowed(tl->slot);
+          }
           break;
+        }
+      }
+      // Ownership de lista local no destino (caminho AST): RHS fresco volta a
+      // ser dono; RHS emprestado (campo/índice/chamada) deixa de ser, senão o
+      // epílogo liberaria o handle do campo. `b = a` já foi tratado acima.
+      if (ex->op == AssignOp::Plain && ex->target->kind == ExprKind::Ident) {
+        auto* tv = static_cast<IdentExpr*>(ex->target.get());
+        Local* tl = !tv->isProperty ? findLocal(tv->name) : nullptr;
+        if (tl && !tl->isGlobal && !tl->byRef && tl->slot >= 0 &&
+            tl->type.kind == Type::Kind::List) {
+          bool fresh = isFreshListInitAst(ex->value.get());
+          int srcSlot = -1;
+          if (ex->value->kind == ExprKind::Ident) {
+            auto* sv = static_cast<IdentExpr*>(ex->value.get());
+            Local* sl = findLocal(sv->name);
+            if (sl && !sl->isGlobal && !sl->byRef && sl->slot != tl->slot &&
+                listSlotOwned(sl->slot))
+              srcSlot = sl->slot;
+          }
+          if (srcSlot >= 0) {
+            releaseEscapeSlot(srcSlot);
+            markListSlotOwned(tl->slot);
+          } else if (fresh) {
+            markListSlotOwned(tl->slot);
+          } else {
+            markListSlotBorrowed(tl->slot);
+          }
         }
       }
       // destino atomic: escrita em um passo (xchg) ou += / -= via lock xadd
@@ -483,6 +728,27 @@ void Codegen::genExpr(Expr* e) {
         break;
       }
       if (ex->op == AssignOp::Plain) {
+        // Var local com representação por HANDLE / STRUCT (list/class/map/struct): o slot
+        // guarda o ponteiro do objeto/struct, não o valor inline. `genAddr` devolve
+        // o handle para list (e para policy pointer), então o store genérico
+        // `movq %rdx, (%rax)` escreveria DENTRO do objeto/struct — numa list isso
+        // corrompe count/capacity, numa class o vptr, e num struct sobrescreve os
+        // primeiros 8 bytes com o ponteiro do RHS.
+        if (ex->target->kind == ExprKind::Ident && !isFloatType(ex->exprType)) {
+          auto* tid = static_cast<IdentExpr*>(ex->target.get());
+          Local* tl = !tid->isProperty ? findLocal(tid->name) : nullptr;
+          if (tl && !tl->isGlobal && !tl->byRef && !isRegSlot(tl->slot) &&
+              (tl->type.kind == Type::Kind::List ||
+               tl->type.kind == Type::Kind::Class ||
+               tl->type.kind == Type::Kind::Map ||
+               isStructType(tl->type))) {
+            genExpr(ex->value.get());
+            if (isStructType(tl->type) && !isFreshAllocExpr(ex->value.get()))
+              genStructCopy(tl->type);
+            emitText("movq %rax, " + slotRef(tl->slot));
+            break;
+          }
+        }
         if (isFloatType(ex->exprType)) {
           genExpr(ex->value.get());   // valor em xmm0 (sobrevive a genAddr)
           genAddr(ex->target.get());
@@ -504,23 +770,68 @@ void Codegen::genExpr(Expr* e) {
             if (mem->fieldOffset != 0) emitText("addq $" + std::to_string(mem->fieldOffset) + ", %rax");
             int taddr = nextSlot_++;
             emitText("movq %rax, " + slotRef(taddr));
-            std::string skip = ".Lwb_skip_" + std::to_string(wb_counter_ast++);
-            emitText("movq " + slotRef(tb) + ", %rax");
-            emitText("movq -8(%rax), %rcx");
-            emitText("bt $32, %rcx");
-            emitText("jnc " + skip);
-            emitText("bt $36, %rcx");
-            emitText("jc " + skip);
-            emitText("movq " + slotRef(tb) + ", %rcx");
-            emitText("movq " + slotRef(taddr) + ", %rdx");
-            emitRuntimeCall("hphl_write_barrier_slow");
-            emitText(skip + ":");
+            if (!isStructType(mem->object->exprType) && mem->object->exprType.kind == Type::Kind::Class) {
+              std::string skip = ".Lwb_skip_" + std::to_string(wb_counter_ast++);
+              emitText("movq " + slotRef(tb) + ", %rax");
+              emitText("movq -8(%rax), %rcx");
+              emitText("bt $32, %rcx");
+              emitText("jnc " + skip);
+              emitText("bt $36, %rcx");
+              emitText("jc " + skip);
+              emitText("movq " + slotRef(tb) + ", %rcx");
+              emitText("movq " + slotRef(taddr) + ", %rdx");
+              emitRuntimeCall("hphl_write_barrier_slow");
+              emitText(skip + ":");
+            }
             emitText("movq " + slotRef(taddr) + ", %rax");
           } else {
             genAddr(ex->target.get());
           }
           emitText("movq " + slotRef(t) + ", %rdx");
-          emitText("movq %rdx, (%rax)");
+          if (ex->target->kind == ExprKind::Member) {
+            auto* mem = static_cast<MemberExpr*>(ex->target.get());
+            bool isLayoutC = false;
+            if (mem->object && mem->object->exprType.kind == Type::Kind::Class) {
+              auto it = sem_.classes().find(mem->object->exprType.name);
+              if (it != sem_.classes().end() && it->second.decl && it->second.decl->isLayoutC)
+                isLayoutC = true;
+            }
+            if (isLayoutC) {
+              if (isFloatType(ex->exprType)) {
+                if (ex->exprType.bits == 32) {
+                  emitText("cvtsd2ss %xmm0, %xmm0");
+                  emitText("movss %xmm0, (%rax)");
+                } else emitText("movsd %xmm0, (%rax)");
+              } else if (ex->exprType.kind == Type::Kind::Int || ex->exprType.kind == Type::Kind::UInt) {
+                if (ex->exprType.bits <= 8) emitText("movb %dl, (%rax)");
+                else if (ex->exprType.bits <= 16) emitText("movw %dx, (%rax)");
+                else if (ex->exprType.bits <= 32) emitText("movl %edx, (%rax)");
+                else emitText("movq %rdx, (%rax)");
+              } else if (ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char) {
+                emitText("movb %dl, (%rax)");
+              } else {
+                emitText("movq %rdx, (%rax)");
+              }
+            } else {
+              if (isFloatType(ex->exprType)) {
+                if (ex->exprType.bits == 32) {
+                  emitText("cvtsd2ss %xmm0, %xmm0");
+                  emitText("movss %xmm0, (%rax)");
+                } else emitText("movsd %xmm0, (%rax)");
+              } else if (ex->exprType.kind == Type::Kind::Int || ex->exprType.kind == Type::Kind::UInt) {
+                if (ex->exprType.bits <= 8) emitText("movb %dl, (%rax)");
+                else if (ex->exprType.bits <= 16) emitText("movw %dx, (%rax)");
+                else if (ex->exprType.bits <= 32) emitText("movl %edx, (%rax)");
+                else emitText("movq %rdx, (%rax)");
+              } else if (ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char) {
+                emitText("movb %dl, (%rax)");
+              } else {
+                emitText("movq %rdx, (%rax)");
+              }
+            }
+          } else {
+            emitText("movq %rdx, (%rax)");
+          }
           emitText("movq %rdx, %rax");
         }
       } else {
@@ -559,8 +870,26 @@ void Codegen::genExpr(Expr* e) {
             case AssignOp::Add: emitText("addq %rcx, %rax"); break;
             case AssignOp::Sub: emitText("subq %rcx, %rax"); break;
             case AssignOp::Mul: emitText("imulq %rcx, %rax"); break;
-            case AssignOp::Div: emitText("cqto"); emitText("idivq %rcx"); break;
-            case AssignOp::Mod: emitText("cqto"); emitText("idivq %rcx"); emitText("movq %rdx, %rax"); break;
+            // x /= 0 e x %= 0: idivq por zero levanta #DE (trap). Checamos
+            // quando --null-checks está ligado, como na divisão normal.
+            case AssignOp::Div:
+            case AssignOp::Mod: {
+              if (nullChecks_) {
+                emitText("testq %rcx, %rcx");
+                std::string okZ = newLabel("compound_divz_ok");
+                emitText("jne " + okZ);
+                // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+                emitErrLineNow();
+
+                emitRuntimeCall("hphl_divide_by_zero");
+                emitText(okZ + ":");
+              }
+              emitText("cqto");
+              emitText("idivq %rcx");
+              if (ex->op == AssignOp::Mod) emitText("movq %rdx, %rax");
+              break;
+            }
             default: break;
           }
           applyOverflowPolicy(ex->exprType); // policy do alvo (ex.: int<8, wrap>)
@@ -608,6 +937,17 @@ void Codegen::genExpr(Expr* e) {
     case ExprKind::Coalesce:
       genCoalesce(static_cast<CoalesceExpr*>(e));
       break;
+    case ExprKind::Comptime: {
+      auto ex = static_cast<ComptimeExpr*>(e);
+      if (ex->isEvaluated) {
+        if (ex->exprType.isInteger() || ex->exprType.kind == Type::Kind::Bool || ex->exprType.kind == Type::Kind::Char) {
+          emitText("movq $" + std::to_string(ex->intVal) + ", %rax");
+          return;
+        }
+      }
+      genExpr(ex->expr.get());
+      break;
+    }
     }
 }
 
@@ -628,9 +968,8 @@ void Codegen::genAddr(Expr* e) {
       } else {
         emitText("leaq " + l->globalLabel + "(%rip), %rax");
       }
-    } else if (l && l->type.kind == Type::Kind::List) {
-      // list: o "endereÃ§o" de um list nÃ£o Ã© usado como alvo de escrita direta;
-      // devolvemos o ponteiro do objeto (indexaÃ§Ã£o usa genListIndexAddr)
+    } else if (l && (l->type.kind == Type::Kind::List || isStructType(l->type))) {
+      // list / struct: devolvemos o ponteiro do objeto
       emitText("movq " + slotRef(l->slot) + ", %rax");
     } else if (l && isPointerPolicy(l->policy)) {
       emitText("movq " + slotRef(l->slot) + ", %rax"); // o slot jÃ¡ Ã© o endereÃ§o
@@ -648,6 +987,17 @@ void Codegen::genAddr(Expr* e) {
   }
   if (e->kind == ExprKind::Member) {
     auto ex = static_cast<MemberExpr*>(e);
+    if (ex->isVectorSwizzle) {
+      genAddr(ex->object.get());
+      if (!ex->swizzleIndices.empty()) {
+        int elemBytes = ex->object->exprType.bits / 8;
+        int offset = ex->swizzleIndices[0] * elemBytes;
+        if (offset != 0) {
+          emitText("addq $" + std::to_string(offset) + ", %rax");
+        }
+      }
+      return;
+    }
     if (ex->isGlobalRef) {
       auto tit = tlsOffsets_.find(ex->resolvedGlobal->name);
       if (tit != tlsOffsets_.end()) {
@@ -718,6 +1068,24 @@ std::string Codegen::internString(const std::string& value) {
   return lbl;
 }
 
+std::string Codegen::internByteString(const std::string& value) {
+  auto it = byteStringPool_.find(value);
+  if (it != byteStringPool_.end()) return it->second;
+  std::string lbl = ".Lbytes_" + std::to_string(byteStringCounter_++);
+  byteStringPool_[value] = lbl;
+  std::string bytesStr = lbl + ": .byte ";
+  if (value.empty()) {
+    bytesStr += "0";
+  } else {
+    for (size_t i = 0; i < value.size(); i++) {
+      if (i > 0) bytesStr += ", ";
+      bytesStr += std::to_string((unsigned int)(unsigned char)value[i]);
+    }
+  }
+  emitRodata(bytesStr);
+  return lbl;
+}
+
 void Codegen::emitArrayBaseLoad(const Local& l) {
   if (l.isGlobal) {
     emitText("leaq " + l.globalLabel + "(%rip), %rax");
@@ -729,7 +1097,7 @@ void Codegen::emitArrayBaseLoad(const Local& l) {
 }
 
 void Codegen::storeArrayLit(const Local& l, const Type& arrayType, ArrayLitExpr* al, long long off) {
-  int elSize = typeSize(*arrayType.elem); // stride de um elemento (sub-arrays > 8)
+  int elSize = typeSizeC(*arrayType.elem);
   for (size_t i = 0; i < al->elements.size(); i++) {
     Expr* el = al->elements[i].get();
     long long elOff = off + (long long)elSize * (long long)i;
@@ -738,29 +1106,40 @@ void Codegen::storeArrayLit(const Local& l, const Type& arrayType, ArrayLitExpr*
       continue;
     }
     if (isFloatType(el->exprType)) {
-      genExpr(el); // valor em xmm0 (nÃ£o clobbered pela carga da base)
+      genExpr(el);
       emitArrayBaseLoad(l);
       emitText("movq %rax, %r10");
       if (elOff) emitText("addq $" + std::to_string(elOff) + ", %r10");
-      emitText("movsd %xmm0, (%r10)");
+      if (elSize <= 4) {
+        emitText("cvtsd2ss %xmm0, %xmm0");
+        emitText("movss %xmm0, (%r10)");
+      } else {
+        emitText("movsd %xmm0, (%r10)");
+      }
     } else {
       genExpr(el);
       emitText("movq %rax, %rdx");
       emitArrayBaseLoad(l);
       emitText("movq %rax, %r10");
       if (elOff) emitText("addq $" + std::to_string(elOff) + ", %r10");
-      emitText("movq %rdx, (%r10)");
+      if (elSize == 1) emitText("movb %dl, (%r10)");
+      else if (elSize == 2) emitText("movw %dx, (%r10)");
+      else if (elSize == 4) emitText("movl %edx, (%r10)");
+      else emitText("movq %rdx, (%r10)");
     }
   }
 }
 
-void Codegen::collectArrayValues(Expr* el, std::vector<std::string>& vals) {
+void Codegen::collectArrayValues(Expr* el, const Type& elemType, std::vector<std::string>& vals) {
   if (el->kind == ExprKind::ArrayLit) {
+    Type subElemType = elemType.elem ? *elemType.elem : elemType;
     for (auto& c : static_cast<ArrayLitExpr*>(el)->elements) {
-      collectArrayValues(c.get(), vals);
+      collectArrayValues(c.get(), subElemType, vals);
     }
     return;
   }
+  long long sz = typeSizeC(elemType);
+  if (sz <= 0) sz = 8;
   switch (el->kind) {
     case ExprKind::IntLit:
       vals.push_back(std::to_string(static_cast<IntLitExpr*>(el)->value));
@@ -771,16 +1150,79 @@ void Codegen::collectArrayValues(Expr* el, std::vector<std::string>& vals) {
     case ExprKind::BoolLit:
       vals.push_back(static_cast<BoolLitExpr*>(el)->value ? "1" : "0");
       break;
+    case ExprKind::Unary: {
+      auto ue = static_cast<UnaryExpr*>(el);
+      if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::IntLit) {
+        vals.push_back(std::to_string(-static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else if (ue->op == UnOp::BitNot && ue->operand->kind == ExprKind::IntLit) {
+        vals.push_back(std::to_string(~static_cast<IntLitExpr*>(ue->operand.get())->value));
+      } else if (ue->op == UnOp::Neg && ue->operand->kind == ExprKind::FloatLit) {
+        double vd = -static_cast<FloatLitExpr*>(ue->operand.get())->value;
+        if (sz == 4) {
+          float vf = (float)vd;
+          uint32_t bits;
+          std::memcpy(&bits, &vf, 4);
+          vals.push_back(std::to_string((int32_t)bits));
+        } else {
+          uint64_t bits;
+          std::memcpy(&bits, &vd, 8);
+          vals.push_back(std::to_string((long long)bits));
+        }
+      } else {
+        vals.push_back("0");
+      }
+      break;
+    }
     case ExprKind::FloatLit: {
       double vd = static_cast<FloatLitExpr*>(el)->value;
-      uint64_t bits;
-      std::memcpy(&bits, &vd, 8);
-      vals.push_back(std::to_string((long long)bits));
+      if (sz == 4) {
+        float vf = (float)vd;
+        uint32_t bits;
+        std::memcpy(&bits, &vf, 4);
+        vals.push_back(std::to_string((int32_t)bits));
+      } else {
+        uint64_t bits;
+        std::memcpy(&bits, &vd, 8);
+        vals.push_back(std::to_string((long long)bits));
+      }
       break;
     }
     case ExprKind::StringLit:
       vals.push_back(internString(static_cast<StringLitExpr*>(el)->value));
       break;
+    case ExprKind::Member: {
+      auto me = static_cast<MemberExpr*>(el);
+      if (me->isEnumConst || me->isArrayLength)
+        vals.push_back(std::to_string(me->enumValue));
+      else
+        vals.push_back("0");
+      break;
+    }
+    case ExprKind::Comptime: {
+      auto ce = static_cast<ComptimeExpr*>(el);
+      if (ce->isEvaluated) {
+        if (ce->exprType.kind == Type::Kind::Float) {
+          double vd = ce->floatVal;
+          if (sz == 4) {
+            float vf = (float)vd;
+            uint32_t bits;
+            std::memcpy(&bits, &vf, 4);
+            vals.push_back(std::to_string((int32_t)bits));
+          } else {
+            uint64_t bits;
+            std::memcpy(&bits, &vd, 8);
+            vals.push_back(std::to_string((long long)bits));
+          }
+        } else if (ce->exprType.kind == Type::Kind::String) {
+          vals.push_back(internString(ce->strVal));
+        } else {
+          vals.push_back(std::to_string(ce->intVal));
+        }
+      } else {
+        vals.push_back("0");
+      }
+      break;
+    }
     default:
       vals.push_back("0");
       break;
@@ -833,35 +1275,43 @@ void Codegen::emitRuntimeCall(const std::string& name) {
 }
 
 void Codegen::emitBoundsCheck(long long arraySize) {
-  // Ã­ndice em %rax. A base do array jÃ¡ estÃ¡ preservada em (%rsp) (reserva de
-  // 16 bytes). Guardamos o Ã­ndice em 8(%rsp): quando o call abaixar rsp em 32,
-  // o shadow space do callee fica em [rsp, rsp+32) = [orig-48, orig-16), entÃ£o
-  // 8(%rsp) (= orig-8) e (%rsp) (= orig-16) nÃ£o sÃ£o atingidos.
-  emitText("movq %rax, 8(%rsp)"); // preserva o Ã­ndice
-  emitText("movq %rax, %rcx");    // arg0 = Ã­ndice
-  emitText("movq $" + std::to_string(arraySize) + ", %rdx"); // arg1 = tamanho
+  std::string ok = newLabel("bounds_ok");
+  if (arraySize >= 0 && arraySize <= 0x7fffffffLL) {
+    emitText("cmpq $" + std::to_string(arraySize) + ", %rax");
+  } else {
+    emitText("movabsq $" + std::to_string(arraySize) + ", %rdx");
+    emitText("cmpq %rdx, %rax");
+  }
+  emitText("jb " + ok);
+  emitErrLineNow();
+  emitText("movq %rax, %rcx");
+  emitText("movq $" + std::to_string(arraySize) + ", %rdx");
   emitRuntimeCall("hphl_bounds_check");
-  emitText("movq 8(%rsp), %rax"); // restaura o Ã­ndice
+  emitText(ok + ":");
 }
 
-// endereÃ§o do elemento de list em %rax. Reserva de 16 bytes: (%rsp) guarda o
-// ponteiro do list e 8(%rsp) o Ã­ndice â€” as chamadas de runtime (que reservam
-// seus prÃ³prios 32 bytes de shadow space logo abaixo) nÃ£o atingem essa Ã¡rea.
+// endereÃ§o do elemento de list em %rax.
 void Codegen::genListIndexAddr(IndexExpr* ex) {
-  int stride = typeSize(*ex->object->exprType.elem);
+  int stride = sem_.listElemSizeOf(*ex->object->exprType.elem);
   emitText("subq $16, %rsp");
   genExpr(ex->object.get());      // list â†’ ponteiro do objeto em rax
   emitText("movq %rax, (%rsp)");
   genExpr(ex->index.get());       // Ã­ndice em rax
-  emitText("movq %rax, 8(%rsp)");
+  emitText("movq (%rsp), %rdx");  // rdx = ponteiro do list
+  std::string ok = newLabel("list_idx_ok");
+  emitText("cmpq (%rdx), %rax");
+  emitText("jb " + ok);
+  emitErrLineNow();
   emitText("movq %rax, %rcx");    // arg0 = Ã­ndice
-  emitText("movq (%rsp), %rdx");  // arg1 = ponteiro do list
   emitRuntimeCall("hphl_list_check");
-  emitText("movq (%rsp), %rcx");
-  emitRuntimeCall("hphl_list_data"); // rax = buffer de itens
-  emitText("movq 8(%rsp), %rcx");
-  emitText("imulq $" + std::to_string(stride) + ", %rcx, %rcx");
-  emitText("addq %rcx, %rax");    // endereÃ§o do elemento
+  emitText(ok + ":");
+  emitText("movq 16(%rdx), %rcx"); // rcx = buffer de itens (list->items)
+  if (stride == 1 || stride == 2 || stride == 4 || stride == 8) {
+    emitText("leaq (%rcx,%rax," + std::to_string(stride) + "), %rax");
+  } else {
+    emitText("imulq $" + std::to_string(stride) + ", %rax, %rax");
+    emitText("addq %rcx, %rax");
+  }
   emitText("addq $16, %rsp");
 }
 
@@ -888,6 +1338,40 @@ void Codegen::genListAdd(CallExpr* c) {
   emitText("addq $16, %rsp");
 }
 
+// list.Pop(): remove e devolve o último elemento. hphl_list_pop devolve os
+// 8 bytes brutos em rax (i64, bits de double ou ponteiro); float reinterpreta
+// para xmm0, igual à leitura por índice (movsd (%rax), %xmm0).
+void Codegen::genListPop(CallExpr* c) {
+  auto mem = static_cast<MemberExpr*>(c->callee.get());
+  Type et = *mem->object->exprType.elem;
+  genExpr(mem->object.get());     // list → ponteiro do objeto em rax
+  emitText("movq %rax, %rcx");
+  emitRuntimeCall("hphl_list_pop");
+  if (isFloatType(et)) {
+    if (et.bits <= 32) {
+      emitText("movd %eax, %xmm0");
+      emitText("cvtss2sd %xmm0, %xmm0");
+    } else {
+      emitText("movq %rax, %xmm0");
+    }
+  } else if (et.kind == Type::Kind::Bool || et.kind == Type::Kind::Char || (et.isInteger() && et.bits <= 8)) {
+    if (et.kind == Type::Kind::UInt || et.kind == Type::Kind::Char || et.kind == Type::Kind::Bool)
+      emitText("movzbl %al, %eax");
+    else
+      emitText("movsbl %al, %eax");
+  } else if (et.isInteger() && et.bits <= 16) {
+    if (et.kind == Type::Kind::UInt)
+      emitText("movzwl %ax, %eax");
+    else
+      emitText("movswl %ax, %eax");
+  } else if ((et.isInteger() && et.bits <= 32) || et.kind == Type::Kind::Enum) {
+    if (et.kind == Type::Kind::UInt)
+      emitText("movl %eax, %eax");
+    else
+      emitText("movslq %eax, %rax");
+  }
+}
+
 // M10.1b: literal de tupla no caminho HIR â€” aloca o bloco, grava os
 // elementos e devolve o handle em rax.
 void Codegen::genHirTupleLit(HirTupleLit* tl) {
@@ -904,6 +1388,7 @@ void Codegen::genHirTupleLit(HirTupleLit* tl) {
       emitText("movq %rax, " + std::to_string(8 * i) + "(%r10)");
     } else {
       genHirExpr(el.get());
+      if (isStructType(el->type)) genStructCopy(el->type);
       emitText("movq " + slotRef(h) + ", %r10");
       emitText("movq %rax, " + std::to_string(8 * i) + "(%r10)");
     }
@@ -961,6 +1446,8 @@ void Codegen::releaseEscapeSlot(int slot) {
     }
   };
   erase(listSlots_);
+  erase(mapSlots_);
+  erase(setSlots_);
 }
 
 // Aplica a overflow policy do tipo de resultado (valor em %rax; retorna em
@@ -975,6 +1462,11 @@ void Codegen::applyOverflowPolicy(const Type& res) {
   if (W >= 64) return;
   if (res.policy == OverflowPolicy::Default || res.policy == OverflowPolicy::Fixed ||
       res.policy == OverflowPolicy::Promote) {
+    if (res.kind == Type::Kind::UInt) {
+      if (W <= 8) emitText("movzbl %al, %eax");
+      else if (W <= 16) emitText("movzwl %ax, %eax");
+      else if (W <= 32) emitText("movl %eax, %eax");
+    }
     return;
   }
   if (res.policy == OverflowPolicy::Wrap) {
@@ -1031,6 +1523,8 @@ void Codegen::applyFloatOverflowPolicy(const Type& res, int W) {
     emitText("jb " + failL);
     emitText("jmp " + doneL);
     emitText(failL + ":");
+    std::string fltMsg = internString("float overflow");
+    emitText("leaq " + fltMsg + "(%rip), %rcx");
     emitRuntimeCall("hphl_panic");
     emitText(doneL + ":");
     return;
@@ -1074,6 +1568,43 @@ void Codegen::genCondTrue(Expr* e, const std::string& trueLabel) {
 }
 
 void Codegen::genBinary(BinaryExpr* b) {
+  if (b->lhs->exprType.isVector() || b->rhs->exprType.isVector()) {
+    Type vecT = b->lhs->exprType.isVector() ? b->lhs->exprType : b->rhs->exprType;
+    int slots = (typeSize(vecT) + 7) / 8;
+    int tSlot = nextSlot_;
+    nextSlot_ += slots;
+    int topSlot = tSlot + slots - 1;
+
+    genExpr(b->lhs.get());
+    if (!b->lhs->exprType.isVector()) {
+      emitVectorBroadcast(b->lhs->exprType, vecT);
+    }
+    if (vecT.totalBits() <= 128) {
+      emitText("movups %xmm0, " + slotRefMem(topSlot));
+    } else {
+      emitText("vmovups %ymm0, " + slotRefMem(topSlot));
+    }
+
+    genExpr(b->rhs.get());
+    if (!b->rhs->exprType.isVector()) {
+      emitVectorBroadcast(b->rhs->exprType, vecT);
+    }
+    if (vecT.totalBits() <= 128) {
+      emitText("movups %xmm0, %xmm1");
+      emitText("movups " + slotRefMem(topSlot) + ", %xmm0");
+    } else {
+      emitText("vmovups %ymm0, %ymm1");
+      emitText("vmovups " + slotRefMem(topSlot) + ", %ymm0");
+    }
+
+    if (b->op == BinOp::Eq || b->op == BinOp::Ne) {
+      emitVectorCompare(b->op, vecT);
+    } else {
+      emitVectorBinaryOp(b->op, vecT);
+    }
+    return;
+  }
+
   bool flt = b->lhs->exprType.kind == Type::Kind::Float ||
              b->rhs->exprType.kind == Type::Kind::Float;
 
@@ -1133,8 +1664,14 @@ void Codegen::genBinary(BinaryExpr* b) {
     if (richEnum) {
       genExpr(b->lhs.get());
       emitText("movq (%rax), %rdx"); // tag
+      // Preserva a tag do lhs: avaliar um construtor inline no rhs chama
+      // calloc e clobbera %rdx (caller-saved).
+      emitText("subq $16, %rsp");
+      emitText("movq %rdx, (%rsp)");
       genExpr(b->rhs.get());
       emitText("movq (%rax), %rax"); // tag
+      emitText("movq (%rsp), %rdx");
+      emitText("addq $16, %rsp");
       emitText("cmpq %rdx, %rax");
       emitText(b->op == BinOp::Eq ? "sete %al" : "setne %al");
       emitText("movzbl %al, %eax");
@@ -1280,10 +1817,17 @@ void Codegen::genBinary(BinaryExpr* b) {
     case BinOp::Mul: emitText("imulq %rcx, %rax"); break;
     case BinOp::Div: {
       bool uns = b->lhs->exprType.kind == Type::Kind::UInt;
-      if (b->exprType.policy == OverflowPolicy::Checked) {
+      // Checar sempre: idivq por zero levanta #DE e mata o processo com um
+      // trap. A política "Checked" já exigia isso; com --null-checks ligamos
+      // por padrão para que divisão por zero seja um panic legível.
+      if (b->exprType.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }
@@ -1298,10 +1842,14 @@ void Codegen::genBinary(BinaryExpr* b) {
     }
     case BinOp::Mod: {
       bool uns = b->lhs->exprType.kind == Type::Kind::UInt;
-      if (b->exprType.policy == OverflowPolicy::Checked) {
+      if (b->exprType.policy == OverflowPolicy::Checked || nullChecks_) {
         emitText("testq %rcx, %rcx");
         std::string ok = newLabel("divz_ok");
         emitText("jne " + ok);
+        // Republica a linha: o operando pode ter chamado uma função que sobrescreveu a linha corrente.
+
+        emitErrLineNow();
+
         emitRuntimeCall("hphl_divide_by_zero");
         emitText(ok + ":");
       }
@@ -1432,8 +1980,35 @@ void Codegen::genCast(CastExpr* c) {
     emitText("cvtsi2sdq %rax, %xmm0");
   } else if (from.kind == Type::Kind::Float && to.isInteger()) {
     emitText("cvttsd2siq %xmm0, %rax");
+  } else if ((from.isInteger() || from.kind == Type::Kind::Bool || from.kind == Type::Kind::Char || from.kind == Type::Kind::Enum) &&
+             (to.isInteger() || to.kind == Type::Kind::Bool || to.kind == Type::Kind::Char || to.kind == Type::Kind::Enum)) {
+    int toBits = to.bits == 0 ? 64 : to.bits;
+    int fromBits = from.bits == 0 ? 64 : from.bits;
+    bool fromUnsigned = from.kind == Type::Kind::UInt || from.kind == Type::Kind::Bool || from.kind == Type::Kind::Char;
+    bool toUnsigned = to.kind == Type::Kind::UInt || to.kind == Type::Kind::Bool || to.kind == Type::Kind::Char;
+
+    if (toBits >= 64) {
+      if (fromUnsigned) {
+        if (fromBits <= 8) emitText("movzbl %al, %eax");
+        else if (fromBits <= 16) emitText("movzwl %ax, %eax");
+        else if (fromBits <= 32) emitText("movl %eax, %eax");
+      } else {
+        if (fromBits <= 8) emitText("movsbq %al, %rax");
+        else if (fromBits <= 16) emitText("movswq %ax, %rax");
+        else if (fromBits <= 32) emitText("movslq %eax, %rax");
+      }
+    } else {
+      if (toUnsigned) {
+        if (toBits <= 8) emitText("movzbl %al, %eax");
+        else if (toBits <= 16) emitText("movzwl %ax, %eax");
+        else if (toBits <= 32) emitText("movl %eax, %eax");
+      } else {
+        if (toBits <= 8) emitText("movsbl %al, %eax");
+        else if (toBits <= 16) emitText("movswl %ax, %eax");
+        else if (toBits <= 32) emitText("movslq %eax, %rax");
+      }
+    }
   }
-  // intâ†’int e stringâ†”classe: sem operaÃ§Ã£o no M1
 }
 
 void Codegen::genNew(NewExpr* n) {
@@ -1444,12 +2019,18 @@ void Codegen::genNew(NewExpr* n) {
     return;
   }
   if (n->isList) {
+    long long es = n->exprType.elem ? sem_.listElemSizeOf(*n->exprType.elem) : 8;
+    long long sc = n->exprType.elem ? (sem_.listScanOf(*n->exprType.elem) ? 1 : 0) : 1;
     if (n->args.empty()) {
-      emitRuntimeCall("hphl_list_new");
+      emitText("movq $" + std::to_string(es) + ", %rcx");
+      emitText("movq $" + std::to_string(sc) + ", %rdx");
+      emitRuntimeCall("hphl_list_new_elem");
     } else {
       genExpr(n->args[0].get());
       emitText("movq %rax, %rcx");
-      emitRuntimeCall("hphl_list_with_cap");
+      emitText("movq $" + std::to_string(es) + ", %rdx");
+      emitText("movq $" + std::to_string(sc) + ", %r8");
+      emitRuntimeCall("hphl_list_with_cap_elem");
     }
     return;
   }
@@ -1488,20 +2069,27 @@ void Codegen::genNew(NewExpr* n) {
   int bytes = 16 + ((32 + stackArgs * 8 + 15) & ~15);
   emitText("subq $" + std::to_string(bytes) + ", %rsp");
   /* M27: typed allocation if class has descriptor (bitmap-based GC) */
+  auto cit = sem_.classes().find(n->className);
+  bool isStruct = cit != sem_.classes().end() && cit->second.decl && cit->second.decl->isStruct;
   auto it = classIdMap_.find(n->className);
-  if (it != classIdMap_.end() && it->second > 0) {
+  if (isStruct) {
+    emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
+    emitRuntimeCall("hphl_struct_alloc");
+  } else if (it != classIdMap_.end() && it->second > 0) {
     int cid = it->second;
     emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
     emitText("movq $" + std::to_string(cid) + ", %rdx\n");
     emitRuntimeCall("hphl_shared_alloc_typed");
   } else {
-    genCallCalloc(classSize(n->className));
+    emitText("movq $" + std::to_string(classSize(n->className)) + ", %rcx\n");
+    emitRuntimeCall("hphl_shared_alloc");
   }
   {
     auto cit = sem_.classes().find(n->className);
-    if (cit != sem_.classes().end() && cit->second.hasVptr)
+    if (cit != sem_.classes().end() && cit->second.hasVptr) {
       emitText("leaq .Lvt_" + n->className + "(%rip), %r10");
       emitText("movq %r10, (%rax)"); // M10: vptr
+    }
   }
   emitText("movq %rax, 0(%rsp)"); // this preservado (rcx Ã© clobbered pelas chamadas)
 
@@ -1509,7 +2097,8 @@ void Codegen::genNew(NewExpr* n) {
   for (size_t i = 0; i < args.size(); i++) {
     Expr* a = args[i];
     Param* p = !named && n->ctor ? n->ctor->params[i].get() : nullptr;
-    bool byRef = p && p->isByRef();
+    bool isStructIn = p && p->byIn && isStructType(p->type);
+    bool byRef = p && p->isByRef() && !isStructIn;
     bool pf = p ? isFloatType(p->type) : isFloatType(a->exprType);
     int pos = (int)i + 1;
     if (byRef) {
@@ -1524,7 +2113,7 @@ void Codegen::genNew(NewExpr* n) {
       emitText("movq %rax, " + std::to_string(pos < 4 ? 8 * pos : 32 + 8 * (pos - 4)) + "(%rsp)");
     } else {
       genExpr(a);
-      if (p && isStructType(p->type))
+      if (p && isStructType(p->type) && !p->byIn)
         genStructCopy(p->type);
       if (pf && p && !isFloatType(a->exprType))
         emitText("cvtsi2sdq %rax, %xmm0"); // arg int p/ param float do ctor (FFI v2 fix)
@@ -1535,6 +2124,24 @@ void Codegen::genNew(NewExpr* n) {
       }
     }
   }
+
+  // Inicializa list/map ANTES do construtor, nunca depois.
+  //
+  // genInitClassFields aloca uma list/map NOVA em cada campo desses tipos.
+  // Rodando depois do ctor, ela substituía a lista que o construtor tinha
+  // montado: `this.v = new list<int>(); this.v.Add(7);` no construtor
+  // terminava com o campo apontando para uma lista vazia, e o sintoma era
+  // `Length() == 0` lido de outro método (o ponteiro sobrevivia, o count
+  // não) — classes que pré-alocam store no construtor, que é o padrão do
+  // ECS do ProkionEngine, perdiam o conteúdo em silêncio.
+  //
+  // Ordem correta: objeto -> defaults dos campos -> construtor. Os args do
+  // ctor já estão no shadow (0(%rsp) é o this, 8*pos(%rsp) os argumentos),
+  // então a init de campos pode clobberar registradores à vontade: eles são
+  // recarregados do shadow logo abaixo.
+  emitText("movq 0(%rsp), %r10"); // object in %r10 for field init
+  genInitClassFields(n->className);
+  emitText("movq 0(%rsp), %r10");
 
   emitText("movq 0(%rsp), %rcx");
   const char* regs[] = {"%rcx", "%rdx", "%r8", "%r9"};
@@ -1555,9 +2162,8 @@ void Codegen::genNew(NewExpr* n) {
   if (n->ctor) {
     emitText("call " + fnLabel(n->ctor));
   }
-  emitText("movq 0(%rsp), %r10"); // object in %r10 for field init
-  genInitClassFields(n->className);
-  emitText("movq %r10, %rax"); // restore object pointer
+  emitText("movq 0(%rsp), %r10");
+  emitText("movq %r10, %rax"); // object pointer como resultado de `new`
   emitText("addq $" + std::to_string(bytes) + ", %rsp");
 }
 
@@ -1580,16 +2186,19 @@ void Codegen::genInitClassFields(const std::string& className) {
     Type ft = f.second.first;
     int offset = f.second.second;
     if (ft.kind == Type::Kind::List) {
-      emitRuntimeCall("hphl_list_new");
+      long long es = ft.elem ? sem_.listElemSizeOf(*ft.elem) : 8;
+      long long sc = ft.elem ? (sem_.listScanOf(*ft.elem) ? 1 : 0) : 1;
+      emitText("movq $" + std::to_string(es) + ", %rcx");
+      emitText("movq $" + std::to_string(sc) + ", %rdx");
+      emitRuntimeCall("hphl_list_new_elem");
       emitText("movq " + slotRef(objSlot) + ", %r10");
       emitText("movq %rax, " + std::to_string(offset) + "(%r10)");
     } else if (ft.kind == Type::Kind::Map) {
-      int tag = 0;
-      if (ft.elem && ft.elem->kind == Type::Kind::String) tag = 1;
-      else if (ft.elem && ft.elem->kind == Type::Kind::Bool) tag = 2;
-      else if (ft.elem && ft.elem->kind == Type::Kind::Char) tag = 3;
-      emitText("movq $" + std::to_string(tag) + ", %rcx");
-      emitRuntimeCall("hphl_map_new");
+      emitMapNewTyped(ft);
+      emitText("movq " + slotRef(objSlot) + ", %r10");
+      emitText("movq %rax, " + std::to_string(offset) + "(%r10)");
+    } else if (ft.kind == Type::Kind::Set) {
+      emitSetNewTyped(ft);
       emitText("movq " + slotRef(objSlot) + ", %r10");
       emitText("movq %rax, " + std::to_string(offset) + "(%r10)");
     }
@@ -1629,6 +2238,13 @@ void Codegen::genClassDestructor(const std::string& className) {
       emitText("je " + skip);
       emitRuntimeCall("hphl_map_free");
       emitText(skip + ":");
+    } else if (ft.kind == Type::Kind::Set) {
+      emitText("movq " + std::to_string(offset) + "(%r12), %rcx");
+      emitText("testq %rcx, %rcx");
+      std::string skip = newLabel("class_dtor_set_skip");
+      emitText("je " + skip);
+      emitRuntimeCall("hphl_set_free");
+      emitText(skip + ":");
     }
   }
 }
@@ -1637,7 +2253,8 @@ void Codegen::genClassDestructor(const std::string& className) {
 void Codegen::genOptCtor(OptCtorExpr* o) {
   long long tag = (o->variant == "Some" || o->variant == "Err") ? 1 : 0;
   bool hasArg = o->arg != nullptr;
-  genCallCalloc(16);
+  emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
   int h = nextSlot_++; // slot temporÃ¡rio com o handle da cÃ©lula
   emitText("movq %rax, " + slotRef(h));
   emitText("movq $" + std::to_string(tag) + ", %rax");
@@ -1666,7 +2283,8 @@ void Codegen::genTry(TryExpr* t) {
   emitText("jne " + okL);
   if (isOpt) {
     // propaga None: cÃ©lula None do tipo de retorno
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     emitText("movq $0, (%rax)");
   }
   // Result: %rax jÃ¡ Ã© a prÃ³pria cÃ©lula Err
@@ -1717,7 +2335,8 @@ void Codegen::genOptMember(OptMemberExpr* om) {
     int pay = nextSlot_++;
     if (floatPay) emitText("movsd %xmm0, " + slotRef(pay));
     else emitText("movq %rax, " + slotRef(pay));
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     int cell = nextSlot_++;
     emitText("movq %rax, " + slotRef(cell)); // cÃ©lula Some
     emitText("movq $1, %rax");
@@ -1736,7 +2355,8 @@ void Codegen::genOptMember(OptMemberExpr* om) {
   if (refResult) {
     emitText("movq $0, %rax"); // e == null â†’ resultado null
   } else {
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     emitText("movq $0, (%rax)"); // cÃ©lula None
   }
   emitText(doneL + ":");
@@ -1822,7 +2442,8 @@ void Codegen::genOptIndex(OptIndexExpr* oi) {
     int pay = nextSlot_++;
     if (floatPay) emitText("movsd %xmm0, " + slotRef(pay));
     else emitText("movq %rax, " + slotRef(pay));
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     int cell = nextSlot_++;
     emitText("movq %rax, " + slotRef(cell));
     emitText("movq $1, %rax");
@@ -1841,7 +2462,8 @@ void Codegen::genOptIndex(OptIndexExpr* oi) {
   if (refResult) {
     emitText("movq $0, %rax");
   } else {
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     emitText("movq $0, (%rax)");
   }
   emitText(doneL + ":");
@@ -1914,7 +2536,8 @@ void Codegen::genOptCall(CallExpr* c) {
     int pay = nextSlot_++;
     if (floatPay) emitText("movsd %xmm0, " + slotRef(pay));
     else emitText("movq %rax, " + slotRef(pay));
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     int cell = nextSlot_++;
     emitText("movq %rax, " + slotRef(cell)); // cÃ©lula Some
     emitText("movq $1, %rax");
@@ -1936,7 +2559,8 @@ void Codegen::genOptCall(CallExpr* c) {
   if (refResult) {
     emitText("movq $0, %rax");
   } else if (optResult) {
-    genCallCalloc(16);
+    emitText("movq $16, %rcx");
+  emitRuntimeCall("hphl_gc_alloc_array");
     emitText("movq $0, (%rax)");
   }
   emitText(doneL + ":");

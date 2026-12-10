@@ -1,0 +1,55 @@
+// zero_cost_safety_phase2.hphl
+// Teste positivo para a Fase 2 de Zero-Cost Static Safety:
+// 1. Tipos Não-Nulos por Padrão (T vs T?) com Smart Cast no CFG
+// 2. Null-Pointer Optimization (NPO): sizeof(ptr<T>?) == 8 e sizeof(handle?) == 8
+// 3. Atribuição definida e out parameters
+// 4. Pattern matching exaustivo em Option e Enums
+
+type VkDevice = handle;
+
+[layout(C)]
+struct NpoTestStruct {
+  ptr<VkDevice>? pOptionalDevice;
+  VkDevice? optionalHandle;
+}
+
+static_assert(sizeof(NpoTestStruct) == 16, "NPO deve garantir exatamente 8 bytes por ponteiro/handle opcional");
+static_assert(offsetof(NpoTestStruct, optionalHandle) == 8, "Offset do segundo campo NPO deve ser 8");
+
+class Mesh {
+  public int vertexCount;
+  Mesh(int count) {
+    this.vertexCount = count;
+  }
+  public void Draw() {
+    print("Mesh.Draw com vertices: ");
+    println(this.vertexCount);
+  }
+}
+
+void ProcessMesh(Mesh? optionalMesh) {
+  // Verificação de fluxo: se != null, o compilador promove optionalMesh para Mesh (Smart Cast)
+  if (optionalMesh != null) {
+    optionalMesh.Draw();
+  } else {
+    println("Mesh e nulo");
+  }
+}
+
+void CreateDevice(out VkDevice dev) {
+  VkDevice d;
+  dev = d;
+}
+
+void Main() {
+  Mesh m = new Mesh(1024);
+  // Passando Mesh para Mesh? (coerção implícita segura Some):
+  ProcessMesh(m);
+  // Passando null para Mesh?:
+  ProcessMesh(null);
+
+  VkDevice d;
+  CreateDevice(out d);
+
+  println("Phase 2 Zero-Cost Safety: OK");
+}

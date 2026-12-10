@@ -1,0 +1,185 @@
+// lang_set_and_typed_map.hphl — v2 LANG-V2-005: set<T> nativo (SwissTable)
+// + map<K, V> tipado/monomorfizado (largura exata, NOSCAN, structs POD por valor).
+
+struct EntityId {
+    u32 id;
+    u32 gen;
+}
+
+struct Transform {
+    float px;
+    float py;
+    float pz;
+    float sx;
+}
+
+enum Tag {
+    Neutral,
+    Player,
+    Enemy,
+    Boss
+}
+
+class Holder {
+    public set<int> ids;
+    public map<EntityId, Transform> world;
+}
+
+set<int> gSet;
+map<int, float> gScores;
+
+set<int> MakeNumberSet(int n) {
+    set<int> s = new set<int>();
+    for (int i = 0; i < n; i++) {
+        s.Add(i * 3 - 10);
+    }
+    return s;
+}
+
+void Main() {
+    // 1. set<int>: Add/Contains/Remove/Clear/Length + negativos + crescimento (>16) + foreach
+    set<int> si;
+    assert(si.Length == 0);
+    assert(si.Add(-42) == true);
+    assert(si.Add(-42) == false);
+    assert(si.Add(0) == true);
+    assert(si.Add(100) == true);
+    assert(si.Length == 3);
+    assert(si.Contains(-42));
+    assert(si.Contains(0));
+    assert(si.Contains(100));
+    assert(!si.Contains(999));
+    assert(si.Remove(0) == true);
+    assert(si.Remove(0) == false);
+    assert(!si.Contains(0));
+    assert(si.Length == 2);
+
+    for (int i = 1; i <= 150; i++) {
+        si.Add(i);
+    }
+    assert(si.Length == 151); // -42 + 1..150 (100 ja existia)
+    int sum = 0;
+    int seen = 0;
+    foreach (var x in si) {
+        if (x == -42) {
+            seen++;
+            continue;
+        }
+        sum += x;
+        seen++;
+    }
+    assert(seen == 151);
+    assert(sum == 150 * 151 / 2);
+    si.Clear();
+    assert(si.Length == 0);
+    assert(!si.Contains(-42));
+
+    // 2. set<string> com strings dinamicas + pressao de alocacao (GC tracing/barriers)
+    set<string> ss;
+    for (int i = 0; i < 80; i++) {
+        string k = "item_" + toString(i);
+        assert(ss.Add(k) == true);
+    }
+    // Aloca lixo temporario para exercitar Minor/Major GC
+    for (int i = 0; i < 300; i++) {
+        string tmp = "garbage_" + toString(i) + "_payload";
+        assert(tmp.Length > 0);
+    }
+    assert(ss.Length == 80);
+    assert(ss.Contains("item_0"));
+    assert(ss.Contains("item_42"));
+    assert(ss.Contains("item_79"));
+    assert(!ss.Contains("item_80"));
+    assert(ss.Remove("item_42"));
+    assert(!ss.Contains("item_42"));
+    assert(ss.Length == 79);
+
+    // 3. set<EntityId> (struct POD por valor) + foreach
+    set<EntityId> se;
+    for (int i = 0; i < 40; i++) {
+        EntityId eid = EntityId { id: (u32)i, gen: (u32)(i % 5) };
+        assert(se.Add(eid) == true);
+    }
+    EntityId dup = EntityId { id: (u32)7, gen: (u32)2 };
+    EntityId miss = EntityId { id: (u32)7, gen: (u32)3 };
+    assert(se.Add(dup) == false);
+    assert(se.Contains(dup));
+    assert(!se.Contains(miss));
+    assert(se.Length == 40);
+    u64 idSum = 0;
+    foreach (var e in se) {
+        idSum = idSum + (u64)e.id;
+    }
+    assert(idSum == (u64)(39 * 40 / 2));
+
+    // 4. set<Tag> (enum simples) e retorno de funcao
+    set<Tag> st;
+    assert(st.Add(Tag.Player));
+    assert(st.Add(Tag.Boss));
+    assert(!st.Add(Tag.Player));
+    assert(st.Contains(Tag.Boss));
+    assert(!st.Contains(Tag.Enemy));
+
+    set<int> retSet = MakeNumberSet(10);
+    assert(retSet.Length == 10);
+    assert(retSet.Contains(-10));
+    assert(retSet.Contains(17));
+
+    // 5. map<int, float> (4B+4B NOSCAN) e map<int, int> (negativos sign-extended)
+    map<int, float> mf = new map<int, float>();
+    for (int i = -20; i < 80; i++) {
+        mf.Put(i, (float)i * 0.5f);
+    }
+    assert(mf.Length == 100);
+    assert(mf.Contains(-20));
+    float vNeg = mf.Get(-7);
+    assert(vNeg < -3.49f && vNeg > -3.51f);
+    float vPos = mf.Get(42);
+    assert(vPos > 20.99f && vPos < 21.01f);
+
+    map<int, int> mi;
+    mi.Put(-1, -123456);
+    mi.Put(2, 987654);
+    assert(mi.Get(-1) == -123456);
+    assert(mi.Get(2) == 987654);
+
+    // 6. map<EntityId, Transform> (struct POD chave + struct POD valor inline, sem boxing!)
+    map<EntityId, Transform> ecs;
+    for (int i = 0; i < 60; i++) {
+        EntityId k = EntityId { id: (u32)i, gen: (u32)1 };
+        Transform tf = Transform { px: (float)i, py: (float)(i * 2), pz: -1.5f, sx: 1.0f };
+        ecs.Put(k, tf);
+    }
+    assert(ecs.Length == 60);
+    EntityId q = EntityId { id: (u32)25, gen: (u32)1 };
+    assert(ecs.Contains(q));
+    Transform got = ecs.Get(q);
+    assert(got.px > 24.99f && got.px < 25.01f);
+    assert(got.py > 49.99f && got.py < 50.01f);
+    assert(got.pz < -1.49f && got.pz > -1.51f);
+    // Semantica de valor: mutar 'got' NAO altera a entrada no mapa!
+    got.px = 9999.0f;
+    Transform got2 = ecs.Get(q);
+    assert(got2.px > 24.99f && got2.px < 25.01f);
+
+    // 7. map<Tag, string> + globais + campos de classe
+    map<Tag, string> tagNames;
+    tagNames.Put(Tag.Player, "Hero");
+    tagNames.Put(Tag.Boss, "Dragon");
+    assert(tagNames.Get(Tag.Player) == "Hero");
+    assert(tagNames.Get(Tag.Boss) == "Dragon");
+
+    gSet.Add(777);
+    assert(gSet.Contains(777));
+    gScores.Put(1, 9.5f);
+    assert(gScores.Get(1) > 9.4f && gScores.Get(1) < 9.6f);
+
+    Holder h = new Holder();
+    h.ids.Add(55);
+    h.world.Put(q, got2);
+    assert(h.ids.Contains(55));
+    assert(h.world.Contains(q));
+    assert(h.world.Get(q).py > 49.9f && h.world.Get(q).py < 50.1f);
+
+    print("lang_set_and_typed_map OK\n");
+}

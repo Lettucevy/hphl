@@ -1,0 +1,40 @@
+module main;
+
+void Main() {
+  print("Testing OS & Path builtins...\n");
+  
+  string os = os_name();
+  print("OS: " + os + "\n");
+  assert(os == "windows" || os == "linux" || os == "macos");
+  
+  string sep = path_sep();
+  print("Sep: " + sep + "\n");
+  assert(sep == "\\" || sep == "/");
+  
+  string norm = path_normalize("a/b//c/d.txt");
+  print("Norm: " + norm + "\n");
+  
+  string joined = path_join("projects/my_project", "src/main.hphl");
+  print("Joined: " + joined + "\n");
+  
+  string dir = path_dir(joined);
+  print("Dir: " + dir + "\n");
+  
+  string base = path_base(joined);
+  print("Base: " + base + "\n");
+  assert(base == "main.hphl");
+  
+  string ext = path_ext(joined);
+  print("Ext: " + ext + "\n");
+  assert(ext == ".hphl");
+  
+  bool isAbs = path_is_abs("C:\\Projetos\\HPHL");
+  print("isAbs Windows: " + (isAbs ? "true" : "false") + "\n");
+  assert(isAbs);
+  
+  bool notAbs = path_is_abs("relative/path/test.txt");
+  print("notAbs: " + (notAbs ? "true" : "false") + "\n");
+  assert(!notAbs);
+  
+  print("ALL OS & PATH BUILTINS PASSED!\n");
+}

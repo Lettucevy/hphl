@@ -1,0 +1,12 @@
+// erro_abstract_unimplemented.hphl - classe concreta deve implementar todos os metodos abstract da base
+abstract class Base {
+  public abstract int Calc(int a);
+}
+
+class Derived : Base {
+  int y;
+}
+
+void Main() {
+  var d = new Derived();
+}

@@ -1,0 +1,102 @@
+// tests/positive/atomic_parametric_order.hphl
+// Fase 6.6: Atomics com Política Paramétrica no Tipo (atomic<Order> T)
+
+// 1. Variáveis globais com ordens de memória explícitas
+atomic<Relaxed> int g_relaxed = 0;
+atomic<Acquire> int g_acquire = 10;
+atomic<Release> int g_release = 20;
+atomic<AcquireRelease> int g_acqrel = 30;
+atomic<SeqCst> int g_seqcst = 40;
+atomic<Relaxed, int> g_rel_pair = 50;
+atomic<int> g_default = 60;
+atomic int g_legacy = 70;
+
+class CounterBox {
+    public atomic<Relaxed> int relaxedField;
+    public atomic<SeqCst> int seqCstField;
+}
+
+void Worker(int n) {
+    for (int i = 0; i < n; i++) {
+        g_relaxed++;
+        g_seqcst++;
+    }
+}
+
+void Main() {
+    // 2. Operações escalares de hardware (++, --, +=, -=, =)
+    g_relaxed++;
+    assert(g_relaxed == 1);
+    g_relaxed += 10;
+    assert(g_relaxed == 11);
+    g_relaxed -= 5;
+    assert(g_relaxed == 6);
+    g_relaxed--;
+    assert(g_relaxed == 5);
+    g_relaxed = 100;
+    assert(g_relaxed == 100);
+
+    // 3. Teste das demais ordens de memória
+    g_acquire++;
+    assert(g_acquire == 11);
+    g_acquire += 5;
+    assert(g_acquire == 16);
+
+    g_release--;
+    assert(g_release == 19);
+    g_release -= 4;
+    assert(g_release == 15);
+
+    g_acqrel += 100;
+    assert(g_acqrel == 130);
+
+    g_seqcst += 60;
+    assert(g_seqcst == 100);
+
+    g_rel_pair += 25;
+    assert(g_rel_pair == 75);
+
+    g_default += 40;
+    assert(g_default == 100);
+
+    g_legacy += 30;
+    assert(g_legacy == 100);
+
+    // 4. Locais com atomic<Order>
+    atomic<Relaxed> int localRelaxed = 500;
+    localRelaxed++;
+    assert(localRelaxed == 501);
+    localRelaxed += 99;
+    assert(localRelaxed == 600);
+
+    atomic<SeqCst> int localSeqCst = 1000;
+    localSeqCst--;
+    assert(localSeqCst == 999);
+    localSeqCst -= 99;
+    assert(localSeqCst == 900);
+
+    // 5. Campos de classe com atomic<Order>
+    CounterBox box = new CounterBox();
+    box.relaxedField = 10;
+    box.relaxedField++;
+    box.relaxedField += 5;
+    assert(box.relaxedField == 16);
+
+    box.seqCstField = 20;
+    box.seqCstField--;
+    box.seqCstField += 10;
+    assert(box.seqCstField == 29);
+
+    // 6. Concorrência com parallel e spawn task
+    g_relaxed = 0;
+    g_seqcst = 0;
+    parallel {
+        spawn task { Worker(1000); }
+        spawn task { Worker(1000); }
+    }
+
+    assert(g_relaxed == 2000);
+    assert(g_seqcst == 2000);
+
+    print("atomic parametric order ok");
+}

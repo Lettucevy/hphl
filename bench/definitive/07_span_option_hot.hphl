@@ -1,0 +1,48 @@
+// 07_span_option_hot.hphl — Hot loop exercitando Span<int>, Option<int> e tuplas
+// Baseline 1.4.0-dev: gera milhoes de alocacoes heap/malloc; alvo Fase 2: 0 allocs.
+
+Option<int> FindAbove(Span<int> s, int threshold) {
+    int n = s.Length;
+    for (int i = 0; i < n; i++) {
+        int v = s[i];
+        if (v > threshold) {
+            return Some(v);
+        }
+    }
+    return None;
+}
+
+(int, int) MinMax(Span<int> s) {
+    int lo = s[0];
+    int hi = s[0];
+    int n = s.Length;
+    for (int i = 1; i < n; i++) {
+        int v = s[i];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    return (lo, hi);
+}
+
+void Main() {
+    int[64] data;
+    for (int i = 0; i < 64; i++) {
+        data[i] = (i * 37 + 13) % 100;
+    }
+
+    int acc = 0;
+    for (int iter = 0; iter < 50000; iter++) {
+        int off = iter & 31;
+        Span<int> slice = data[off..(off + 16)];
+        Option<int> found = FindAbove(slice, 80);
+        int fv = match (found) {
+            Some(v) => v,
+            None => 0,
+        };
+        var (lo, hi) = MinMax(slice);
+        acc = acc + fv + hi - lo;
+    }
+    print("Checksum: ");
+    print(acc);
+    print("\n");
+}

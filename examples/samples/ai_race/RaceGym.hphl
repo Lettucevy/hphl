@@ -1,0 +1,288 @@
+// RaceGym.hphl - Simulador de Corrida Autonoma com Neuroevolucao e Batched Inference
+import "Track.hphl";
+import "../../packages/tensor/Random.hphl";
+import "../../packages/nn/Activations.hphl";
+import "../../packages/rl/Genetic.hphl";
+
+// Constantes do Enxame
+// 32 bots na populacao
+// Rede: 7 entradas -> 8 ocultos (ReLU) -> 2 saidas (Tanh)
+// Total de pesos: (7*8) + 8 + (8*2) + 2 = 82 pesos por individuo
+
+float<64>[32] posX;
+float<64>[32] posY;
+float<64>[32] angle;
+float<64>[32] speed;
+bool[32] dead;
+int[32] nextCP;
+float<64>[32] fitness;
+
+// Genoma de cada bot: [32, 82]
+float<64>[2624] populationGenes; // 32 * 82 = 2624
+
+// Melhor piloto da historia
+float<64>[82] championGenes;
+float<64> bestFitnessEver;
+int bestCPEver;
+
+int GeneIdx(int bot, int offset) {
+    return bot * 82 + offset;
+}
+
+void InitPopulation() {
+    bestFitnessEver = 0.0;
+    bestCPEver = 0;
+    int b = 0;
+    while (b < 32) {
+        int g = 0;
+        while (g < 82) {
+            // Inicializacao aleatoria dos pesos
+            populationGenes[GeneIdx(b, g)] = RandomNormal(0.0, 0.5);
+            g = g + 1;
+        }
+        b = b + 1;
+    }
+}
+
+void ResetCars() {
+    int b = 0;
+    while (b < 32) {
+        posX[b] = 30.0;
+        posY[b] = 12.0;
+        angle[b] = 0.0; // virado para a direita (sentido do circuito)
+        speed[b] = 0.5;
+        dead[b] = false;
+        nextCP[b] = 1;
+        fitness[b] = 0.0;
+        b = b + 1;
+    }
+}
+
+// Executa uma geracao completa da simulacao
+void RunGeneration(int gen, int maxSteps) {
+    ResetCars();
+
+    int step = 0;
+    int aliveCount = 32;
+
+    while (step < maxSteps && aliveCount > 0) {
+        int b = 0;
+        while (b < 32) {
+            if (!dead[b]) {
+                float<64> px = posX[b];
+                float<64> py = posY[b];
+                float<64> th = angle[b];
+                float<64> sp = speed[b];
+
+                // 1. Leitura dos 7 sensores
+                // 5 Raycasts de distancia ate barreiras
+                float<64> r1 = CastRay(px, py, th - 1.047, 30.0); // -60 graus
+                float<64> r2 = CastRay(px, py, th - 0.523, 30.0); // -30 graus
+                float<64> r3 = CastRay(px, py, th,         30.0); // frente
+                float<64> r4 = CastRay(px, py, th + 0.523, 30.0); // +30 graus
+                float<64> r5 = CastRay(px, py, th + 1.047, 30.0); // +60 graus
+
+                // Sensor 6: velocidade normalizada [0, 1]
+                float<64> r6 = sp / 3.0;
+
+                // Sensor 7: angulo relativo ate o proximo checkpoint
+                int cp = nextCP[b];
+                float<64> targetX = GetCPX(cp);
+                float<64> targetY = GetCPY(cp);
+                float<64> toAngle = atan2(targetY - py, targetX - px);
+                float<64> r7 = sin(toAngle - th);
+
+                // 2. Inferência Neural (Forward Pass)
+                // Camada 1: 7 inputs -> 8 hidden (ReLU)
+                float<64>[8] hidden;
+                int h = 0;
+                while (h < 8) {
+                    float<64> sum = populationGenes[GeneIdx(b, 56 + h)]; // bias
+                    sum = sum + r1 * populationGenes[GeneIdx(b, 0 * 8 + h)];
+                    sum = sum + r2 * populationGenes[GeneIdx(b, 1 * 8 + h)];
+                    sum = sum + r3 * populationGenes[GeneIdx(b, 2 * 8 + h)];
+                    sum = sum + r4 * populationGenes[GeneIdx(b, 3 * 8 + h)];
+                    sum = sum + r5 * populationGenes[GeneIdx(b, 4 * 8 + h)];
+                    sum = sum + r6 * populationGenes[GeneIdx(b, 5 * 8 + h)];
+                    sum = sum + r7 * populationGenes[GeneIdx(b, 6 * 8 + h)];
+                    hidden[h] = ReLU(sum);
+                    h = h + 1;
+                }
+
+                // Camada 2: 8 hidden -> 2 outputs (Tanh)
+                // Saida 0: Aceleração/Freio [-1.0, 1.0]
+                // Saida 1: Direção/Esterçamento [-1.0, 1.0]
+                float<64> outAccel = populationGenes[GeneIdx(b, 80)]; // bias out 0
+                float<64> outSteer = populationGenes[GeneIdx(b, 81)]; // bias out 1
+                int j = 0;
+                while (j < 8) {
+                    outAccel = outAccel + hidden[j] * populationGenes[GeneIdx(b, 64 + j * 2 + 0)];
+                    outSteer = outSteer + hidden[j] * populationGenes[GeneIdx(b, 64 + j * 2 + 1)];
+                    j = j + 1;
+                }
+                float<64> accel = Tanh(outAccel);
+                float<64> steer = Tanh(outSteer);
+
+                // 3. Atualização da Física Cinematica do Veículo
+                sp = sp + accel * 0.15;
+                if (sp < 0.2) sp = 0.2; // carro deve continuar andando
+                if (sp > 3.0) sp = 3.0; // teto de velocidade
+
+                th = th + steer * 0.12 * (sp / 3.0); // estercamento proporcional a velocidade
+                px = px + cos(th) * sp;
+                py = py + sin(th) * sp;
+
+                posX[b] = px;
+                posY[b] = py;
+                angle[b] = th;
+                speed[b] = sp;
+
+                // 4. Verificação de Colisão com as Paredes da Pista
+                if (CheckCollision(px, py, 1.2)) {
+                    dead[b] = true;
+                    aliveCount = aliveCount - 1;
+                } else {
+                    // Recompensa por velocidade e sobrevivencia
+                    fitness[b] = fitness[b] + sp * 0.8;
+
+                    // 5. Verificação de Checkpoint
+                    float<64> dX = targetX - px;
+                    float<64> dY = targetY - py;
+                    float<64> distCP = sqrt(dX * dX + dY * dY);
+                    if (distCP < 9.0) {
+                        nextCP[b] = nextCP[b] + 1;
+                        fitness[b] = fitness[b] + 1000.0; // Grande bonus por checkpoint
+                    }
+                }
+            }
+            b = b + 1;
+        }
+        step = step + 1;
+    }
+
+    // Seleção do Melhor Indivíduo (Elitismo)
+    int bestBot = 0;
+    float<64> maxFit = fitness[0];
+    int bIdx = 1;
+    while (bIdx < 32) {
+        if (fitness[bIdx] > maxFit) {
+            maxFit = fitness[bIdx];
+            bestBot = bIdx;
+        }
+        bIdx = bIdx + 1;
+    }
+
+    int bestCP = nextCP[bestBot];
+    if (maxFit > bestFitnessEver) {
+        bestFitnessEver = maxFit;
+        bestCPEver = bestCP;
+        int g = 0;
+        while (g < 82) {
+            championGenes[g] = populationGenes[GeneIdx(bestBot, g)];
+            g = g + 1;
+        }
+    }
+
+    print("Geracao "); print(gen);
+    print(" | Melhor Fitness: "); print(maxFit);
+    print(" | Checkpoints: "); print(bestCP);
+    print(" | Sobreviventes: "); print(aliveCount);
+    print("\n");
+
+    // Reprodução com Mutação a partir do Melhor Piloto
+    // Bot 0 preserva os pesos exatos do Campeão (Elitismo puro)
+    int g = 0;
+    while (g < 82) {
+        populationGenes[GeneIdx(0, g)] = championGenes[g];
+        g = g + 1;
+    }
+
+    // Bots 1 a 31 recebem mutações gaussianas
+    int child = 1;
+    while (child < 32) {
+        int gene = 0;
+        while (gene < 82) {
+            float<64> parentGene = championGenes[gene];
+            populationGenes[GeneIdx(child, gene)] = MutateGene(parentGene, 0.18, 0.25);
+            gene = gene + 1;
+        }
+        child = child + 1;
+    }
+}
+
+// Demonstrador de Batched Inference Nativada usando o operador '@'
+public void DemonstrateBatchedInference() {
+    print("\n--------------------------------------------------------------\n");
+    print(">>> DEMONSTRACAO DE BATCHED INFERENCE NATIVA NO ENXAME <<<\n");
+    print("Empacotando 32 bots simultaneamente em um unico Tensor [32, 7]...\n");
+
+    tensor<float<64>, [32, 7]> batchInputs;
+    int b = 0;
+    while (b < 32) {
+        batchInputs[b][0] = 0.8; // raycast frente-esquerda
+        batchInputs[b][1] = 0.9; // raycast frente
+        batchInputs[b][2] = 0.4; // raycast frente-direita (obstaculo perto!)
+        batchInputs[b][3] = 0.9;
+        batchInputs[b][4] = 0.9;
+        batchInputs[b][5] = 1.0; // velocidade maxima
+        batchInputs[b][6] = -0.5; // curva para a esquerda requerida
+        b = b + 1;
+    }
+
+    // Carrega pesos da Camada 1 do Campeão: [7, 8]
+    tensor<float<64>, [7, 8]> W1;
+    int r = 0;
+    while (r < 7) {
+        int c = 0;
+        while (c < 8) {
+            W1[r][c] = championGenes[r * 8 + c];
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+
+    // Camada 2: [8, 2]
+    tensor<float<64>, [8, 2]> W2;
+    int i = 0;
+    while (i < 8) {
+        W2[i][0] = championGenes[64 + i * 2 + 0];
+        W2[i][1] = championGenes[64 + i * 2 + 1];
+        i = i + 1;
+    }
+
+    // UMA UNICA MULTIPLICACAO MATRICIAL AVX2 PARA TODO O ENXAME DE 32 BOTS!
+    tensor<float<64>, [32, 8]> hiddenBatch = batchInputs @ W1;
+    tensor<float<64>, [32, 2]> actionBatch = hiddenBatch @ W2;
+
+    print("Inferência matricial concluída com sucesso para os 32 bots!\n");
+    print("Ação calculada do Bot 0: Acel="); print(actionBatch[0][0]);
+    print(" | Esterçamento="); print(actionBatch[0][1]); print("\n");
+    print("Ação calculada do Bot 31: Acel="); print(actionBatch[31][0]);
+    print(" | Esterçamento="); print(actionBatch[31][1]); print("\n");
+}
+
+void Main() {
+    print("==============================================================\n");
+    print("   HP-HL AI SWARM GYM - SIMULADOR DE CORRIDA COM NEUROEVOLUCAO\n");
+    print("==============================================================\n");
+
+    TrackInit();
+    InitPopulation();
+
+    print("Iniciando treinamento rapido (15 geracoes headless aceleradas)...\n\n");
+
+    int gen = 1;
+    while (gen <= 15) {
+        RunGeneration(gen, 180);
+        gen = gen + 1;
+    }
+
+    print("\nTreinamento concluido!\n");
+    print("Melhor Fitness Historico: "); print(bestFitnessEver); print("\n");
+    print("Melhor Checkpoint Atingido: "); print(bestCPEver); print("\n");
+
+    // Demonstra a inferência em lote
+    DemonstrateBatchedInference();
+
+    print("\n>>> SUCESSO TOTAL: Game Bots treinados sem nenhuma regra manual! <<<\n");
+}

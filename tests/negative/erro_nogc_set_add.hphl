@@ -1,0 +1,10 @@
+// erro_nogc_set_add.hphl — v2 LANG-V2-005 / EDGE-007: set.Add bloqueado em [[no_gc]]
+
+[[no_gc]] void BadMutate(set<int> s) {
+    s.Add(42);
+}
+
+void Main() {
+    set<int> s;
+    BadMutate(s);
+}

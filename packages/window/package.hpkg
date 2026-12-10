@@ -1,0 +1,15 @@
+{
+  "name": "window",
+  "version": "2.0.0",
+  "description": "Cross-platform windowing, event management, and input system for HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Events.hphl",
+    "Input.hphl",
+    "Win32.hphl",
+    "Window.hphl"
+  ],
+  "dependencies": []
+}

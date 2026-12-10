@@ -1,0 +1,8 @@
+module autograd;
+
+import autograd.Engine;
+
+// Autograd Entry Point (v0.1.0)
+public string AutogradVersion() {
+    return "0.1.0";
+}

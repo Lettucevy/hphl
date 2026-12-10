@@ -1,0 +1,4 @@
+// Teste negativo: soa exige tipo struct como elemento
+void Main() {
+    soa int[10] arr;
+}

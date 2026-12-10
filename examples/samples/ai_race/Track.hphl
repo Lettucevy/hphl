@@ -1,0 +1,185 @@
+module ai_race.Track;
+
+// Circuito de Corrida 2D para Treinamento e Teste de IA
+// Suporta múltiplos mapas: Mapa 1 (Autódromo Clássico) e Mapa 2 (Circuito Técnico GP)
+
+float<64>[32] wallX1;
+float<64>[32] wallY1;
+float<64>[32] wallX2;
+float<64>[32] wallY2;
+int numWalls;
+
+float<64>[16] cpX;
+float<64>[16] cpY;
+int numCP;
+
+int activeMapId; // 1 = Autódromo Clássico, 2 = Circuito Técnico GP
+
+public void TrackInit() {
+    TrackLoadMap(1);
+}
+
+public void TrackLoadMap(int mapId) {
+    activeMapId = mapId;
+    numWalls = 0;
+
+    if (mapId == 1) {
+        // ====================================================================
+        // MAPA 1: AUTÓDROMO CLÁSSICO (Pista de Treino do Enxame)
+        // ====================================================================
+        // Paredes Externas do Autódromo (retângulo 5,5 até 95,55)
+        AddWall( 5.0,  5.0, 95.0,  5.0);
+        AddWall(95.0,  5.0, 95.0, 55.0);
+        AddWall(95.0, 55.0,  5.0, 55.0);
+        AddWall( 5.0, 55.0,  5.0,  5.0);
+
+        // Paredes Internas (Ilha Central 25,20 até 75,40)
+        AddWall(25.0, 20.0, 75.0, 20.0);
+        AddWall(75.0, 20.0, 75.0, 40.0);
+        AddWall(75.0, 40.0, 25.0, 40.0);
+        AddWall(25.0, 40.0, 25.0, 20.0);
+
+        // Chicanes
+        AddWall(50.0,  5.0, 50.0, 12.0); // Chicane superior
+        AddWall(50.0, 48.0, 50.0, 55.0); // Chicane inferior
+
+        // 8 Checkpoints
+        numCP = 8;
+        cpX[0] = 30.0; cpY[0] = 12.0; // Ponto de partida
+        cpX[1] = 70.0; cpY[1] = 12.0; // Reta superior
+        cpX[2] = 85.0; cpY[2] = 20.0; // Entrada da curva 1
+        cpX[3] = 85.0; cpY[3] = 48.0; // Saída da curva 1
+        cpX[4] = 70.0; cpY[4] = 48.0; // Reta inferior
+        cpX[5] = 30.0; cpY[5] = 48.0; // Reta inferior (meio)
+        cpX[6] = 15.0; cpY[6] = 45.0; // Curva 2
+        cpX[7] = 15.0; cpY[7] = 18.0; // Retorno à largada
+    } else {
+        // ====================================================================
+        // MAPA 2: CIRCUITO TÉCNICO GP (Circuito Técnico Fluido e Concluível)
+        // Duas ilhas internas, chicanes superior e inferior, e obstáculo central.
+        // Pista com 14 a 16 unidades de largura livre e linha de visão contínua!
+        // ====================================================================
+        // Paredes Externas
+        AddWall( 5.0,  5.0, 95.0,  5.0);
+        AddWall(95.0,  5.0, 95.0, 55.0);
+        AddWall(95.0, 55.0,  5.0, 55.0);
+        AddWall( 5.0, 55.0,  5.0,  5.0);
+
+        // Ilha Esquerda (20,20 a 42,40)
+        AddWall(20.0, 20.0, 42.0, 20.0);
+        AddWall(42.0, 20.0, 42.0, 40.0);
+        AddWall(42.0, 40.0, 20.0, 40.0);
+        AddWall(20.0, 40.0, 20.0, 20.0);
+
+        // Ilha Direita (58,20 a 80,40)
+        AddWall(58.0, 20.0, 80.0, 20.0);
+        AddWall(80.0, 20.0, 80.0, 40.0);
+        AddWall(80.0, 40.0, 58.0, 40.0);
+        AddWall(58.0, 40.0, 58.0, 20.0);
+
+        // Obstáculos e Chicanes Técnicas
+        AddWall(50.0,  5.0, 50.0, 11.0); // Chicane superior
+        AddWall(50.0, 49.0, 50.0, 55.0); // Chicane inferior
+        AddWall(50.0, 25.0, 50.0, 35.0); // Obstáculo central divisor
+
+        // 10 Checkpoints com Traçado Fluido e Visível
+        numCP = 10;
+        cpX[0] = 30.0; cpY[0] = 12.0; // Largada (reta norte)
+        cpX[1] = 46.0; cpY[1] = 15.0; // Desvio suave da chicane norte
+        cpX[2] = 65.0; cpY[2] = 12.0; // Saída para a reta norte leste
+        cpX[3] = 88.0; cpY[3] = 18.0; // Entrada Curva 1 (leste)
+        cpX[4] = 88.0; cpY[4] = 42.0; // Saída Curva 1
+        cpX[5] = 65.0; cpY[5] = 48.0; // Reta sul leste
+        cpX[6] = 46.0; cpY[6] = 45.0; // Desvio suave da chicane sul
+        cpX[7] = 30.0; cpY[7] = 48.0; // Reta sul oeste
+        cpX[8] = 12.0; cpY[8] = 42.0; // Curva 2 sul (oeste)
+        cpX[9] = 12.0; cpY[9] = 18.0; // Curva 2 norte e retorno à largada
+    }
+}
+
+void AddWall(float<64> x1, float<64> y1, float<64> x2, float<64> y2) {
+    if (numWalls >= 32) return;
+    wallX1[numWalls] = x1;
+    wallY1[numWalls] = y1;
+    wallX2[numWalls] = x2;
+    wallY2[numWalls] = y2;
+    numWalls = numWalls + 1;
+}
+
+// Raycast analítico de alta performance para detecção de barreiras da pista
+// Retorna a distância normalizada entre 0.0 (colisão) e 1.0 (livre)
+public float<64> CastRay(float<64> px, float<64> py, float<64> angle, float<64> maxDist) {
+    float<64> rx = px + cos(angle) * maxDist;
+    float<64> ry = py + sin(angle) * maxDist;
+
+    float<64> minT = 1.0;
+    float<64> dx1 = rx - px;
+    float<64> dy1 = ry - py;
+
+    int i = 0;
+    while (i < numWalls) {
+        float<64> wx1 = wallX1[i];
+        float<64> wy1 = wallY1[i];
+        float<64> wx2 = wallX2[i];
+        float<64> wy2 = wallY2[i];
+
+        float<64> dx2 = wx2 - wx1;
+        float<64> dy2 = wy2 - wy1;
+
+        float<64> denom = dx1 * dy2 - dy1 * dx2;
+        if (denom > 0.00001 || denom < -0.00001) {
+            float<64> t = ((wx1 - px) * dy2 - (wy1 - py) * dx2) / denom;
+            float<64> u = ((wx1 - px) * dy1 - (wy1 - py) * dx1) / denom;
+            if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
+                if (t < minT) {
+                    minT = t;
+                }
+            }
+        }
+        i = i + 1;
+    }
+
+    return minT;
+}
+
+// Verifica se uma posição colidiu com alguma das paredes
+public bool CheckCollision(float<64> px, float<64> py, float<64> radius) {
+    int i = 0;
+    while (i < numWalls) {
+        float<64> x1 = wallX1[i];
+        float<64> y1 = wallY1[i];
+        float<64> x2 = wallX2[i];
+        float<64> y2 = wallY2[i];
+
+        float<64> l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+        if (l2 > 0.0) {
+            float<64> t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+            float<64> projX = x1 + t * (x2 - x1);
+            float<64> projY = y1 + t * (y2 - y1);
+            float<64> dist2 = (px - projX) * (px - projX) + (py - projY) * (py - projY);
+            if (dist2 < radius * radius) {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+public float<64> GetCPX(int idx) { return cpX[idx % numCP]; }
+public float<64> GetCPY(int idx) { return cpY[idx % numCP]; }
+public int GetTotalCP() { return numCP; }
+
+public int GetNumWalls() { return numWalls; }
+public float<64> GetWallX1(int i) { return wallX1[i]; }
+public float<64> GetWallY1(int i) { return wallY1[i]; }
+public float<64> GetWallX2(int i) { return wallX2[i]; }
+public float<64> GetWallY2(int i) { return wallY2[i]; }
+
+public int GetActiveMap() { return activeMapId; }
+public string GetMapName() {
+    if (activeMapId == 1) return "Autodromo Classico (Treinado)";
+    return "Circuito Tecnico GP (Pista Inedita - Zero-Shot)";
+}

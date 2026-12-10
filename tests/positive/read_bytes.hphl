@@ -1,0 +1,123 @@
+// tests/positive/read_bytes.hphl
+//
+// Regressao: `read_bytes(path, dst, cap) -> int` le bytes crus (inclusive
+// NUL) para um buffer do chamador. `read_file` nao serve para binario porque
+// string em HP-HL e NUL-terminada — o fixture comeca com 0x00 de proposito,
+// entao `read_file` dele devolve "" e so o `read_bytes` enxerga os 32 bytes.
+//
+// O fixture (`fixtures/read_bytes.bin`, 32 bytes, byte[i] = (i*17)%256) e
+// versionado porque NENHUM codigo HP-HL consegue cria-lo: `write_file`
+// escreve por strlen e jamais emitiria o NUL. Mesmo motivo do hero_nul.png
+// do ProkionEngine. O teste recomputa a formula em vez de hardcodar os 32.
+//
+// Cobre: tamanho via stat, leitura exata byte a byte (NULs, 0xFF e altos),
+// truncamento por cap, arquivo inexistente (-1, distinto de "vazio" = 0), e
+// que texto passa identico pelos dois caminhos.
+
+void Main() {
+  int bad = 0;
+  string fx = "../positive/fixtures/read_bytes.bin";
+
+  // tamanho pelo caminho documentado (stat + json_get), sem ler nada
+  string st = stat(fx);
+  int size = parse_int(json_get(st, "\"size\""));
+  if (size != 32) {
+    print("FAIL size: ");
+    print(size);
+    print("\n");
+    bad = 1;
+  }
+
+  ptr buf = mem_alloc(32);
+  int got = read_bytes(fx, buf, 32);
+  if (got != 32) {
+    print("FAIL count: ");
+    print(got);
+    print("\n");
+    bad = 1;
+  }
+  int i = 0;
+  while (i < 32) {
+    int want = (i * 17) % 256;
+    int have = mem_peek_u8(buf, i);
+    if (have != want) {
+      print("FAIL byte ");
+      print(i);
+      print(": want=");
+      print(want);
+      print(" got=");
+      print(have);
+      print("\n");
+      bad = 1;
+    }
+    i = i + 1;
+  }
+
+  // o primeiro byte e NUL: read_file devolve "" — e por isso read_bytes existe
+  string trunc = read_file(fx);
+  if (str_len(trunc) != 0) {
+    print("FAIL read_file nao truncou: ");
+    print(str_len(trunc));
+    print("\n");
+    bad = 1;
+  }
+
+  // cap menor que o arquivo: leitura parcial valida, primeiros 10 exatos
+  ptr small = mem_alloc(10);
+  int got10 = read_bytes(fx, small, 10);
+  if (got10 != 10) {
+    print("FAIL cap: ");
+    print(got10);
+    print("\n");
+    bad = 1;
+  }
+  int k = 0;
+  while (k < 10) {
+    int wantk = (k * 17) % 256;
+    if (mem_peek_u8(small, k) != wantk) {
+      print("FAIL cap byte ");
+      print(k);
+      print("\n");
+      bad = 1;
+    }
+    k = k + 1;
+  }
+
+  // inexistente: -1, que e diferente de "vazio" (0). Quem chama distingue
+  // "nao achei" de "achei vazio" sem excecao.
+  ptr tmp = mem_alloc(8);
+  int miss = read_bytes("../positive/fixtures/nao_existe.bin", tmp, 8);
+  if (miss != -1) {
+    print("FAIL missing: ");
+    print(miss);
+    print("\n");
+    bad = 1;
+  }
+
+  // texto passa identico pelos dois caminhos (read_bytes nao e so para binario)
+  write_file("rb_texto.txt", "abc\n");
+  ptr tb = mem_alloc(4);
+  int gt = read_bytes("rb_texto.txt", tb, 4);
+  if (gt != 4) {
+    print("FAIL texto count: ");
+    print(gt);
+    print("\n");
+    bad = 1;
+  }
+  if (mem_peek_u8(tb, 0) != 97 || mem_peek_u8(tb, 1) != 98
+      || mem_peek_u8(tb, 2) != 99 || mem_peek_u8(tb, 3) != 10) {
+    print("FAIL texto bytes\n");
+    bad = 1;
+  }
+  remove_file("rb_texto.txt");
+
+  mem_free(buf);
+  mem_free(small);
+  mem_free(tmp);
+  mem_free(tb);
+  if (bad == 0) {
+    print("OK\n");
+  } else {
+    print("FAIL\n");
+  }
+}

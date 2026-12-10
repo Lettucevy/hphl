@@ -1,0 +1,92 @@
+// Regressão: && e || com curto-circuito no backend LLVM.
+//
+// O x64 sempre fez curto-circuito (expr_ast.cpp, expr_hir.cpp), mas o LLVM
+// avaliava os dois operandos e combinava com `and`/`or i8`. Resultado:
+// `false && xs[5]` acessava xs[5] e explodia; `true || f()` chamava f().
+// O achado veio validando a draw list da Prokion Engine, cujo insertion sort
+// usava `while (j >= 0 && ...)` e lia items[-1].
+//
+// Este teste crashava no LLVM antes do fix (exit != 0) e passa depois.
+// O x64 passava antes e continua passando.
+
+module main;
+
+int calls = 0;
+
+bool Bump() {
+  calls = calls + 1;
+  return true;
+}
+
+void Main() {
+  list<int> xs;
+  xs.Add(10);
+  xs.Add(20);
+
+  // A) rhs NÃO pode ser avaliado quando lhs decide (crashava antes)
+  bool a = false && xs[5] == 1;
+  print("A=");
+  print(a ? 0 : 1);
+  print("\n");
+
+  bool b = true || xs[5] == 1;
+  print("B=");
+  print(b ? 1 : 0);
+  print("\n");
+
+  // B) valores corretos nos quatro cantos
+  bool t1 = true && true;
+  bool t2 = true && false;
+  bool t3 = false && true;
+  bool t4 = false || false;
+  bool t5 = true || false;
+  bool t6 = false || true;
+  print("T=");
+  print(t1 ? 1 : 0);
+  print(t2 ? 1 : 0);
+  print(t3 ? 1 : 0);
+  print(t4 ? 1 : 0);
+  print(t5 ? 1 : 0);
+  print(t6 ? 1 : 0);
+  print("\n");
+
+  // C) efeito colateral do rhs só executa quando avaliado
+  calls = 0;
+  bool c1 = false && Bump();
+  bool c2 = true || Bump();
+  print("skipped=");
+  print(calls);
+  print("\n");
+  bool c3 = true && Bump();
+  bool c4 = false || Bump();
+  print("ran=");
+  print(calls);
+  print("\n");
+
+  // D) padrão guarda em `if` — o uso real que motivou o fix
+  int i = 5;
+  if (i >= 0 && i < xs.Length && xs[i] == 10) {
+    print("guard_hit=1\n");
+  } else {
+    print("guard_hit=0\n");
+  }
+  int j = 0;
+  if (j >= 0 && j < xs.Length && xs[j] == 10) {
+    print("guard_hit=1\n");
+  } else {
+    print("guard_hit=0\n");
+  }
+
+  // E) encadeados e aninhados
+  bool e1 = true && true && false;
+  bool e2 = false || false || true;
+  bool e3 = (false && true) || (true && true);
+  bool e4 = (true || false) && (false || false);
+  print("E=");
+  print(e1 ? 1 : 0);
+  print(e2 ? 1 : 0);
+  print(e3 ? 1 : 0);
+  print(e4 ? 1 : 0);
+  print("\n");
+  print("OK\n");
+}

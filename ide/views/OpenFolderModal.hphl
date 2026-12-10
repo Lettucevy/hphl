@@ -1,0 +1,77 @@
+module ide.views.OpenFolderModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class OpenFolderModal {
+  public OpenFolderModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "OpenFolderModal";
+
+    if (vm.showOpenFolderModal) {
+      ImGuiSetBoolSlot(10, true);
+      ImGuiOpenPopup(modalId);
+      ImGuiSetInputText(5, vm.project.rootPath);
+      vm.showOpenFolderModal = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 10)) {
+      bool closeFolder = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(10)) {
+        closeFolder = true;
+      }
+
+      ImGuiSectionHeader(vm.iconFolder + "  " + vm.i18n.T("modal_open_folder"), 0.94, 0.94, 0.94);
+      ImGuiTextDisabled(vm.i18n.T("lbl_pick_folder_desc"));
+      ImGuiSeparator();
+
+      // Botão nativo do Windows Explorer para escolher pasta com 1 clique
+      if (ImGuiAccentButton(vm.iconFolder + " " + vm.i18n.T("btn_pick_folder"), 360.0, 32.0, 0.94, 0.94, 0.94)) {
+        string sel = ImGuiOpenFolderDialog();
+        if (str_len(sel) > 0) {
+          vm.SetProjectRoot(sel);
+          closeFolder = true;
+        }
+      }
+      ImGuiSetItemTooltip(vm.i18n.T("tip_pick_folder"));
+
+      ImGuiSeparator();
+      ImGuiText(vm.i18n.T("lbl_folder_path"));
+      ImGuiInputText("##FolderPathInput", 5);
+
+      ImGuiSeparator();
+      ImGuiText(vm.i18n.T("lbl_quick_folders"));
+      if (ImGuiSmallButton(vm.i18n.T("btn_folder_quick_root"))) {
+        ImGuiSetInputText(5, ".");
+      }
+      ImGuiSameLine();
+      if (ImGuiSmallButton("Skia Interactive Demo")) {
+        ImGuiSetInputText(5, "examples/showcase/SkiaInteractiveDemo");
+      }
+      ImGuiSameLine();
+      if (ImGuiSmallButton("Packages ImGui")) {
+        ImGuiSetInputText(5, "packages/imgui");
+      }
+
+      ImGuiSeparator();
+      if (ImGuiButton(vm.i18n.T("btn_open"), 130.0, 28.0)) {
+        string path = ImGuiGetInputText(5);
+        if (str_len(path) > 0) {
+          vm.SetProjectRoot(path);
+          closeFolder = true;
+        }
+      }
+      ImGuiSameLine();
+      if (ImGuiButton(vm.i18n.T("btn_cancel"), 100.0, 28.0)) {
+        closeFolder = true;
+      }
+
+      if (closeFolder) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

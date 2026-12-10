@@ -1,0 +1,9 @@
+// EDGE-002 / BUG-V2-010: struct aninhada com string não pode ir em extern FFI
+struct Inner {
+  string name;
+}
+struct Outer {
+  Inner i;
+}
+extern void ffi_bad(Outer o);
+void Main() {}

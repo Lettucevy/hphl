@@ -1,0 +1,40 @@
+// 08_ecs_soa_iter.hphl — Kernel ECS/SoA (arrays contiguos f32)
+// Baseline 1.4.0-dev: @hphl_array_check bloqueia auto-vetorizacao; alvo Fase 3: AVX2/SSE.
+
+float StepArrays(Span<float> px, Span<float> py, Span<float> vx, Span<float> vy, float dt) {
+    int n = px.Length;
+    float acc = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float nx = px[i] + vx[i] * dt;
+        float ny = py[i] + vy[i] * dt;
+        px[i] = nx;
+        py[i] = ny;
+        acc = acc + nx + ny;
+    }
+    return acc;
+}
+
+void Main() {
+    float[4096] px;
+    float[4096] py;
+    float[4096] vx;
+    float[4096] vy;
+    for (int i = 0; i < 4096; i++) {
+        px[i] = (float)(i % 100) * 0.5f;
+        py[i] = (float)(i % 73) * 0.25f;
+        vx[i] = 0.1f;
+        vy[i] = -0.05f;
+    }
+
+    float total = 0.0f;
+    Span<float> spx = px[0..4096];
+    Span<float> spy = py[0..4096];
+    Span<float> svx = vx[0..4096];
+    Span<float> svy = vy[0..4096];
+    for (int step = 0; step < 500; step++) {
+        total = total + StepArrays(spx, spy, svx, svy, 0.016f);
+    }
+    print("Checksum: ");
+    print(total);
+    print("\n");
+}

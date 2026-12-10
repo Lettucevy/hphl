@@ -1,0 +1,70 @@
+// Spectator.hphl - Modo Espectador Visual do Simulador de Corrida de IA
+import "../engine/CharBuffer.hphl";
+import "Track.hphl";
+import "../../packages/tensor/Random.hphl";
+import "../../packages/nn/Activations.hphl";
+import "../../packages/rl/Genetic.hphl";
+
+// Renderizador da Pista em Grade de Caracteres 70x25
+void DrawTrack(float<64> carX, float<64> carY, int cp) {
+    BufInit(70, 25);
+
+    // Paredes Externas e Internas (escaladas para 70x25)
+    BufFrame(2, 1, 66, 23);
+
+    // Ilha central (Paredes internas)
+    BufFrame(18, 8, 35, 9);
+
+    // Chicanes
+    BufLine(35, 1, 35, 5, "#");
+    BufLine(35, 19, 35, 23, "#");
+
+    // Checkpoints marcados com '*'
+    int c = 0;
+    while (c < GetTotalCP()) {
+        int cx = (int)(GetCPX(c) * 0.7);
+        int cy = (int)(GetCPY(c) * 0.42);
+        BufSet(cx, cy, "*");
+        c = c + 1;
+    }
+
+    // Carro Campeão desenhado com '@'
+    int kx = (int)(carX * 0.7);
+    int ky = (int)(carY * 0.42);
+    BufSet(kx, ky, "@");
+
+    // HUD Superior
+    BufText(4, 2, "AI RACING BOT SPECTATOR | HP-HL V1.4");
+    BufText(4, 3, "Piloto: Campeao Neural | Proximo CP: ");
+}
+
+void Main() {
+    print("Iniciando Modo Espectador da IA de Corrida...\n");
+    TrackInit();
+
+    // Simula uma volta demonstrativa do Campeão
+    float<64> px = 30.0;
+    float<64> py = 12.0;
+    int cp = 1;
+
+    print("Renderizando trajetoria do Bot Campeao na Pista:\n\n");
+
+    // Amostras de posicoes ao longo da volta
+    int frame = 0;
+    while (frame < 5) {
+        DrawTrack(px, py, cp);
+        print(BufRender());
+        print("----------------------------------------------------------------------\n");
+
+        // Simula deslocamento para o proximo frame
+        if (frame == 0) { px = 55.0; py = 12.0; cp = 1; }
+        else if (frame == 1) { px = 82.0; py = 25.0; cp = 2; }
+        else if (frame == 2) { px = 82.0; py = 46.0; cp = 3; }
+        else if (frame == 3) { px = 50.0; py = 48.0; cp = 4; }
+        else if (frame == 4) { px = 18.0; py = 30.0; cp = 6; }
+
+        frame = frame + 1;
+    }
+
+    print("\n>>> Modo Espectador renderizado com sucesso! <<<\n");
+}

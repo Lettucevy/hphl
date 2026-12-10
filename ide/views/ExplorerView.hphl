@@ -1,0 +1,159 @@
+module ide.views.ExplorerView;
+
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class ExplorerView {
+  public ExplorerView() {}
+
+  public void RenderFileItem(IdeViewModel vm, string fullPath, string itemLabel, string ctxId, string activePath, list<string> folders) {
+    // itemLabel e ctxId vêm pré-construídos do cache (zero concat por frame).
+    bool isSelected = (activePath == fullPath);
+    if (ImGuiSelectable(itemLabel, isSelected)) {
+      vm.OpenFile(fullPath);
+    }
+
+    // Menu de Contexto
+    if (ImGuiBeginPopupContextItem(ctxId)) {
+      if (ImGuiMenuItem(vm.i18n.T("ctx_open_in_editor"))) {
+        vm.OpenFile(fullPath);
+      }
+      if (ImGuiMenuItem(vm.i18n.T("ctx_reveal"))) {
+        vm.RevealFile(fullPath);
+      }
+      ImGuiSeparator();
+      if (ImGuiBeginMenu(vm.i18n.T("ctx_move_to"))) {
+        if (ImGuiMenuItem(vm.i18n.T("ctx_move_root"))) {
+          vm.MoveFileToFolder(fullPath, vm.project.rootPath);
+        }
+        for (int k = 0; k < folders.Length; k++) {
+          string fld = folders[k];
+          if (ImGuiMenuItem(vm.iconFolder + " " + fld)) {
+            string targetDir = vm.project.rootPath == "." ? fld : (vm.project.rootPath + "\\" + fld);
+            vm.MoveFileToFolder(fullPath, targetDir);
+          }
+        }
+        ImGuiEndMenu();
+      }
+      ImGuiSeparator();
+      if (ImGuiMenuItem(vm.i18n.T("ctx_delete_file"))) {
+        vm.fileService.Delete(fullPath);
+        vm.RefreshProjectFiles();
+        vm.statusMessage = vm.i18n.T("st_file_deleted_a") + fullPath;
+      }
+      ImGuiEndPopup();
+    }
+  }
+
+  public void Render(IdeViewModel vm) {
+    bool expOpen = ImGuiBegin(vm.i18n.T("pnl_explorer") + "###HphlExplorerWindow");
+    if (expOpen) {
+      ImGuiSectionHeader(vm.iconFolder + "  " + vm.project.name, 0.92, 0.92, 0.92);
+      ImGuiTextDisabled(vm.project.rootPath);
+
+      if (ImGuiSmallButton(vm.iconFolder + " " + vm.i18n.T("btn_folder"))) {
+        string sel = ImGuiOpenFolderDialog();
+        if (str_len(sel) > 0) {
+          vm.SetProjectRoot(sel);
+        }
+      }
+      ImGuiSetItemTooltip(vm.i18n.T("tip_open_folder"));
+      ImGuiSameLine();
+      if (ImGuiSmallButton(vm.iconFile + " " + vm.i18n.T("btn_file"))) {
+        vm.NewFile();
+      }
+      ImGuiSetItemTooltip("Criar novo arquivo .hphl [Ctrl+N]");
+      ImGuiSameLine();
+      if (ImGuiSmallButton(ICON_REFRESH() + " " + vm.i18n.T("btn_refresh"))) {
+        vm.RefreshProjectFiles();
+      }
+      ImGuiSetItemTooltip(vm.i18n.T("tip_reload"));
+
+      ImGuiSpacing();
+      ImGuiSearchBox("##ExplorerFilter", "Filtrar arquivos...", 22, 0.0);
+      string filterQ = down_case(ImGuiGetInputText(22));
+      ImGuiSeparator();
+
+      bool listOpen = ImGuiBeginChild("FileList", 0.0, 0.0, false);
+      if (listOpen) {
+        if (vm.project.files.Length == 0) {
+          ImGuiSpacing();
+          ImGuiTextDisabled(vm.i18n.T("lbl_no_files_found"));
+          ImGuiSpacing();
+          if (ImGuiAccentButton(vm.iconFile + " " + vm.i18n.T("act_new_file"), 170.0, 28.0, 0.92, 0.92, 0.92)) {
+            vm.NewFile();
+          }
+        } else {
+          string activePath = "";
+          if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+            activePath = vm.tabs[vm.activeTab].filePath;
+          }
+
+          vm.EnsureExplorerCache();
+
+          if (str_len(filterQ) > 0) {
+            // Modo filtrado: lista plana rápida dos arquivos correspondentes
+            int matchCount = 0;
+            for (int i = 0; i < vm.project.files.Length; i++) {
+              string fp = vm.project.files[i];
+              if (index_of(down_case(fp), filterQ) >= 0) {
+                this.RenderFileItem(vm, fp, vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
+                matchCount = matchCount + 1;
+              }
+            }
+            if (matchCount == 0) {
+              ImGuiSpacing();
+              ImGuiTextDisabled("Nenhum arquivo corresponde ao filtro.");
+            }
+          } else {
+            // Dependências e Pacotes Vinculados
+            int pkgCount = vm.project.packages.Length;
+            string pkgNodeLabel = vm.iconPackage + " Dependências (" + toString(pkgCount) + ")###ProjDependencies";
+            bool pkgOpen = ImGuiTreeNodeEx(pkgNodeLabel, 32);
+            if (pkgOpen) {
+              if (pkgCount == 0) {
+                ImGuiTextDisabled("  Nenhum pacote vinculado.");
+              } else {
+                for (int p = 0; p < vm.project.packages.Length; p++) {
+                  string pRaw = vm.project.packages[p];
+                  string pName = Path.FileName(pRaw);
+                  string pItemLabel = "  " + vm.iconPackage + " " + pName + "##ExpPkg_" + toString(p);
+                  if (ImGuiSelectable(pItemLabel, false)) {
+                    vm.showPackageManager = true;
+                  }
+                  ImGuiSetItemTooltip("Pacote '" + pName + "' vinculado. Clique para abrir no Gerenciador de Pacotes.");
+                }
+              }
+              if (ImGuiSmallButton("+ Gerenciar Pacotes...##ManagePkgsBtn")) {
+                vm.showPackageManager = true;
+              }
+              ImGuiTreePop();
+              ImGuiSeparator();
+            }
+
+            // Renderizar Pastas em nós colapsáveis (Tree-View).
+            for (int fIdx = 0; fIdx < vm.explorerFolders.Length; fIdx++) {
+              string fldName = vm.explorerFolders[fIdx];
+              bool nodeOpen = ImGuiTreeNodeEx(vm.explorerFolderLabels[fIdx], 32);
+              if (nodeOpen) {
+                for (int i = 0; i < vm.project.files.Length; i++) {
+                  if (vm.explorerItemFolder[i] == fldName) {
+                    this.RenderFileItem(vm, vm.project.files[i], vm.explorerItemLabel[i], vm.explorerItemCtx[i], activePath, vm.explorerFolders);
+                  }
+                }
+                ImGuiTreePop();
+              }
+            }
+
+            // Renderizar Arquivos na Raiz
+            for (int r = 0; r < vm.explorerRootFiles.Length; r++) {
+              this.RenderFileItem(vm, vm.explorerRootFiles[r], vm.explorerRootLabels[r], vm.explorerRootCtx[r], activePath, vm.explorerFolders);
+            }
+          }
+        }
+      }
+      ImGuiEndChild();
+    }
+    ImGuiEnd();
+  }
+}

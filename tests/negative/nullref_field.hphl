@@ -1,0 +1,31 @@
+// NullReferenceError: acesso a campo de objeto nulo deve produzir um panic
+// legível com arquivo:linha, em vez de um ACCESS VIOLATION (0xC0000005) que
+// mata o processo sem diagnóstico. Regressão para --null-checks / -O0.
+
+class User {
+  public string name;
+  public int age;
+
+  public User(string name, int age) {
+    this.name = name;
+    this.age = age;
+  }
+
+  public int GetAge() {
+    return this.age;
+  }
+}
+
+// O valor vem de runtime, então a análise estática não pode prová-lo nulo.
+User FindUser(string id) {
+  if (id == "") {
+    return null;
+  }
+  return new User("Ana", 30);
+}
+
+void Main() {
+  User u = FindUser("");
+  // Dispara NullReferenceError: name
+  print(u.name + "\n");
+}

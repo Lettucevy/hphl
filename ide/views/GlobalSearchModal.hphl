@@ -1,0 +1,67 @@
+module ide.views.GlobalSearchModal;
+
+import window;
+import imgui;
+import ide.viewmodels.IdeViewModel;
+
+public class GlobalSearchModal {
+  public GlobalSearchModal() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    string modalId = "GlobalSearchModal";
+
+    if (vm.showGlobalSearch) {
+      ImGuiSetBoolSlot(1, true);
+      ImGuiOpenPopup(modalId);
+      ImGuiSetInputText(1, "");
+      vm.searchFocusNeeded = true;
+      vm.showGlobalSearch = false;
+    }
+
+    if (ImGuiBeginPopupModalClosable(modalId, 1)) {
+      bool closeSearch = false;
+      if (win.input.IsKeyDown(KEY_ESCAPE()) || ImGuiIsKeyPressed(526, false) || !ImGuiGetBoolSlot(1)) {
+        closeSearch = true;
+      }
+
+      ImGuiSectionHeader(vm.i18n.T("act_global_find"), 0.94, 0.94, 0.94);
+
+      if (vm.searchFocusNeeded) {
+        ImGuiSetKeyboardFocusHere();
+        vm.searchFocusNeeded = false;
+      }
+
+      ImGuiSearchBox("##GlobalFilter", vm.i18n.T("pal_hint"), 1, 440.0);
+      string sq = ImGuiGetInputText(1);
+
+      ImGuiSameLine();
+      if (ImGuiAccentButton(vm.i18n.T("btn_search"), 90.0, 26.0, 0.94, 0.94, 0.94) || ImGuiIsKeyPressed(525, false)) {
+        vm.PerformGlobalSearch(sq);
+      }
+
+      ImGuiSeparator();
+      ImGuiBadge(toString(vm.searchResults.Length) + " " + vm.i18n.T("lbl_search_results_b"), 0.85, 0.85, 0.85);
+
+      bool resChild = ImGuiBeginChild("GlobalResultsList", 540.0, 260.0, true);
+      if (resChild) {
+        if (vm.searchResults.Length == 0) {
+          ImGuiTextDisabled(vm.i18n.T("lbl_no_results"));
+        } else {
+          for (int s = 0; s < vm.searchResults.Length; s++) {
+            string matchStr = vm.searchResults[s];
+            if (ImGuiSelectable(matchStr + "##gs_" + toString(s), false)) {
+              vm.NavigateToLine(matchStr);
+              closeSearch = true;
+            }
+          }
+        }
+      }
+      ImGuiEndChild();
+
+      if (closeSearch) {
+        ImGuiCloseCurrentPopup();
+      }
+      ImGuiEndPopup();
+    }
+  }
+}

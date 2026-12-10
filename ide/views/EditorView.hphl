@@ -1,0 +1,246 @@
+module ide.views.EditorView;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+public class EditorView {
+  public EditorView() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    bool edOpen = ImGuiBegin(vm.i18n.T("pnl_editor") + "###HphlEditorWindow");
+    if (edOpen) {
+      if (vm.tabs.Length > 0) {
+        int tabToClose = -1;
+
+        // Linha Superior de Abas e Ferramentas do Editor
+        if (Hphl_igBeginTabBar("EditorTabs", 1)) {
+          string tabIcon = vm.iconFileCode;
+          for (int i = 0; i < vm.tabs.Length; i++) {
+            EditorTab tab = vm.tabs[i];
+            string tabName = tabIcon + " " + tab.title + (tab.dirty ? " *" : "") + "###Tab_" + tab.filePath;
+            mem_poke_i32(tab.openFlag, 0, 1);
+            if (Hphl_igBeginTabItem(tabName, tab.openFlag, 0)) {
+              vm.activeTab = i;
+              Hphl_igEndTabItem();
+            }
+            if (mem_peek_i32(tab.openFlag, 0) == 0) {
+              tabToClose = i;
+            }
+
+            // Menu de Contexto da Aba (Botão Direito)
+            if (ImGuiBeginPopupContextItem("TabCtx_" + toString(i))) {
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_tab"))) {
+                tabToClose = i;
+              }
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_others"))) {
+                vm.CloseOtherTabs(i);
+              }
+              if (ImGuiMenuItem(vm.i18n.T("ctx_close_right"))) {
+                vm.CloseTabsToRight(i);
+              }
+              ImGuiSeparator();
+              if (ImGuiMenuItem(vm.i18n.T("ctx_save_file"))) {
+                vm.SaveTab(i);
+              }
+              if (ImGuiMenuItem(vm.i18n.T("ctx_copy_path"))) {
+                ImGuiSetClipboardText(tab.filePath);
+                vm.statusMessage = vm.i18n.T("st_path_copied_a") + tab.filePath;
+              }
+              if (ImGuiMenuItem(vm.i18n.T("ctx_reveal"))) {
+                vm.RevealFile(tab.filePath);
+              }
+              ImGuiEndPopup();
+            }
+          }
+          Hphl_igEndTabBar();
+        }
+
+        if (tabToClose >= 0) {
+          vm.CloseTab(tabToClose);
+        }
+
+        if (vm.activeTab >= 0 && vm.activeTab < vm.tabs.Length) {
+          EditorTab curTab = vm.tabs[vm.activeTab];
+
+          // Barra Superior de Controles Rápidos (Toggle Pills + Zoom + Formatar)
+          if (ImGuiToggleButton((vm.splitView ? vm.i18n.T("tb_split_single") : vm.i18n.T("tb_split")) + "##EdSplit", vm.splitView, 0.0, 22.0, 0.92, 0.92, 0.92)) {
+            vm.ToggleSplitView();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_split"));
+
+          ImGuiSameLine();
+          if (ImGuiToggleButton((vm.showReplaceBar ? vm.i18n.T("tb_replace_hide") : vm.i18n.T("tb_replace_show")) + "##EdRep", vm.showReplaceBar, 0.0, 22.0, 0.92, 0.92, 0.92)) {
+            if (vm.showReplaceBar) vm.CloseReplaceBar();
+            else vm.OpenReplaceBar();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_replace"));
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.i18n.T("tb_goto") + "##QuickGo")) {
+            vm.OpenGoToLineModal();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_goto"));
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.i18n.T("tb_suggest") + "##QuickAC")) {
+            vm.TriggerAutoComplete();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_suggest"));
+
+          // Controles de Zoom do Editor
+          ImGuiSameLine();
+          ImGuiTextDisabled("|");
+          ImGuiSameLine();
+          if (ImGuiSmallButton(" - ##ZoomOut")) {
+            vm.ZoomOut();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_zoom_out"));
+
+          ImGuiSameLine();
+          int zoomPct = (int)(vm.editorZoom * 100.0 + 0.5);
+          if (ImGuiSmallButton(toString(zoomPct) + "%##ZoomReset")) {
+            vm.ResetZoom();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_zoom_reset"));
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton(" + ##ZoomIn")) {
+            vm.ZoomIn();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_zoom_in"));
+
+          ImGuiSameLine();
+          if (ImGuiSmallButton(vm.i18n.T("tb_format") + "##QuickFmt")) {
+            vm.FormatActiveDocument();
+          }
+          ImGuiSetItemTooltip(vm.i18n.T("tip_format"));
+
+          ImGuiSeparator();
+
+          // Barra de Busca Inline (Ctrl+F) com ImGuiSearchBox
+          if (vm.showFindBar) {
+            ImGuiTextColored(0.92, 0.92, 0.92, 1.0, vm.iconSearch + " " + vm.i18n.T("lbl_find"));
+            ImGuiSameLine();
+
+            if (vm.findFocusNeeded) {
+              ImGuiSetKeyboardFocusHere();
+              vm.findFocusNeeded = false;
+            }
+
+            ImGuiSearchBox("##EditorFindInput", vm.i18n.T("lbl_find_hint"), 7, 260.0);
+            bool enterPressed = ImGuiIsKeyPressed(525, false);
+            bool shiftDown = win.input.IsKeyDown(KEY_SHIFT());
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton(vm.i18n.T("lbl_next")) || (enterPressed && !shiftDown && !vm.showReplaceBar)) {
+              vm.FindInActiveEditor(false);
+            }
+            ImGuiSetItemTooltip(vm.i18n.T("tip_find_next"));
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton(vm.i18n.T("lbl_prev")) || (enterPressed && shiftDown && !vm.showReplaceBar)) {
+              vm.FindInActiveEditor(true);
+            }
+            ImGuiSetItemTooltip(vm.i18n.T("tip_find_prev"));
+
+            if (vm.findTotalMatches > 0) {
+              ImGuiSameLine();
+              ImGuiBadge(toString(vm.findCurrentIndex) + "/" + toString(vm.findTotalMatches), 0.85, 0.85, 0.85);
+            }
+
+            ImGuiSameLine();
+            if (ImGuiSmallButton(vm.iconClose + "##CloseFind")) {
+              vm.CloseFindBar();
+            }
+            ImGuiSetItemTooltip(vm.i18n.T("tip_find_close"));
+
+            // Barra de Substituição (Ctrl+H)
+            if (vm.showReplaceBar) {
+              ImGuiTextColored(0.80, 0.80, 0.80, 1.0, vm.i18n.T("lbl_replace"));
+              ImGuiSameLine();
+
+              if (vm.replaceFocusNeeded) {
+                ImGuiSetKeyboardFocusHere();
+                vm.replaceFocusNeeded = false;
+              }
+
+              ImGuiSearchBox("##EditorReplaceInput", vm.i18n.T("lbl_replace_hint"), 11, 260.0);
+
+              ImGuiSameLine();
+              if (ImGuiSmallButton(vm.i18n.T("btn_replace_one")) || (enterPressed && !shiftDown)) {
+                vm.ReplaceNextInActiveEditor();
+              }
+              ImGuiSetItemTooltip(vm.i18n.T("tip_replace_one"));
+
+              ImGuiSameLine();
+              if (ImGuiSmallButton(vm.i18n.T("btn_replace_all"))) {
+                vm.ReplaceAllInActiveEditor();
+              }
+              ImGuiSetItemTooltip(vm.i18n.T("tip_replace_all"));
+            }
+
+            ImGuiSeparator();
+          }
+
+          double availW = ImGuiGetContentRegionAvailX();
+          double availH = ImGuiGetContentRegionAvailY();
+          if (availW < 80.0) availW = 80.0;
+          if (availH < 80.0) availH = 80.0;
+
+          double effScale = vm.GetEffectiveEditorScale();
+
+          // Renderização: Modo Dividido (Split View) vs Modo Único
+          if (vm.splitView && vm.tabs.Length > 1) {
+            double halfW = (availW - 12.0) / 2.0;
+            if (halfW < 40.0) halfW = 40.0;
+
+            // Painel Esquerdo
+            bool leftChild = ImGuiBeginChild("EditorPaneLeft", halfW, availH, true);
+            if (leftChild) {
+              ImGuiTextColored(0.95, 0.95, 0.95, 1.0, vm.i18n.T("lbl_panel1") + curTab.title);
+              curTab.SetFontScale(effScale);
+              curTab.Render(halfW - 8.0, availH - 26.0);
+            }
+            ImGuiEndChild();
+
+            ImGuiSameLine();
+
+            // Painel Direito
+            int sIdx = vm.splitTab;
+            if (sIdx < 0 || sIdx >= vm.tabs.Length) sIdx = 0;
+            EditorTab rightTab = vm.tabs[sIdx];
+
+            bool rightChild = ImGuiBeginChild("EditorPaneRight", halfW, availH, true);
+            if (rightChild) {
+              ImGuiTextColored(0.82, 0.82, 0.82, 1.0, vm.i18n.T("lbl_panel2") + rightTab.title);
+              ImGuiSameLine();
+              if (ImGuiSmallButton(vm.i18n.T("btn_next_tab") + "##SplitNext")) {
+                vm.splitTab = (vm.splitTab + 1) % vm.tabs.Length;
+              }
+              rightTab.SetFontScale(effScale);
+              rightTab.Render(halfW - 8.0, availH - 26.0);
+            }
+            ImGuiEndChild();
+          } else {
+            // Modo Normal (Tela Única)
+            curTab.SetFontScale(effScale);
+            curTab.Render(availW, availH);
+          }
+
+          // Quando o usuário começa a escrever no editor de código, dispara autocomplete
+          if (curTab.editor.IsTextChanged()) {
+            curTab.dirty = true;
+            vm.OnEditorTextChanged();
+          }
+          // Ações de menu de contexto (1..8) são despachadas em IdeApp.Render()
+        }
+      } else {
+        ImGuiSpacing();
+        ImGuiTextDisabled(vm.i18n.T("lbl_no_open_files"));
+      }
+    }
+    ImGuiEnd();
+  }
+}

@@ -61,7 +61,7 @@ function Build-Asm($asmPath, $exePath) {
     $obj = "$exePath.o"
     & $Gcc -c $asmPath -o $obj 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { return $false }
-    & $Gcc "-Wl,--stack,33554432" -o $exePath $obj $RuntimeObj -lws2_32 -lwsock32 -lbcrypt -lz 2>&1 | Out-Null
+    & $Gcc "-Wl,--stack,33554432" -o $exePath $obj $RuntimeObj -lws2_32 -lwsock32 -lmswsock -liphlpapi -lbcrypt -lz 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { return $false }
     Remove-Item $obj -ErrorAction SilentlyContinue
     return $true

@@ -1,0 +1,82 @@
+module ide.services.FormatterService;
+
+public class FormatterService {
+  public FormatterService() {}
+
+  public string FormatCode(string src, int tabSize) {
+    if (str_len(src) == 0) return "";
+    if (tabSize <= 0) tabSize = 2;
+
+    string indentStr = "";
+    for (int t = 0; t < tabSize; t++) {
+      indentStr = indentStr + " ";
+    }
+
+    list<string> lines = split(src, "\n");
+    string resultStr = "";
+    int indentLevel = 0;
+    bool inMultiComment = false;
+    bool lastWasEmpty = false;
+
+    for (int i = 0; i < lines.Length; i++) {
+      string raw = lines[i];
+      if (ends_with(raw, "\r")) {
+        raw = sub_str(raw, 0, str_len(raw) - 1);
+      }
+      string line = trim(raw);
+
+      if (str_len(line) == 0) {
+        if (!lastWasEmpty && i > 0 && i < lines.Length - 1) {
+          resultStr = resultStr + "\n";
+          lastWasEmpty = true;
+        }
+        continue;
+      }
+      lastWasEmpty = false;
+
+      if (starts_with(line, "/*")) {
+        inMultiComment = true;
+      }
+
+      int openBracesInLine = 0;
+      int closeBracesInLine = 0;
+      bool inStr = false;
+      int len = str_len(line);
+
+      for (int c = 0; c < len; c++) {
+        string ch = char_at(line, c);
+        if (ch == "\"" && (c == 0 || char_at(line, c - 1) != "\\")) {
+          inStr = !inStr;
+        } else if (!inStr) {
+          if (ch == "/" && c + 1 < len && char_at(line, c + 1) == "/") {
+            break;
+          }
+          if (ch == "{") openBracesInLine = openBracesInLine + 1;
+          if (ch == "}") closeBracesInLine = closeBracesInLine + 1;
+        }
+      }
+
+      int effectiveIndent = indentLevel;
+      if (starts_with(line, "}")) {
+        effectiveIndent = effectiveIndent - 1;
+        if (effectiveIndent < 0) effectiveIndent = 0;
+      }
+
+      string prefix = "";
+      for (int lvl = 0; lvl < effectiveIndent; lvl++) {
+        prefix = prefix + indentStr;
+      }
+
+      resultStr = resultStr + prefix + line + "\n";
+
+      indentLevel = indentLevel + openBracesInLine - closeBracesInLine;
+      if (indentLevel < 0) indentLevel = 0;
+
+      if (ends_with(line, "*/")) {
+        inMultiComment = false;
+      }
+    }
+
+    return resultStr;
+  }
+}

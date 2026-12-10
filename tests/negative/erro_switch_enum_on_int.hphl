@@ -1,0 +1,13 @@
+// switch sobre inteiro com label de enum: erro (v2).
+enum Dia {
+    SEG,
+    TER,
+}
+
+void Main() {
+    int n = 0;
+    switch (n) {
+        case Dia.SEG: print("nunca\n"); break;
+        default: break;
+    }
+}

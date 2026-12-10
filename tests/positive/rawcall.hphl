@@ -1,0 +1,50 @@
+// rawcall.hphl - chamada indireta de funcao crua: `p(args)` com p ptr/fnptr.
+//
+// Motivo: extensoes Vulkan (ray query, acceleration structures, BDA) nao
+// vivem na vulkan-1.dll — chegam por vkGetDeviceProcAddr como ponteiros de
+// funcao. Sem poder chamar um ptr, nenhuma extensao KHR e utilizavel.
+//
+// O teste exercita os caminhos reais:
+//   1. ptr local chamado direto (GetProcAddress -> GetCurrentProcessId)
+//   2. fnptr alimentado por outro ptr, chamado (PID tem de bater)
+//   3. &fn em fnptr, 5 args (o 5o vai para a area de stack do ABI)
+//   4. retorno void com efeito colateral observavel
+extern "kernel32" ptr GetModuleHandleA(ptr name);
+extern "kernel32" ptr GetProcAddress(ptr mod, string proc);
+extern "kernel32" int GetCurrentProcessId();
+
+int Sum5(int a, int b, int c, int d, int e) {
+  return a + b + c + d + e;
+}
+
+int gVoidCalls;
+
+void Bump() {
+  gVoidCalls = gVoidCalls + 1;
+}
+
+void Main() {
+  ptr h = GetModuleHandleA("kernel32.dll");
+
+  // 1. ptr local chamado direto
+  ptr pPid = GetProcAddress(h, "GetCurrentProcessId");
+  int pidDireto = pPid();
+
+  // 2. fnptr alimentado por outro ptr: mesma funcao nativa, mesmo PID
+  fnptr fPid = pPid;
+  int pidFn = fPid();
+  assert(pidFn == pidDireto);
+
+  // 3. &fn em fnptr com 5 argumentos (stack args do ABI)
+  fnptr fSum = &Sum5;
+  assert(fSum(1, 2, 3, 4, 5) == 15);
+
+  // 4. retorno void com efeito colateral
+  fnptr fVoid = &Bump;
+  gVoidCalls = 0;
+  fVoid();
+  fVoid();
+  assert(gVoidCalls == 2);
+
+  println("rawcall-ok");
+}

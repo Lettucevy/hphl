@@ -1,0 +1,90 @@
+module autograd.Engine;
+
+// ============================================================================
+// HP-HL AUTOGRAD ENGINE (v0.1.0)
+// Diferenciação Automática e Cálculo de Gradientes (Backward Pass)
+// ============================================================================
+
+// Calcula perda de erro quadrático médio (MSE Loss) e o vetor de gradientes correspondente
+public double MSELoss(list<double> pred, list<double> target, list<double> outGrads) {
+    int n = pred.Length;
+    if (n == 0) return 0.0;
+    double sum = 0.0;
+    double invN = 1.0 / (double)n;
+
+    int i = 0;
+    while (i < n) {
+        double diff = pred[i] - target[i];
+        sum = sum + diff * diff;
+        // Derivada de 1/n * (y_hat - y)^2 em relação a y_hat = 2/n * (y_hat - y)
+        outGrads[i] = 2.0 * invN * diff;
+        i = i + 1;
+    }
+    return sum * invN;
+}
+
+// Backward pass para ativação ReLU: gradIn = gradOut * (x > 0 ? 1 : 0)
+public void ReLUBackward(list<double> input, list<double> gradOut, list<double> gradIn) {
+    int n = input.Length;
+    int i = 0;
+    while (i < n) {
+        gradIn[i] = (input[i] > 0.0) ? gradOut[i] : 0.0;
+        i = i + 1;
+    }
+}
+
+// Backward pass para ativação Tanh: gradIn = gradOut * (1 - y^2)
+public void TanhBackward(list<double> output, list<double> gradOut, list<double> gradIn) {
+    int n = output.Length;
+    int i = 0;
+    while (i < n) {
+        double y = output[i];
+        gradIn[i] = gradOut[i] * (1.0 - y * y);
+        i = i + 1;
+    }
+}
+
+// Backward pass analítico para Camada Linear: Y = X * W + B
+// inDim: dimensão de entrada
+// outDim: dimensão de saída
+// x: ativação da entrada [inDim]
+// w: matriz de pesos [inDim * outDim]
+// gradOut: gradiente vindo da camada seguinte [outDim]
+// gradW: acumulador de gradiente dos pesos [inDim * outDim]
+// gradB: acumulador de gradiente do bias [outDim]
+// gradIn: gradiente propagado para a camada anterior [inDim]
+public void LinearBackward(int inDim, int outDim, list<double> x, list<double> w,
+                           list<double> gradOut, list<double> gradW, list<double> gradB, list<double> gradIn) {
+    // 1. gradB[j] = gradOut[j]
+    int j = 0;
+    while (j < outDim) {
+        gradB[j] = gradB[j] + gradOut[j];
+        j = j + 1;
+    }
+
+    // 2. gradW[i, j] = x[i] * gradOut[j]
+    int i = 0;
+    while (i < inDim) {
+        double xi = x[i];
+        int jj = 0;
+        while (jj < outDim) {
+            int idx = i * outDim + jj;
+            gradW[idx] = gradW[idx] + xi * gradOut[jj];
+            jj = jj + 1;
+        }
+        i = i + 1;
+    }
+
+    // 3. gradIn[i] = sum_j (gradOut[j] * w[i, j])
+    i = 0;
+    while (i < inDim) {
+        double sum = 0.0;
+        int jj = 0;
+        while (jj < outDim) {
+            sum = sum + gradOut[jj] * w[i * outDim + jj];
+            jj = jj + 1;
+        }
+        gradIn[i] = sum;
+        i = i + 1;
+    }
+}

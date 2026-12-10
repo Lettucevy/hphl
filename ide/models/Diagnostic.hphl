@@ -1,0 +1,19 @@
+module ide.models.Diagnostic;
+
+public class Diagnostic {
+  public string file;
+  public int line;
+  public int column;
+  public string message;
+  public bool isError;
+  public string rawText;
+
+  public Diagnostic(string f, int l, int c, string msg, bool err, string raw) {
+    this.file = f;
+    this.line = l;
+    this.column = c;
+    this.message = msg;
+    this.isError = err;
+    this.rawText = raw;
+  }
+}

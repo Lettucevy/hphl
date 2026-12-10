@@ -1,0 +1,31 @@
+module tensor.Random;
+
+// Gera um valor pseudoaleatório contínuo entre minVal e maxVal
+public double RandomUniform(double minVal, double maxVal) {
+    return minVal + random() * (maxVal - minVal);
+}
+
+// Gera um valor pseudoaleatório com distribuição Normal Gaussiana (Box-Muller)
+public double RandomNormal(double mean, double stdDev) {
+    double u1 = random();
+    if (u1 <= 0.00000001) {
+        u1 = 0.00000001;
+    }
+    double u2 = random();
+    double radius = sqrt(-2.0 * log(u1));
+    double theta = 2.0 * PI() * u2;
+    double z = radius * cos(theta);
+    return mean + z * stdDev;
+}
+
+// Inicialização de He / Kaiming para pesos neurais (otimizada para ReLU/Tanh)
+public double RandomHe(int fanIn) {
+    double stdDev = sqrt(2.0 / fanIn);
+    return RandomNormal(0.0, stdDev);
+}
+
+// Inicialização de Xavier / Glorot
+public double RandomXavier(int fanIn, int fanOut) {
+    double stdDev = sqrt(2.0 / (fanIn + fanOut));
+    return RandomNormal(0.0, stdDev);
+}

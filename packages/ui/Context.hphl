@@ -1,0 +1,161 @@
+module ui.Context;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.DrawList;
+import ui.Style;
+
+public class UIContext {
+  public DrawList drawList;
+  public Style style;
+
+  public double mouseX;
+  public double mouseY;
+  public bool mouseDown;
+  public bool mouseClicked;
+  public bool prevMouseDown;
+
+  public Vec2 cursor;
+  public double startX;
+  public double startY;
+  public double windowWidth;
+  public double windowHeight;
+  public double lineHeight;
+  public bool sameLine;
+
+  public int hotId;
+  public int activeId;
+  public int idCounter;
+
+  public double scrollDelta;
+
+  public int currentPanelId;
+  public double panelX;
+  public double panelY;
+  public double panelW;
+  public double panelH;
+  public double panelScrollY;
+
+  public list<int> scrollIds;
+  public list<double> scrollOffsets;
+  public list<double> scrollMaxOffsets;
+
+  public UIContext() {
+    this.drawList = new DrawList();
+    this.style = Style.Dark();
+    this.cursor = new Vec2(0.0, 0.0);
+    this.startX = 0.0;
+    this.startY = 0.0;
+    this.windowWidth = 0.0;
+    this.windowHeight = 0.0;
+    this.lineHeight = 20.0;
+    this.sameLine = false;
+
+    this.mouseX = 0.0;
+    this.mouseY = 0.0;
+    this.mouseDown = false;
+    this.mouseClicked = false;
+    this.prevMouseDown = false;
+    this.scrollDelta = 0.0;
+
+    this.hotId = 0;
+    this.activeId = 0;
+    this.idCounter = 1;
+
+    this.currentPanelId = 0;
+    this.panelX = 0.0;
+    this.panelY = 0.0;
+    this.panelW = 0.0;
+    this.panelH = 0.0;
+    this.panelScrollY = 0.0;
+
+    list<int> sIds;
+    this.scrollIds = sIds;
+    list<double> sOffs;
+    this.scrollOffsets = sOffs;
+    list<double> sMaxs;
+    this.scrollMaxOffsets = sMaxs;
+  }
+
+  public void BeginFrame(int mx, int my, bool isDown) {
+    this.BeginFrame(mx, my, isDown, 0.0);
+  }
+
+  public void BeginFrame(int mx, int my, bool isDown, double sDelta) {
+    this.mouseX = (double)mx;
+    this.mouseY = (double)my;
+    this.mouseDown = isDown;
+    this.mouseClicked = isDown && !this.prevMouseDown;
+    this.prevMouseDown = isDown;
+    this.scrollDelta = sDelta;
+
+    this.drawList.Clear();
+    this.idCounter = 1;
+    this.hotId = 0;
+  }
+
+  public double GetScroll(int id) {
+    for (int i = 0; i < this.scrollIds.Length; i++) {
+      if (this.scrollIds[i] == id) return this.scrollOffsets[i];
+    }
+    return 0.0;
+  }
+
+  public void SetScroll(int id, double val) {
+    for (int i = 0; i < this.scrollIds.Length; i++) {
+      if (this.scrollIds[i] == id) {
+        this.scrollOffsets[i] = val;
+        return;
+      }
+    }
+    this.scrollIds.Add(id);
+    this.scrollOffsets.Add(val);
+    this.scrollMaxOffsets.Add(0.0);
+  }
+
+  public double GetScrollMax(int id) {
+    for (int i = 0; i < this.scrollIds.Length; i++) {
+      if (this.scrollIds[i] == id) return this.scrollMaxOffsets[i];
+    }
+    return 0.0;
+  }
+
+  public void SetScrollMax(int id, double val) {
+    for (int i = 0; i < this.scrollIds.Length; i++) {
+      if (this.scrollIds[i] == id) {
+        this.scrollMaxOffsets[i] = val;
+        return;
+      }
+    }
+    this.scrollIds.Add(id);
+    this.scrollOffsets.Add(0.0);
+    this.scrollMaxOffsets.Add(val);
+  }
+
+  public void EndFrame() {
+    if (!this.mouseDown) {
+      this.activeId = 0;
+    }
+  }
+
+  public int NextId() {
+    int id = this.idCounter;
+    this.idCounter += 1;
+    return id;
+  }
+
+  public bool IsHovered(Vec2 min, Vec2 max) {
+    return (this.mouseX >= min.x && this.mouseX <= max.x &&
+            this.mouseY >= min.y && this.mouseY <= max.y);
+  }
+
+  public void AdvanceCursor(double w, double h) {
+    if (this.sameLine) {
+      this.cursor.x += w + this.style.itemSpacing.x;
+      this.sameLine = false;
+    } else {
+      this.cursor.x = this.startX;
+      this.cursor.y += h + this.style.itemSpacing.y;
+    }
+  }
+}

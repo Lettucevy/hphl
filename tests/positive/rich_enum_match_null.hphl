@@ -1,0 +1,73 @@
+// rich_enum_match_null.hphl - regressao do temp de match com enum rico.
+//
+// lowerMatchExpr inicializa o temp do resultado com hDefaultValue, que para
+// enum rico/Option/Result e' `null`. O slot e' i64 (handle do enum), entao o
+// store precisa converter null -> 0. Sem a conversao o backend LLVM rejeita
+// com "null must be a pointer type" (store i64 null, i64* %tmp).
+//
+// O caso minimo precisa de uma match-expressao que possa produzir uma
+// variante nula (Cursor.Live) e de uma variante com payload (Frozen(int))
+// para o handle ser rico.
+
+enum Cursor {
+  Live,
+  Frozen(int index),
+}
+
+class Holder {
+  public Cursor cursor;
+  public int head;
+
+  public Holder() {
+    this.cursor = Cursor.Live;
+    this.head = 0;
+  }
+
+  public void Toggle() {
+    this.cursor = match (this.cursor) {
+      Cursor.Live => Cursor.Frozen(this.head),
+      Cursor.Frozen(i) => Cursor.Live,
+    };
+  }
+
+  public bool IsFrozen() {
+    return match (this.cursor) {
+      Cursor.Live => false,
+      Cursor.Frozen(i) => true,
+    };
+  }
+
+  public int Index() {
+    return match (this.cursor) {
+      Cursor.Live => -1,
+      Cursor.Frozen(i) => i,
+    };
+  }
+}
+
+void Main() {
+  Holder h = new Holder();
+  assert(!h.IsFrozen());
+  assert(h.Index() == -1);
+
+  // ao congelar, o payload vem do campo head
+  h.head = 7;
+  h.Toggle();
+  assert(h.IsFrozen());
+  assert(h.Index() == 7);
+
+  // ao descongelar, volta para a variante nula
+  h.Toggle();
+  assert(!h.IsFrozen());
+  assert(h.Index() == -1);
+
+  // match-expressao direto sobre variante nula, sem campo
+  Cursor c = Cursor.Live;
+  int n = match (c) {
+    Cursor.Live => 0,
+    Cursor.Frozen(i) => i,
+  };
+  assert(n == 0);
+
+  print("ok\n");
+}

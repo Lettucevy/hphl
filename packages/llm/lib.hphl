@@ -1,0 +1,10 @@
+module llm;
+
+import llm.Tokenizer;
+import llm.Attention;
+import llm.Sampler;
+
+// Large Language Model (LLM) Foundation Entry Point (v0.1.0)
+public string LLMVersion() {
+    return "0.1.0";
+}

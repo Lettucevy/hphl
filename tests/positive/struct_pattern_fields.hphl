@@ -1,0 +1,62 @@
+// struct_pattern_fields.hphl — regressão: padrão de campo de struct deve ler o
+// campo na largura do tipo. O codegen lia 8 bytes de um campo `int` (gravado
+// com 4), apanhava padding não inicializado e nenhum padrão com valor casava;
+// `P(x:_, y:_, z:_)` "passava" porque wildcard não lê nada.
+struct P {
+  int x;
+  int y;
+  int z;
+  P(int x, int y, int z) { this.x = x; this.y = y; this.z = z; }
+}
+
+struct Flags {
+  bool on;
+  char tag;
+  int n;
+  Flags(bool on, char tag, int n) { this.on = on; this.tag = tag; this.n = n; }
+}
+
+int Detec(P p) {
+  return match (p) {
+    P(x: 1, y: 2, z: _) => 10,
+    P(x: px, y: 0, z: 0) => px,
+    _ => -1,
+  };
+}
+
+int DetecFlags(Flags f) {
+  return match (f) {
+    Flags(on: _, tag: 'A', n: 7) => 1,
+    Flags(on: _, tag: 'Z', n: _) => 2,
+    _ => 3,
+  };
+}
+
+int FirstX(list<P> ps) {
+  return match (ps) {
+    [] => -1,
+    [p, ..rest] => match (p) { P(x: px, y: _) => px, _ => -1 },
+  };
+}
+
+void Main() {
+  // campos com valor: o padrão precisa casar de verdade
+  assert(Detec(new P(1, 2, 9)) == 10);
+  assert(Detec(new P(1, 2, 0)) == 10);   // z é wildcard
+  assert(Detec(new P(7, 0, 0)) == 7);    // binding de campo
+  assert(Detec(new P(1, 3, 0)) == -1);   // y diferente: cai no default
+  assert(Detec(new P(5, 5, 5)) == -1);   // nenhum campo casa
+
+  // bool/char/int no mesmo padrão
+  assert(DetecFlags(new Flags(true, 'A', 7)) == 1);
+  assert(DetecFlags(new Flags(false, 'Z', 9)) == 2);
+  assert(DetecFlags(new Flags(true, 'B', 7)) == 3);
+
+  // padrão de struct aninhado dentro de lista
+  list<P> xs;
+  xs.Add(new P(4, 0, 0));
+  xs.Add(new P(6, 0, 0));
+  assert(FirstX(xs) == 4);
+
+  print("struct-pattern-fields ok\n");
+}

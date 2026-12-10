@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -28,9 +29,30 @@ public:
   // Verifica se o programa tem HIR dispon├¡vel
   bool hasHir() const;
 
+  // Liga/desliga as verificações de ponteiro nulo. Ligado por --null-checks
+  // ou automaticamente em -O0.
+  void setNullChecks(bool v) { nullChecks_ = v; }
+  bool getNullChecks() const { return nullChecks_; }
+
+  // Compilacao incremental / modular
+  void setTargetFile(const std::string& path) { targetFile_ = path; }
+  const std::string& getTargetFile() const { return targetFile_; }
+  void setEntryOnly(bool v) { entryOnly_ = v; }
+  bool getEntryOnly() const { return entryOnly_; }
+
+  // Idioma de runtime / crash reporting
+  void setLanguage(const std::string& lang) {
+    if (lang == "pt" || lang == "ptbr" || lang == "pt_BR") language_ = "pt";
+    else if (lang == "es" || lang == "es_ES") language_ = "es";
+    else language_ = "en";
+  }
+  const std::string& getLanguage() const { return language_; }
+
 private:
   Semantic& sem_;
   std::string filename_;
+  std::string targetFile_;
+  bool entryOnly_ = false;
 
   struct Local {
     Type type;
@@ -40,15 +62,20 @@ private:
     std::string globalLabel;
     int tlsOffset = -1; // global `threadlocal`: offset no bloco por thread (8*i)
     bool byRef = false; // par├ómetro ref/out/in: o slot guarda o endere├ºo
-    bool atomic = false; // declara├º├úo `atomic`: escrita via lock xchg/xadd
+    bool isParam = false; // parâmetro da função (pertence ao caller na entrada)
+    bool atomic = false; // declaração `atomic`: escrita via lock xchg/xadd
+    MemoryOrder memoryOrder = MemoryOrder::SeqCst;
   };
 
   std::vector<std::map<std::string, Local>> scopes_;
+  std::vector<std::vector<Stmt*>> astDeferScopes_;
   std::map<FunctionDecl*, std::string> fnLabels_;
   std::map<std::string, std::string> stringPool_;
-  std::map<std::string, int> tlsOffsets_; // global threadlocal ΓåÆ offset (8*i)
+  std::map<std::string, std::string> byteStringPool_;
+  std::map<std::string, int> tlsOffsets_; // global threadlocal → offset (8*i)
   int tlsSizeBytes_ = 0;         // bloco por thread (globais threadlocal, 8*i)
   int stringCounter_ = 0;
+  int byteStringCounter_ = 0;
   int labelCounter_ = 0;
   int nextSlot_ = 0;
   struct HeapSlotInfo {
@@ -60,12 +87,38 @@ private:
   std::vector<HeapSlotInfo> heapSlots_; // slots a liberar no retorno da fun├º├úo
   int arenaHandleSlot_ = -1;   // M10.2: handle da arena da fun├º├úo (bump alloc)
   std::vector<int> listSlots_; // slots de list a liberar (hphl_list_free)
+  // Slots de list local que ESCAPAM da função (viram campo de objeto, entram
+  // em outro container, ou são retornados). O epílogo NÃO pode dar
+  // hphl_list_free neles: o ponteiro continua vivo em outro lugar e o free
+  // deixaria dangling. Sem esta lista, `list<int> fresh = new list<int>();
+  // b.nums = fresh;` freedava `fresh` no retorno de quem preencheu, e o
+  // campo da classe passava a apontar para memória liberada — use-after-free
+  // que dava ACCESS VIOLATION em qualquer alocação seguinte. O irgen já
+  // tinha escapeLocal/isEscaped para isto; o x64 não tinha.
+  std::vector<int> escapedListSlots_;
+  void markListEscapeHir(const HirExpr* e);
+  void markListEscape(const Expr* e);
+  // Ownership de `list<T>` local. Só uma alocação fresca (`new list<T>()`)
+  // ou uma declaração sem init é DONA do handle e entra em listSlots_ para
+  // o epílogo liberar. Init de campo/índice/chamada é EMPRÉSTIMO (o dono é
+  // o objeto/container/função) e não pode ser liberado aqui. `list b = a;`
+  // transfere a posse de `a` para `b` (a análise semântica rejeita usar `a`
+  // depois). Atribuição segue a mesma regra, inclusive quando o destino
+  // deixa de ser dono (RHS emprestado) ou volta a ser (RHS fresco).
+  bool isFreshListInitHir(const HirExpr* e) const;
+  bool isFreshListInitAst(const Expr* e) const;
+  bool listSlotOwned(int slot) const;
+  void markListSlotOwned(int slot);
+  void markListSlotBorrowed(int slot);
   std::vector<int> mapSlots_;  // slots de map a liberar (hphl_map_free)
+  std::vector<int> setSlots_;  // v2 LANG-V2-005: slots de set a liberar (hphl_set_free)
   // M28 28.1: slots que guardam refer├¬ncias GC-managed (class/list/map/tuple
   // locals). O GC precisa desses slots como roots para alcan├ºar objetos.
   std::vector<int> gcRefSlots_;
+  std::unordered_set<int> paramSlots_; // slots de parâmetros/this/env: já inicializados por paramAsm e nunca liberados pelo epílogo como list local
   // M20-A 4.1: tracking de locks ativos para cleanup em exception path
   std::vector<int> lockStack_;  // slots onde guardamos ptrs de objetos locados
+  std::vector<int> scratchStack_; // slots de scratch marks ativos
   int retSlot_ = -1;           // slot tempor├írio com o valor de retorno
   bool retIsFloat_ = false;    // retorno ├⌐ float (xmm0)
   FunctionDecl* curFn_ = nullptr;
@@ -106,6 +159,10 @@ private:
     std::vector<int> trapLines;
   };
   bool debug_ = false;
+  // Verificações de ponteiro nulo (member access, index, method call em this).
+  //Ligado com --null-checks ou automaticamente em -O0, para não pagar o custo
+  // no caminho quente de código otimizado.
+  bool nullChecks_ = false;
   std::vector<DbgFnMeta> dbgFns_;
   // M20-A 4.4: tabela de globais para debug (mapeia nome->label .data)
   struct DbgGlobalMeta {
@@ -119,7 +176,7 @@ private:
   static int dbgTypeCode(const Type& t);
   static int dbgElemCode(const Type& t); // 0 se sem elemento
   static std::string dbgTypeName(const Type& t); // tipo can├┤nico (F1.2)
-  static bool isGcPointer(const Type& t); // M21.1: true se slot ├⌐ ponteiro GC
+  bool isGcPointer(const Type& t); // M21.1: true se slot ├⌐ ponteiro GC
 
   /* M21.1 1.2: descri├º├úo de classe para GC scan preciso */
   struct ClassDescInfo {
@@ -140,6 +197,51 @@ private:
   void emitDebugPrologue();
   void emitDebugEpilogue();
   std::string buildDbgMeta(); // tabelas .data (chamado por generate())
+  std::string buildFnSymbolsTable(); // tabela .rdata para crash report preciso (zero custo em execucao)
+  std::string language_ = "pt";
+  struct FnSymbolEntry {
+    std::string startLabel;
+    std::string endLabel;
+    std::string displayName;
+  };
+  std::vector<FnSymbolEntry> fnSymbols_;
+
+  // Verificação de ponteiro nulo em tempo de execução. Sem isso, um acesso a
+  // campo de objeto nulo gera um ACCESS VIOLATION (0xC0000005) que mata o
+  // processo sem dizer nada. Aqui emitimos um panic com arquivo:linha e a
+  // expressão que falhou, para o programador localizar o bug.
+  //   aReg: registro com o ponteiro (ex.: "%rdx")
+  //   aWhat: descrição curta (ex.: "campo" / "this.metodo")
+  void emitNullCheck(const std::string& aReg, const std::string& aWhat, int aLine = -1, int aSlot = -1);
+  int hirObjSlot(HirExpr* obj);
+  void resetBasicBlockNonNull() { nonNullSlots_ = fnNonNullSlots_; }
+  std::unordered_set<int> filterImmutableNonNull(const std::unordered_set<int>& s) const {
+    std::unordered_set<int> out = fnNonNullSlots_;
+    for (int slot : s) {
+      if (reassignedSlots_.count(slot) == 0) out.insert(slot);
+    }
+    return out;
+  }
+  std::unordered_set<int> nonNullSlots_;
+  std::unordered_set<int> fnNonNullSlots_;
+  std::unordered_set<std::string> reassignedVars_;
+  std::unordered_set<int> reassignedSlots_;
+  int thisSlot_ = -1;
+  int branchDepth_ = 0;
+  int xmmScratchDepth_ = 0;
+  bool inHirFn_ = false;
+  std::ostringstream coldText_;
+  std::unordered_map<std::string, std::string> coldNullLabels_;
+  std::unordered_set<std::string> gcAwareFns_;
+  bool canGc_ = true;
+  void analyzeGcAwareFunctions();
+
+  // Republica a linha corrente no global de erro. Necessário antes de
+  // operações cujo operando é avaliado DEPOIS do store do statement: sem
+  // isto, uma chamada a função no meio do operando sobrescreve a linha e o
+  // erro reporta o lugar errado (ex.: `x /= Zero()` reportava a linha
+  // interna de Zero em vez da chamada).
+  void emitErrLineNow();
 
   std::ostringstream text_;
   std::ostringstream data_;
@@ -150,17 +252,32 @@ private:
   std::string newLabel(const std::string& base);
   void emit(std::ostringstream& out, const std::string& line);
   void emitText(const std::string& line) { emit(text_, line); }
+  // Fase 1.3 (contenção de crashes): stack probe estilo __chkstk.
+  // Um `subq $frame, %rsp` com frame > 1 página pode saltar a guard page do
+  // Windows e corromper em vez de crescer a stack. Lendo cada página de 4KB
+  // entre o rsp novo e o antigo, o OS comete as páginas uma a uma (custo zero
+  // para frames pequenos: nenhum probe abaixo de 4096).
+  // READ probe (nunca write): escrever zeraria os slots de locais do frame.
+  // %rax é scratch seguro aqui (volátil na ABI, sem valor vivo no prólogo).
+  void emitStackProbe(int frame) {
+    if (frame < 4096) return;
+    emitText("# stack probe (BUG-V2-031 fix, top-down read-only): toca cada pagina de rbp para rsp");
+    for (int off = frame - 4096; off > 0; off -= 4096)
+      emitText("movq " + std::to_string(off) + "(%rsp), %rax");
+    emitText("movq 0(%rsp), %rax");
+  }
   void emitData(const std::string& line) { emit(data_, line); }
   void emitRodata(const std::string& line) { emit(rodata_, line); }
   void emitBss(const std::string& line) { emit(bss_, line); }
+  void emitPatternLoad(const std::string& addrExpr, const Type& t);
 
   bool isFloatType(const Type& t) const {
-    return t.kind == Type::Kind::Float;
+    return t.kind == Type::Kind::Float && !t.isVector();
   }
   bool isIntType(const Type& t) const {
     return t.isInteger() || t.kind == Type::Kind::Bool ||
            t.kind == Type::Kind::Char || t.kind == Type::Kind::String ||
-           t.kind == Type::Kind::Ptr || // FFI v2: ponteiro opaco = inteiro 64-bit
+           t.kind == Type::Kind::Ptr || t.kind == Type::Kind::Handle || // FFI v2 & Zero-Cost: ponteiro/handle = 64-bit
            t.kind == Type::Kind::Class;
   }
 
@@ -179,7 +296,7 @@ private:
   // arrayType ├⌐ o tipo do array sendo gravado ΓÇö o sub-array na recurs├úo)
   void storeArrayLit(const Local& l, const Type& arrayType, ArrayLitExpr* al, long long off);
   // coleta valores constantes de um literal para a se├º├úo .data (globais)
-  void collectArrayValues(Expr* el, std::vector<std::string>& vals);
+  void collectArrayValues(Expr* el, const Type& elemType, std::vector<std::string>& vals);
 
   // fun├º├úo: label de uma vari├ível local/global
   Local* findLocal(const std::string& name);
@@ -207,6 +324,12 @@ private:
   bool hirClobbersXmm1(HirExpr* e) const;
   std::string fnLabel(FunctionDecl* fn);
 
+  // SIMD x64 helpers
+  void emitVectorBroadcast(const Type& scalarType, const Type& vecType);
+  void emitVectorBinaryOp(BinOp op, const Type& vecType);
+  void emitVectorCompare(BinOp op, const Type& vecType);
+  void emitVectorSwizzle(const std::vector<int>& indices, const Type& objType);
+
   // gera├º├úo
   void generateFunctions();
   void genFunction(FunctionDecl* fn);
@@ -222,6 +345,7 @@ private:
   void genHirStmt(HirStmt* s);
   void genHirVarDecl(HirVarDecl* vd);
   void genHirExpr(HirExpr* e); // valor: rax (int) ou xmm0 (float)
+  void genHirExprRaw(HirExpr* e); // implementação sem a normalização final de UInt
   void genHirAddr(HirExpr* e); // endere├ºo em rax (lvalue)
   void genHirCall(HirCall* c);
   void genHirCallInternal(FunctionDecl* fn, std::vector<HirExpr*>& args,
@@ -229,6 +353,7 @@ private:
   void genHirPrint(HirCall* c);
   void genHirBinary(HirBinary* b);
   void genHirUnary(HirUnary* u);
+  void genHirPtrAsOffset(HirPtrAsOffset* po);
   void genHirCast(HirCast* c);
   void genHirNew(HirNew* n);
   void genHirOptCtor(HirOptCtor* o);
@@ -300,6 +425,7 @@ private:
   // v0.95 (lambdas)
   void genHirLambda(HirLambda* l);
   void genHirIndirectCall(HirCall* c);
+  void genHirRawIndirectCall(HirCall* c); // FFI: ptr/fnptr cru, ABI C (HIR)
   FunctionDecl* makeHirLambdaFunction(std::unique_ptr<HirBlock> body,
                                       const std::vector<std::pair<std::string, Type>>& params,
                                       const Type& ret,
@@ -311,9 +437,21 @@ private:
   std::vector<FunctionDecl*> pendingTasks_;         // a emitir ap├│s generateFunctions()
   std::vector<std::unique_ptr<FunctionDecl>> taskDecls_; // dono dos FunctionDecl
   void genExpr(Expr* e);      // valor: rax (int) ou xmm0 (float)
+  void genExprRaw(Expr* e);   // implementação sem a normalização final de UInt
   std::string optimizeAsm(const std::string& text); // peephole sobre o .text
+  std::string peepholeX64(const std::string& text); // Fase 3: R1/R3/R4/R5
+  void optimizeAsmInPlace(std::vector<std::string>& lines);
+  void peepholeX64InPlace(std::vector<std::string>& lines);
+  void foldSetccJumpInPlace(std::vector<std::string>& lines);
+  static void splitLinesFast(const std::string& text, std::vector<std::string>& lines);
+  static std::string joinLinesFast(const std::vector<std::string>& lines);
   void genAddr(Expr* e);      // endere├ºo em rax (lvalue)
   void genCall(CallExpr* c);
+  void genRawFnCall(CallExpr* c); // FFI: p(args) com p ptr/fnptr cru (ABI C)
+  // FFI: extern C devolve escalar < 64 bits em al/ax/eax (bits altos de rax
+  // indefinidos no ABI); `int` HPHL é slot de 64 bits — normaliza em rax
+  // (sext p/ Int, zext p/ UInt/Bool/Char) logo após o call.
+  void emitExternRetNormalize(const Type& rt);
   void genAsyncCall(CallExpr* c);
   void genCallInternal(FunctionDecl* fn, std::vector<Expr*>& args, Expr* thisArg,
                        bool forceStatic = false);
@@ -332,6 +470,7 @@ private:
   // M31: registra globals string (escalar + arrays) como roots permanentes
   // do GC no Main (strings são GC-gerenciadas; .bss é invisível ao mark).
   void emitGlobalStringRoots();
+  void emitGlobalRefRoots();
   void genMatch(MatchExpr* m);
   // casamento recursivo de padr├╡es do match: emite compares/binds do padr├úo `p`
   // contra o sujeito cujo VALOR (8 bytes: escalar, ponteiro de c├⌐lula/struct/
@@ -351,7 +490,29 @@ private:
   void genCond(Expr* e, const std::string& falseLabel);
   void genCondTrue(Expr* e, const std::string& trueLabel);
   void genGlobal(VarDecl* v);
+  // M32: inicializadores de global que exigem runtime (new, list, etc).
+  void emitGlobalInitRuntime();
+  // M32: tipo pode conter referencia a heap? (decide se o global e root do GC)
+  bool typeMayHoldRef(const Type& t, int depth = 0) const;
+  // M32: o inicializador do global e constante de link-time? (ja vai no .data)
+  bool isConstGlobalInit(const Expr* e) const;
+  long long collElemSize(const Type& t) const;
+  long long collMapFlags(const Type& kt, const Type& vt) const;
+  long long collSetFlags(const Type& et) const;
+  void emitPackCollReg(const Type& t);
+  void emitUnpackCollReg(const Type& t);
+  void emitMapNewTyped(const Type& mapTy);
+  void emitSetNewTyped(const Type& setTy);
+  // M32: emite o bloco de um struct global, com campos struct aninhados ja
+  // apontando para seus proprios blocos (recursivo, custo zero em runtime).
+  void emitStructBlock(const std::string& blkLbl, const std::string& typeName,
+                       int depth, std::string& out);
+  // M32: materializa campos struct de um objeto recem-alocado (objeto em %rax)
+  void emitStructFieldsInit(const std::string& typeName, int depth);
+  // M32: write barrier de store em campo (pula para struct, que nao tem vptr)
+  void emitHirWriteBarrier(int objSlot, int fieldSlot, const Type& objType);
   std::string internString(const std::string& value);
+  std::string internByteString(const std::string& value);
 
   void genCallMalloc(long long size);
   void genCallCalloc(long long size);
@@ -365,6 +526,8 @@ private:
   void genListIndexAddr(IndexExpr* ex);
   // list.Add(x): objeto e valor avaliados, chamada de runtime apropriada
   void genListAdd(CallExpr* c);
+  // list.Pop(): remove e devolve o último (bits em rax, float em xmm0)
+  void genListPop(CallExpr* c);
   // remove slot das listas de libera├º├úo (objetos/lista que "escapam" no return)
   void releaseEscapeSlot(int slot);
   // aplica a overflow policy do tipo de resultado (em %rax):
@@ -372,10 +535,15 @@ private:
   // saturate = clamp na faixa; promote/default = nada
   void applyOverflowPolicy(const Type& res);
   void applyFloatOverflowPolicy(const Type& res, int W);
+  // Normaliza o resultado de uma expressão UInt de largura < 64 para o
+  // intervalo [0, 2^W). O x64 guarda tudo em slots de 64 bits; sem isto
+  // `u32 x = a << 26` mantém os bits altos e `x >> n`/comparações erram.
+  void emitUIntNormalize(const Type& t);
 
   int classSize(const std::string& name);
   int fieldOffset(const std::string& className, const std::string& field);
   bool isStructType(const Type& t) const;
+  bool isLayoutCType(const Type& t) const;
   // A2 (interface como tipo): tipo Class cujo decl é interface (template ou
   // instância monomorfizada). Representação = ponteiro único (vtable vem do
   // objeto concreto); chamadas sempre despacham via vptr@0.
@@ -384,6 +552,8 @@ private:
   bool isAArch64Target() const { return false; } // true quando --target aarch64*
   std::string emitAArch64() { return "// AArch64 native: via LLVM backend (cross)\n"; }
   void genStructCopy(const Type& t); // c├│pia por valor: rax = ponteiro ΓåÆ novo bloco
+  void genStructReturnCopy(const Type& t); // retorno por valor: ring buffer para POD, GC para ref
+  void genStructStackCopy(const Type& t); // c├│pia por valor na stack frame corrente
   bool isFreshAllocExpr(const Expr* e) const;
 };
 

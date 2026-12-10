@@ -1,0 +1,12 @@
+// LANG-V2-001: operador binário com aridade != 1 deve falhar
+struct S {
+  public int x;
+  public operator +(S a, S b) -> S {
+    return S { x: a.x + b.x };
+  }
+}
+
+void Main() {
+  S s;
+  print(s.x);
+}

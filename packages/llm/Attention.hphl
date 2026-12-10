@@ -1,0 +1,113 @@
+module llm.Attention;
+
+// ============================================================================
+// HP-HL TRANSFORMER ATTENTION & NORMALIZATION CORE (v0.1.0)
+// Scaled Dot-Product Self-Attention (Causal / Auto-Regressive) & RMSNorm
+// ============================================================================
+
+// Aplica RMSNorm (Root Mean Square Normalization) sobre uma sequência de embeddings
+public void RMSNormSequence(list<double> input, list<double> weights, int seqLen, int dModel, double eps, list<double> output) {
+    int s = 0;
+    while (s < seqLen) {
+        int rowStart = s * dModel;
+        double sumSq = 0.0;
+        int d = 0;
+        while (d < dModel) {
+            double v = input[rowStart + d];
+            sumSq = sumSq + v * v;
+            d = d + 1;
+        }
+
+        double rms = sqrt(sumSq / (double)dModel + eps);
+        double invRms = 1.0 / rms;
+
+        d = 0;
+        while (d < dModel) {
+            double normVal = input[rowStart + d] * invRms;
+            double w = (weights.Length > d) ? weights[d] : 1.0;
+            output.Add(normVal * w);
+            d = d + 1;
+        }
+        s = s + 1;
+    }
+}
+
+// Mecanismo de Scaled Dot-Product Attention: Softmax(Q * K^T / sqrt(D)) * V
+// seqLen: comprimento da sequência de tokens (S)
+// dModel: dimensão dos vetores (D)
+// causal: se true, impede atenção aos tokens futuros (máscara triangular inferior)
+public void ScaledDotProductAttention(list<double> q, list<double> k, list<double> v,
+                                    int seqLen, int dModel, bool causal, list<double> outAttention) {
+    double scale = 1.0 / sqrt((double)dModel);
+
+    // 1. Matriz de Atenção Q * K^T [S, S]
+    list<double> scores;
+    int i = 0;
+    while (i < seqLen) {
+        int j = 0;
+        while (j < seqLen) {
+            if (causal && j > i) {
+                scores.Add(-10000.0); // Máscara causal (-infinito antes do softmax)
+            } else {
+                double dot = 0.0;
+                int d = 0;
+                while (d < dModel) {
+                    dot = dot + q[i * dModel + d] * k[j * dModel + d];
+                    d = d + 1;
+                }
+                scores.Add(dot * scale);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    // 2. Softmax por linha sobre a matriz de scores [S, S]
+    list<double> weights;
+    i = 0;
+    while (i < seqLen) {
+        int rowStart = i * seqLen;
+        double maxVal = scores[rowStart];
+        int j = 1;
+        while (j < seqLen) {
+            double sc = scores[rowStart + j];
+            if (sc > maxVal) maxVal = sc;
+            j = j + 1;
+        }
+
+        double sumExp = 0.0;
+        j = 0;
+        while (j < seqLen) {
+            double e = exp(scores[rowStart + j] - maxVal);
+            weights.Add(e);
+            sumExp = sumExp + e;
+            j = j + 1;
+        }
+
+        double invSum = (sumExp > 0.0) ? (1.0 / sumExp) : 0.0;
+        j = 0;
+        while (j < seqLen) {
+            int idx = rowStart + j;
+            weights[idx] = weights[idx] * invSum;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    // 3. Projeção final: Weights * V -> [S, D]
+    i = 0;
+    while (i < seqLen) {
+        int d = 0;
+        while (d < dModel) {
+            double sum = 0.0;
+            int j = 0;
+            while (j < seqLen) {
+                sum = sum + weights[i * seqLen + j] * v[j * dModel + d];
+                j = j + 1;
+            }
+            outAttention.Add(sum);
+            d = d + 1;
+        }
+        i = i + 1;
+    }
+}

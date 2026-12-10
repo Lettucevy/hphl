@@ -1,0 +1,38 @@
+// zero_cost_safety_phase3.hphl
+// Teste positivo para a Fase 3 de Zero-Cost Static Safety:
+// 1. span<T> aceitando array estático T[N] e list<T> dinâmico
+// 2. Análise Linear / Afim: transferência de posse com 'move'
+// 3. static_assert do tamanho de span<T> (16 bytes na System V / Win64 ABI)
+
+type VkBuffer = handle;
+
+[layout(C)]
+struct SpanContainer {
+  span<int> slice;
+}
+
+static_assert(sizeof(SpanContainer) == 16, "span<T> deve ocupar exatamente 16 bytes (ptr + length)");
+
+void ProcessWords(span<int> words) {
+  println("ProcessWords recebeu span<int> com sucesso!");
+}
+
+void VkDestroyBuffer(move VkBuffer buf) {
+  println("VkDestroyBuffer consumiu o buffer com seguranca linear");
+}
+
+void Main() {
+  // 1. Passando array estático int[4] para span<int>:
+  int[4] staticArr;
+  ProcessWords(staticArr);
+
+  // 2. Passando list<int> dinâmico para span<int>:
+  list<int> dynList = new list<int>();
+  ProcessWords(dynList);
+
+  // 3. Move semantics / Linear ownership:
+  VkBuffer buf;
+  VkDestroyBuffer(buf);
+
+  println("Phase 3 Zero-Cost Safety: OK");
+}

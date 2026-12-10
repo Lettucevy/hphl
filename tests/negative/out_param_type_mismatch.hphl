@@ -1,0 +1,16 @@
+// out_param_type_mismatch.hphl
+// Teste negativo: passar variável de tipo incompatível para parâmetro 'out'
+
+type VkDevice = handle;
+type VkCommandBuffer = handle;
+
+void VkCreateDevice(out VkDevice pDev) {
+  VkDevice d;
+  pDev = d;
+}
+
+void Main() {
+  VkCommandBuffer cmd;
+  // Erro: VkCreateDevice espera out VkDevice, mas cmd é VkCommandBuffer:
+  VkCreateDevice(out cmd);
+}

@@ -1,0 +1,63 @@
+Option<int> maybeVal(bool ok) {
+    if (ok) return Some(42);
+    return None;
+}
+
+Option<int> testOption(bool ok) {
+    int v = maybeVal(ok)?;
+    return Some(v + 1);
+}
+
+Result<int, string> maybeRes(bool ok) {
+    if (ok) return Ok(100);
+    return Err("falhou");
+}
+
+Result<int, string> testResult(bool ok) {
+    int v = maybeRes(ok)?;
+    return Ok(v * 2);
+}
+
+Result<float, string> maybeFloat(bool ok) {
+    if (ok) return Ok(3.5f);
+    return Err("float error");
+}
+
+Result<int, string> testCrossResult(bool ok) {
+    float f = maybeFloat(ok)?;
+    return Ok((int)(f * 2.0f));
+}
+
+Option<string> maybeStr(bool ok) {
+    if (ok) return Some("hello");
+    return None;
+}
+
+Option<int> testCrossOption(bool ok) {
+    string s = maybeStr(ok)?;
+    return Some(s.Length);
+}
+
+void Main() {
+    Option<int> o1 = testOption(true);
+    assert(o1.is_some() && o1.unwrap() == 43);
+    Option<int> o2 = testOption(false);
+    assert(o2.is_none());
+
+    Result<int, string> r1 = testResult(true);
+    assert(r1.is_ok() && r1.unwrap() == 200);
+    Result<int, string> r2 = testResult(false);
+    assert(r2.is_err() && r2.unwrap_err() == "falhou");
+
+    Result<int, string> cr1 = testCrossResult(true);
+    assert(cr1.is_ok() && cr1.unwrap() == 7);
+    Result<int, string> cr2 = testCrossResult(false);
+    assert(cr2.is_err() && cr2.unwrap_err() == "float error");
+
+    Option<int> co1 = testCrossOption(true);
+    assert(co1.is_some() && co1.unwrap() == 5);
+    Option<int> co2 = testCrossOption(false);
+    assert(co2.is_none());
+
+    print("try operator ok\n");
+}

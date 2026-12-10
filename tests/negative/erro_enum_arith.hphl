@@ -1,0 +1,10 @@
+// erro: v2 (D1) — aritmética em enum exige cast explícito
+module main;
+
+enum Dia { SEG, TER }
+
+void Main() {
+  Dia d = Dia.SEG;
+  Dia e = d + 1;
+  print(e);
+}

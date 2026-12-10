@@ -1,0 +1,219 @@
+module ide.views.StartScreenView;
+
+import window;
+import imgui;
+import ide.models.EditorTab;
+import ide.viewmodels.IdeViewModel;
+
+// Tela inicial monocromática em 2 colunas (Projetos Recentes + Ações Rápidas)
+public class StartScreenView {
+  public StartScreenView() {}
+
+  public void Render(IdeViewModel vm, Window win) {
+    if (str_len(vm.project.rootPath) > 0) return;
+    if (vm.tabs.Length > 0) return;
+
+    ImGuiSetNextWindowPos(0.0, 26.0);
+    ImGuiSetNextWindowSize(win.width, win.height - 50.0);
+    int hostFlags = ImGuiWindowFlags_NoTitleBar() | ImGuiWindowFlags_NoCollapse() |
+                    ImGuiWindowFlags_NoResize() | ImGuiWindowFlags_NoMove() |
+                    ImGuiWindowFlags_NoDocking() | ImGuiWindowFlags_NoBringToFrontOnFocus() |
+                    ImGuiWindowFlags_NoNavFocus() | ImGuiWindowFlags_NoBackground();
+
+    ImGuiBeginFlags("##StartScreenHostWindow", hostFlags);
+
+    double availW = ImGuiGetContentRegionAvailX();
+    double availH = ImGuiGetContentRegionAvailY();
+
+    ImGuiDummy(0.0, 24.0);
+
+    double leftColW = 440.0;
+    if (availW > 1050.0) {
+      leftColW = 460.0;
+    } else if (availW > 700.0) {
+      leftColW = availW * 0.44;
+    }
+
+    double sideMargin = 32.0;
+    if (availW > 1100.0) {
+      sideMargin = (availW - 1000.0) * 0.5;
+    }
+    ImGuiSetCursorPosX(sideMargin);
+
+    // ========================================================================
+    // COLUNA ESQUERDA: Projetos Recentes com Busca e Remoção
+    // ========================================================================
+    bool leftChild = ImGuiBeginChild("##StartRecentCol", leftColW, availH - 40.0, false);
+    if (leftChild) {
+      ImGuiSectionHeader("Projetos Recentes", 0.92, 0.92, 0.92);
+      ImGuiDummy(0.0, 4.0);
+
+      ImGuiSearchBox("##RecentSearch", "Pesquisar recentes...", 20, leftColW - 12.0);
+      string searchFilter = down_case(ImGuiGetInputText(20));
+      ImGuiDummy(0.0, 8.0);
+
+      int recentCount = vm.GetRecentProjectsCount();
+      if (recentCount == 0) {
+        ImGuiSpacing();
+        ImGuiTextDisabled("Nenhum projeto recente registrado.");
+        ImGuiSpacing();
+        ImGuiTextDisabled("Projetos abertos aparecerão aqui para acesso rápido.");
+      } else {
+        int shown = 0;
+        for (int i = 0; i < recentCount; i++) {
+          string p = vm.RecentProjectAt(i);
+          if (str_len(p) == 0) continue;
+
+          string pName = Path.FileName(p);
+          if (str_len(searchFilter) > 0) {
+            string pLower = down_case(p);
+            if (index_of(pLower, searchFilter) < 0) continue;
+          }
+
+          string resolveP = p;
+          bool exists = file_exists(resolveP) || dir_exists(resolveP);
+          if (!exists && !Path.IsAbsolute(resolveP)) {
+            if (file_exists("..\\" + resolveP) || dir_exists("..\\" + resolveP)) {
+              exists = true;
+              resolveP = "..\\" + resolveP;
+            } else if (file_exists("../" + resolveP) || dir_exists("../" + resolveP)) {
+              exists = true;
+              resolveP = "../" + resolveP;
+            }
+          }
+
+          double btnW = leftColW - 46.0;
+          if (btnW < 200.0) btnW = 200.0;
+
+          string mainLabel = (exists ? vm.iconFolder : "?") + "  " + pName + "##Rec_" + toString(i);
+          if (exists) {
+            ImGuiPushTextColor(0.95, 0.95, 0.95, 1.0);
+          } else {
+            ImGuiPushTextColor(0.85, 0.35, 0.35, 1.0);
+          }
+
+          if (ImGuiButton(mainLabel, btnW, 36.0)) {
+            if (exists) {
+              vm.SetProjectRoot(resolveP);
+            } else {
+              vm.RemoveRecentProject(p);
+            }
+          }
+          ImGuiPopTextColor();
+
+          ImGuiSetItemTooltip(exists ? ("Abrir projeto em: " + resolveP) : (p + "\n\nPasta não encontrada no disco. Clique para remover do histórico."));
+
+          ImGuiSameLine();
+          if (ImGuiButton("X##DelRec_" + toString(i), 28.0, 36.0)) {
+            vm.RemoveRecentProject(p);
+          }
+          ImGuiSetItemTooltip("Remover este item da lista de recentes");
+
+          ImGuiTextDisabled("   " + p);
+          ImGuiDummy(0.0, 4.0);
+
+          shown = shown + 1;
+        }
+
+        if (shown == 0 && str_len(searchFilter) > 0) {
+          ImGuiTextDisabled("Nenhum projeto recente corresponde à busca.");
+        }
+
+        ImGuiDummy(0.0, 12.0);
+        if (ImGuiButton(vm.iconClose + "  Limpar histórico completo", leftColW - 16.0, 28.0)) {
+          vm.ClearRecentProjects();
+        }
+        ImGuiSetItemTooltip("Limpa todo o histórico de projetos recentes");
+      }
+    }
+    ImGuiEndChild();
+
+    // ========================================================================
+    // COLUNA DIREITA: Cabeçalho Tipográfico & Ações Rápidas
+    // ========================================================================
+    ImGuiSameLine();
+    ImGuiDummy(24.0, 0.0);
+    ImGuiSameLine();
+
+    double rightColW = availW - leftColW - sideMargin - 40.0;
+    if (rightColW > 520.0) rightColW = 520.0;
+
+    bool rightChild = ImGuiBeginChild("##StartActionsCol", rightColW, availH - 40.0, false);
+    if (rightChild) {
+      double titleX = ImGuiGetCursorScreenPosX();
+      double titleY = ImGuiGetCursorScreenPosY();
+      ImGuiDrawTextScaled(titleX, titleY, 28.0, 0.98, 0.98, 0.98, 1.0, "HP-HL IDE");
+      ImGuiDummy(0.0, 34.0);
+
+      string gpuName = ImGuiGetBackendName();
+      string gpuShort = starts_with(gpuName, "Vulkan") ? "Vulkan 1.3" : "DirectX 11";
+      ImGuiBadge("pre-release v0.2", 0.165, 0.792, 0.090);
+      ImGuiSameLine();
+      ImGuiBadge("LLVM AOT + x64", 0.78, 0.78, 0.78);
+      ImGuiSameLine();
+      ImGuiBadge(gpuShort, 0.62, 0.62, 0.62);
+
+      ImGuiDummy(0.0, 6.0);
+      ImGuiTextDisabled("Ambiente Integrado de Alta Performance para Engines & Sistemas");
+      ImGuiDummy(0.0, 14.0);
+
+      ImGuiSectionHeader("Começar", 0.165, 0.792, 0.090);
+      ImGuiDummy(0.0, 4.0);
+
+      double actionBtnW = rightColW - 12.0;
+      if (actionBtnW < 280.0) actionBtnW = 280.0;
+
+      // Card 1 (CTA Principal): Criar Novo Projeto
+      if (ImGuiAccentButton(vm.iconPackage + "  Criar Novo Projeto", actionBtnW, 44.0, 0.165, 0.792, 0.090)) {
+        vm.StartNewProject();
+      }
+      ImGuiSetItemTooltip("Assistente para criar projeto CLI, GUI Vulkan 1.3, IA, Web ou Motor 3D");
+      ImGuiTextDisabled("   Escolha um modelo arquitetural com pacotes nativos vinculados");
+      ImGuiDummy(0.0, 8.0);
+
+      // Card 2: Abrir Pasta ou Projeto
+      if (ImGuiButton(vm.iconFolder + "  Abrir Pasta ou Projeto", actionBtnW, 42.0)) {
+        vm.StartOpenFolder();
+      }
+      ImGuiSetItemTooltip("Abra uma pasta de código ou projeto existente com hpproj.json");
+      ImGuiTextDisabled("   Navegue pelo sistema de arquivos e carregue uma árvore de projeto");
+      ImGuiDummy(0.0, 8.0);
+
+      // Card 3: Abrir Arquivo Avulso
+      if (ImGuiButton(vm.iconFileCode + "  Abrir Arquivo Avulso...", actionBtnW, 42.0)) {
+        vm.StartOpenFile();
+      }
+      ImGuiSetItemTooltip("Abra qualquer arquivo individual para edição com realce e autocomplete");
+      ImGuiTextDisabled("   Edição rápida de arquivos .hphl sem necessidade de manifesto de projeto");
+      ImGuiDummy(0.0, 8.0);
+
+      // Card 4: Atalho direto para Prokion Engine (se existir na máquina)
+      if (dir_exists("C:\\Projetos\\ProkionEngine")) {
+        if (ImGuiButton(vm.iconCpu + "  Abrir Prokion Engine (Game Engine)", actionBtnW, 42.0)) {
+          vm.SetProjectRoot("C:\\Projetos\\ProkionEngine");
+        }
+        ImGuiSetItemTooltip("Carregar instantaneamente o projeto do motor de jogos Prokion Engine");
+        ImGuiTextDisabled("   Vulkan 1.3 Core, Math3D, Sistema de Áudio e Renderizador 3D");
+        ImGuiDummy(0.0, 8.0);
+      }
+
+      // Card 5: Atalho para Exemplos HP-HL
+      if (dir_exists("examples") || dir_exists("..\\examples")) {
+        string exPath = dir_exists("examples") ? "examples" : "..\\examples";
+        if (ImGuiButton(vm.iconCheck + "  Explorar Exemplos da Linguagem", actionBtnW, 38.0)) {
+          vm.SetProjectRoot(exPath);
+        }
+        ImGuiSetItemTooltip("Navegar pela coleção de exemplos de demonstração da linguagem HP-HL");
+        ImGuiTextDisabled("   Raytracer 3D, Skia Canvas, Sockets HTTP e Redes Neurais");
+        ImGuiDummy(0.0, 8.0);
+      }
+
+      ImGuiDummy(0.0, 14.0);
+      ImGuiTextDisabled("Atalhos: Ctrl+Shift+N (Novo Projeto) | Ctrl+Shift+O (Abrir Pasta)");
+      ImGuiTextDisabled("         Ctrl+O (Abrir Arquivo)      | Ctrl+, (Preferências)");
+    }
+    ImGuiEndChild();
+
+    ImGuiEnd();
+  }
+}

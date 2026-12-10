@@ -64,6 +64,9 @@ public:
   // arquivos efetivamente carregados (caminhos originais, na ordem de carga)
   const std::vector<std::string>& loadedPaths() const { return loadedPaths_; }
 
+  // imports diretos resolvidos por arquivo (caminho original -> lista de caminhos originais importados)
+  const std::map<std::string, std::vector<std::string>>& directImports() const { return directImports_; }
+
 private:
   std::string mainFile_;
   ReadOverride override_;
@@ -71,6 +74,8 @@ private:
   std::set<std::string> loaded_;         // canônicos já carregados
   std::vector<std::string> loadedPaths_; // ordem de carga
   std::map<std::string, std::string> fileModule_; // caminho canônico → módulo
+  std::map<std::string, std::string> resolveCache_; // dirOf(from)|importKey -> resolvedPath
+  std::map<std::string, std::vector<std::string>> directImports_; // file -> direct resolved imports
 
   static bool isAbsPath(const std::string& p);
   std::string resolveImport(const ImportDecl& imp, const std::string& from);

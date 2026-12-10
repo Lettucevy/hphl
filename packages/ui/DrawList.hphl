@@ -1,0 +1,184 @@
+module ui.DrawList;
+
+import math3d.Vec2;
+import math3d.Color;
+import ui.Font;
+
+public class DrawList {
+  public ptr vtxBuffer;
+  public ptr idxBuffer;
+  public int vtxCount;
+  public int idxCount;
+  public int maxVertices;
+  public int maxIndices;
+
+  public bool hasClip;
+  public Vec2 clipMin;
+  public Vec2 clipMax;
+
+  public DrawList() {
+    this.maxVertices = 262144;
+    this.maxIndices = 786432;
+    this.vtxBuffer = mem_alloc(this.maxVertices * 20); // 20 bytes por vértice
+    this.idxBuffer = mem_alloc(this.maxIndices * 4);   // 4 bytes por índice
+    this.vtxCount = 0;
+    this.idxCount = 0;
+    this.hasClip = false;
+    this.clipMin = new Vec2(0.0, 0.0);
+    this.clipMax = new Vec2(0.0, 0.0);
+  }
+
+  public void Clear() {
+    this.vtxCount = 0;
+    this.idxCount = 0;
+    this.hasClip = false;
+  }
+
+  public void PushClipRect(Vec2 min, Vec2 max) {
+    this.hasClip = true;
+    this.clipMin = min;
+    this.clipMax = max;
+  }
+
+  public void PopClipRect() {
+    this.hasClip = false;
+  }
+
+  public void EnsureCapacity(int neededVtx, int neededIdx) {
+    if (this.vtxCount + neededVtx > this.maxVertices || this.idxCount + neededIdx > this.maxIndices) {
+      int newMaxVtx = this.maxVertices * 2;
+      int newMaxIdx = this.maxIndices * 2;
+      ptr newVtx = mem_alloc(newMaxVtx * 20);
+      ptr newIdx = mem_alloc(newMaxIdx * 4);
+      mem_copy(newVtx, this.vtxBuffer, this.vtxCount * 20);
+      mem_copy(newIdx, this.idxBuffer, this.idxCount * 4);
+      mem_free(this.vtxBuffer);
+      mem_free(this.idxBuffer);
+      this.vtxBuffer = newVtx;
+      this.idxBuffer = newIdx;
+      this.maxVertices = newMaxVtx;
+      this.maxIndices = newMaxIdx;
+    }
+  }
+
+  public int AddVertex(double x, double y, double u, double v, int col) {
+    if (this.vtxCount >= this.maxVertices) return 0;
+    int offset = this.vtxCount * 20;
+    mem_poke_f32(this.vtxBuffer, offset + 0, x);
+    mem_poke_f32(this.vtxBuffer, offset + 4, y);
+    mem_poke_f32(this.vtxBuffer, offset + 8, u);
+    mem_poke_f32(this.vtxBuffer, offset + 12, v);
+    mem_poke_u32(this.vtxBuffer, offset + 16, col);
+    int idx = this.vtxCount;
+    this.vtxCount += 1;
+    return idx;
+  }
+
+  public void AddIndex(int idx) {
+    if (this.idxCount >= this.maxIndices) return;
+    mem_poke_u32(this.idxBuffer, this.idxCount * 4, idx);
+    this.idxCount += 1;
+  }
+
+  public void AddRectFilled(Vec2 min, Vec2 max, Color col) {
+    double rx0 = min.x;
+    double ry0 = min.y;
+    double rx1 = max.x;
+    double ry1 = max.y;
+
+    if (this.hasClip) {
+      if (rx0 < this.clipMin.x) rx0 = this.clipMin.x;
+      if (ry0 < this.clipMin.y) ry0 = this.clipMin.y;
+      if (rx1 > this.clipMax.x) rx1 = this.clipMax.x;
+      if (ry1 > this.clipMax.y) ry1 = this.clipMax.y;
+      if (rx0 >= rx1 || ry0 >= ry1) return;
+    }
+
+    this.EnsureCapacity(4, 6);
+    if (this.vtxCount + 4 > this.maxVertices || this.idxCount + 6 > this.maxIndices) return;
+    int c = col.PackABGR();
+    int i0 = this.AddVertex(rx0, ry0, 0.0, 0.0, c);
+    int i1 = this.AddVertex(rx1, ry0, 1.0, 0.0, c);
+    int i2 = this.AddVertex(rx1, ry1, 1.0, 1.0, c);
+    int i3 = this.AddVertex(rx0, ry1, 0.0, 1.0, c);
+
+    this.AddIndex(i0);
+    this.AddIndex(i1);
+    this.AddIndex(i2);
+
+    this.AddIndex(i0);
+    this.AddIndex(i2);
+    this.AddIndex(i3);
+  }
+
+  public void AddRect(Vec2 min, Vec2 max, Color col, double thickness) {
+    // 4 bordas retangulares preenchidas
+    // Top
+    this.AddRectFilled(min, new Vec2(max.x, min.y + thickness), col);
+    // Bottom
+    this.AddRectFilled(new Vec2(min.x, max.y - thickness), max, col);
+    // Left
+    this.AddRectFilled(new Vec2(min.x, min.y + thickness), new Vec2(min.x + thickness, max.y - thickness), col);
+    // Right
+    this.AddRectFilled(new Vec2(max.x - thickness, min.y + thickness), new Vec2(max.x, max.y - thickness), col);
+  }
+
+  public void AddLine(Vec2 p1, Vec2 p2, Color col, double thickness) {
+    this.EnsureCapacity(4, 6);
+    if (this.vtxCount + 4 > this.maxVertices || this.idxCount + 6 > this.maxIndices) return;
+
+    Vec2 d = p2.Sub(p1).Normalize();
+    Vec2 n = new Vec2(-d.y, d.x).Mul(thickness * 0.5);
+
+    int c = col.PackABGR();
+    int i0 = this.AddVertex(p1.x + n.x, p1.y + n.y, 0.0, 0.0, c);
+    int i1 = this.AddVertex(p2.x + n.x, p2.y + n.y, 1.0, 0.0, c);
+    int i2 = this.AddVertex(p2.x - n.x, p2.y - n.y, 1.0, 1.0, c);
+    int i3 = this.AddVertex(p1.x - n.x, p1.y - n.y, 0.0, 1.0, c);
+
+    this.AddIndex(i0);
+    this.AddIndex(i1);
+    this.AddIndex(i2);
+
+    this.AddIndex(i0);
+    this.AddIndex(i2);
+    this.AddIndex(i3);
+  }
+
+  public void AddText(Vec2 pos, string text, Color col, double scale) {
+    double curX = pos.x;
+    double dotSize = scale;
+    if (dotSize < 1.0) dotSize = 1.0;
+
+    int n = str_len(text);
+    for (int i = 0; i < n; i++) {
+      char c = text[i];
+      for (int row = 0; row < 7; row++) {
+        int mask = GetGlyphRow(c, row);
+        if (mask != 0) {
+          int colIdx = 0;
+          while (colIdx < 5) {
+            if ((mask & (16 >> colIdx)) != 0) {
+              int runLen = 1;
+              while (colIdx + runLen < 5 && (mask & (16 >> (colIdx + runLen))) != 0) {
+                runLen++;
+              }
+              double px = curX + (double)colIdx * dotSize;
+              double py = pos.y + (double)row * dotSize;
+              this.AddRectFilled(new Vec2(px, py), new Vec2(px + (double)runLen * dotSize, py + dotSize), col);
+              colIdx += runLen;
+            } else {
+              colIdx++;
+            }
+          }
+        }
+      }
+      curX += GetCharWidth(c, scale);
+    }
+  }
+
+  public int GetVertexCount() { return this.vtxCount; }
+  public int GetIndexCount() { return this.idxCount; }
+  public ptr GetVertexBuffer() { return this.vtxBuffer; }
+  public ptr GetIndexBuffer() { return this.idxBuffer; }
+}

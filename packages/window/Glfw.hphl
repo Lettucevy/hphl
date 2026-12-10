@@ -1,0 +1,144 @@
+module window.Glfw;
+
+// Bindings FFI do GLFW 3.x.
+//
+// Só as funções que o package usa. O GLFW é linkado estaticamente
+// (libglfw3.a vendorizado no package), então `extern "glfw3"` resolve sem
+// dependência externa — o -L dos diretórios de import entra no link desde
+// fbbf3c7.
+//
+// ARITMÉTICA: o FFI do HP-HL não tem `&` nem unário de referência, então
+// toda out-param passa por mem_alloc. Isso é verboso, mas é o idioma.
+
+// --- init / erro ---------------------------------------------------------
+extern "glfw3" int  glfwInit();
+extern "glfw3" void glfwTerminate();
+extern "glfw3" int  glfwGetError(ptr description);
+extern "glfw3" int  glfwGetPlatform();
+extern "glfw3" void glfwSetErrorCallback(ptr cb);
+
+// --- hints ---------------------------------------------------------------
+// GLFW_CLIENT_API=0x00022001, GLFW_NO_API=0, GLFW_OPENGL_API=0x00030001
+// GLFW_OPENGL_ES_API=0x00030002
+// GLFW_RESIZABLE=0x00020003, GLFW_VISIBLE=0x00020004
+// GLFW_DECORATED=0x00020005, GLFW_FOCUSED=0x00020001
+// GLFW_AUTO_ICONIFY=0x00020006, GLFW_SAMPLES=0x0002100D
+public int GLFW_CLIENT_API() { return 0x00022001; }
+public int GLFW_NO_API() { return 0; }
+public int GLFW_OPENGL_API() { return 0x00030001; }
+public int GLFW_OPENGL_ES_API() { return 0x00030002; }
+public int GLFW_RESIZABLE() { return 0x00020003; }
+public int GLFW_VISIBLE() { return 0x00020004; }
+public int GLFW_DECORATED() { return 0x00020005; }
+public int GLFW_FOCUSED() { return 0x00020001; }
+public int GLFW_AUTO_ICONIFY() { return 0x00020006; }
+public int GLFW_SAMPLES() { return 0x0002100D; }
+public int GLFW_CENTER_CURSOR() { return 0x00033001; }
+public int GLFW_CURSOR_MODE() { return 0x00033001; }
+public int GLFW_CURSOR_NORMAL() { return 0x00034001; }
+public int GLFW_CURSOR_HIDDEN() { return 0x00034002; }
+public int GLFW_CURSOR_DISABLED() { return 0x00034003; }
+public int GLFW_CURSOR_ENABLED() { return 0x00034001; }
+public int GLFW_RAW_MOUSE_MOTION() { return 0x00033005; }
+
+extern "glfw3" int glfwRawMouseMotionSupported();
+
+extern "glfw3" void glfwWindowHint(int hint, int value);
+extern "glfw3" void glfwDefaultWindowHints();
+
+// --- janela --------------------------------------------------------------
+extern "glfw3" ptr  glfwCreateWindow(int width, int height, string title, ptr monitor, ptr share);
+extern "glfw3" void glfwDestroyWindow(ptr window);
+extern "glfw3" int  glfwWindowShouldClose(ptr window);
+extern "glfw3" void glfwSetWindowShouldClose(ptr window, int value);
+extern "glfw3" void glfwSetWindowTitle(ptr window, string title);
+extern "glfw3" void glfwSetWindowSize(ptr window, int width, int height);
+extern "glfw3" void glfwPollEvents();
+extern "glfw3" void glfwWaitEvents();
+extern "glfw3" void glfwSwapBuffers(ptr window);
+extern "glfw3" void glfwSwapInterval(int interval);
+extern "glfw3" int  glfwGetFramebufferSize(ptr window, ptr width, ptr height);
+extern "glfw3" int  glfwGetWindowSize(ptr window, ptr width, ptr height);
+extern "glfw3" void glfwGetWindowPos(ptr window, ptr xpos, ptr ypos);
+extern "glfw3" int  glfwWindowFocused(ptr window);
+extern "glfw3" void glfwFocusWindow(ptr window);
+extern "glfw3" void glfwIconifyWindow(ptr window);
+extern "glfw3" void glfwRestoreWindow(ptr window);
+extern "glfw3" void glfwSetWindowUserPointer(ptr window, ptr pointer);
+extern "glfw3" ptr  glfwGetWindowUserPointer(ptr window);
+
+// --- cursor --------------------------------------------------------------
+extern "glfw3" void glfwSetInputMode(ptr window, int mode, int value);
+extern "glfw3" void glfwGetCursorPos(ptr window, ptr xpos, ptr ypos);
+extern "glfw3" void glfwSetCursorPos(ptr window, double xpos, double ypos);
+extern "glfw3" int  glfwGetInputMode(ptr window, int mode);
+
+// --- teclado -------------------------------------------------------------
+// GLFW usa Teclado Independente de Layout (USB HID), não virtual-key.
+// Os valores aqui são de GLFW_KEY_* e sao o que IsKeyDown compara.
+extern "glfw3" int  glfwGetKey(ptr window, int key);
+extern "glfw3" int  glfwGetKeyScancode(int key);
+
+// --- mouse ---------------------------------------------------------------
+extern "glfw3" int  glfwGetMouseButton(ptr window, int button);
+extern "glfw3" int  glfwGetWindowAttrib(ptr window, int attrib);
+
+// --- callbacks ------------------------------------------------------------
+// Só são registráveis porque a linguagem tem `&fn` (fnptr com ABI C). Sem
+// ele, o GLFW não aceitaria callback e scroll/chars nunca chegavam ao HP-HL.
+// Assinaturas C puras — o C chama o código HP-HL direto.
+extern "glfw3" ptr glfwSetScrollCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetKeyCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetCharCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetCursorPosCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetMouseButtonCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetFramebufferSizeCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetWindowSizeCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetWindowFocusCallback(ptr window, ptr cb);
+extern "glfw3" ptr glfwSetDropCallback(ptr window, ptr cb);
+
+// --- Vulkan --------------------------------------------------------------
+// Retorna a lista de extensões que a surface do GLFW exige do instance.
+// Chame com count=0 para descobrir o tamanho; de novo com um buffer.
+extern "glfw3" ptr  glfwGetRequiredInstanceExtensions(ptr count);
+extern "glfw3" ptr  glfwGetInstanceProcAddress(ptr instance, string procname);
+
+// Código de retorno do glfwGetRequiredInstanceExtensions: GLFW_TRUE se a
+// lista é válida. Em erro, o ponteiro devolvido é NULL.
+public int GLFW_TRUE() { return 1; }
+public int GLFW_FALSE() { return 0; }
+
+// GLFW_PLATFORM_UNAVAILABLE=0x00010002, GLFW_PLATFORM_ERROR=0x00010001,
+// GLFW_API_UNAVAILABLE=0x00010003, GLFW_VERSION_ERROR=0x00010004
+public int GLFW_PLATFORM_ERROR() { return 0x00010001; }
+public int GLFW_PLATFORM_UNAVAILABLE() { return 0x00010002; }
+
+// Handle nativo (HWND no Windows). Exportado porque a lib e' compilada com
+// -D_GLFW_WIN32 (o CMakeLists do GLFW injeta essa macro; sem ela os
+// win32_*.c compilam VAZIOS e nao ha backend nenhum). A funcao em si e'
+// incondicional no fonte do GLFW.
+extern "glfw3" ptr glfwGetWin32Window(ptr window);
+
+// --- handles nativos por plataforma --------------------------------------
+// A surface Vulkan precisa do par (display, handle) da plataforma em que a
+// janela esta. O GLFW e' quem tem essa informacao.
+//
+// ATENCAO — isto custa um dia se descoberta tarde: glfwGetX11Window,
+// glfwGetWaylandWindow e glfwGetCocoaWindow NAO sao multiplataforma dentro da
+// lib. Cada uma vive no arquivo do SEU backend (src/x11_window.c,
+// src/wayland_window.c, src/cocoa_window.m), compilado so com a macro
+// daquele SO. Numa libglfw3 so-Windows esses simbolos NAO EXISTEM no .a, e o
+// link falha com "undefined reference to glfwGetX11Window" — mesmo o codigo
+// nunca sendo executado nesse caminho.
+//
+// Por isso NAO sao declarados aqui. Cada plataforma tem seu proprio modulo
+// em vulkan (VkSurfaceWin32/X11/Wayland/Metal), que referencia so o getter
+// do seu SO. Um build de uma plataforma traz so o modulo dela.
+//
+// GLFW_PLATFORM_* — qual backend esta ativo nesta build. glfwGetPlatform já
+// era declarado acima (L17); aqui é só a tabela de valores.
+public int GLFW_PLATFORM_WIN32()   { return 0x00060001; }
+public int GLFW_PLATFORM_COCOA()   { return 0x00060002; }
+public int GLFW_PLATFORM_WAYLAND() { return 0x00060003; }
+public int GLFW_PLATFORM_X11()     { return 0x00060004; }
+public int GLFW_PLATFORM_NULL()    { return 0x00060005; }

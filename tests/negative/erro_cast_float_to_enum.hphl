@@ -1,0 +1,12 @@
+// erro: v2 — float não converte implicitamente nem por cast para enum.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+}
+
+void Main() {
+  Dia d = (Dia)1.5;
+  print((int)d);
+}

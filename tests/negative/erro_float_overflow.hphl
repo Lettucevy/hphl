@@ -1,0 +1,16 @@
+// Negative test: float<32, checked> overflow must panic at runtime.
+//
+// Estava em tests/positive/, onde so se verificava que o programa
+// COMPILAVA. Quando o harness passou a EXECUTAR os positivos, este teste
+// comecou a falhar — e o motivo e que ele verifica um panic por design
+// (`a * b` = 1e40 estoura float<32> checked), nao um caminho feliz. O
+// diretorio estava errado: e um teste negativo.
+
+Main() {
+    float<32, checked> a = 1e20;
+    float<32, checked> b = 1e20;
+    // 1e40 > FLT_MAX (~3.4e38) -> panic "float overflow"
+    float<32, checked> c = a * b;
+    print(c);
+    print("\n");
+}

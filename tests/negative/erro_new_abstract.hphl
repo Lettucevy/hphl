@@ -1,0 +1,9 @@
+// erro_new_abstract.hphl - classe abstract nao pode ser instanciada com new
+abstract class Base {
+  int x;
+  public abstract int Run();
+}
+
+void Main() {
+  var b = new Base();
+}

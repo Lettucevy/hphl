@@ -1,0 +1,30 @@
+// tests/positive/float_suffix_lit.hphl
+// Valida suporte a sufixos de ponto flutuante ('f', 'F', 'd', 'D') em literais
+
+void Main() {
+    float a = 3.14f;
+    float b = 1.0f;
+    float c = 0f;
+    float d = 100F;
+    float neg = -1.5f;
+
+    double da = 2.5d;
+    double db = 10.0D;
+
+    assert(a > 3.13 && a < 3.15);
+    assert(b == 1.0);
+    assert(c == 0.0);
+    assert(d == 100.0);
+    assert(neg == -1.5);
+    assert(da == 2.5);
+    assert(db == 10.0);
+
+    // Operações misturadas com sufixos
+    float sum = 1.5f + 2.5f;
+    assert(sum == 4.0);
+
+    double dsum = 1.25d + 2.75d;
+    assert(dsum == 4.0);
+
+    print("float_suffix_lit ok\n");
+}

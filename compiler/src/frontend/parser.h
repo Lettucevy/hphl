@@ -2,6 +2,7 @@
 #include "ast/ast.h"
 #include "lexer.h"
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace hphl {
@@ -16,6 +17,13 @@ private:
   std::vector<Token> tokens_;
   size_t pos_ = 0;
   std::string filename_;
+
+  // v2: tipos declarados neste arquivo (class/struct/interface/actor/enum,
+  // aliases `using` e `use`). Serve só para desambiguar `(T)(expr)` (cast)
+  // de `(f)(args)` (chamada de um valor função): `(` depois do `)` é
+  // pós-fixo de chamada e início de expressão ao mesmo tempo.
+  std::set<std::string> declaredTypes_;
+  bool namedCastAhead() const;
 
   // ">>" (Shr do lexer) fecha dois genéricos aninhados: consome um '>' aqui
   // e devolve um '>' residual para o tipo externo (ex.: list<list<int>>).
@@ -56,11 +64,26 @@ private:
     std::string deprecatedReason;
     bool suppressDeprecation = false;
     bool isInline = false;
+    bool isAlwaysInline = false;
+    bool isNoInline = false;
+    bool isCold = false;
+    bool isHot = false;
     bool isNoReturn = false;
+    bool isNoDiscard = false;
+    std::string noDiscardReason;
+    bool isLikely = false;
+    bool isUnlikely = false;
     bool isPacked = false;
     bool isNoGc = false;
+    bool isLayoutC = false;
+    bool isSoa = false;
+    int customAlign = 0;
+    CallingConv callConv = CallingConv::Default;
     bool hasAny() const {
-      return isDeprecated || suppressDeprecation || isInline || isNoReturn || isPacked || isNoGc;
+      return isDeprecated || suppressDeprecation || isInline || isAlwaysInline ||
+             isNoInline || isCold || isHot || isNoReturn || isNoDiscard ||
+             isLikely || isUnlikely || isPacked || isNoGc || isLayoutC || isSoa ||
+             customAlign > 0 || callConv != CallingConv::Default;
     }
   };
   ParsedAttributes parseAttributes();
@@ -70,6 +93,8 @@ private:
   std::unique_ptr<ModuleDecl> parseModule();
   std::unique_ptr<ImportDecl> parseImport();
   std::unique_ptr<UsingDecl> parseUsingDecl();
+  std::unique_ptr<UsingDecl> parseTypeDecl();
+  std::unique_ptr<StaticAssertDecl> parseStaticAssertDecl();
   std::unique_ptr<Decl> parseClassDecl(bool isStruct, bool isInterface,
                                        const Token& nameTok);
   std::unique_ptr<Decl> parseEnumDecl(const Token& nameTok);
@@ -111,6 +136,7 @@ private:
   std::unique_ptr<Stmt> parseLock();
   std::unique_ptr<Stmt> parseSpawn();
   std::unique_ptr<Stmt> parseParallel();
+  std::unique_ptr<Stmt> parseScratch();
   std::unique_ptr<Stmt> parseReturn();
 
   // expressões (precedência crescente)

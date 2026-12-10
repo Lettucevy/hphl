@@ -1,0 +1,14 @@
+// erro_iface_inherited_missing.hphl - classe que implementa sub-interface deve implementar metodos da super-interface
+interface IA {
+  int A();
+}
+
+interface IB : IA {
+  int B();
+}
+
+class Impl : IB {
+  int B() { return 2; }
+}
+
+void Main() { }

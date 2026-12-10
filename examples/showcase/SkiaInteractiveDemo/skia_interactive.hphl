@@ -1,0 +1,213 @@
+module main;
+
+import window;
+import skia;
+
+class Particle {
+  public double x;
+  public double y;
+  public double vx;
+  public double vy;
+  public double radius;
+  public int color;
+
+  public Particle(double x, double y, double vx, double vy, double r, int col) {
+    this.x = x;
+    this.y = y;
+    this.vx = vx;
+    this.vy = vy;
+    this.radius = r;
+    this.color = col;
+  }
+
+  public void Update(int w, int h, double mx, double my, bool mouseAttract) {
+    if (mouseAttract) {
+      double dx = mx - this.x;
+      double dy = my - this.y;
+      double distSq = dx * dx + dy * dy;
+      if (distSq > 100.0 && distSq < 160000.0) {
+        double dist = sqrt(distSq);
+        double force = 250.0 / distSq;
+        if (force > 1.5) force = 1.5;
+        this.vx = this.vx + (dx / dist) * force;
+        this.vy = this.vy + (dy / dist) * force;
+      }
+    }
+
+    this.x = this.x + this.vx;
+    this.y = this.y + this.vy;
+
+    // Damping
+    this.vx = this.vx * 0.992;
+    this.vy = this.vy * 0.992;
+
+    // Bouncing
+    if (this.x - this.radius < 20.0) {
+      this.x = 20.0 + this.radius;
+      this.vx = -this.vx * 0.85;
+    } else if (this.x + this.radius > (double)(w - 20)) {
+      this.x = (double)(w - 20) - this.radius;
+      this.vx = -this.vx * 0.85;
+    }
+
+    if (this.y - this.radius < 20.0) {
+      this.y = 20.0 + this.radius;
+      this.vy = -this.vy * 0.85;
+    } else if (this.y + this.radius > (double)(h - 20)) {
+      this.y = (double)(h - 20) - this.radius;
+      this.vy = -this.vy * 0.85;
+    }
+  }
+}
+
+void Main() {
+  int winW = 920;
+  int winH = 640;
+  Window win = OpenWindow("HP-HL + Google Skia 2D Vector Engine Showcase", winW, winH);
+  print("[Skia Demo] Initializing Google Skia Canvas...\n");
+
+  SkiaCanvas canvas = new SkiaCanvas(win.GetNativeHandle(), winW, winH);
+
+  // Reusable paints
+  SkiaPaint cardBgPaint = new SkiaPaint();
+  cardBgPaint.SetColor(0xE01E1F29);
+
+  SkiaPaint cardBorderPaint = new SkiaPaint();
+  cardBorderPaint.SetColor(0x805865F2);
+  cardBorderPaint.SetStroke(true, 1.8);
+
+  SkiaPaint linePaint = new SkiaPaint();
+  linePaint.SetStroke(true, 1.0);
+
+  SkiaPaint textPaint = new SkiaPaint();
+  textPaint.SetColor(0xFFFFFFFF);
+
+  SkiaPaint subTextPaint = new SkiaPaint();
+  subTextPaint.SetColor(0xFFA0A6B8);
+
+  SkiaPaint particlePaint = new SkiaPaint();
+
+  SkiaPaint wavePaint = new SkiaPaint();
+  wavePaint.SetColor(0x4038E1FF);
+
+  SkiaPath wavePath = new SkiaPath();
+
+  // Create particles with vibrant palette
+  list<int> colors;
+  colors.Add(0xFF00D2FF); // Cyan
+  colors.Add(0xFFFF3366); // Pink
+  colors.Add(0xFF7928CA); // Purple
+  colors.Add(0xFFFF9900); // Orange
+  colors.Add(0xFF00FF88); // Neon Green
+
+  list<Particle> particles;
+  for (int i = 0; i < 35; i++) {
+    double px = 100.0 + (double)((i * 83) % (winW - 200));
+    double py = 100.0 + (double)((i * 47) % (winH - 250));
+    double vx = ((double)((i % 7) - 3)) * 0.8;
+    double vy = ((double)(((i * 3) % 7) - 3)) * 0.8;
+    if (vx == 0.0) vx = 0.6;
+    if (vy == 0.0) vy = -0.6;
+    double r = 4.0 + (double)(i % 5) * 1.5;
+    int col = colors[i % 5];
+    particles.Add(new Particle(px, py, vx, vy, r, col));
+  }
+
+  print("[Skia Demo] Particles initialized. Interactive render loop started at 60 FPS.\n");
+
+  double angle = 0.0;
+  int frameCount = 0;
+
+  // Interactive render loop
+  while (!win.ShouldClose()) {
+    win.PollEvents();
+
+    int curW = win.GetWidth();
+    int curH = win.GetHeight();
+    if (curW > 0 && curH > 0 && (curW != canvas.width || curH != canvas.height)) {
+      canvas.Resize(curW, curH);
+      winW = curW;
+      winH = curH;
+    }
+
+    double mx = (double)win.input.mouseX;
+    double my = (double)win.input.mouseY;
+    bool mouseAttract = win.input.mouseLeft;
+
+    // 1. Clear background (Deep modern slate)
+    canvas.Clear(0xFF0F111A);
+
+    // 2. Animated Bézier background waves
+    angle = angle + 0.03;
+    wavePath.Reset();
+    double waveBaseY = (double)winH - 70.0;
+    wavePath.MoveTo(0.0, (double)winH);
+    wavePath.LineTo(0.0, waveBaseY);
+    double stepW = (double)winW / 3.0;
+    for (int k = 0; k < 3; k++) {
+      double startX = (double)k * stepW;
+      double midX = startX + stepW * 0.5;
+      double endX = startX + stepW;
+      double offset1 = sin(angle + (double)k * 1.2) * 25.0;
+      double offset2 = cos(angle + (double)k * 1.2) * 25.0;
+      wavePath.CubicTo(midX, waveBaseY + offset1, midX, waveBaseY - offset2, endX, waveBaseY);
+    }
+    wavePath.LineTo((double)winW, (double)winH);
+    wavePath.Close();
+    canvas.DrawPath(wavePath, wavePaint);
+
+    // 3. Update particles and draw constellation lines
+    for (int i = 0; i < particles.Length; i++) {
+      particles[i].Update(winW, winH, mx, my, mouseAttract);
+    }
+
+    for (int i = 0; i < particles.Length; i++) {
+      Particle p1 = particles[i];
+      for (int j = i + 1; j < particles.Length; j++) {
+        Particle p2 = particles[j];
+        double dx = p1.x - p2.x;
+        double dy = p1.y - p2.y;
+        double distSq = dx * dx + dy * dy;
+        if (distSq < 16000.0) { // Distance ~125px
+          double alphaRatio = 1.0 - (sqrt(distSq) / 126.0);
+          int alpha = (int)(alphaRatio * 140.0);
+          int lineColor = (alpha * 16777216) | (p1.color & 16777215);
+          linePaint.SetColor(lineColor);
+          canvas.DrawLine(p1.x, p1.y, p2.x, p2.y, linePaint);
+        }
+      }
+    }
+
+    // 4. Render particles with radial glow
+    for (int i = 0; i < particles.Length; i++) {
+      Particle p = particles[i];
+      particlePaint.SetRadialGradient(p.x, p.y, p.radius * 2.2, p.color, p.color & 16777215);
+      canvas.DrawCircle(p.x, p.y, p.radius * 2.2, particlePaint);
+
+      particlePaint.SetColor(p.color);
+      canvas.DrawCircle(p.x, p.y, p.radius, particlePaint);
+    }
+
+    // 5. Central Neumorphic Card / Info Panel
+    double cardW = 440.0;
+    double cardH = 135.0;
+    double cardX = ((double)winW - cardW) * 0.5;
+    double cardY = 35.0;
+
+    canvas.DrawRoundRect(cardX, cardY, cardW, cardH, 14.0, 14.0, cardBgPaint);
+    canvas.DrawRoundRect(cardX, cardY, cardW, cardH, 14.0, 14.0, cardBorderPaint);
+
+    canvas.DrawText("HP-HL + Google Skia 2D Vector Canvas", cardX + 22.0, cardY + 36.0, 18.0, textPaint);
+    canvas.DrawText("Hardware-accelerated 2D vector engine with subpixel AA", cardX + 22.0, cardY + 62.0, 14.0, subTextPaint);
+    canvas.DrawText("Interactive: Click & drag with left mouse button to attract", cardX + 22.0, cardY + 86.0, 13.0, subTextPaint);
+    canvas.DrawText("Active Particles: " + toString(particles.Length) + "  |  Frame: " + toString(frameCount), cardX + 22.0, cardY + 112.0, 13.0, textPaint);
+
+    // 6. Present frame to Win32 window
+    canvas.Present();
+    frameCount++;
+  }
+
+  canvas.Shutdown();
+  win.Close();
+  print("[Skia Demo] Closed successfully.\n");
+}

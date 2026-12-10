@@ -1,0 +1,167 @@
+// rt_list_fastpath_and_struct_span.hphl — RT-V2-004
+// Valida:
+// 1. Fast-path inline list<T>.Add / Get / Set / Pop / Length (int, f32, f64, u8, i16, bool, string)
+// 2. list<PodStruct> contiguo por valor (0 boxing, NOSCAN, in-place mutation + value copy semantics)
+// 3. Zero-copy Span<PodStruct> direto de list<PodStruct> (atribuicao, .Slice, range [a..b])
+// 4. list<NonPodStruct> (com string GC) continua 100% seguro sob HPHL_GC_VERIFY=1
+
+[layout(C)]
+struct Vertex {
+    public f32 x;
+    public f32 y;
+    public f32 z;
+    public u32 color;
+}
+
+struct Vec3 {
+    public double x;
+    public double y;
+    public double z;
+    public Vec3(double x, double y, double z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+    }
+}
+
+struct LabelItem {
+    public string tag;
+    public int score;
+    public LabelItem(string t, int s) {
+        this.tag = t;
+        this.score = s;
+    }
+}
+
+double sumSpanX(Span<Vec3> sp) {
+    double acc = 0.0;
+    for (int i = 0; i < sp.Length; i++) {
+        acc = acc + sp[i].x;
+    }
+    return acc;
+}
+
+void scaleVertexZ(Span<Vertex> sp, f32 factor) {
+    for (int i = 0; i < sp.Length; i++) {
+        sp[i].z = sp[i].z * factor;
+    }
+}
+
+void Main() {
+    // 1. Fast-path inline escalar (1B, 2B, 4B, 8B, float, double, bool, string)
+    list<int> ints = new list<int>();
+    for (int i = 0; i < 500; i++) {
+        ints.Add(i * 3);
+    }
+    assert(ints.Length == 500);
+    assert(ints[0] == 0);
+    assert(ints[499] == 1497);
+    assert(ints.Pop() == 1497);
+    assert(ints.Length == 499);
+
+    list<u8> bytes = new list<u8>();
+    for (int i = 0; i < 200; i++) {
+        bytes.Add((u8)(i & 255));
+    }
+    assert(bytes.Length == 200);
+    assert(bytes[199] == (u8)199);
+
+    list<f32> floats = new list<f32>();
+    for (int i = 0; i < 100; i++) {
+        floats.Add((f32)i + (f32)0.5);
+    }
+    assert(floats.Length == 100);
+    assert(floats[10] > (f32)10.4 && floats[10] < (f32)10.6);
+
+    list<bool> flags = new list<bool>();
+    flags.Add(true);
+    flags.Add(false);
+    flags.Add(true);
+    assert(flags[0] && !flags[1] && flags[2]);
+
+    list<string> names = new list<string>();
+    for (int i = 0; i < 100; i++) {
+        names.Add("item_" + toString(i));
+    }
+    assert(names.Length == 100);
+    assert(names[42] == "item_42");
+
+    // 2. list<Vec3> contiguo por valor (24B, NOSCAN) + semantica de valor + in-place
+    list<Vec3> pts = new list<Vec3>();
+    for (int i = 1; i <= 64; i++) {
+        pts.Add(new Vec3((double)i, (double)(i * 2), (double)(i * 3)));
+    }
+    assert(pts.Length == 64);
+    assert(pts[0].x == 1.0 && pts[63].z == 192.0);
+
+    // Mutacao in-place no buffer contiguo
+    pts[0].x = 100.0;
+    assert(pts[0].x == 100.0);
+
+    // Semantica de valor: copiar para local NAO altera o elemento na lista
+    Vec3 copy0 = pts[0];
+    copy0.x = -999.0;
+    assert(pts[0].x == 100.0);
+
+    // Pop por valor
+    Vec3 last = pts.Pop();
+    assert(last.x == 64.0 && last.y == 128.0 && last.z == 192.0);
+    assert(pts.Length == 63);
+
+    // Reatribuicao de elemento inteiro por valor
+    pts[1] = new Vec3(50.0, 60.0, 70.0);
+    assert(pts[1].x == 50.0 && pts[1].y == 60.0 && pts[1].z == 70.0);
+
+    // foreach sobre list<Vec3> contiguo
+    double sumY = 0.0;
+    foreach (var v in pts) {
+        sumY = sumY + v.y;
+    }
+    assert(sumY > 1000.0);
+
+    // 3. Zero-copy Span<Vec3> e Span<Vertex> direto de list<PodStruct>
+    Span<Vec3> spAll = pts;
+    assert(spAll.Length == 63);
+    assert(spAll[0].x == 100.0);
+    assert(spAll[1].x == 50.0);
+
+    // Mutacao via Span altera a lista original (zero-copy comprovado!)
+    spAll[0].x = 10.0;
+    assert(pts[0].x == 10.0);
+
+    // Slice + range [a..b]
+    Span<Vec3> spSlice = pts.Slice(0, 3);
+    assert(spSlice.Length == 3);
+    assert(sumSpanX(spSlice) == 10.0 + 50.0 + 3.0);
+
+    Span<Vec3> spRange = pts[1..4];
+    assert(spRange.Length == 3);
+    assert(spRange[0].x == 50.0 && spRange[1].x == 3.0 && spRange[2].x == 4.0);
+
+    // [layout(C)] Vertex (16B) em list<Vertex> + Span<Vertex>
+    list<Vertex> verts = new list<Vertex>();
+    for (int i = 0; i < 16; i++) {
+        Vertex vx;
+        vx.x = (f32)i;
+        vx.y = (f32)(i * 2);
+        vx.z = (f32)(i + 1);
+        vx.color = (u32)(0xFF000000 + i);
+        verts.Add(vx);
+    }
+    Span<Vertex> vsp = verts[4..12];
+    scaleVertexZ(vsp, (f32)2.0);
+    assert(verts[3].z == (f32)4.0);   // fora do slice: intocado
+    assert(verts[4].z == (f32)10.0);  // dentro do slice: dobrado (5 -> 10)
+    assert(verts[11].z == (f32)24.0); // dentro do slice: dobrado (12 -> 24)
+    assert(verts[12].z == (f32)13.0); // fora do slice: intocado
+
+    // 4. list<NonPodStruct> (com string GC) continua boxed e GC-safe
+    list<LabelItem> labels = new list<LabelItem>();
+    for (int i = 0; i < 40; i++) {
+        labels.Add(new LabelItem("lbl_" + toString(i), i * 10));
+    }
+    assert(labels.Length == 40);
+    assert(labels[25].tag == "lbl_25" && labels[25].score == 250);
+
+    print("rt_list_fastpath_and_struct_span OK\n");
+}

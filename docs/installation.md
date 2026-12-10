@@ -1,6 +1,10 @@
-# HP-HL SDK Download & Installation
+# HP-HL Build & Installation Manual (`1.8.0-dev` Pre-Release)
 
-This page guides you through installing the **HP-HL Software Development Kit (SDK)** version **v1.0.0**.
+> [!WARNING]
+> **EXPERIMENTAL PRE-RELEASE (`1.8.0-dev`) — NOT FOR PRODUCTION USE.**
+> Pre-built binary installers are **not** bundled for `1.8.0-dev`. Build `hphlc` from source (see below) to evaluate `1.8.0-dev` (`ABI 200`). The legacy `v1.0.0` installer table below applies only to the historical `v1.0.0` release (`ABI 100`).
+
+This page guides you through building HP-HL `1.8.0-dev` from source or installing the historical **HP-HL Software Development Kit (SDK)** version **v1.0.0**.
 
 ---
 

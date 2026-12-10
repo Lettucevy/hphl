@@ -1,0 +1,44 @@
+// abi_callbacks.hphl — ABI-006: Callbacks C com userdata/context via callback_bind trampolines
+
+[layout(C)]
+struct Ctx {
+    int factor;
+    int bias;
+}
+
+int CalcWithContext(ptr userdata, int a, int b) {
+    int factor = mem_peek_i32(userdata, 0);
+    int bias = mem_peek_i32(userdata, 4);
+    return (a + b) * factor + bias;
+}
+
+void Main() {
+    print("=== ABI-006: Callbacks com Contexto ===\n");
+
+    Ctx ctx1;
+    ctx1.factor = 3;
+    ctx1.bias = 100;
+
+    Ctx ctx2;
+    ctx2.factor = 10;
+    ctx2.bias = 5;
+
+    // Criar dois trampolines com contextos diferentes
+    ptr cb1 = callback_bind(&CalcWithContext, addr_of(ctx1));
+    ptr cb2 = callback_bind(&CalcWithContext, addr_of(ctx2));
+
+    // Invocar via test_invoke_cb2 (simula uma biblioteca C chamando o callback sem saber do userdata)
+    int res1 = test_invoke_cb2(cb1, 10, 20);
+    print("res1 (esperado: (10+20)*3 + 100 = 190): ");
+    print(res1);
+    print("\n");
+    assert(res1 == 190);
+
+    int res2 = test_invoke_cb2(cb2, 7, 3);
+    print("res2 (esperado: (7+3)*10 + 5 = 105): ");
+    print(res2);
+    print("\n");
+    assert(res2 == 105);
+
+    print("OK: abi_callbacks\n");
+}

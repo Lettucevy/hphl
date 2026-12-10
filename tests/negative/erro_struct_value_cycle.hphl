@@ -1,0 +1,8 @@
+// EDGE-007: ciclo de contenção por valor em structs deve ser erro semântico
+struct A {
+  B b;
+}
+struct B {
+  A a;
+}
+void Main() {}

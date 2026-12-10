@@ -1,4 +1,4 @@
-class Vec3 {
+struct Vec3 {
     public float<64> x;
     public float<64> y;
     public float<64> z;
@@ -9,15 +9,15 @@ class Vec3 {
         this.z = z;
     }
 
-    public float<64> Dot(Vec3 o) {
+    public float<64> Dot(in Vec3 o) {
         return this.x * o.x + this.y * o.y + this.z * o.z;
     }
 
-    public Vec3 Add(Vec3 o) {
+    public Vec3 Add(in Vec3 o) {
         return new Vec3(this.x + o.x, this.y + o.y, this.z + o.z);
     }
 
-    public Vec3 Sub(Vec3 o) {
+    public Vec3 Sub(in Vec3 o) {
         return new Vec3(this.x - o.x, this.y - o.y, this.z - o.z);
     }
 
@@ -33,7 +33,7 @@ class Vec3 {
     }
 }
 
-class Sphere {
+struct Sphere {
     public Vec3 center;
     public float<64> radius;
 
@@ -42,7 +42,7 @@ class Sphere {
         this.radius = r;
     }
 
-    public float<64> Hit(Vec3 ro, Vec3 rd) {
+    public float<64> Hit(in Vec3 ro, in Vec3 rd) {
         Vec3 oc = ro.Sub(this.center);
         float<64> a = rd.Dot(rd);
         float<64> b = 2.0 * oc.Dot(rd);
@@ -82,15 +82,18 @@ void Main() {
             float<64> t3 = s3.Hit(ro, rd);
 
             float<64> minT = 999999.0;
-            Sphere hitSphere = null;
+            int hitIdx = 0;
 
-            if (t1 > 0.0 && t1 < minT) { minT = t1; hitSphere = s1; }
-            if (t2 > 0.0 && t2 < minT) { minT = t2; hitSphere = s2; }
-            if (t3 > 0.0 && t3 < minT) { minT = t3; hitSphere = s3; }
+            if (t1 > 0.0 && t1 < minT) { minT = t1; hitIdx = 1; }
+            if (t2 > 0.0 && t2 < minT) { minT = t2; hitIdx = 2; }
+            if (t3 > 0.0 && t3 < minT) { minT = t3; hitIdx = 3; }
 
-            if (hitSphere != null) {
+            if (hitIdx > 0) {
+                Vec3 center = s1.center;
+                if (hitIdx == 2) center = s2.center;
+                if (hitIdx == 3) center = s3.center;
                 Vec3 hitPoint = ro.Add(rd.Mul(minT));
-                Vec3 normal = hitPoint.Sub(hitSphere.center).Norm();
+                Vec3 normal = hitPoint.Sub(center).Norm();
                 float<64> diff = normal.Dot(light);
                 if (diff < 0.0) diff = 0.0;
                 totalIntensity = totalIntensity + diff + 0.1;

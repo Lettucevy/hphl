@@ -1,0 +1,19 @@
+// Uma guarda que pode falhar NAO satisfaz a exaustividade: `Q.B when false`
+// nao garante que Q.B case. Antes do fix, `covered` era inserido mesmo com
+// guarda, e o match passava na checagem — mas panicava em runtime.
+enum Q {
+    A,
+    B,
+}
+
+int f(Q q) {
+    return match (q) {
+        Q.A => 1,
+        Q.B when false => 2,
+    };
+}
+
+void Main() {
+    print(f(Q.A));
+    print("\n");
+}

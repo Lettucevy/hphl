@@ -1,0 +1,24 @@
+// tests/positive/alignas_struct.hphl
+// Valida o atributo [[alignas(N)]] em structs
+
+[[alignas(16)]]
+struct AlignedPoint {
+    float x;
+    float y;
+}
+
+void Main() {
+    assert(alignof(AlignedPoint) == 16);
+    // x (4B) + y (4B) + tail padding (8B) = 16B
+    assert(sizeof(AlignedPoint) == 16);
+    assert(offsetof(AlignedPoint, x) == 0);
+    assert(offsetof(AlignedPoint, y) == 4);
+
+    AlignedPoint p;
+    p.x = 1.5f;
+    p.y = 2.5f;
+    assert(p.x == 1.5f);
+    assert(p.y == 2.5f);
+
+    print("alignas_struct ok\n");
+}

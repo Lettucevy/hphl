@@ -1,0 +1,236 @@
+// 09_game_frame_gc_pacing.hphl — GATE-002 / GC-005 Game-Loop GC Pacing Benchmark.
+//
+// Simula 600 frames @ 120 FPS (budget 8333 us/frame) com:
+//   - 200.000 objetos OLD vivos em grafo de cena + UI (100k SceneEntity + 100k UiNode)
+//   - 2.000 alocacoes temporarias por frame (1.2M total -> dispara Minor GCs reais)
+//   - Mutacoes old->young (write barrier + remembered set) e churn moderado na OLD
+//     para acionar ciclos reais do Major GC incremental via gc_step_us(300)
+//
+// Mede p50 / p95 / p99 / max em microssegundos tanto do frame completo quanto
+// da chamada gc_step_us(300), alem de validar integridade dos 200k sobreviventes.
+
+class FrameTemp {
+    public int tag;
+    public float<64> score;
+    public FrameTemp next;
+
+    public FrameTemp(int tag, float<64> score, FrameTemp next) {
+        this.tag = tag;
+        this.score = score;
+        this.next = next;
+    }
+}
+
+class SceneEntity {
+    public int id;
+    public float<64> px;
+    public float<64> py;
+    public float<64> pz;
+    public SceneEntity parent;
+    public FrameTemp lastEvent;
+
+    public SceneEntity(int id, float<64> px, float<64> py, float<64> pz, SceneEntity parent) {
+        this.id = id;
+        this.px = px;
+        this.py = py;
+        this.pz = pz;
+        this.parent = parent;
+        this.lastEvent = null;
+    }
+}
+
+class UiNode {
+    public int id;
+    public float<64> w;
+    public float<64> h;
+    public SceneEntity owner;
+    public UiNode sibling;
+
+    public UiNode(int id, float<64> w, float<64> h, SceneEntity owner) {
+        this.id = id;
+        this.w = w;
+        this.h = h;
+        this.owner = owner;
+        this.sibling = null;
+    }
+}
+
+void SortSamples(int<64>[600] arr, int n) {
+    for (int i = 1; i < n; i++) {
+        int<64> key = arr[i];
+        int j = i - 1;
+        while (j >= 0 && arr[j] > key) {
+            arr[j + 1] = arr[j];
+            j = j - 1;
+        }
+        arr[j + 1] = key;
+    }
+}
+
+void PrintDistribution(string name, int<64>[600] arr, int n, int<64> budgetUs) {
+    SortSamples(arr, n);
+    int<64> mn  = arr[0];
+    int<64> p50 = arr[(50 * n) / 100];
+    int<64> p95 = arr[(95 * n) / 100];
+    int<64> p99 = arr[(99 * n) / 100];
+    int<64> mx  = arr[n - 1];
+
+    int overBudget = 0;
+    int over8ms = 0;
+    int over16ms = 0;
+    for (int i = 0; i < n; i++) {
+        if (arr[i] > budgetUs) overBudget = overBudget + 1;
+        if (arr[i] > 8333) over8ms = over8ms + 1;
+        if (arr[i] > 16666) over16ms = over16ms + 1;
+    }
+
+    print("phase=");
+    print(name);
+    print(" frames=");
+    print(n);
+    print(" min_us=");
+    print(mn);
+    print(" p50_us=");
+    print(p50);
+    print(" p95_us=");
+    print(p95);
+    print(" p99_us=");
+    print(p99);
+    print(" max_us=");
+    print(mx);
+    print(" over_budget=");
+    print(overBudget);
+    print(" missed_8ms=");
+    print(over8ms);
+    print(" missed_16ms=");
+    print(over16ms);
+    print("\n");
+}
+
+void Main() {
+    int sceneN = 100000;
+    int uiN = 100000;
+    int warmupFrames = 60;
+    int measuredFrames = 600;
+    int tempPerFrame = 2000;
+    int stepBudgetUs = 300;
+
+    // 1. Constroi grafo persistente de 200.000 objetos (cena + UI)
+    list<SceneEntity> scene = new list<SceneEntity>();
+    SceneEntity prev = null;
+    for (int i = 0; i < sceneN; i++) {
+        SceneEntity parent = ((i & 7) == 0) ? null : prev;
+        SceneEntity e = new SceneEntity(i, (float<64>)(i & 255), 0.0, (float<64>)((i >> 8) & 255), parent);
+        scene.Add(e);
+        prev = e;
+    }
+
+    list<UiNode> ui = new list<UiNode>();
+    UiNode prevUi = null;
+    for (int i = 0; i < uiN; i++) {
+        UiNode u = new UiNode(i, 128.0, 32.0, scene[i]);
+        if ((i & 3) != 0) {
+            u.sibling = prevUi;
+        }
+        ui.Add(u);
+        prevUi = u;
+    }
+
+    // Promove todos os 200.000 objetos para a geracao OLD antes do game loop
+    gc_minor();
+    gc_minor();
+    gc_minor();
+    // Garante que o baseline incremental parte limpo (IDLE)
+    gc_collect();
+
+    int<64>[600] frameUs;
+    int<64>[600] stepUs;
+    int<64> acc = 0;
+    int majorCyclesCompleted = 0;
+    int activeStepFrames = 0;
+    bool prevDone = true;
+
+    int startCollections = gc_collections();
+    int totalFrames = warmupFrames + measuredFrames;
+
+    // 2. Game loop: 60 warmup + 600 frames medidos @ 120 FPS target
+    for (int f = 0; f < totalFrames; f++) {
+        int<64> tFrame0 = clock_ns();
+
+        // (a) Alocacoes temporarias por frame (morrem ao final do frame -> Minor GCs)
+        FrameTemp chain = null;
+        for (int t = 0; t < tempPerFrame; t++) {
+            FrameTemp ft = new FrameTemp(f * tempPerFrame + t, (float<64>)(t & 63) * 0.25, ((t & 3) == 0) ? null : chain);
+            chain = ft;
+            if ((t & 63) == 0) {
+                acc = acc + (int<64>)ft.tag;
+            }
+        }
+
+        // (b) Atualizacao de cena + mutacoes old->young (exercita write barrier / remembered set)
+        int baseIdx = (f * 37) % sceneN;
+        for (int k = 0; k < 16; k++) {
+            int idx = (baseIdx + k * 97) % sceneN;
+            SceneEntity se = scene[idx];
+            se.px = se.px + 0.016;
+            se.py = se.py + 0.008;
+            if ((k & 3) == 0) {
+                se.lastEvent = new FrameTemp(f * 16 + k, se.px, null);
+            }
+        }
+
+        // (c) Churn moderado de UI na OLD (~12 objetos/frame -> ~300 promocoes a cada ~25 frames)
+        int uiBase = (f * 53) % uiN;
+        for (int k = 0; k < 12; k++) {
+            int uidx = (uiBase + k * 131) % uiN;
+            UiNode replacement = new UiNode(uidx, 128.0 + (float<64>)(f & 15), 32.0, scene[uidx]);
+            ui[uidx] = replacement;
+        }
+
+        // (d) Frame-paced incremental Major GC (orcamento 300 us)
+        int<64> tStep0 = clock_ns();
+        bool done = gc_step_us(stepBudgetUs);
+        int<64> tStep1 = clock_ns();
+        int<64> tFrame1 = clock_ns();
+
+        if (f >= warmupFrames) {
+            int mIdx = f - warmupFrames;
+            frameUs[mIdx] = (tFrame1 - tFrame0) / 1000;
+            stepUs[mIdx] = (tStep1 - tStep0) / 1000;
+            if (!done) {
+                activeStepFrames = activeStepFrames + 1;
+            } else if (!prevDone) {
+                majorCyclesCompleted = majorCyclesCompleted + 1;
+            }
+        }
+        prevDone = done;
+    }
+
+    // 3. Verificacao de integridade completa dos 200.000 objetos vivos
+    int<64> checksum = acc & 1073741823;
+    for (int i = 0; i < sceneN; i++) {
+        SceneEntity se = scene[i];
+        assert(se.id == i);
+        UiNode u = ui[i];
+        assert(u.id == i);
+        assert(u.owner.id == i);
+        if ((i & 1023) == 0) {
+            checksum = (checksum + (int<64>)se.id + (int<64>)u.id) % 1000000007;
+        }
+    }
+
+    int endCollections = gc_collections();
+    PrintDistribution("frame_total", frameUs, measuredFrames, 8333);
+    PrintDistribution("gc_step_us", stepUs, measuredFrames, 500);
+    print("active_step_frames=");
+    print(activeStepFrames);
+    print(" major_cycles=");
+    print(majorCyclesCompleted);
+    print(" gc_collections=");
+    print(endCollections - startCollections);
+    print(" gc_max_pause_us=");
+    print(gc_max_pause_ns() / 1000);
+    print(" checksum=");
+    print(checksum);
+    print("\n");
+}

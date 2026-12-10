@@ -1,0 +1,13 @@
+// Nome de variante duplicado no mesmo enum: antes era aceito em silencio e o
+// primeiro vencia em findEnumEntry — `E.A` construia uma variante e o match
+// casava outra. Valores duplicados (aliases) continuam validos.
+enum Q {
+    A,
+    B,
+    A,
+}
+
+void Main() {
+    print(Q.A);
+    print("\n");
+}

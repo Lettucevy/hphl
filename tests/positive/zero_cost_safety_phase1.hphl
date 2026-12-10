@@ -1,0 +1,49 @@
+// zero_cost_safety_phase1.hphl
+// Teste positivo para a Fase 1 de Zero-Cost Static Safety:
+// 1. type Handle = handle;
+// 2. ptr<T> ponteiro tipado
+// 3. [layout(C)] struct
+// 4. static_assert(sizeof(...) == 72) e static_assert(offsetof(...) == 48)
+
+type VkCommandBuffer = handle;
+type VkDevice = handle;
+type VkSemaphore = handle;
+
+[layout(C)]
+struct VkSubmitInfo {
+  u32 sType;
+  ptr pNext;
+  u32 waitSemaphoreCount;
+  ptr<VkSemaphore> pWaitSemaphores;
+  ptr<u32> pWaitDstStageMask;
+  u32 commandBufferCount;
+  ptr<VkCommandBuffer> pCommandBuffers;
+  u32 signalSemaphoreCount;
+  ptr<VkSemaphore> pSignalSemaphores;
+}
+
+static_assert(sizeof(VkSubmitInfo) == 72, "Tamanho de VkSubmitInfo deve ser 72 bytes");
+static_assert(offsetof(VkSubmitInfo, pCommandBuffers) == 48, "Offset de pCommandBuffers deve ser 48");
+static_assert(offsetof(VkSubmitInfo, waitSemaphoreCount) == 16, "Offset de waitSemaphoreCount deve ser 16");
+
+ptr VkAllocSubmitInfoNoSem(ptr<VkCommandBuffer> pCommands) {
+  VkSubmitInfo info;
+  info.sType = 4;
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = pCommands;
+  return addr_of(info);
+}
+
+void VkCreateDummyDevice(out VkDevice pDev) {
+  VkDevice d;
+  pDev = d;
+}
+
+void Main() {
+  VkCommandBuffer cmd;
+  // Passando o endereço com addr_of(cmd):
+  ptr pInfo = VkAllocSubmitInfoNoSem(addr_of(cmd));
+  VkDevice dev;
+  VkCreateDummyDevice(out dev);
+  println("Phase 1 Zero-Cost Safety: OK");
+}

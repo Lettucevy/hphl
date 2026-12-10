@@ -130,9 +130,20 @@ Token Lexer::readNumber() {
     }
   }
 
+  // sufixo de ponto flutuante: 'f', 'F', 'd', 'D' (ex: 3.14f, 1.0f, 0f, 2.5d)
+  if (!atEnd() && (peek() == 'f' || peek() == 'F' || peek() == 'd' || peek() == 'D')) {
+    char next = peek(1);
+    if (!std::isalnum(static_cast<unsigned char>(next)) && next != '_') {
+      isFloat = true;
+      advance();
+    }
+  }
+
   std::string text = src_.substr(start, pos_ - start);
   std::string clean;
-  for (char c : text) if (c != '_') clean += c;
+  for (char c : text) {
+    if (c != '_' && c != 'f' && c != 'F' && c != 'd' && c != 'D') clean += c;
+  }
 
   Token t = makeToken(isFloat ? TokenType::FloatLiteral : TokenType::IntLiteral, text);
   try {
@@ -168,6 +179,17 @@ Token Lexer::readString() {
         case '\\': value += '\\'; break;
         case '"': value += '"'; break;
         case '\'': value += '\''; break;
+        case 'x': {
+          int h = 0;
+          for (int i = 0; i < 2; i++) {
+            if (!atEnd() && std::isxdigit((unsigned char)peek())) {
+              char hc = advance();
+              h = (h << 4) | (std::isdigit((unsigned char)hc) ? (hc - '0') : (std::tolower((unsigned char)hc) - 'a' + 10));
+            }
+          }
+          value += (char)(unsigned char)h;
+          break;
+        }
         default: value += e; break;
       }
     } else {
@@ -348,6 +370,21 @@ std::vector<Token> Lexer::tokenize() {
         if (std::isdigit(static_cast<unsigned char>(c))) {
           t = readNumber();
         } else if (std::isalpha(static_cast<unsigned char>(c)) || c == '_' || (static_cast<unsigned char>(c) >= 0x80)) {
+          // Fase 6.5: Byte literals b"..." e C-strings estáticas c"..."
+          if (c == 'b' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '"') {
+            advance(); // consume 'b'
+            Token st = readString();
+            st.type = TokenType::ByteStringLiteral;
+            t = st;
+            break;
+          }
+          if (c == 'c' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '"') {
+            advance(); // consume 'c'
+            Token st = readString();
+            st.type = TokenType::CStringLiteral;
+            t = st;
+            break;
+          }
           // M20.3.4: raw strings r"..." ou r#"..."# (delimitador custom)
           if (c == 'r' && pos_ + 1 < src_.size() &&
               (src_[pos_ + 1] == '"' ||

@@ -1,0 +1,14 @@
+{
+  "name": "autograd",
+  "version": "0.1.0",
+  "description": "Automatic differentiation, computation graphs, and backward passes for neural networks in HP-HL",
+  "author": "velaface",
+  "entry": "lib.hphl",
+  "sources": [
+    "lib.hphl",
+    "Engine.hphl"
+  ],
+  "dependencies": [
+    "tensor"
+  ]
+}

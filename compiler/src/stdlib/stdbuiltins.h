@@ -13,7 +13,7 @@ namespace hphl {
 // List = list<string> (split/read_lines/args); ListInt = list<int>
 // (builtins numéricos como img_*). Params aceitam qualquer List; o ret
 // tipa o elemento para atribuição direta a list<int>.
-enum class SBType { Int, Float, Str, Bool, List, ListInt, Void, Ptr };
+enum class SBType { Int, Int64, Float, Str, Bool, List, ListInt, Void, Ptr };
 
 struct StdBuiltin {
   const char* name;             // nome na linguagem (global)

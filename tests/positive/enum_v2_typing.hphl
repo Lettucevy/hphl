@@ -1,0 +1,86 @@
+// enum_v2_typing.hphl — v2 (D1/D4): enum é tipo de verdade; print/toString
+// usam o NOME da variante. Cobre casts explícitos, FromInt, aliases,
+// enum rico, ordenação com derive e switch sobre enum simples.
+module main;
+
+enum Dia {
+  SEG,
+  TER,
+  QUA = 10,
+  QUI,
+}
+
+// Aliases de valor: FromInt e print mantêm o PRIMEIRO nome.
+enum Codigo {
+  Bom = 0,
+  Zero = 0,
+  Erro = -1,
+}
+
+derive Comparable
+enum Nivel {
+  Baixo,
+  Medio,
+  Alto,
+}
+
+enum Forma {
+  Circulo(int raio),
+  Quadrado(int lado),
+  Ponto,
+}
+
+void Main() {
+  // E.A tem tipo E: inicializa sem cast.
+  Dia d = Dia.TER;
+  assert(d == Dia.TER);
+  assert(d != Dia.SEG);
+
+  // (int)e devolve a tag.
+  assert((int)d == 1);
+  assert((int)Dia.QUA == 10);
+
+  // FromInt é o caminho seguro int -> enum.
+  Option<Dia> od = Dia.FromInt(10);
+  Dia q = match (od) { Some(x) => x, None => Dia.SEG };
+  assert(q == Dia.QUA);
+  Option<Dia> none = Dia.FromInt(99);
+  bool isNone = match (none) { Some(x) => false, None => true };
+  assert(isNone);
+
+  // Aliases: FromInt(-1) devolve a primeira entrada (Erro).
+  Option<Codigo> c = Codigo.FromInt(-1);
+  Codigo cc = match (c) { Some(x) => x, None => Codigo.Bom };
+  assert(cc == Codigo.Erro);
+
+  // D4: print/toString/concat usam o nome da variante.
+  assert(toString(d) == "TER");
+  assert(toString(q) == "QUA");
+  assert("dia=" + d == "dia=TER");
+  print(d);
+  print("\n");
+
+  // Aliases de valor: o primeiro nome vence.
+  assert(toString(Codigo.Zero) == "Bom");
+
+  // Enum rico: nome da variante (payload ignorado).
+  Forma f = Forma.Circulo(3);
+  assert(toString(f) == "Circulo");
+
+  // Ordenação só com derive e entre o mesmo enum.
+  assert(Nivel.Baixo < Nivel.Alto);
+  assert(Nivel.Alto > Nivel.Medio);
+  assert(Nivel.Baixo <= Nivel.Baixo);
+
+  // switch em enum simples: tags inteiras continuam aceitas; nomes de
+  // variante também (ver switch_enum_names.hphl).
+  int seen = -1;
+  switch (d) {
+    case 0: seen = 0; break;
+    case 1: seen = 1; break;
+    default: seen = 2; break;
+  }
+  assert(seen == 1);
+
+  print("enum-v2 ok\n");
+}

@@ -1,0 +1,35 @@
+// Regressão: UInt de largura fixa precisa truncar em TODA expressão.
+// O x64 e o LLVM representam inteiros em slots de 64 bits; sem a
+// normalização, `u32 x = a << 26` guardava 58 bits e `>>`/comparações
+// seguintes liam lixo nos bits altos.
+Main() {
+    u32 e = 0x89abcdef;
+    if ((e >> 6) != 0x0226af37) panic("u32 shr");
+    if ((e << 26) != 0xbc000000) panic("u32 shl");
+    if ((e >> 11) != 0x00113579) panic("u32 shr 11");
+    if ((e << 21) != 0xbde00000) panic("u32 shl 21");
+
+    e = e ^ 0x12345678;
+    if (e != 0x9b9f9b97) panic("u32 xor assign");
+    if ((e >> 6) != 0x026e7e6e) panic("u32 shr after assign");
+    if ((e << 26) != 0x5c000000) panic("u32 shl after assign");
+    if (((e >> 6) | (e << 26)) != 0x5e6e7e6e) panic("u32 or");
+
+    u32 c = 0xffffffff;
+    c += 2;
+    if (c != 1) panic("u32 add wrap");
+    c *= 0x80000001;
+    if (c != 0x80000001) panic("u32 mul wrap");
+    c -= 5;
+    if (c != 0x7ffffffc) panic("u32 sub wrap");
+
+    u8 b = 250;
+    b += 10;
+    if (b != 4) panic("u8 wrap");
+
+    u16 h = 65535;
+    h += 2;
+    if (h != 1) panic("u16 wrap");
+
+    print("ok!\n");
+}

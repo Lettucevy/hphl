@@ -1,0 +1,1336 @@
+module vulkan.VkTypes;
+
+// Vulkan Results
+public int VK_SUCCESS() { return 0; }
+public int VK_NOT_READY() { return 1; }
+public int VK_TIMEOUT() { return 2; }
+public int VK_EVENT_SET() { return 3; }
+public int VK_EVENT_RESET() { return 4; }
+public int VK_INCOMPLETE() { return 5; }
+
+// Structure Types
+public int VK_STRUCTURE_TYPE_APPLICATION_INFO() { return 0; }
+public int VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO() { return 1; }
+public int VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO() { return 2; }
+public int VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO() { return 3; }
+public int VK_STRUCTURE_TYPE_SUBMIT_INFO() { return 4; }
+public int VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO() { return 5; }
+public int VK_STRUCTURE_TYPE_FENCE_CREATE_INFO() { return 8; }
+public int VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO() { return 9; }
+public int VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO() { return 12; }
+public int VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO() { return 14; }
+public int VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO() { return 15; }
+public int VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO() { return 16; }
+public int VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO() { return 18; }
+public int VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO() { return 19; }
+public int VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO() { return 20; }
+public int VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO() { return 22; }
+public int VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO() { return 23; }
+public int VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO() { return 24; }
+public int VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO() { return 26; }
+public int VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO() { return 29; }
+public int VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO() { return 30; }
+public int VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO() { return 38; }
+public int VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO() { return 39; }
+public int VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO() { return 40; }
+public int VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO() { return 42; }
+public int VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO() { return 43; }
+public int VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR() { return 1000001000; }
+public int VK_STRUCTURE_TYPE_PRESENT_INFO_KHR() { return 1000001001; }
+public int VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR() { return 1000009000; }
+// Superfícies das outras plataformas. Só a da plataforma atual é usada em
+// tempo de execução, mas todas precisam estar aqui para o
+// VkContextSurface montar a struct certa sem `if` por plataforma espalhado.
+public int VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR()  { return 1000009001; }
+public int VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR()   { return 1000009002; }
+public int VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR() { return 1000009003; }
+public int VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT() { return 1000217000; }
+public int VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO() { return 11; }
+public int VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO() { return 31; }
+public int VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO() { return 32; }
+public int VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO() { return 33; }
+public int VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO() { return 34; }
+public int VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET() { return 35; }
+public int VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO() { return 37; }
+public int VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER() { return 45; }
+public int VK_STRUCTURE_TYPE_RENDERING_INFO() { return 1000044000; }
+public int VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO() { return 1000044001; }
+public int VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2() { return 1000314002; }
+public int VK_STRUCTURE_TYPE_DEPENDENCY_INFO() { return 1000314003; }
+public int VK_STRUCTURE_TYPE_MEMORY_BARRIER_2() { return 1000314000; }
+
+// Buffer Usage Flags
+public int VK_BUFFER_USAGE_TRANSFER_SRC_BIT() { return 1; }
+public int VK_BUFFER_USAGE_TRANSFER_DST_BIT() { return 2; }
+public int VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT() { return 16; }
+public int VK_BUFFER_USAGE_STORAGE_BUFFER_BIT() { return 32; }
+public int VK_BUFFER_USAGE_INDEX_BUFFER_BIT() { return 64; }
+public int VK_BUFFER_USAGE_VERTEX_BUFFER_BIT() { return 128; }
+
+// Memory Properties
+public int VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT() { return 1; }
+public int VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT() { return 2; }
+public int VK_MEMORY_PROPERTY_HOST_COHERENT_BIT() { return 4; }
+
+// Pipeline Stages (valores de sync1 e sync2 — transfer/all-commands batem)
+public int VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT() { return 1; }
+public int VK_PIPELINE_STAGE_VERTEX_INPUT_BIT() { return 4; }
+public int VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT() { return 1024; }
+public int VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT() { return 2048; }
+public int VK_PIPELINE_STAGE_TRANSFER_BIT() { return 4096; }
+public int VK_PIPELINE_STAGE_ALL_COMMANDS_BIT() { return 65536; }
+
+// Access Flags
+public int VK_ACCESS_SHADER_READ_BIT() { return 32; }
+public int VK_ACCESS_SHADER_WRITE_BIT() { return 64; }
+public int VK_ACCESS_TRANSFER_READ_BIT() { return 2048; }
+public int VK_ACCESS_TRANSFER_WRITE_BIT() { return 4096; }
+public int VK_ACCESS_MEMORY_READ_BIT() { return 32768; }
+public int VK_ACCESS_MEMORY_WRITE_BIT() { return 65536; }
+
+// Image Aspects
+public int VK_IMAGE_ASPECT_COLOR_BIT() { return 1; }
+public int VK_IMAGE_ASPECT_DEPTH_BIT() { return 2; }
+
+// Formats
+public int VK_FORMAT_R16G16_SFLOAT() { return 83; }
+public int VK_FORMAT_R16G16B16A16_SFLOAT() { return 97; }
+public int VK_FORMAT_R8G8B8A8_UNORM() { return 37; }
+public int VK_FORMAT_B8G8R8A8_UNORM() { return 44; }
+public int VK_FORMAT_D32_SFLOAT() { return 126; }
+public int VK_COLOR_SPACE_SRGB_NONLINEAR_KHR() { return 0; }
+public int VK_PRESENT_MODE_FIFO_KHR() { return 2; }
+public int VK_PRESENT_MODE_MAILBOX_KHR() { return 1; }
+
+// Image Layouts
+public int VK_IMAGE_LAYOUT_UNDEFINED() { return 0; }
+public int VK_IMAGE_LAYOUT_GENERAL() { return 1; }
+public int VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL() { return 2; }
+public int VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL() { return 3; }
+public int VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL() { return 6; }
+public int VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL() { return 7; }
+public int VK_IMAGE_LAYOUT_PRESENT_SRC_KHR() { return 1000001002; }
+
+// Image Usage
+public int VK_IMAGE_USAGE_TRANSFER_SRC_BIT() { return 1; }
+public int VK_IMAGE_USAGE_TRANSFER_DST_BIT() { return 2; }
+public int VK_IMAGE_USAGE_SAMPLED_BIT() { return 4; }
+public int VK_IMAGE_USAGE_STORAGE_BIT() { return 8; }
+public int VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT() { return 16; }
+public int VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT() { return 32; }
+
+// Compute & Bind Points
+public int VK_PIPELINE_BIND_POINT_GRAPHICS() { return 0; }
+public int VK_PIPELINE_BIND_POINT_COMPUTE() { return 1; }
+public int VK_SHADER_STAGE_COMPUTE_BIT() { return 32; }
+
+// Descriptor Types
+public int VK_DESCRIPTOR_TYPE_SAMPLER() { return 0; }
+public int VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER() { return 1; }
+public int VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE() { return 2; }
+public int VK_DESCRIPTOR_TYPE_STORAGE_IMAGE() { return 3; }
+public int VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER() { return 4; }
+public int VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER() { return 5; }
+public int VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER() { return 6; }
+public int VK_DESCRIPTOR_TYPE_STORAGE_BUFFER() { return 7; }
+
+// =========================================================================
+// Handles (64-bit phantom handles with zero-cost static safety)
+// =========================================================================
+type VkInstance = handle;
+type VkPhysicalDevice = handle;
+type VkDevice = handle;
+type VkQueue = handle;
+type VkCommandBuffer = handle;
+type VkCommandPool = handle;
+type VkBuffer = handle;
+type VkBufferView = handle;
+type VkImage = handle;
+type VkImageView = handle;
+type VkShaderModule = handle;
+type VkPipeline = handle;
+type VkPipelineLayout = handle;
+type VkSampler = handle;
+type VkDescriptorSet = handle;
+type VkDescriptorSetLayout = handle;
+type VkDescriptorPool = handle;
+type VkFence = handle;
+type VkSemaphore = handle;
+type VkEvent = handle;
+type VkQueryPool = handle;
+type VkFramebuffer = handle;
+type VkRenderPass = handle;
+type VkPipelineCache = handle;
+type VkDeviceMemory = handle;
+type VkSurfaceKHR = handle;
+type VkSwapchainKHR = handle;
+type VkAccelerationStructureKHR = handle;
+
+// =========================================================================
+// Native C ABI Structs ([layout(C)]) with Zero-Cost Static Safety
+// =========================================================================
+
+[layout(C)]
+struct VkApplicationInfo {
+  u32 sType;
+  ptr pNext;
+  ptr pApplicationName;
+  u32 applicationVersion;
+  ptr pEngineName;
+  u32 engineVersion;
+  u32 apiVersion;
+}
+static_assert(sizeof(VkApplicationInfo) == 48, "VkApplicationInfo size");
+
+[layout(C)]
+struct VkInstanceCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr pApplicationInfo;
+  u32 enabledLayerCount;
+  ptr ppEnabledLayerNames;
+  u32 enabledExtensionCount;
+  ptr ppEnabledExtensionNames;
+}
+static_assert(sizeof(VkInstanceCreateInfo) == 64, "VkInstanceCreateInfo size");
+
+[layout(C)]
+struct VkWin32SurfaceCreateInfoKHR {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr hinstance;
+  ptr hwnd;
+}
+static_assert(sizeof(VkWin32SurfaceCreateInfoKHR) == 40, "VkWin32SurfaceCreateInfoKHR size");
+
+[layout(C)]
+struct VkPlatformSurfaceCreateInfoKHR {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr display;
+  ptr handle;
+}
+static_assert(sizeof(VkPlatformSurfaceCreateInfoKHR) == 40, "VkPlatformSurfaceCreateInfoKHR size");
+
+[layout(C)]
+struct VkDeviceQueueCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 queueFamilyIndex;
+  u32 queueCount;
+  ptr pQueuePriorities;
+}
+static_assert(sizeof(VkDeviceQueueCreateInfo) == 40, "VkDeviceQueueCreateInfo size");
+
+[layout(C)]
+struct VkDeviceCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 queueCreateInfoCount;
+  ptr pQueueCreateInfos;
+  u32 enabledLayerCount;
+  ptr ppEnabledLayerNames;
+  u32 enabledExtensionCount;
+  ptr ppEnabledExtensionNames;
+  ptr pEnabledFeatures;
+}
+static_assert(sizeof(VkDeviceCreateInfo) == 72, "VkDeviceCreateInfo size");
+
+[layout(C)]
+struct VkPhysicalDeviceRayQueryFeaturesKHR {
+  u32 sType;
+  ptr pNext;
+  u32 rayQuery;
+}
+static_assert(sizeof(VkPhysicalDeviceRayQueryFeaturesKHR) == 24, "VkPhysicalDeviceRayQueryFeaturesKHR size");
+
+[layout(C)]
+struct VkPhysicalDeviceBufferDeviceAddressFeaturesKHR {
+  u32 sType;
+  ptr pNext;
+  u32 bufferDeviceAddress;
+  u32 bufferDeviceAddressCaptureReplay;
+  u32 bufferDeviceAddressMultiDevice;
+}
+static_assert(sizeof(VkPhysicalDeviceBufferDeviceAddressFeaturesKHR) == 32, "VkPhysicalDeviceBufferDeviceAddressFeaturesKHR size");
+
+[layout(C)]
+struct VkCommandPoolCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 queueFamilyIndex;
+}
+static_assert(sizeof(VkCommandPoolCreateInfo) == 24, "VkCommandPoolCreateInfo size");
+
+[layout(C)]
+struct VkCommandBufferAllocateInfo {
+  u32 sType;
+  ptr pNext;
+  ptr commandPool;
+  u32 level;
+  u32 commandBufferCount;
+}
+static_assert(sizeof(VkCommandBufferAllocateInfo) == 32, "VkCommandBufferAllocateInfo size");
+
+[layout(C)]
+struct VkCommandBufferBeginInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr pInheritanceInfo;
+}
+static_assert(sizeof(VkCommandBufferBeginInfo) == 32, "VkCommandBufferBeginInfo size");
+
+[layout(C)]
+struct VkFenceCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+}
+static_assert(sizeof(VkFenceCreateInfo) == 24, "VkFenceCreateInfo size");
+
+[layout(C)]
+struct VkSemaphoreCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+}
+static_assert(sizeof(VkSemaphoreCreateInfo) == 24, "VkSemaphoreCreateInfo size");
+
+[layout(C)]
+struct VkBufferCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u64 size;
+  u32 usage;
+  u32 sharingMode;
+  u32 queueFamilyIndexCount;
+  ptr pQueueFamilyIndices;
+}
+static_assert(sizeof(VkBufferCreateInfo) == 56, "VkBufferCreateInfo size");
+
+[layout(C)]
+struct VkMemoryAllocateInfo {
+  u32 sType;
+  ptr pNext;
+  u64 allocationSize;
+  u32 memoryTypeIndex;
+}
+static_assert(sizeof(VkMemoryAllocateInfo) == 32, "VkMemoryAllocateInfo size");
+
+[layout(C)]
+struct VkMemoryAllocateFlagsInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 deviceMask;
+}
+static_assert(sizeof(VkMemoryAllocateFlagsInfo) == 24, "VkMemoryAllocateFlagsInfo size");
+
+[layout(C)]
+struct VkSwapchainCreateInfoKHR {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr surface;
+  u32 minImageCount;
+  u32 imageFormat;
+  u32 imageColorSpace;
+  u32 imageExtentWidth;
+  u32 imageExtentHeight;
+  u32 imageArrayLayers;
+  u32 imageUsage;
+  u32 imageSharingMode;
+  u32 queueFamilyIndexCount;
+  ptr pQueueFamilyIndices;
+  u32 preTransform;
+  u32 compositeAlpha;
+  u32 presentMode;
+  u32 clipped;
+  ptr oldSwapchain;
+}
+static_assert(sizeof(VkSwapchainCreateInfoKHR) == 104, "VkSwapchainCreateInfoKHR size");
+
+[layout(C)]
+struct VkImageViewCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr image;
+  u32 viewType;
+  u32 format;
+  u32 componentR;
+  u32 componentG;
+  u32 componentB;
+  u32 componentA;
+  u32 subresourceAspectMask;
+  u32 subresourceBaseMipLevel;
+  u32 subresourceLevelCount;
+  u32 subresourceBaseArrayLayer;
+  u32 subresourceLayerCount;
+}
+static_assert(sizeof(VkImageViewCreateInfo) == 80, "VkImageViewCreateInfo size");
+
+[layout(C)]
+struct VkImageCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 imageType;
+  u32 format;
+  u32 extentWidth;
+  u32 extentHeight;
+  u32 extentDepth;
+  u32 mipLevels;
+  u32 arrayLayers;
+  u32 samples;
+  u32 tiling;
+  u32 usage;
+  u32 sharingMode;
+  u32 queueFamilyIndexCount;
+  ptr pQueueFamilyIndices;
+  u32 initialLayout;
+}
+static_assert(sizeof(VkImageCreateInfo) == 88, "VkImageCreateInfo size");
+
+[layout(C)]
+struct VkShaderModuleCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u64 codeSize;
+  ptr pCode;
+}
+static_assert(sizeof(VkShaderModuleCreateInfo) == 40, "VkShaderModuleCreateInfo size");
+
+[layout(C)]
+struct VkPushConstantRange {
+  u32 stageFlags;
+  u32 offset;
+  u32 size;
+}
+static_assert(sizeof(VkPushConstantRange) == 12, "VkPushConstantRange size");
+
+[layout(C)]
+struct VkPipelineLayoutCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 setLayoutCount;
+  ptr pSetLayouts;
+  u32 pushConstantRangeCount;
+  ptr pPushConstantRanges;
+}
+static_assert(sizeof(VkPipelineLayoutCreateInfo) == 48, "VkPipelineLayoutCreateInfo size");
+
+[layout(C)]
+struct VkPipelineShaderStageCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 stage;
+  ptr module_;
+  ptr pName;
+  ptr pSpecializationInfo;
+}
+static_assert(sizeof(VkPipelineShaderStageCreateInfo) == 48, "VkPipelineShaderStageCreateInfo size");
+
+[layout(C)]
+struct VkVertexInputBindingDescription {
+  u32 binding;
+  u32 stride;
+  u32 inputRate;
+}
+static_assert(sizeof(VkVertexInputBindingDescription) == 12, "VkVertexInputBindingDescription size");
+
+[layout(C)]
+struct VkVertexInputAttributeDescription {
+  u32 location;
+  u32 binding;
+  u32 format;
+  u32 offset;
+}
+static_assert(sizeof(VkVertexInputAttributeDescription) == 16, "VkVertexInputAttributeDescription size");
+
+[layout(C)]
+struct VkPipelineVertexInputStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+}
+static_assert(sizeof(VkPipelineVertexInputStateCreateInfo) == 48, "VkPipelineVertexInputStateCreateInfo size");
+
+[layout(C)]
+struct VkPipelineInputAssemblyStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 topology;
+  u32 primitiveRestartEnable;
+}
+static_assert(sizeof(VkPipelineInputAssemblyStateCreateInfo) == 32, "VkPipelineInputAssemblyStateCreateInfo size");
+
+[layout(C)]
+struct VkViewport {
+  float x;
+  float y;
+  float width;
+  float height;
+  float minDepth;
+  float maxDepth;
+}
+static_assert(sizeof(VkViewport) == 24, "VkViewport size");
+
+[layout(C)]
+struct VkRect2D {
+  int offsetX;
+  int offsetY;
+  u32 extentWidth;
+  u32 extentHeight;
+}
+static_assert(sizeof(VkRect2D) == 16, "VkRect2D size");
+
+[layout(C)]
+struct VkPipelineViewportStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 viewportCount;
+  ptr pViewports;
+  u32 scissorCount;
+  ptr pScissors;
+}
+static_assert(sizeof(VkPipelineViewportStateCreateInfo) == 48, "VkPipelineViewportStateCreateInfo size");
+
+[layout(C)]
+struct VkPipelineRasterizationStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 depthClampEnable;
+  u32 rasterizerDiscardEnable;
+  u32 polygonMode;
+  u32 cullMode;
+  u32 frontFace;
+  u32 depthBiasEnable;
+  float depthBiasConstantFactor;
+  float depthBiasClamp;
+  float depthBiasSlopeFactor;
+  float lineWidth;
+}
+static_assert(sizeof(VkPipelineRasterizationStateCreateInfo) == 64, "VkPipelineRasterizationStateCreateInfo size");
+
+[layout(C)]
+struct VkPipelineMultisampleStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 rasterizationSamples;
+  u32 sampleShadingEnable;
+  float minSampleShading;
+  ptr pSampleMask;
+  u32 alphaToCoverageEnable;
+  u32 alphaToOneEnable;
+}
+static_assert(sizeof(VkPipelineMultisampleStateCreateInfo) == 48, "VkPipelineMultisampleStateCreateInfo size");
+
+[layout(C)]
+struct VkPipelineColorBlendAttachmentState {
+  u32 blendEnable;
+  u32 srcColorBlendFactor;
+  u32 dstColorBlendFactor;
+  u32 colorBlendOp;
+  u32 srcAlphaBlendFactor;
+  u32 dstAlphaBlendFactor;
+  u32 alphaBlendOp;
+  u32 colorWriteMask;
+}
+static_assert(sizeof(VkPipelineColorBlendAttachmentState) == 32, "VkPipelineColorBlendAttachmentState size");
+
+[layout(C)]
+struct VkPipelineColorBlendStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 logicOpEnable;
+  u32 logicOp;
+  u32 attachmentCount;
+  ptr pAttachments;
+  float blendConstants0;
+  float blendConstants1;
+  float blendConstants2;
+  float blendConstants3;
+}
+static_assert(sizeof(VkPipelineColorBlendStateCreateInfo) == 56, "VkPipelineColorBlendStateCreateInfo size");
+
+[layout(C)]
+struct VkStencilOpState {
+  u32 failOp;
+  u32 passOp;
+  u32 depthFailOp;
+  u32 compareOp;
+  u32 compareMask;
+  u32 writeMask;
+  u32 reference;
+}
+static_assert(sizeof(VkStencilOpState) == 28, "VkStencilOpState size");
+
+[layout(C)]
+struct VkPipelineDepthStencilStateCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 depthTestEnable;
+  u32 depthWriteEnable;
+  u32 depthCompareOp;
+  u32 depthBoundsTestEnable;
+  u32 stencilTestEnable;
+  u32 frontFailOp;
+  u32 frontPassOp;
+  u32 frontDepthFailOp;
+  u32 frontCompareOp;
+  u32 frontCompareMask;
+  u32 frontWriteMask;
+  u32 frontReference;
+  u32 backFailOp;
+  u32 backPassOp;
+  u32 backDepthFailOp;
+  u32 backCompareOp;
+  u32 backCompareMask;
+  u32 backWriteMask;
+  u32 backReference;
+  float minDepthBounds;
+  float maxDepthBounds;
+}
+static_assert(sizeof(VkPipelineDepthStencilStateCreateInfo) == 104, "VkPipelineDepthStencilStateCreateInfo size");
+
+[layout(C)]
+struct VkGraphicsPipelineCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 stageCount;
+  ptr pStages;
+  ptr pVertexInputState;
+  ptr pInputAssemblyState;
+  ptr pTessellationState;
+  ptr pViewportState;
+  ptr pRasterizationState;
+  ptr pMultisampleState;
+  ptr pDepthStencilState;
+  ptr pColorBlendState;
+  ptr pDynamicState;
+  ptr layout;
+  ptr renderPass;
+  u32 subpass;
+  ptr basePipelineHandle;
+  int basePipelineIndex;
+}
+static_assert(sizeof(VkGraphicsPipelineCreateInfo) == 144, "VkGraphicsPipelineCreateInfo size");
+
+[layout(C)]
+struct VkAttachmentDescription {
+  u32 flags;
+  u32 format;
+  u32 samples;
+  u32 loadOp;
+  u32 storeOp;
+  u32 stencilLoadOp;
+  u32 stencilStoreOp;
+  u32 initialLayout;
+  u32 finalLayout;
+}
+static_assert(sizeof(VkAttachmentDescription) == 36, "VkAttachmentDescription size");
+
+[layout(C)]
+struct VkAttachmentReference {
+  u32 attachment;
+  u32 layout;
+}
+static_assert(sizeof(VkAttachmentReference) == 8, "VkAttachmentReference size");
+
+[layout(C)]
+struct VkSubpassDescription {
+  u32 flags;
+  u32 pipelineBindPoint;
+  u32 inputAttachmentCount;
+  ptr pInputAttachments;
+  u32 colorAttachmentCount;
+  ptr pColorAttachments;
+  ptr pResolveAttachments;
+  ptr pDepthStencilAttachment;
+  u32 preserveAttachmentCount;
+  ptr pPreserveAttachments;
+}
+static_assert(sizeof(VkSubpassDescription) == 72, "VkSubpassDescription size");
+
+[layout(C)]
+struct VkSubpassDependency {
+  u32 srcSubpass;
+  u32 dstSubpass;
+  u32 srcStageMask;
+  u32 dstStageMask;
+  u32 srcAccessMask;
+  u32 dstAccessMask;
+  u32 dependencyFlags;
+}
+static_assert(sizeof(VkSubpassDependency) == 28, "VkSubpassDependency size");
+
+[layout(C)]
+struct VkRenderPassCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 attachmentCount;
+  ptr pAttachments;
+  u32 subpassCount;
+  ptr pSubpasses;
+  u32 dependencyCount;
+  ptr pDependencies;
+}
+static_assert(sizeof(VkRenderPassCreateInfo) == 64, "VkRenderPassCreateInfo size");
+
+[layout(C)]
+struct VkFramebufferCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr renderPass;
+  u32 attachmentCount;
+  ptr pAttachments;
+  u32 width;
+  u32 height;
+  u32 layers;
+}
+static_assert(sizeof(VkFramebufferCreateInfo) == 64, "VkFramebufferCreateInfo size");
+
+[layout(C)]
+struct VkBufferImageCopy {
+  u64 bufferOffset;
+  u32 bufferRowLength;
+  u32 bufferImageHeight;
+  u32 imageSubresourceAspectMask;
+  u32 imageSubresourceMipLevel;
+  u32 imageSubresourceBaseArrayLayer;
+  u32 imageSubresourceLayerCount;
+  int imageOffsetX;
+  int imageOffsetY;
+  int imageOffsetZ;
+  u32 imageExtentWidth;
+  u32 imageExtentHeight;
+  u32 imageExtentDepth;
+}
+static_assert(sizeof(VkBufferImageCopy) == 56, "VkBufferImageCopy size");
+
+[layout(C)]
+struct VkImageMemoryBarrier {
+  u32 sType;
+  ptr pNext;
+  u32 srcAccessMask;
+  u32 dstAccessMask;
+  u32 oldLayout;
+  u32 newLayout;
+  u32 srcQueueFamilyIndex;
+  u32 dstQueueFamilyIndex;
+  ptr image;
+  u32 subresourceAspectMask;
+  u32 subresourceBaseMipLevel;
+  u32 subresourceLevelCount;
+  u32 subresourceBaseArrayLayer;
+  u32 subresourceLayerCount;
+}
+static_assert(sizeof(VkImageMemoryBarrier) == 72, "VkImageMemoryBarrier size");
+
+[layout(C)]
+struct VkClearValue {
+  float float0;
+  float float1;
+  float float2;
+  float float3;
+}
+static_assert(sizeof(VkClearValue) == 16, "VkClearValue size");
+
+[layout(C)]
+struct VkRenderPassBeginInfo {
+  u32 sType;
+  ptr pNext;
+  ptr renderPass;
+  ptr framebuffer;
+  int renderAreaOffsetX;
+  int renderAreaOffsetY;
+  u32 renderAreaExtentWidth;
+  u32 renderAreaExtentHeight;
+  u32 clearValueCount;
+  ptr pClearValues;
+}
+static_assert(sizeof(VkRenderPassBeginInfo) == 64, "VkRenderPassBeginInfo size");
+
+[layout(C)]
+struct VkSubmitInfo {
+  u32 sType;
+  ptr pNext;
+  u32 waitSemaphoreCount;
+  ptr<VkSemaphore> pWaitSemaphores;
+  ptr<u32> pWaitDstStageMask;
+  u32 commandBufferCount;
+  ptr<VkCommandBuffer> pCommandBuffers;
+  u32 signalSemaphoreCount;
+  ptr<VkSemaphore> pSignalSemaphores;
+}
+static_assert(sizeof(VkSubmitInfo) == 72, "VkSubmitInfo size");
+static_assert(offsetof(VkSubmitInfo, pCommandBuffers) == 48, "VkSubmitInfo pCommandBuffers offset");
+static_assert(offsetof(VkSubmitInfo, waitSemaphoreCount) == 16, "VkSubmitInfo waitSemaphoreCount offset");
+
+[layout(C)]
+struct VkPresentInfoKHR {
+  u32 sType;
+  ptr pNext;
+  u32 waitSemaphoreCount;
+  ptr<VkSemaphore> pWaitSemaphores;
+  u32 swapchainCount;
+  ptr<VkSwapchainKHR> pSwapchains;
+  ptr<u32> pImageIndices;
+  ptr<int> pResults;
+}
+static_assert(sizeof(VkPresentInfoKHR) == 64, "VkPresentInfoKHR size");
+static_assert(offsetof(VkPresentInfoKHR, pSwapchains) == 40, "VkPresentInfoKHR pSwapchains offset");
+
+[layout(C)]
+struct VkSamplerCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 magFilter;
+  u32 minFilter;
+  u32 mipmapMode;
+  u32 addressModeU;
+  u32 addressModeV;
+  u32 addressModeW;
+  float mipLodBias;
+  u32 anisotropyEnable;
+  float maxAnisotropy;
+  u32 compareEnable;
+  u32 compareOp;
+  float minLod;
+  float maxLod;
+  u32 borderColor;
+  u32 unnormalizedCoordinates;
+}
+static_assert(sizeof(VkSamplerCreateInfo) == 80, "VkSamplerCreateInfo size");
+
+[layout(C)]
+struct VkDescriptorSetLayoutBinding {
+  u32 binding;
+  u32 descriptorType;
+  u32 descriptorCount;
+  u32 stageFlags;
+  ptr pImmutableSamplers;
+}
+static_assert(sizeof(VkDescriptorSetLayoutBinding) == 24, "VkDescriptorSetLayoutBinding size");
+
+[layout(C)]
+struct VkDescriptorSetLayoutCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 bindingCount;
+  ptr pBindings;
+}
+static_assert(sizeof(VkDescriptorSetLayoutCreateInfo) == 32, "VkDescriptorSetLayoutCreateInfo size");
+
+[layout(C)]
+struct VkDescriptorPoolSize {
+  u32 type;
+  u32 descriptorCount;
+}
+static_assert(sizeof(VkDescriptorPoolSize) == 8, "VkDescriptorPoolSize size");
+
+[layout(C)]
+struct VkDescriptorPoolCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 maxSets;
+  u32 poolSizeCount;
+  ptr pPoolSizes;
+}
+static_assert(sizeof(VkDescriptorPoolCreateInfo) == 40, "VkDescriptorPoolCreateInfo size");
+
+[layout(C)]
+struct VkDescriptorSetAllocateInfo {
+  u32 sType;
+  ptr pNext;
+  ptr descriptorPool;
+  u32 descriptorSetCount;
+  ptr pSetLayouts;
+}
+static_assert(sizeof(VkDescriptorSetAllocateInfo) == 40, "VkDescriptorSetAllocateInfo size");
+
+[layout(C)]
+struct VkDescriptorImageInfo {
+  ptr sampler;
+  ptr imageView;
+  u32 imageLayout;
+}
+static_assert(sizeof(VkDescriptorImageInfo) == 24, "VkDescriptorImageInfo size");
+
+[layout(C)]
+struct VkDescriptorBufferInfo {
+  ptr buffer;
+  u64 offset;
+  u64 range;
+}
+static_assert(sizeof(VkDescriptorBufferInfo) == 24, "VkDescriptorBufferInfo size");
+
+[layout(C)]
+struct VkWriteDescriptorSet {
+  u32 sType;
+  ptr pNext;
+  ptr dstSet;
+  u32 dstBinding;
+  u32 dstArrayElement;
+  u32 descriptorCount;
+  u32 descriptorType;
+  ptr pImageInfo;
+  ptr pBufferInfo;
+  ptr pTexelBufferView;
+}
+static_assert(sizeof(VkWriteDescriptorSet) == 64, "VkWriteDescriptorSet size");
+
+[layout(C)]
+struct VkWriteDescriptorSetAccelerationStructureKHR {
+  u32 sType;
+  ptr pNext;
+  u32 accelerationStructureCount;
+  ptr pAccelerationStructures;
+}
+static_assert(sizeof(VkWriteDescriptorSetAccelerationStructureKHR) == 32, "VkWriteDescriptorSetAccelerationStructureKHR size");
+
+[layout(C)]
+struct VkQueryPoolCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 queryType;
+  u32 queryCount;
+  u32 pipelineStatistics;
+}
+static_assert(sizeof(VkQueryPoolCreateInfo) == 32, "VkQueryPoolCreateInfo size");
+
+[layout(C)]
+struct VkComputePipelineCreateInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 stagePad;
+  u32 stageSType;
+  ptr stagePNext;
+  u32 stageFlags;
+  u32 stageStage;
+  ptr stageModule;
+  ptr stagePName;
+  ptr stagePSpecializationInfo;
+  ptr layout;
+  ptr basePipelineHandle;
+  int basePipelineIndex;
+}
+static_assert(sizeof(VkComputePipelineCreateInfo) == 96, "VkComputePipelineCreateInfo size");
+
+[layout(C)]
+struct VkImageMemoryBarrier2 {
+  u32 sType;
+  ptr pNext;
+  u64 srcStageMask;
+  u64 srcAccessMask;
+  u64 dstStageMask;
+  u64 dstAccessMask;
+  u32 oldLayout;
+  u32 newLayout;
+  u32 srcQueueFamilyIndex;
+  u32 dstQueueFamilyIndex;
+  ptr image;
+  u32 subresourceAspectMask;
+  u32 subresourceBaseMipLevel;
+  u32 subresourceLevelCount;
+  u32 subresourceBaseArrayLayer;
+  u32 subresourceLayerCount;
+}
+static_assert(sizeof(VkImageMemoryBarrier2) == 96, "VkImageMemoryBarrier2 size");
+
+[layout(C)]
+struct VkMemoryBarrier2 {
+  u32 sType;
+  ptr pNext;
+  u64 srcStageMask;
+  u64 srcAccessMask;
+  u64 dstStageMask;
+  u64 dstAccessMask;
+}
+static_assert(sizeof(VkMemoryBarrier2) == 48, "VkMemoryBarrier2 size");
+
+[layout(C)]
+struct VkDependencyInfo {
+  u32 sType;
+  ptr pNext;
+  u32 dependencyFlags;
+  u32 memoryBarrierCount;
+  ptr pMemoryBarriers;
+  u32 bufferMemoryBarrierCount;
+  ptr pBufferMemoryBarriers;
+  u32 imageMemoryBarrierCount;
+  ptr pImageMemoryBarriers;
+}
+static_assert(sizeof(VkDependencyInfo) == 64, "VkDependencyInfo size");
+
+[layout(C)]
+struct VkRenderingAttachmentInfo {
+  u32 sType;
+  ptr pNext;
+  ptr imageView;
+  u32 imageLayout;
+  u32 resolveMode;
+  ptr resolveImageView;
+  u32 resolveImageLayout;
+  u32 loadOp;
+  u32 storeOp;
+  float clearValue0;
+  float clearValue1;
+  float clearValue2;
+  float clearValue3;
+}
+static_assert(sizeof(VkRenderingAttachmentInfo) == 72, "VkRenderingAttachmentInfo size");
+
+[layout(C)]
+struct VkRenderingInfo {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  int renderAreaOffsetX;
+  int renderAreaOffsetY;
+  u32 renderAreaWidth;
+  u32 renderAreaHeight;
+  u32 layerCount;
+  u32 viewMask;
+  u32 colorAttachmentCount;
+  ptr pColorAttachments;
+  ptr pDepthAttachment;
+  ptr pStencilAttachment;
+}
+static_assert(sizeof(VkRenderingInfo) == 72, "VkRenderingInfo size");
+
+// =========================================================================
+// Compound Inline Layouts for Vulkan Pipeline & Descriptor Builders
+// =========================================================================
+
+[layout(C)]
+struct VkPipelineLayoutPushCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 setLayoutCount;
+  ptr pSetLayouts;
+  u32 pushConstantRangeCount;
+  ptr pPushConstantRanges;
+  u32 stageFlags;
+  u32 offset;
+  u32 size;
+}
+static_assert(sizeof(VkPipelineLayoutPushCIData) == 64, "VkPipelineLayoutPushCIData size");
+
+[layout(C)]
+struct VkPipelineLayoutSetsPushCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 setLayoutCount;
+  ptr pSetLayouts;
+  u32 pushConstantRangeCount;
+  ptr pPushConstantRanges;
+  u32 pushStageFlags;
+  u32 pushOffset;
+  u32 pushSize;
+}
+static_assert(sizeof(VkPipelineLayoutSetsPushCIData) == 64, "VkPipelineLayoutSetsPushCIData size");
+
+[layout(C)]
+struct VkVertexInputMeshCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+  u32 b0_binding;
+  u32 b0_stride;
+  u32 b0_inputRate;
+  u32 a0_location;
+  u32 a0_binding;
+  u32 a0_format;
+  u32 a0_offset;
+  u32 a1_location;
+  u32 a1_binding;
+  u32 a1_format;
+  u32 a1_offset;
+}
+static_assert(sizeof(VkVertexInputMeshCIData) == 96, "VkVertexInputMeshCIData size");
+
+[layout(C)]
+struct VkVertexInputMeshInstancedCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+  u32 b0_binding;
+  u32 b0_stride;
+  u32 b0_inputRate;
+  u32 b1_binding;
+  u32 b1_stride;
+  u32 b1_inputRate;
+  u32 a0_loc; u32 a0_bind; u32 a0_fmt; u32 a0_off;
+  u32 a1_loc; u32 a1_bind; u32 a1_fmt; u32 a1_off;
+  u32 a2_loc; u32 a2_bind; u32 a2_fmt; u32 a2_off;
+  u32 a3_loc; u32 a3_bind; u32 a3_fmt; u32 a3_off;
+  u32 a4_loc; u32 a4_bind; u32 a4_fmt; u32 a4_off;
+  u32 a5_loc; u32 a5_bind; u32 a5_fmt; u32 a5_off;
+}
+static_assert(sizeof(VkVertexInputMeshInstancedCIData) == 168, "VkVertexInputMeshInstancedCIData size");
+
+[layout(C)]
+struct VkVertexInputMeshNrmAoInstancedCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+  u32 b0_binding; u32 b0_stride; u32 b0_inputRate;
+  u32 b1_binding; u32 b1_stride; u32 b1_inputRate;
+  u32 a0_loc; u32 a0_bind; u32 a0_fmt; u32 a0_off;
+  u32 a1_loc; u32 a1_bind; u32 a1_fmt; u32 a1_off;
+  u32 a2_loc; u32 a2_bind; u32 a2_fmt; u32 a2_off;
+  u32 a3_loc; u32 a3_bind; u32 a3_fmt; u32 a3_off;
+  u32 a4_loc; u32 a4_bind; u32 a4_fmt; u32 a4_off;
+  u32 a5_loc; u32 a5_bind; u32 a5_fmt; u32 a5_off;
+  u32 a6_loc; u32 a6_bind; u32 a6_fmt; u32 a6_off;
+  u32 a7_loc; u32 a7_bind; u32 a7_fmt; u32 a7_off;
+  u32 a8_loc; u32 a8_bind; u32 a8_fmt; u32 a8_off;
+}
+static_assert(sizeof(VkVertexInputMeshNrmAoInstancedCIData) == 216, "VkVertexInputMeshNrmAoInstancedCIData size");
+
+[layout(C)]
+struct VkVertexInputMeshTexBakedInstancedCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+  u32 b0_binding; u32 b0_stride; u32 b0_inputRate;
+  u32 b1_binding; u32 b1_stride; u32 b1_inputRate;
+  u32 a0_loc; u32 a0_bind; u32 a0_fmt; u32 a0_off;
+  u32 a1_loc; u32 a1_bind; u32 a1_fmt; u32 a1_off;
+  u32 a2_loc; u32 a2_bind; u32 a2_fmt; u32 a2_off;
+  u32 a3_loc; u32 a3_bind; u32 a3_fmt; u32 a3_off;
+  u32 a4_loc; u32 a4_bind; u32 a4_fmt; u32 a4_off;
+  u32 a5_loc; u32 a5_bind; u32 a5_fmt; u32 a5_off;
+  u32 a6_loc; u32 a6_bind; u32 a6_fmt; u32 a6_off;
+  u32 a7_loc; u32 a7_bind; u32 a7_fmt; u32 a7_off;
+  u32 a8_loc; u32 a8_bind; u32 a8_fmt; u32 a8_off;
+  u32 a9_loc; u32 a9_bind; u32 a9_fmt; u32 a9_off;
+}
+static_assert(sizeof(VkVertexInputMeshTexBakedInstancedCIData) == 232, "VkVertexInputMeshTexBakedInstancedCIData size");
+
+[layout(C)]
+struct VkVertexInputTexturedMeshInstancedCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 vertexBindingDescriptionCount;
+  ptr pVertexBindingDescriptions;
+  u32 vertexAttributeDescriptionCount;
+  ptr pVertexAttributeDescriptions;
+  u32 b0_binding; u32 b0_stride; u32 b0_inputRate;
+  u32 b1_binding; u32 b1_stride; u32 b1_inputRate;
+  u32 a0_loc; u32 a0_bind; u32 a0_fmt; u32 a0_off;
+  u32 a1_loc; u32 a1_bind; u32 a1_fmt; u32 a1_off;
+  u32 a2_loc; u32 a2_bind; u32 a2_fmt; u32 a2_off;
+  u32 a3_loc; u32 a3_bind; u32 a3_fmt; u32 a3_off;
+  u32 a4_loc; u32 a4_bind; u32 a4_fmt; u32 a4_off;
+  u32 a5_loc; u32 a5_bind; u32 a5_fmt; u32 a5_off;
+  u32 a6_loc; u32 a6_bind; u32 a6_fmt; u32 a6_off;
+}
+static_assert(sizeof(VkVertexInputTexturedMeshInstancedCIData) == 184, "VkVertexInputTexturedMeshInstancedCIData size");
+
+[layout(C)]
+struct VkFramebuffer2CIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  ptr renderPass;
+  u32 attachmentCount;
+  ptr pAttachments;
+  u32 width;
+  u32 height;
+  u32 layers;
+  ptr colorView;
+  ptr depthView;
+}
+static_assert(sizeof(VkFramebuffer2CIData) == 80, "VkFramebuffer2CIData size");
+
+[layout(C)]
+struct VkRenderPassBeginColorDepthData {
+  u32 sType;
+  ptr pNext;
+  ptr renderPass;
+  ptr framebuffer;
+  int renderAreaOffsetX;
+  int renderAreaOffsetY;
+  u32 renderAreaExtentWidth;
+  u32 renderAreaExtentHeight;
+  u32 clearValueCount;
+  ptr pClearValues;
+  float c0_0; float c0_1; float c0_2; float c0_3;
+  float c1_0; float c1_1; float c1_2; float c1_3;
+}
+static_assert(sizeof(VkRenderPassBeginColorDepthData) == 96, "VkRenderPassBeginColorDepthData size");
+
+[layout(C)]
+struct VkDescriptorPoolCIData {
+  u32 sType;
+  ptr pNext;
+  u32 flags;
+  u32 maxSets;
+  u32 poolSizeCount;
+  ptr pPoolSizes;
+  u32 poolType;
+  u32 poolCount;
+}
+static_assert(sizeof(VkDescriptorPoolCIData) == 48, "VkDescriptorPoolCIData size");
+
+[layout(C)]
+struct VkDescriptorSetAIData {
+  u32 sType;
+  ptr pNext;
+  ptr descriptorPool;
+  u32 descriptorSetCount;
+  ptr pSetLayouts;
+  ptr setLayout;
+}
+static_assert(sizeof(VkDescriptorSetAIData) == 48, "VkDescriptorSetAIData size");
+
+[layout(C)]
+struct VkWriteDescriptorSetImageData {
+  u32 sType;
+  ptr pNext;
+  ptr dstSet;
+  u32 dstBinding;
+  u32 dstArrayElement;
+  u32 descriptorCount;
+  u32 descriptorType;
+  ptr pImageInfo;
+  ptr pBufferInfo;
+  ptr pTexelBufferView;
+  ptr sampler;
+  ptr imageView;
+  u32 imageLayout;
+}
+static_assert(sizeof(VkWriteDescriptorSetImageData) == 88, "VkWriteDescriptorSetImageData size");
+
+[layout(C)]
+struct VkWriteDescriptorSetBufferData {
+  u32 sType;
+  ptr pNext;
+  ptr dstSet;
+  u32 dstBinding;
+  u32 dstArrayElement;
+  u32 descriptorCount;
+  u32 descriptorType;
+  ptr pImageInfo;
+  ptr pBufferInfo;
+  ptr pTexelBufferView;
+  ptr buffer;
+  u64 offset;
+  u64 range;
+}
+static_assert(sizeof(VkWriteDescriptorSetBufferData) == 88, "VkWriteDescriptorSetBufferData size");
+
+[layout(C)]
+struct VkMemoryAllocateAIFlagsData {
+  u32 sType;
+  ptr pNext;
+  u64 allocationSize;
+  u32 memoryTypeIndex;
+  u32 pad0;
+  u32 flagsSType;
+  ptr flagsPNext;
+  u32 flags;
+  u32 deviceMask;
+}
+static_assert(sizeof(VkMemoryAllocateAIFlagsData) == 56, "VkMemoryAllocateAIFlagsData size");
+
+[layout(C)]
+struct VkWriteDescriptorSetASData {
+  u32 sType;
+  ptr pNext;
+  ptr dstSet;
+  u32 dstBinding;
+  u32 dstArrayElement;
+  u32 descriptorCount;
+  u32 descriptorType;
+  ptr pImageInfo;
+  ptr pBufferInfo;
+  ptr pTexelBufferView;
+  u32 asSType;
+  ptr asPNext;
+  u32 asCount;
+  ptr pAccelerationStructures;
+  ptr accelHandle;
+}
+static_assert(sizeof(VkWriteDescriptorSetASData) == 104, "VkWriteDescriptorSetASData size");
+
+
+[layout(C)]
+struct VkBufferDeviceAddressInfo {
+  u32 sType;
+  ptr pNext;
+  ptr buffer;
+}
+static_assert(sizeof(VkBufferDeviceAddressInfo) == 24, "VkBufferDeviceAddressInfo size");
+
+[layout(C)]
+struct VkFeatures2RayQueryData {
+  u32 feat2_sType;
+  ptr feat2_pNext;
+  u32[55] features;
+  u32 pad0;
+  u32 rq_sType;
+  ptr rq_pNext;
+  u32 rayQuery;
+}
+static_assert(sizeof(VkFeatures2RayQueryData) == 264, "VkFeatures2RayQueryData size");
+static_assert(offsetof(VkFeatures2RayQueryData, rq_sType) == 240, "rq_sType offset");
+static_assert(offsetof(VkFeatures2RayQueryData, rayQuery) == 256, "rayQuery offset");
+
+[layout(C)]
+struct VkDefaultWin32Extensions {
+  ptr ext0;
+  ptr ext1;
+}
+static_assert(sizeof(VkDefaultWin32Extensions) == 16, "VkDefaultWin32Extensions size");

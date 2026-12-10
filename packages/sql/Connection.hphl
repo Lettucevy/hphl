@@ -1,0 +1,63 @@
+module sql.Connection;
+
+import sql.SQLite;
+import sql.Statement;
+
+public class Connection {
+  public ptr db;
+
+  public Connection() {
+    this.db = null;
+  }
+
+  public bool Open(string filename) {
+    ptr ppDb = mem_alloc(8);
+    int rc = sqlite3_open(filename, ppDb);
+    if (rc == SQLITE_OK()) {
+      this.db = mem_peek_ptr(ppDb, 0);
+      return true;
+    }
+    this.db = null;
+    return false;
+  }
+
+  public void Close() {
+    if (this.db != null) {
+      sqlite3_close(this.db);
+      this.db = null;
+    }
+  }
+
+  public bool Execute(string sql) {
+    if (this.db == null) return false;
+    int rc = sqlite3_exec(this.db, sql, null, null, null);
+    return rc == SQLITE_OK();
+  }
+
+  public Statement Prepare(string query) {
+    if (this.db == null) return null;
+    ptr ppStmt = mem_alloc(8);
+    int rc = sqlite3_prepare_v2(this.db, query, -1, ppStmt, null);
+    if (rc == SQLITE_OK()) {
+      ptr pStmt = mem_peek_ptr(ppStmt, 0);
+      return new Statement(pStmt);
+    }
+    return null;
+  }
+
+  public bool BeginTransaction() {
+    return this.Execute("BEGIN TRANSACTION;");
+  }
+
+  public bool Commit() {
+    return this.Execute("COMMIT;");
+  }
+
+  public bool Rollback() {
+    return this.Execute("ROLLBACK;");
+  }
+
+  public bool IsOpen() {
+    return this.db != null;
+  }
+}

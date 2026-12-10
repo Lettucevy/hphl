@@ -1,0 +1,24 @@
+// Route.hphl - descoberta do gateway IPv4 padrao.
+//
+// NAT-PMP e PCP enviam requisicoes para o roteador na porta 5351. Em vez de
+// adivinhar 192.168.x.1 (o que falha em muitas redes), o runtime consulta a
+// tabela de rotas do SO. Windows usa GetBestRoute (iphlpapi); Linux le
+// /proc/net/route.
+
+module net.Route;
+
+extern int<64> hphl_default_gateway(ptr dst, int<64> cap);
+extern int<64> hphl_local_ipv4(ptr dst, int<64> cap);
+
+public class Route {
+  // Devolve "a.b.c.d" ou "" quando nao ha rota default.
+  public static string DefaultGateway() {
+    ptr buf = mem_alloc(64);
+    string ip = "";
+    if (hphl_default_gateway(buf, 64) == 0) {
+      ip = mem_peek_str(buf, 0);
+    }
+    mem_free(buf);
+    return ip;
+  }
+}

@@ -1,0 +1,15 @@
+// Divisão inteira por zero deve gerar panic com arquivo:linha, em vez do trap
+// #DE (0xC0000094) que matava o processo sem diagnóstico.
+// Regressão de hphl_divide_by_zero / emitDivZeroCheck.
+
+int Divide(int a, int b) {
+  return a / b;
+}
+
+void Main() {
+  int x = 10;
+  int y = 0;
+  print("antes\n");
+  int q = Divide(x, y);
+  print("depois\n");
+}

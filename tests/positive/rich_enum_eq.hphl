@@ -1,0 +1,88 @@
+// rich_enum_eq.hphl - igualdade de enum rico compara a TAG, nao o handle.
+//
+// A celula de um enum rico guarda a tag em +0. Comparar os handles crus
+// daria sempre false (cada construcao aloca uma celula nova); o contrato
+// atual compara apenas a tag. O backend LLVM comparava handles e o x64
+// perdia a tag do lhs quando o rhs era um construtor inline (calloc
+// clobbera %rdx). Este teste cobre os dois casos e Option/Result, que usam
+// a mesma representacao de celula.
+//
+// Igualdade por tag significa que duas variantes de mesmo tag mas payloads
+// diferentes sao iguais; isso esta registrado em docs/known_issues.md.
+
+enum Cursor derive Equatable {
+  Live,
+  Frozen(int index),
+}
+
+derive Equatable enum ComplexEnum {
+  Empty,
+  Point(int x, int y),
+  Named(string name, int code),
+}
+
+class Holder {
+  public Cursor cursor;
+
+  public Holder() {
+    this.cursor = Cursor.Live;
+  }
+}
+
+void Main() {
+  Cursor a = Cursor.Live;
+  Cursor b = Cursor.Live;
+  assert(a == b);
+  assert(a == Cursor.Live);
+  assert(!(a != Cursor.Live));
+
+  Cursor g = Cursor.Frozen(7);
+  // construtor inline no RHS: a tag do lhs precisa sobreviver ao calloc
+  assert(g == Cursor.Frozen(7));
+  assert(g != Cursor.Frozen(8));
+  assert(!(g == Cursor.Frozen(8)));
+  assert(g != Cursor.Live);
+  assert(!(g == Cursor.Live));
+
+  Holder h = new Holder();
+  assert(h.cursor == Cursor.Live);
+
+  // Option/Result: celula com tag 0/1
+  Option<int> o1 = Some(1);
+  Option<int> o2 = Some(1);
+  Option<int> n = None;
+  Option<int> n2 = None;
+  assert(o1 == o2);
+  assert(o1 != n);
+  assert(n == n2);
+
+  Result<int, string> r1 = Ok(1);
+  Result<int, string> r2 = Ok(1);
+  Result<int, string> e = Err("x");
+  Result<int, string> e2 = Err("x");
+  assert(r1 == r2);
+  assert(r1 != e);
+  assert(e == e2);
+
+  // ComplexEnum com múltiplos campos e strings:
+  ComplexEnum c1 = ComplexEnum.Point(10, 20);
+  ComplexEnum c2 = ComplexEnum.Point(10, 20);
+  ComplexEnum c3 = ComplexEnum.Point(10, 21);
+  ComplexEnum c4 = ComplexEnum.Point(11, 20);
+  assert(c1 == c2);
+  assert(c1 != c3);
+  assert(c1 != c4);
+
+  ComplexEnum m1 = ComplexEnum.Named("alice", 42);
+  ComplexEnum m2 = ComplexEnum.Named("alice", 42);
+  ComplexEnum m3 = ComplexEnum.Named("bob", 42);
+  ComplexEnum m4 = ComplexEnum.Named("alice", 43);
+  assert(m1 == m2);
+  assert(m1 != m3);
+  assert(m1 != m4);
+  assert(m1 != c1);
+  assert(c1 != ComplexEnum.Empty);
+  assert(ComplexEnum.Empty == ComplexEnum.Empty);
+
+  print("ok\n");
+}

@@ -1,15 +1,15 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="HP-HL SDK v1.0.0"
+  <Package Name="HP-HL SDK v1.8.0-dev"
            Manufacturer="HP-HL Team"
-           Version="1.0.0.0"
+           Version="1.8.0.0"
            UpgradeCode="4C6D0446-A22C-4DF0-977E-9717FA0CE6CE"
            Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="Uma versão mais recente do HP-HL SDK já está instalada." />
     
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Icon Id="HphlIcon" SourceFile="assets\icon.ico" />
+    <Icon Id="HphlIcon" SourceFile="assets\Hphl-IDE.ico" />
     <Property Id="ARPPRODUCTICON" Value="HphlIcon" />
     <Property Id="ARPHELPLINK" Value="https://hphl.dev/docs" />
     <Property Id="ARPURLINFOABOUT" Value="https://hphl.dev" />
@@ -17,6 +17,7 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="HPHL">
         <Directory Id="BinFolder" Name="bin" />
+        <Directory Id="IdeFolder" Name="ide" />
         <Directory Id="RuntimeFolder" Name="runtime" />
         <Directory Id="DocsFolder" Name="docs" />
         <Directory Id="ExamplesFolder" Name="examples" />
@@ -43,11 +44,18 @@
         <File Id="runtime_version" Source="runtime\VERSION" KeyPath="yes" />
       </Component>
 
+      <!-- HP-HL IDE pre-release v0.2 -->
+      <Component Id="HphlIdeApp" Directory="IdeFolder" Guid="A91C4F20-5B3E-4D81-9E12-7C8F1234AB02">
+        <File Id="HPHL_IDE.exe" Source="ide\HPHL_IDE.exe" KeyPath="yes" />
+        <File Id="cimgui.dll" Source="ide\cimgui.dll" />
+        <File Id="remixicon.ttf" Source="ide\remixicon.ttf" />
+        <File Id="ide_HphlFile.ico" Source="ide\HphlFile.ico" />
+      </Component>
+
       <!-- Assets -->
       <Component Id="AssetIcons" Directory="AssetsFolder" Guid="8C9D321F-E923-4BC3-84FD-2B60CC243910">
-        <File Id="logo.png" Source="assets\logo.png" KeyPath="yes" />
-        <File Id="banner.png" Source="assets\banner.png" />
-        <File Id="icon.ico" Source="assets\icon.ico" />
+        <File Id="HphlIDE.ico" Source="assets\Hphl-IDE.ico" KeyPath="yes" />
+        <File Id="HphlFile.ico" Source="assets\HphlFile.ico" />
       </Component>
 
       <!-- VS Code Extension -->
